@@ -155,11 +155,28 @@ triggers:
 
 ### 3.4 `worker-mail` — Send Email
 
-Module `modules/worker-mail`, task `send-email@1` on topic `mail`. Templates are configured by name
-(`workflow.mail.templates.<name>: { to, subject, body }`, `${var}` placeholders over the process
-variables); the step names the template through a variable or one task per template
-(`mail-<template>@1`, same pattern as §3.1). Spring `JavaMailSender`. Recipients optionally restricted
-by `allowed-domains`.
+Module `modules/worker-mail`. One task per configured template, `mail-<template>@1` on topic `mail`
+(same pattern as §3.1), sent with Spring Boot's `JavaMailSender` (`spring.mail.*`).
+
+```yaml
+workflow:
+  mail:
+    from: automations@acme.com
+    allowed-domains: [acme.com]          # a recipient from a variable can never be an outsider
+    templates:
+      segment-ready:
+        to: "marketing@acme.com, ${owner}"
+        subject: "Segment ready: ${vipCount} customers"
+        body: "The segment for ${country} has ${vipCount} customers. File attached."
+        attach: { location: exports, fileVariable: fileName }   # a worker-files location
+```
+
+- `${var}` placeholders over the process variables in addresses, subject and body; in an `html: true`
+  body the values are escaped. A missing variable fails non-retryable.
+- No line breaks in header values (header injection), `maxRecipients`, attachments bounded by `maxBytes`
+  and resolved as bare names inside their location.
+- An SMTP outage is retryable (the step's `retries`); an authentication or message rejection is not.
+- A template configured without an SMTP server fails the startup.
 
 ### 3.5 Docs and example
 
@@ -184,7 +201,9 @@ changes; the full build stays green.
   kit drives it with its clock); a file is taken once unchanged for `settle`; `claim: none` (receipts
   dedupe, the definition archives it) or `move` (into `claimed/`, one pod wins, put back if the engine
   refuses it). `FileDropE2eTest`.
-- [ ] **P4 — `worker-mail`.**
+- [x] **P4 — `worker-mail`.** Module `modules/worker-mail`: one task per template (`mail-<name>@1`),
+  Spring Boot's `JavaMailSender`, `allowed-domains`, header-injection guard, HTML values escaped,
+  attachments from `worker-files` locations; an SMTP outage is retryable, a rejection is not.
 - [ ] **P5 — Docs + example app.**
 - [ ] *Later, own modules:* SFTP / S3 `FileLocation` adapters.
 
