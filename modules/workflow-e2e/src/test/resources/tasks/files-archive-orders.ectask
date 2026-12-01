@@ -1,0 +1,10 @@
+# A worker-files transfer job (workflow.files.jobs.archive-orders): inbox → archive.
+id: files-archive-orders
+version: 1
+group: files
+topic: file-jobs
+description: Move a processed file from the inbox to the archive
+input:
+  fileName:
+    type: string
+    required: true

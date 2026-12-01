@@ -1,0 +1,22 @@
+# worker-files end to end (AUTOMATION-STUDIO-COVERAGE-PLAN P2): import a CSV into a table, then archive it.
+id: file-load
+name: Load a partner file
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: load
+    type: ACTION
+    name: Import the orders
+    task: files-load-orders@1
+    retries: 2
+    preconditionStepId: start
+  - id: archive
+    type: ACTION
+    name: Archive the file
+    task: files-archive-orders@1
+    preconditionStepId: load
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: archive
