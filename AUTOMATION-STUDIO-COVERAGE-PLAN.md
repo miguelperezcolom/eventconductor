@@ -129,12 +129,16 @@ workflow:
       partner-orders: { path: /data/inbox/partner, pattern: "*.csv", every: PT30S, destination: files }
 ```
 
-- Polls each drop; a file is taken when its size is stable across two polls (still being written
-  otherwise), then **claimed** by an atomic rename into `<path>/.claimed/` — with several engine pods on
-  a shared volume only one wins.
-- Emits `InboundEvent(destination=files, source=file://<drop>, id=<name>:<size>:<mtime>,
-  type=eventconductor.file.arrived, data={drop, name, path, size, modifiedAt})`; receipts make a
-  re-emission harmless.
+- Each drop is looked at every `every`; a file is taken once it has not changed for `settle` (still being
+  written otherwise). Hidden files never match `pattern`.
+- `claim: none` (default) leaves the file in place — the definition archives it (a `worker-files`
+  transfer), as in Automation Studio; `claim: move` renames it into `<path>/claimed/` first, so with
+  several engine pods on a shared volume only one wins, and puts it back if the engine refuses it.
+- Emits `InboundEvent(destination=files, source=file-drop://<drop>, id=<name>:<size>:<mtime>,
+  type=eventconductor.file.arrived, data={drop, name, path, size, modifiedAt, location?})`; receipts make a
+  re-emission harmless, and a replaced file (new size/mtime) is a new event. Caveat of `claim: none`:
+  receipts are forgotten after `workflow.events.receipts.retention` (7 days), so a file left in the drop
+  longer than that starts again — archive it, or use `claim: move`.
 - The definition uses an ordinary trigger — nothing new in the core:
 
 ```yaml
@@ -176,7 +180,10 @@ changes; the full build stays green.
 - [x] **P2 — `worker-files`** (import CSV, extract CSV, transfer) on local storage. Module
   `modules/worker-files`, reusing worker-sql's datasources (`NamedDataSources`) and typed parameters
   (`SqlParameter`); `FileJobE2eTest` (import then archive; bad rows are final, nothing imported).
-- [ ] **P3 — `trigger-files`** (File Drop).
+- [x] **P3 — `trigger-files`** (File Drop). Module `modules/trigger-files`: a `SchedulerPass` (the test
+  kit drives it with its clock); a file is taken once unchanged for `settle`; `claim: none` (receipts
+  dedupe, the definition archives it) or `move` (into `claimed/`, one pod wins, put back if the engine
+  refuses it). `FileDropE2eTest`.
 - [ ] **P4 — `worker-mail`.**
 - [ ] **P5 — Docs + example app.**
 - [ ] *Later, own modules:* SFTP / S3 `FileLocation` adapters.

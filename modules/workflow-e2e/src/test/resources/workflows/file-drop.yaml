@@ -1,0 +1,26 @@
+# trigger-files end to end (AUTOMATION-STUDIO-COVERAGE-PLAN P3): a file landing in a watched directory starts
+# a process through an ordinary event trigger — nothing file-specific in the engine.
+id: file-drop
+name: Process a dropped file
+triggers:
+  - id: partner-file
+    destination: e2e-files
+    type: eventconductor.file.arrived
+    filter: "data.drop == 'e2e-partner'"
+    businessKey: "drop-${data.name}"
+    variables:
+      fileName: "${data.name}"
+      size: "${data.size}"
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: handle
+    type: ACTION
+    name: Handle the file
+    topic: handle-file
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: handle

@@ -66,6 +66,7 @@
       <module>modules/builtin-workers</module>
         <module>modules/webhook-gateway</module>
         <module>modules/inbound-events-kafka</module>
+        <module>modules/trigger-files</module>
       <module>parents/task-module-parent</module>
       <module>parents/task-service-parent</module>
       <module>examples/greetings-tasks</module>
