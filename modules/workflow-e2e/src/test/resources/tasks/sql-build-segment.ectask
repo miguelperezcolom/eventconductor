@@ -1,0 +1,17 @@
+# The contract of a worker-sql job (workflow.sql.jobs.build-segment): task sql-<job>@1 on topic sql-jobs.
+# Input = the job's parameters, output = its rowCountVariable / result columns.
+id: sql-build-segment
+version: 1
+group: sql
+topic: sql-jobs
+description: Rebuild the customer segment of a country
+input:
+  country:
+    type: string
+    required: true
+output:
+  vipCount:
+    type: integer
+errors:
+  - code: VERIFICATION_FAILED
+    description: The segment came out empty; nothing was committed
