@@ -1,0 +1,8 @@
+id: mail-big-orders-ready
+version: 1
+group: automation
+topic: mail
+description: Email the big orders export to sales
+input:
+  exportFile: { type: string, required: true }
+  bigOrders: { type: integer, required: true }

@@ -1,0 +1,9 @@
+id: sql-build-big-orders
+version: 1
+group: automation
+topic: sql-jobs
+description: Rebuild big_orders from partner_orders
+input:
+  minAmount: { type: number, required: true }
+output:
+  bigOrders: { type: integer }

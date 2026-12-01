@@ -1,0 +1,50 @@
+# The "Coming from Automation Studio" guide's example, end to end (AUTOMATION-STUDIO-COVERAGE-PLAN P5):
+# File Drop → Import → File Transfer → SQL Query → (Verification as a branch) → Data Extract → Send Email.
+# Every activity is a task of an opt-in module; the definition is plain EventConductor.
+id: partner-orders
+name: Partner orders, nightly segment
+triggers:
+  - id: partner-file
+    destination: files
+    type: eventconductor.file.arrived
+    filter: "data.drop == 'partner-orders'"
+    businessKey: "partner-${data.name}"
+    variables:
+      fileName: "${data.name}"
+      minAmount: "100"
+steps:
+  - id: start
+    type: START
+    name: A partner file arrived
+  - id: load
+    type: ACTION
+    name: Import the orders
+    task: files-load-partner-orders@1
+    preconditionStepId: start
+  - id: archive
+    type: ACTION
+    name: Archive the file
+    task: files-archive-partner-orders@1
+    preconditionStepId: load
+  - id: segment
+    type: ACTION
+    name: Select the big orders
+    task: sql-build-big-orders@1
+    retries: 2
+    preconditionStepId: archive
+  - id: export
+    type: ACTION
+    name: Export the big orders
+    task: files-export-big-orders@1
+    preconditionStepId: segment
+    preconditionExpression: "bigOrders > 0"
+  - id: notify
+    type: ACTION
+    name: Email the export
+    task: mail-big-orders-ready@1
+    retries: 3
+    preconditionStepId: export
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: notify

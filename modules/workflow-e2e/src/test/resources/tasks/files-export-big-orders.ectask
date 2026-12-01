@@ -1,0 +1,10 @@
+id: files-export-big-orders
+version: 1
+group: automation
+topic: file-jobs
+description: Export big_orders to a CSV in exports
+input:
+  fileName: { type: string, required: true }
+output:
+  exportFile: { type: string }
+  exported: { type: integer }
