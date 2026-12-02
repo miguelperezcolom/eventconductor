@@ -31,7 +31,7 @@
              Boot 4.1.1's BOM; 3.1.6 fixes it. Drop when Boot's BOM catches up. -->
         <jackson-bom.version>3.1.7</jackson-bom.version>
         <java.version>21</java.version>
-        <spring-ai.version>2.0.2</spring-ai.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
         <maven.deploy.skip>true</maven.deploy.skip>
     </properties>
     <dependencyManagement>
@@ -41,14 +41,14 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.12.1</version>
+                <version>1.14.1</version>
             </dependency>
             <!-- CVE-2026-108106 and CVE-2026-93451 (high, DoS on malformed compressed input): snappy-java 1.1.10.7
                  arrives through kafka-clients. Fixed in 1.1.10.9. -->
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
                 <artifactId>snappy-java</artifactId>
-                <version>1.1.10.9</version>
+                <version>1.1.10.12</version>
             </dependency>
             <!-- CVE-2026-84939 (critical, path traversal via a malformed locale): freemarker 2.3.34 arrives
                  through Mateu's annotation-processor-mvc. Drop when Mateu depends on 2.3.35 or later. -->
@@ -62,7 +62,7 @@
             <dependency>
                 <groupId>com.networknt</groupId>
                 <artifactId>json-schema-validator</artifactId>
-                <version>3.0.8</version>
+                <version>3.0.9</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

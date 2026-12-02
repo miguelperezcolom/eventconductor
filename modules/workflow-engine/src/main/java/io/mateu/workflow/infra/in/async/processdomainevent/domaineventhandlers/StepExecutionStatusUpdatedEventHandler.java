@@ -42,6 +42,17 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     final CancelChildProcessService cancelChildProcessService;
     final CompensationService compensationService;
     final AutoRetryService autoRetryService;
+    /** Pure, so a plain instance serves; not a constructor dependency, so hand-built handlers (tests) still compile. */
+    io.mateu.workflow.domain.services.AbandonedBranchService abandonedBranchService =
+            new io.mateu.workflow.domain.services.AbandonedBranchService();
+
+    /**
+     * Tells a parent PROCESS step that this child's rollback ended. Not a constructor dependency, so
+     * hand-built handlers (tests) still compile; absent, nobody is told (as before).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.process.parentnotify.NotifyParentStepService>
+            notifyParentStepService;
 
     /** What a terminal process still holds that can never run now. */
     private static final java.util.Set<StepExecutionStatus> CANCELLABLE_AT_THE_END = java.util.Set.of(
@@ -138,6 +149,82 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         // sees the blocking error and holds the normal flow.
         advanceCompensation(processId, executions);
         stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
+        // After the step-over, which is where an END or an XOR join is reached: clean up after the
+        // branches the flow abandoned — in a process that did not fail (a failed one is rolled back).
+        if (cleanUpAbandonedBranches(processId)) {
+            stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
+        }
+    }
+
+    /**
+     * Applies {@link io.mateu.workflow.domain.services.AbandonedBranchService}: cancels the losing
+     * branches of an XOR join that abandons them, then starts at most one cleanup compensation.
+     *
+     * @return whether a cleanup was started, so the caller steps the process over to dispatch it
+     */
+    private boolean cleanUpAbandonedBranches(String processId) {
+        for (int round = 0; round < 2; round++) {
+            var process = processRepository.findById(processId).orElseThrow();
+            var executions = stepExecutionRepository.findByProcess(process);
+            var plan = abandonedBranchService.decide(process, executions);
+            if (plan.isEmpty()) {
+                return false;
+            }
+            if (!plan.toCancel().isEmpty()) {
+                for (var execution : plan.toCancel()) {
+                    if (execution.getStatus().isInFlightAtAWorker()) {
+                        downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                                execution.topic());
+                    }
+                    if (execution.isContainer()) {
+                        for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
+                            if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
+                                if (iteration.getStatus().isInFlightAtAWorker()) {
+                                    downstreamEventPublisher.publish(new TaskCancellationRequested(iteration.getId(),
+                                            iteration.getInvocationId()), iteration.topic());
+                                }
+                                iteration.cancelQuietly();
+                                stepExecutionRepository.save(iteration);
+                            }
+                        }
+                    }
+                    execution.logInfo("Step " + execution.getStepId() + " cancelled: its branch lost an XOR join "
+                            + "that abandons the other branches (compensateLosers).");
+                    execution.updateStatus(StepExecutionStatus.CANCELLED);
+                    // A losing PROCESS step's child is undone with the rest of its branch — before the
+                    // save that announces the cancellation (see rollBackLiveChildren).
+                    var reason = "its branch in " + execution.getProcessId() + " lost an XOR join with compensateLosers";
+                    if (execution.isContainer()) {
+                        for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
+                            cancelChildProcessService.rollBackChildrenOf(iteration, reason);
+                        }
+                    }
+                    cancelChildProcessService.rollBackChildrenOf(execution, reason);
+                    stepExecutionRepository.save(execution);
+                }
+                continue;
+            }
+            var cleanup = plan.cleanup();
+            var units = cleanup.units();
+            var run = cleanup.compensation();
+            if (cleanup.runsAgain()) {
+                run.supersede(null);
+                stepExecutionRepository.save(run);
+                run = StepExecution.nextPassOf(run);
+            }
+            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
+            run.markCleanup(cleanup.reason());
+            stepExecutionRepository.save(run);
+            for (int i = 0; i < units.size(); i++) {
+                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i, compensationScope(units.get(i)),
+                        units.get(i).getItemLabel()));
+            }
+            log.info("Process {}: compensating {} run(s) of step {} left by an abandoned branch ({}).",
+                    process.getId(), units.size(), units.get(0).getStepId(), cleanup.reason());
+            workflowMetrics.compensationTriggered(run.getWorkflowDefinitionId());
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -153,7 +240,25 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         // carries the current @Version — reusing the pre-update snapshot here would save a stale
         // version and trip optimistic locking. The step list is unchanged, so it is reused.
         var process = processRepository.findById(processId).orElseThrow();
-        var decision = compensationService.decide(executions);
+        if (!process.isRollbackRequested() && compensationService.rollsBack(process, executions)) {
+            // A rollback undoes the children too: a child process still running under a PROCESS step
+            // is cut short and rolled back (not left to finish for a saga that is already undoing),
+            // and this rollback ends only once theirs has.
+            rollBackLiveChildren(executions);
+        }
+        var decision = compensationService.decide(process, executions);
+        if ((decision.outcome() == CompensationService.Outcome.DONE
+                || decision.outcome() == CompensationService.Outcome.FAILED)
+                && childStillRollingBack(executions)) {
+            // Its own compensations are done, but a child it cut short is still undoing its work: the
+            // process ends when that child does, which wakes it (see wakeParentOf).
+            return;
+        }
+        if (decision.outcome() == CompensationService.Outcome.DONE && childRollbackFailed(executions)) {
+            markCompensationFailed(process, executions);
+            wakeParentOf(process);
+            return;
+        }
         switch (decision.outcome()) {
             case RUN -> {
                 // The compensation step is a regular StepExecution created at process-start
@@ -165,10 +270,10 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                     // compensation runs once per run, newest first, each seeing the run it undoes
                     // (its item and index, and what it reported). The step-over below starts the first.
                     var units = decision.units();
-                    compensation.beginIterations(process, units.size(), units.get(0).getStepId());
+                    compensation.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
                     for (int i = 0; i < units.size(); i++) {
                         stepExecutionRepository.save(io.mateu.workflow.domain.aggregates.StepExecution.iterationOf(
-                                compensation, compensation.getStepJson(), i, compensationScope(units.get(i))));
+                                compensation, compensation.getStepJson(), i, compensationScope(units.get(i)), units.get(i).getItemLabel()));
                     }
                 } else {
                     compensation.start(process);
@@ -176,14 +281,137 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 stepExecutionRepository.save(compensation);
                 workflowMetrics.compensationTriggered(compensation.getWorkflowDefinitionId());
             }
-            case DONE -> markCompensated(process, executions);
+            case RUN_AGAIN -> runCompensationAgain(process, decision);
+            case DONE -> {
+                markCompensated(process, executions);
+                wakeParentOf(process);
+            }
             // A compensation step itself failed (its own retries exhausted): the rollback cannot go
             // on. This must NOT fall into the do-nothing bucket — that left the process ERROR and
             // half-rolled-back with no terminal state, no metric and no alert, which for a saga is
             // worse than not rolling back at all. Record the distinct COMPENSATION_FAILED terminal.
-            case FAILED -> markCompensationFailed(process, executions);
+            case FAILED -> {
+                markCompensationFailed(process, executions);
+                wakeParentOf(process);
+            }
             case NONE, WAITING -> { /* nothing to start now */ }
         }
+    }
+
+    /**
+     * Undoes runs that completed after the compensation of their step was decided — forEach iterations,
+     * or steps on a parallel branch, that the engine had cancelled and whose work won the race (see
+     * {@code UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun}). The compensation's
+     * execution is history now: a new pass of it runs once per such run, newest first, exactly like
+     * the first run did for the others. A process the rollback had already left COMPENSATED is
+     * rolling back again until that pass is done, so it goes back to ERROR; the pass ends it
+     * COMPENSATED (or COMPENSATION_FAILED) as any rollback ends.
+     */
+    private void runCompensationAgain(Process process, CompensationService.Decision decision) {
+        var previous = decision.next();
+        var units = decision.units();
+        previous.supersede(null);
+        stepExecutionRepository.save(previous);
+        var again = io.mateu.workflow.domain.aggregates.StepExecution.nextPassOf(previous);
+        again.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
+        stepExecutionRepository.save(again);
+        for (int i = 0; i < units.size(); i++) {
+            stepExecutionRepository.save(io.mateu.workflow.domain.aggregates.StepExecution.iterationOf(
+                    again, again.getStepJson(), i, compensationScope(units.get(i)), units.get(i).getItemLabel()));
+        }
+        if (ProcessStatus.COMPENSATED.equals(process.getStatus())
+                || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
+            processRepository.save(process.withStatus(ProcessStatus.ERROR));
+        }
+        log.info("Process {}: {} run(s) of step {} completed after they had been cancelled; compensating them too.",
+                process.getId(), units.size(), units.get(0).getStepId());
+        workflowMetrics.compensationTriggered(again.getWorkflowDefinitionId());
+    }
+
+    /** Live: still waiting on its child process. */
+    private static final java.util.Set<StepExecutionStatus> WAITING_ON_A_CHILD = java.util.Set.of(
+            StepExecutionStatus.PENDING, StepExecutionStatus.RUNNING, StepExecutionStatus.AWAITING_RETRY);
+
+    /**
+     * Cancels the PROCESS steps (and forEach iterations over PROCESS) still waiting on a child, and
+     * rolls their children back. Idempotent: what it cancelled is no longer waiting the next time.
+     */
+    private void rollBackLiveChildren(List<StepExecution> executions) {
+        for (var execution : executions) {
+            if (!WAITING_ON_A_CHILD.contains(execution.getStatus()) || execution.isContainer()
+                    || !isProcessStep(execution)) {
+                continue;
+            }
+            execution.logInfo("Step " + execution.getStepId() + " cancelled: its process is rolling back, "
+                    + "so the child process it started is rolled back too.");
+            if (execution.isIteration()) {
+                execution.cancelQuietly();
+            } else {
+                execution.updateStatus(StepExecutionStatus.CANCELLED);
+            }
+            // The child first, the save second: saving announces the cancellation, and the rollback
+            // that event drives must already find the child rolling back, or it could end without it.
+            cancelChildProcessService.rollBackChildrenOf(execution,
+                    "its parent " + execution.getProcessId() + " is rolling back");
+            stepExecutionRepository.save(execution);
+        }
+    }
+
+    /** The children this process cut short and asked to roll back. */
+    private List<Process> rolledBackChildren(List<StepExecution> executions) {
+        var children = new java.util.ArrayList<Process>();
+        for (var execution : executions) {
+            if (execution.getStatus() == StepExecutionStatus.CANCELLED && !execution.isContainer()
+                    && isProcessStep(execution)) {
+                io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses
+                        .of(processRepository, execution.getId()).stream()
+                        .filter(Process::isRollbackRequested)
+                        .forEach(children::add);
+            }
+        }
+        return children;
+    }
+
+    private boolean childStillRollingBack(List<StepExecution> executions) {
+        return rolledBackChildren(executions).stream()
+                .anyMatch(child -> child.getStatus() == ProcessStatus.ERROR || child.getStatus() == ProcessStatus.RUNNING
+                        || child.getStatus() == ProcessStatus.PENDING || child.getStatus() == ProcessStatus.PAUSED);
+    }
+
+    private boolean childRollbackFailed(List<StepExecution> executions) {
+        return rolledBackChildren(executions).stream()
+                .anyMatch(child -> child.getStatus() == ProcessStatus.COMPENSATION_FAILED);
+    }
+
+    /**
+     * A child the engine rolled back has finished doing so: its parent's rollback may have been waiting
+     * for exactly that (see advanceCompensation), so the parent is looked at again.
+     */
+    private void wakeParentOf(Process process) {
+        if (!process.isRollbackRequested() || process.getParentStepExecutionId() == null) {
+            return;
+        }
+        stepExecutionRepository.findById(process.getParentStepExecutionId()).ifPresent(parentStep -> {
+            parentStep.announceStatusAgain();
+            stepExecutionRepository.save(parentStep);
+        });
+    }
+
+    private static boolean isProcessStep(StepExecution execution) {
+        if (execution.getStepJson() == null || !execution.getStepJson().contains("PROCESS")) {
+            return false;
+        }
+        try {
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            return io.mateu.workflow.domain.aggregates.StepType.PROCESS.equals(step.type());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static List<String> idsOf(List<io.mateu.workflow.domain.aggregates.StepExecution> units) {
+        return units.stream().map(io.mateu.workflow.domain.aggregates.StepExecution::getId).toList();
     }
 
     /**
@@ -197,6 +425,11 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             scope.putAll(unit.scope());
             scope.putAll(unit.output());
         } else {
+            // What an ordinary run reported went to the process variables — except for a run that
+            // completed after the rollback had cancelled it, whose report was kept on the run itself
+            // (see StepExecution#completeAfterCancellation): its compensation needs it (the booking id
+            // to cancel). Empty for every other run.
+            scope.putAll(unit.output());
             scope.put("iteration", String.valueOf(unit.getIteration() + 1));
         }
         return scope;
@@ -230,6 +463,23 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             compensated = compensated.withFinished(EngineClock.now());
         }
         processRepository.save(compensated);
+        notifyParentOfTheEnd(compensated);
+    }
+
+    /**
+     * A child that rolled itself back — its flow reached an END with {@code compensate: true} — has a
+     * parent PROCESS step still waiting on it, which hears now that it ended (and fails: the child did
+     * not complete). For every other child this is a no-op: one that failed told its parent when it went
+     * ERROR, and one the engine rolled back from outside has its parent step already CANCELLED.
+     */
+    private void notifyParentOfTheEnd(Process process) {
+        if (process.getParentStepExecutionId() == null || notifyParentStepService == null) {
+            return;
+        }
+        var notifier = notifyParentStepService.getIfAvailable();
+        if (notifier != null) {
+            notifier.processReachedTerminalStatus(process);
+        }
     }
 
     /**
@@ -256,6 +506,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             failed = failed.withFinished(EngineClock.now());
         }
         processRepository.save(failed);
+        notifyParentOfTheEnd(failed);
         workflowMetrics.compensationFailed(process.getWorkflowDefinitionId());
         log.warn("Saga rollback halted for process {} (definition {}): a compensation step failed after "
                         + "its retries, leaving the process partially rolled back. It is now "

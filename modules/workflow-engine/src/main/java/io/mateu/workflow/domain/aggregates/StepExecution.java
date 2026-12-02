@@ -233,6 +233,28 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      */
     private String outputJson;
 
+    /**
+     * For a forEach iteration, what the forEach's {@code label} made of its item — "Hab. 101" — evaluated
+     * once, when the iteration was materialised; null without one (the console then says "item N").
+     */
+    private String itemLabel;
+
+    /** Source compatibility for the constructor shape before {@code itemLabel}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, null);
+    }
+
     public static final String LOOP_EXITED = "EXITED";
     public static final String LOOP_LOOPED = "LOOPED";
     public static final String LOOP_EXHAUSTED = "EXHAUSTED";
@@ -781,7 +803,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 return this;
             }
         } else if (StepType.PROCESS.equals(step.type())) {
-            if (step.childWorkflowDefinitionId() == null || step.childWorkflowDefinitionId().isBlank()) {
+            // The child workflow is the one the step names, or the one its inline body becomes inside
+            // this step's own definition (see EmbeddedProcessDefinitions) — which CreateProcessUseCase
+            // builds from this process's snapshot, as nothing in the repository holds it.
+            var childDefinitionId = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions
+                    .childDefinitionIdOf(process.getWorkflowDefinitionId(), step);
+            if (childDefinitionId == null) {
                 send(new TaskLogEmitted(id, MessageType.Error,
                         "Step " + step.name() + " has no child workflow definition id defined."));
                 // updateStatus (not a bare assignment) so the normal failure pipeline
@@ -793,13 +820,13 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // NotifyParentStepService completes it when the child process reaches a terminal
             // status. The deterministic businessKey "parent:<stepExecutionId>" makes
             // redeliveries idempotent (CreateProcessUseCase dedupes by businessKey).
-            send(new ProcessCreationRequested(step.childWorkflowDefinitionId(), "parent:" + id,
+            send(new ProcessCreationRequested(childDefinitionId, "parent:" + id,
                     variables.stream()
                             .map(variable -> new io.mateu.workflow.dtos.Variable(variable.name(), variable.value()))
                             .toList(),
                     id));
             send(new TaskLogEmitted(id, MessageType.Info,
-                    "Started child process of workflow '" + step.childWorkflowDefinitionId()
+                    "Started child process of workflow '" + childDefinitionId
                             + "' for step " + step.name() + "."));
         } else if (StepType.RULE.equals(step.type())) {
             if (step.ruleId() == null || step.ruleId().isEmpty()) {
@@ -1004,6 +1031,17 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * Announces this execution's current status again, unchanged, so the process is looked at once
+     * more by the handler of status changes — which derives everything from persisted state, so an
+     * extra look is harmless. Used to wake a parent whose saga rollback waits on a child that has just
+     * finished rolling back.
+     */
+    public void announceStatusAgain() {
+        send(new StepExecutionStatusChanged(id, TaskStatus.valueOf(status.name()), List.of(), processId,
+                failureNonRetryable, invocationId));
+    }
+
+    /**
      * @param nonRetryable the failure was declared final by the worker: the engine does not spend
      *                     the step's retries on it
      */
@@ -1138,6 +1176,21 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * How an iteration is named to a person: its forEach label ({@code "Room 101"}) when it has one,
+     * {@code "item 2"} otherwise. A compensation's iteration carries the label of the run it undoes.
+     */
+    public String iterationName() {
+        return itemLabel != null && !itemLabel.isBlank() ? itemLabel
+                : "item " + (itemIndex == null ? "?" : itemIndex);
+    }
+
+    /** {@code "Iteration 2"}, or {@code "Iteration 2 (Room 101)"} when the iteration has a label. */
+    public String iterationPhrase() {
+        return "Iteration " + itemIndex
+                + (itemLabel != null && !itemLabel.isBlank() ? " (" + itemLabel + ")" : "");
+    }
+
+    /**
      * Whether this is a forEach container: a top-level execution of a step with a {@code forEach}, or
      * one that runs a compensation over several units (it then carries a scope).
      */
@@ -1194,12 +1247,76 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * For a compensation container, the ids of the units it undoes; null when it did not record them
+     * (one started by an engine before 2.39, or not a compensation container).
+     */
+    public java.util.Set<String> compensatedUnitIds() {
+        var units = scope().get("units");
+        if (units == null || units.isBlank()) {
+            return null;
+        }
+        return java.util.Set.of(units.split(","));
+    }
+
+    /**
+     * Marks a compensation run over several units as a <b>cleanup</b>: it undoes the completed work of
+     * a branch the flow abandoned — the losing branch of an XOR join, or a branch cut short because
+     * another one reached END — in a process that has not failed. Not a saga rollback: it neither moves
+     * the process status nor triggers one, and when it fails it is an incident to look at (it shows in
+     * the Errors tab), not a failure of the process.
+     *
+     * @param reason what abandoned the branch, e.g. {@code xor:<joinStepId>} or {@code end:<endStepId>}
+     */
+    public void markCleanup(String reason) {
+        var scope = new java.util.LinkedHashMap<String, String>(scope());
+        scope.put("cleanup", reason);
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
+        send(new TaskLogEmitted(id, MessageType.Info, "Cleanup compensation of step " + compensatedStepId()
+                + " (" + reason + "): undoing the completed work of an abandoned branch."));
+    }
+
+    /** Whether this is a cleanup compensation run (see {@link #markCleanup(String)}). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isCleanupCompensation() {
+        return parentExecutionId == null && scopeJson != null && scope().containsKey("cleanup");
+    }
+
+    /**
+     * Records the answer of a worker — or of a child process — that completed this run after the engine
+     * had already cancelled it: a forEach iteration (its forEach failed fast, or stopped because the
+     * process failed), or a step on a parallel branch of a process whose rollback cancelled it. The
+     * cancellation raced with the work and lost: the unit of work exists, so it is kept as a completed
+     * run — with what it reported — for the saga to compensate, instead of being dropped and left
+     * behind in the system it was done in.
+     *
+     * <p>What it reported goes to the run's own output, never to the process variables: the process
+     * has failed and its variables describe that; the compensation that undoes this run sees the
+     * output laid over them (as an iteration's compensation always has).
+     */
+    public void completeAfterCancellation(List<Variable> reported) {
+        recordOutput(reported);
+        send(new TaskLogEmitted(id, MessageType.Info, (isIteration() ? iterationPhrase() + " of step " : "Step ")
+                + stepId + " completed after it had been cancelled: kept as a completed run, so the saga compensates it."));
+        updateStatus(StepExecutionStatus.COMPLETED);
+    }
+
+    /**
      * Starts this execution as a container of {@code total} iterations: no task of its own, no
      * deadline (each iteration has its own), PENDING until its iterations say otherwise.
      *
      * @param compensates for a compensation run over several units, the step it undoes; else null
      */
     public void beginIterations(Process process, int total, String compensates) {
+        beginIterations(process, total, compensates, null);
+    }
+
+    /**
+     * As {@link #beginIterations(Process, int, String)}, for a compensation run over several units that
+     * records which units it undoes ({@code unitIds}, in run order), so a unit that completes only after
+     * this run was decided — an iteration whose late answer arrived after it had been cancelled — is
+     * recognised as not yet undone (see {@link #compensatedUnitIds()}).
+     */
+    public void beginIterations(Process process, int total, String compensates, List<String> unitIds) {
         this.dispatchCount++;
         this.variables = process.getVariables() == null ? List.of() : process.getVariables();
         this.startedAt = EngineClock.now();
@@ -1209,6 +1326,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         scope.put("total", total);
         if (compensates != null) {
             scope.put("compensates", compensates);
+        }
+        if (unitIds != null && !unitIds.isEmpty()) {
+            scope.put("units", String.join(",", unitIds));
         }
         this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
         this.status = StepExecutionStatus.PENDING;
@@ -1220,6 +1340,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     /** A new iteration of {@code container}, CREATED, with its own id and scope. */
     public static StepExecution iterationOf(StepExecution container, String stepJson, int index,
                                             java.util.Map<String, String> scope) {
+        return iterationOf(container, stepJson, index, scope, null);
+    }
+
+    /** A new iteration of {@code container}, CREATED, with its own id, scope and label (null for none). */
+    public static StepExecution iterationOf(StepExecution container, String stepJson, int index,
+                                            java.util.Map<String, String> scope, String label) {
         return StepExecution.builder()
                 .id(UUID.randomUUID().toString())
                 .processId(container.getProcessId())
@@ -1234,6 +1360,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 .parentExecutionId(container.getId())
                 .itemIndex(index)
                 .scopeJson(io.mateu.workflow.domain.services.MultiInstance.toJson(scope))
+                .itemLabel(label)
                 .build();
     }
 

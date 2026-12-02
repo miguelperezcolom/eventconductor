@@ -1,8 +1,9 @@
 # Workflow definition reference
 
-A definition is YAML or JSON (`.yaml`/`.yml`/`.json`, or `.ec` holding either). Name files
-`order.workflow.yaml` or `order.ec.yaml` so the IDE plugins open them as a graph with schema
-validation; without an `id`, import names it `order`. Loaded from `classpath:/workflows/` (every mode),
+A definition is YAML or JSON. Name files `order.ec.yaml` (recommended) — plain YAML that the IDE
+plugins open as a graph with schema validation; `.ec` (YAML or JSON), `order.workflow.yaml` and
+plain `.yaml`/`.yml`/`.json` are also accepted. Without an `id`, import names it `order` from any of
+them. Loaded from `classpath:/workflows/` (every mode),
 `workflow.directory-import.directories`, or git import. Schema:
 `modules/workflow-engine/src/main/resources/workflow-definition-schema.json` — add
 `# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json`
@@ -55,7 +56,12 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `messageVariables` | SEND_MESSAGE | variables the message carries (absent = none) |
 | `awaitReply` | HTTP_CALL, PUBLISH_EVENT | `{messageName, correlationExpression, onEvent?}` — wait for the reply in the same step |
 | `childWorkflowDefinitionId`, `outputVariables`, `sensitiveOutputs` | PROCESS | child definition; variables copied back (absent = none) |
+| (child rollback) | PROCESS | a running child the engine cuts short (parent rollback, `failFast` forEach, `compensateLosers`, `compensateAbandoned`) rolls itself back (`COMPENSATED`) before the parent finishes its rollback; the parent's `compensationStepId` runs only for a child that completed |
+| `steps` | PROCESS | the child workflow **in line** (same syntax as a definition's steps), instead of `childWorkflowDefinitionId` — exactly one of the two. Runs as child definition `<workflow>.<step>`, versioned with the parent, not startable on its own |
 | `joinType` | JOIN | `AND` (default) \| `XOR` |
+| `compensateLosers` | XOR JOIN | `true`: cancel the losing branches as the join fires and compensate their completed compensable steps (cleanup; default `false` = they run on). One winner: the first link step to complete (ties: first listed); a branch that also completed before the join was evaluated still loses; losers' outputs are kept on their runs, never written to the process |
+| `compensateAbandoned` | END | `true`: compensate the completed compensable steps of the branches this END cut short (cleanup after `COMPLETED`) |
+| `compensate` | END | `true`: reaching it rolls the process back on purpose — in-flight work cancelled, every completed compensable step compensated newest first, process ends `COMPENSATED` (`COMPENSATION_FAILED` if an undo fails). For a business decision to undo; not with `compensateAbandoned`. In a child, fails the parent's PROCESS step |
 | `lockName`, `lockKey` | LOCK/UNLOCK | JEXL key |
 | `replyVariables` \| `replyExpression` \| `replyTemplate` | REPLY | at most one |
 | `event` | PUBLISH_EVENT | `{destination, type, key?, payload \| payloadTemplate \| payloadVariables, format?}` |
@@ -63,7 +69,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `agent` | AGENT | `{ref, taskPrompt?, input?, outputVariable, mcp?, rag?, peers?, allowSensitiveVariables?}` — `ref` must be published in the IA catalogue (checked at import); `retries: 0`; default `timeout` 5 min |
 | `llm` | LLM_CALL | `{connection, model?, system?, prompt, temperature?, maxTokens?, responseSchema?, output? \| outputVariable?, usageVariable?, allowSensitiveVariables?}` |
 | `continueAsNew` | CONTINUE_AS_NEW | `{version?: same\|latest, variables?: [names] \| {name: template}}` |
-| `forEach` | ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE, AGENT | `{items, as?, indexAs?, mode?: parallel\|sequential, maxConcurrency?, output?, outputElement?, completion?: all\|any\|JEXL}` |
+| `forEach` | ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE, AGENT | `{items, as?, indexAs?, mode?: parallel\|sequential, maxConcurrency?, output?, outputElement?, completion?: all\|any\|JEXL, onIterationFailure?: failFast\|continue\|compensateAll, label?: JEXL naming each iteration}` — `continue`: step completes, `output` elements become `{status, value\|error}`; `compensateAll`: wait for all, any failure fails the step and compensates every completed one (needs `completion: all`) |
 | `repeat` | same as forEach | `{until, maxIterations, delay?}` |
 | `loopBack` | all but START/END/REPLY | `{to, while?, maxIterations, delay?}` |
 | `maxSuccessfulExecutions` | all | cap enforced when a loop would run the step again |
@@ -109,7 +115,13 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 - **DYNAMIC** — a worker that injects steps at runtime (advanced; `workers` guide).
 - **CONTINUE_AS_NEW** — end this run (`COMPLETED`, outcome `continued`) and start a fresh run with the
   same business key; nothing may follow it.
-- **END** — completes the process; one per definition.
+- **END** — completes the process; one per definition. Running branches are cancelled.
+
+**Late completion.** A compensable step cancelled while running (end of a rollback, END in another
+branch, XOR join with `compensateLosers`) whose work completes anyway is kept as completed and undone:
+by the rollback in a failed process (a finished rollback runs a new pass → `COMPENSATED` again), as a
+*cleanup* otherwise. Cleanups never change the process status; one that fails is an incident. Not for
+steps without compensation, nor processes an operator cancelled.
 
 ## Execution model in five lines
 
@@ -119,7 +131,8 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
    a falsy `WAIT` link holds the step and keeps the process open.
 4. A failure with retries left → `AWAITING_RETRY` → re-run; retries exhausted → compensation of
    completed compensable steps in reverse order → process `COMPENSATED` (or `COMPENSATION_FAILED`),
-   or `ERROR` when there is nothing to compensate.
+   or `ERROR` when there is nothing to compensate. Work that completes after its step was cancelled
+   is compensated too.
 5. The process completes at `END`, or when nothing is runnable any more.
 
 ## Variables, JEXL and templates

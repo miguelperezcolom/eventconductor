@@ -46,7 +46,7 @@ workflow.mode=embedded            # embedded | kafka
 workflow.persistence=memory       # memory | jpa
 workflow.message-api.allow-anonymous=true   # LOCAL DEV ONLY — see Security
 ```
-Definitions: `src/main/resources/workflows/<id>.workflow.yaml` (also `.yaml/.yml/.json/.ec`; `events.yaml`
+Definitions: `src/main/resources/workflows/<id>.ec.yaml` (recommended; also `.ec`, `.workflow.yaml`, `.yaml/.yml/.json`; `events.yaml`
 and `cron.yaml` there hold triggers/schedules). Loop: `mvn eventconductor:validate` → `mvn test` → `mvn spring-boot:run`.
 
 ## Deployment modes
@@ -85,6 +85,16 @@ are optional, to keep egress and its secrets out of the orchestrator.
 - **Saga:** `compensable: true` + `compensationStepId` on the step; the compensation step has NO
   preconditions. On final failure completed compensable steps are undone in reverse → `COMPENSATED`
   (`COMPENSATION_FAILED` if an undo fails; `ERROR` if nothing to undo). `rollbackable` = old spelling.
+  A compensable step cancelled while running (rollback, END in another branch, XOR join) whose work
+  completes anyway is kept as completed and undone too (in a non-failed process as a *cleanup*: status
+  unchanged, a failed cleanup = incident). Opt-ins: `compensateLosers: true` on an XOR `JOIN` (cancel and
+  undo the losing branches; one winner = first link to complete, losers' outputs discarded), `compensateAbandoned: true` on `END` (undo what the cut-short branches did). On a business decision
+  (guest cancelled), not a failure: an `END` with `compensate: true` rolls the process back on purpose —
+  in-flight work cancelled, completed compensable steps undone newest first → `COMPENSATED`.
+  A running child PROCESS the engine cuts short (parent rollback, `failFast` forEach, those two opt-ins)
+  rolls itself back first (child ends `COMPENSATED`; the parent waits for it, and its `compensationStepId`
+  is not run for that child); a child that already completed is undone by the parent's
+  `compensationStepId`. An operator cancel never rolls back.
 - **No secrets** in definitions (HTTP via profiles / `${secret:NAME}`, LLM keys in config).
 
 ```yaml
@@ -125,7 +135,8 @@ steps:
 | caller waits over HTTP | `syncInvocation.enabled` + `REPLY` |
 | change a running process, get an answer | definition `updates` (+ update-with-start) |
 | once per list item / poll / rework | `forEach` / `repeat` / `loopBack` (`maxIterations` required) |
-| sub-process | `PROCESS` `childWorkflowDefinitionId`, `outputVariables` |
+| sub-process | `PROCESS` `childWorkflowDefinitionId` or inline `steps:`, `outputVariables` |
+| several steps per list item (dynamic fork) | `PROCESS` + `forEach` + inline `steps:` (child def `<workflow>.<step>`) |
 | one-at-a-time per entity | `LOCK`/`UNLOCK` or `processLock` |
 | decision table | `RULE` `ruleId` |
 | debounce/throttle/singleton starts | `startPolicy` (definition or trigger) |
@@ -144,16 +155,16 @@ steps:
 | `WAIT_FOR_MESSAGE` | `messageName` + `correlationExpression` (`businessKey` for the key); `onEvent: {destination, type, correlationKey, filter, variables}`; unmatched messages are dropped, not buffered |
 | `SEND_MESSAGE` | emit a message (`messageVariables`); fire-and-forget |
 | `PUBLISH_EVENT` | domain event, rendered by the engine, sent by built-in `publish-event@1` (worker-events; topic `event-publications`), which completes the step after sending; at-least-once, stable `ce_id`; destination mapped by `workflow.events.destinations.<name>.topic`; CloudEvents on Kafka |
-| `HTTP_CALL` | built-in `http-call@1` (worker-http; topic `http-calls`, served by the orchestrator in kafka mode); `output` = JEXL over `{status, headers, body}`; default `retryOn: [5xx, io]` (4xx final); same `Idempotency-Key` on retries |
+| `HTTP_CALL` | built-in `http-call@1` (worker-http; topic `http-calls`, served by the orchestrator in kafka mode); `output` = JEXL over `{status, headers, body}`; default `retryOn: [5xx, io]` (4xx final); same `Idempotency-Key` (step execution id) on retries — a step header of the same name replaces it (business key, e.g. `${businessKey}-${room.number}`); no key support → `GET` with `successStatus: [200, 404]` + `CHOICE` |
 | `LLM_CALL` | built-in `llm-call@1` (worker-llm; `llm-calls`); `responseSchema` validated (`LLM_INVALID_OUTPUT`); `output` over `{text, json, usage, model}` |
 | `AGENT` | invoke an agent published in the IA catalogue (`ref` checked at import; prompt, model, tools, output schema are the catalogue's): task `run-agent@1` on `agent-calls`, variable `__agent`, `invocationId` on every reply; `retries: 0`, timeout 5 min; result = exactly `outputVariable` (JSON, `json:parse(x).f`); uncertain outcome → `REVIEW_REQUIRED` + process `PAUSED` until reconciled; `forEach` = one invocation per item |
-| `PROCESS` | child with ALL parent variables, key `parent:<stepExecutionId>`; `outputVariables` come back |
-| `FORK` / `JOIN` / `CHOICE` | gateways (see above); CHOICE picks the longest satisfied guard first, latches |
+| `PROCESS` | child with ALL parent variables, key `parent:<stepExecutionId>`; `outputVariables` come back; the child is `childWorkflowDefinitionId` or the inline `steps:` (definition `<workflow>.<step>`, versioned with the parent, not startable alone; inside it `${businessKey}` is the parent's); under `forEach` each child also gets `as`/`indexAs`, the item read as structure (`${room.number}`) |
+| `FORK` / `JOIN` / `CHOICE` | gateways (see above); CHOICE picks the longest satisfied guard first, latches; XOR `JOIN` `compensateLosers: true` undoes the losing branches |
 | `LOCK` / `UNLOCK` | `lockName`, `lockKey` (JEXL); waiters park `WAITING_ON_LOCK`, FIFO |
 | `REPLY` | answer a sync caller: `replyVariables` \| `replyExpression` \| `replyTemplate`; at most one per run |
 | `CONTINUE_AS_NEW` | `continueAsNew: {version: same\|latest, variables}`; fresh run, same business key; nothing after it |
 | `DYNAMIC` | a worker injects steps at runtime (advanced) |
-| `END` | completes the process |
+| `END` | completes the process; `compensateAbandoned: true` undoes what the branches it cut short completed; `compensate: true` instead rolls the whole process back on purpose (→ `COMPENSATED`) |
 
 Top-level fields: `id`, `name`, `version`, `description`, `status` (`DRAFT|ACTIVE|DISABLED|ARCHIVED`), `steps`,
 `tags`, `triggers`, `schedules`, `cronExpression`, `syncInvocation {enabled, onFailure, onLockBusy,
@@ -239,7 +250,8 @@ EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase update) {
 
 - `mvn eventconductor:validate` (plugin goal `validate`, bound to `process-resources`): schema + engine rules for
   `src/main/resources/{workflows,forms,rules,tasks}`. `mvn eventconductor:check-migration -Dfrom=<git ref>`
-  before shipping a new version of a running workflow.
+  before shipping a new version of a running workflow. For CI, one goal: `eventconductor:verify` (validate +
+  check-migration with `-Deventconductor.migration.from=<ref>` + workflow coverage floors `minStepCoverage`/`minBranchCoverage`).
 - `workflow-test` (`io.mateu.workflow.test`): `@EventConductorTest` boots the engine in memory with a test clock;
   inject `WorkflowTestRuntime`:
 ```java
@@ -259,11 +271,15 @@ class BookingSagaTest {
 }
 ```
   `whenTask(task|step id|topic)` / `whenStep(id)` → `thenComplete(map)`, `thenFail(code[, retryable])`,
-  `thenTimeout()`, `thenAnswer(fn)`; `whenHttpCall(step).thenRespond(status, body)`, `whenLlmCall(step).thenAnswer(text)`;
+  `thenTimeout()`, `thenAnswer(fn)`; `whenHttpCall(step).thenRespond(status, body)` (+ `.whenIteration(i)` / `.whenItemHas(field, v)` /
+  `.whenRequest(pred)` scoped stubs per forEach item), `whenLlmCall(step).thenAnswer(text)` (validated against `responseSchema`;
+  `.thenInvalidAnswer(text)` for a bad model answer);
   `whenAgent(step).thenOutput(json)` / `.thenReviewRequired()` (+ `resolveAgentReview(p, step)`) / `.thenFail(code, msg)`;
   `completeUserTask(p, step, values)`,
   `sendMessage`, `publishEvent`, `update`, `updateWithStart`, `advanceTime`. Assertions (`WorkflowAssertions.assertThat`):
-  `isCompleted/isCompensated/isFailed/isWaitingAt/hasPassedSteps/hasVariable/hasReplied/hasPublishedEvent`.
+  `isCompleted/isCompensated/isFailed/isWaitingAt/hasPassedSteps/hasVariable/hasReplied/hasPublishedEvent`,
+  `hasCompensated/hasCompensatedInOrder/hasNoCompensations`, `hasEscalated(step[, n])`,
+  `iterations(step).hasSize/hasOnlyFailed/hasCompensated/iteration(index|label|item)`.
   Unique business key per test; don't run kit tests in parallel in one JVM.
 
 ## Call and operate (REST `/workflow/api`, MCP)
@@ -304,6 +320,9 @@ class BookingSagaTest {
 - A step without `name`, two STARTs, a step with no way in, a cycle → refused. AND-JOIN after a CHOICE never fires.
 - Business keys are unique across workflows: put the workflow in trigger keys. Reuse needs `businessKeyPolicy`.
 - forEach outputs are not on the process (read `output`); `maxIterations` required on `repeat`/`loopBack`.
+- `forEach.onIterationFailure`: `failFast` (default) | `continue` (step completes; `output` elements `{status, value|error}`) | `compensateAll` (wait all; any failure → fail + compensate all completed; needs `completion: all`). `forEach.label` (JEXL) names iterations in the console / `itemLabel`.
+- Compensations and workers must be idempotent: a cancelled step's late `COMPLETED` is compensated.
+- Cancelling a process (operator) only cancels — children included; rollback happens only when the engine cuts a child short.
 - Kafka consumers (main after 2.33.0) redeliver retryable failures with unlimited back-off
   (`workflow.consumer.retry.*`); records are never discarded, only parked on `dead-letter` when defective.
 - 2.27: secrets from `workflow.http.secrets`, API refuses anonymous. 2.28: consoles refuse anonymous,

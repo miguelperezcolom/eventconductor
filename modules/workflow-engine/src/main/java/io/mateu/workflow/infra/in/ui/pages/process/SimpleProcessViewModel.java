@@ -87,6 +87,8 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     /** Custom element + ESM bundle that render the workflow as a read-only ELK graph. */
     private static final String GRAPH_TAG = "eventconductor-workflow-graph";
     private static final String GRAPH_MODULE = "/eventconductor/workflow-graph.js";
+    /** What the graph fires, with {@code detail.processId}, when the operator asks to open a child run. */
+    static final String OPEN_PROCESS_EVENT = "ec-open-process";
 
     final io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
     final ProcessRepository processRepository;
@@ -108,6 +110,15 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @Hidden
     io.mateu.workflow.application.out.ProcessUpdateRepository processUpdateRepository;
+
+    /**
+     * The crud this view is the record page of: a refresh that redraws the page whole asks it for the page
+     * ({@link Processes#viewPage}), so the redraw is the fresh render. A provider, and field-injected: the
+     * crud holds this view's adapter, and whoever builds this by hand need not know.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Hidden
+    org.springframework.beans.factory.ObjectProvider<Processes> processesPage;
 
 
     String id;
@@ -147,6 +158,30 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      */
     @Hidden
     String returnTo;
+
+    /**
+     * Which toolbar actions and which conditional tabs and fields this render shows, as one string.
+     * Plumbing for {@link #refresh}: the toolbar and the set of tabs are part of the component, not of
+     * its state, so a refresh answered with a {@code State} kept the shape of the render before —
+     * "Complete step" and "Cancel process" still offered on a process that had just completed, and no
+     * Operations tab after the first manual operation until a reload. When this changes, the refresh
+     * answers with the whole view instead.
+     */
+    @Hidden
+    String toolbar;
+
+    /** The toolbar actions {@link #isHidden} decides on, in the order they are listed. */
+    static final List<String> TOOLBAR_ACTIONS = List.of("cancelProcess", "pauseProcess", "resumeProcess",
+            "retryProcess", "restartProcess", "setVariables", "revealVariable", "completeStep", "retryFromStep",
+            "migrate");
+
+    /**
+     * The members {@link #isHidden} shows or hides by what the process has — a tab ({@code operations},
+     * {@code updates}, the Reply tab through {@code replyOutcome}) or a header field. Each can appear
+     * mid-run, so each is part of {@link #toolbar}.
+     */
+    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs",
+            "replyOutcome", "updates", "operations");
 
     // Explicit tab names: since mateu 379440d83 consecutive @Tab annotations with the SAME
     // value (and bare @Tab means value "") are merged into one tab, which stacked these four
@@ -261,7 +296,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         this.steps = StepHistory.visible(stepExecutions, process.getStatus()).stream()
                 .map(entry -> {
                     var se = entry.execution();
-                    return new Step(id, se.id(), rowName(se), stepRowStatus(entry),
+                    return new Step(id, se.id(), rowName(se), stepRowStatus(entry), Step.attempts(se),
                             Step.format(se.getStartedAt()), Step.format(se.getFinishedAt()));
                 })
                 .toList();
@@ -279,12 +314,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .limit(50)
                 .map(msg -> new Message(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
                 .toList();
-        this.errors = logs.stream()
-                .filter(msg -> MessageType.isError(msg.getMessageType()))
-                .sorted(Comparator.comparing(LogMessage::getTimestamp).reversed())
-                .limit(10)
-                .map(msg -> new Error(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
-                .toList();
+        this.errors = errorRows(id, logs, stepExecutions);
         this.resources = resourceRepository.findByProcessId(id).stream()
                 .map(r -> new Resource(id, r.id(), r.getName(), r.getUrl()))
                 .toList();
@@ -300,6 +330,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         this.updates = updateEntries(id, processUpdateRepository,
                 io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process));
         this.returnTo = httpRequest.getParameterValue("returnTo");
+        this.toolbar = toolbarSignature();
 
         if (ProcessStatus.COMPLETED.equals(process.getStatus())) {
             var returnTo = (String) httpRequest.runActionRq().componentState().get("returnTo");
@@ -313,6 +344,73 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
             }
         }
         return this;
+    }
+
+    /** How many error lines the Errors tab shows: the process's own, and as many again from the runs it started. */
+    static final int ERROR_ROWS = 10;
+    /** How deep the Errors tab follows child runs (a child's child, …), and how many children it reads per level. */
+    static final int CHILD_ERROR_DEPTH = 3;
+    static final int CHILD_ERROR_RUNS = 20;
+
+    /**
+     * The Errors tab: the process's own error lines, and those of the child runs its failed steps started.
+     *
+     * <p>A PROCESS step — a forEach over PROCESS above all — fails because a run it started failed, and the
+     * parent's own log only says that much ("1 of 2 iterations of step rooms failed"). Why the run failed is
+     * in the child's log. Listing it here, against the parent step that started it, answers the question on
+     * the page the operator opened, without hunting for the child among the processes.
+     */
+    List<Error> errorRows(String processId, List<LogMessage> logs, List<StepExecution> stepExecutions) {
+        var rows = new ArrayList<Error>();
+        var stepNames = new HashMap<String, String>();
+        stepExecutions.forEach(se -> stepNames.put(se.id(), rowName(se)));
+        logs.stream()
+                .filter(msg -> MessageType.isError(msg.getMessageType()))
+                .sorted(Comparator.comparing(LogMessage::getTimestamp, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
+                .limit(ERROR_ROWS)
+                .map(msg -> new Error(processId, msg.id(), msg.getTimestamp(), stepNames.get(msg.getStepExecutionId()),
+                        msg.getMessage()))
+                .forEach(rows::add);
+        var fromChildren = new ArrayList<Error>();
+        childErrors(processId, "", stepExecutions, 1, fromChildren);
+        fromChildren.stream()
+                .sorted(Comparator.comparing(Error::time, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
+                .limit(ERROR_ROWS)
+                .forEach(rows::add);
+        rows.sort(Comparator.comparing(Error::time, Comparator.nullsFirst(Comparator.naturalOrder())).reversed());
+        return rows;
+    }
+
+    /** The error lines of the runs the failed steps among {@code stepExecutions} started, and of theirs. */
+    private void childErrors(String rootId, String prefix, List<StepExecution> stepExecutions, int depth, List<Error> into) {
+        if (depth > CHILD_ERROR_DEPTH) {
+            return;
+        }
+        var failed = new HashMap<String, StepExecution>();
+        stepExecutions.stream()
+                .filter(se -> se.getStatus() == StepExecutionStatus.ERROR || se.getStatus() == StepExecutionStatus.TIMEOUT)
+                .forEach(se -> failed.put(se.id(), se));
+        if (failed.isEmpty()) {
+            return;
+        }
+        var children = processRepository.findChildIdsByParentStepExecutionIds(failed.keySet());
+        children.entrySet().stream().limit(CHILD_ERROR_RUNS).forEach(link -> {
+            var child = processRepository.findById(link.getValue()).orElse(null);
+            if (child == null) {
+                return;
+            }
+            var where = prefix + rowName(failed.get(link.getKey())) + " › ";
+            var childSteps = stepExecutionRepository.findByProcess(child);
+            var childStepNames = new HashMap<String, String>();
+            childSteps.forEach(se -> childStepNames.put(se.id(), rowName(se)));
+            logMessageRepository.findByProcessId(child.id()).stream()
+                    .filter(msg -> MessageType.isError(msg.getMessageType()))
+                    .map(msg -> new Error(rootId, msg.id(), msg.getTimestamp(),
+                            where + java.util.Objects.requireNonNullElse(childStepNames.get(msg.getStepExecutionId()), "child run"),
+                            msg.getMessage()))
+                    .forEach(into::add);
+            childErrors(rootId, where, childSteps, depth + 1, into);
+        });
     }
 
     /**
@@ -370,7 +468,13 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     Element buildDiagram(Process process, List<StepExecution> stepExecutions, List<LogMessage> logs) {
         var def = definitionOf(process);
         if (def == null) return null;
-        var projection = io.mateu.workflow.infra.in.monitoring.ProcessGraphProjection.project(def, process, stepExecutions, logs);
+        // The child runs its PROCESS steps started — one lookup for the whole process — so the graph
+        // can open a child on a double click (a PROCESS node, or one iteration of a forEach over one).
+        var children = io.mateu.workflow.infra.in.monitoring.ProcessGraphProjection.childProcessIds(def, stepExecutions, processRepository);
+        // And, for an inline PROCESS body, how its steps stand in those child runs (one lookup for
+        // all of them, capped at the lanes the graph draws), so an expanded node shows each run's lane.
+        var bodies = io.mateu.workflow.infra.in.monitoring.ProcessGraphProjection.childBodyStates(def, stepExecutions, children, stepExecutionRepository);
+        var projection = io.mateu.workflow.infra.in.monitoring.ProcessGraphProjection.project(def, process, stepExecutions, logs, children, bodies);
         var overlay = projection.overlay();
         var attrs = new HashMap<String, String>();
         attrs.put("import", GRAPH_MODULE);
@@ -396,6 +500,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return Element.builder()
                 .name(GRAPH_TAG)
                 .attributes(attrs)
+                // Double click on a PROCESS node (or on an iteration of an expanded forEach over one)
+                // fires ec-open-process with the child's id; openProcess navigates to it.
+                .on(Map.of(OPEN_PROCESS_EVENT, "openProcess"))
                 .content("")
                 .style("display: block; height: calc(100vh - 30rem); min-height: 320px;")
                 .build();
@@ -680,17 +787,75 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     private record LogStateSnapshot(String timestamp, String type, String message) {
     }
 
+    /**
+     * Opens the child run the graph asked for (see {@link #OPEN_PROCESS_EVENT}): the event's detail
+     * arrives as the {@code event} parameter. Only a run that exists is navigated to; anything else
+     * leaves the view where it is. Relative, like the incident view's process links, so it works
+     * under whatever path the console is mounted at.
+     */
+    @Action
+    public Object openProcess(HttpRequest httpRequest) {
+        var target = openedProcessId(httpRequest);
+        if (target == null || processRepository.findById(target).isEmpty()) {
+            return new State(this);
+        }
+        return URI.create("../processes/" + io.mateu.workflow.infra.in.ui.pages.schedules.ScheduleFormats.pathSegment(target));
+    }
+
+    /** The {@code processId} of the graph's {@code ec-open-process} event, or null. */
+    static String openedProcessId(HttpRequest httpRequest) {
+        if (httpRequest == null || httpRequest.runActionRq() == null || httpRequest.runActionRq().parameters() == null) {
+            return null;
+        }
+        var event = httpRequest.runActionRq().parameters().get("event");
+        if (event instanceof Map<?, ?> detail && detail.get("processId") instanceof String id && !id.isBlank()) {
+            return id;
+        }
+        return null;
+    }
+
     @Action
     public Object refresh(HttpRequest httpRequest) {
-        var id = (String) httpRequest.runActionRq().componentState().get("id");
+        var state = httpRequest.runActionRq().componentState();
+        var id = (String) state.get("id");
         if (id != null) {
+            var shown = state.get("toolbar");
             var loaded = load(id, httpRequest);
             if (loaded instanceof URI uri) {
                 return uri;
             }
+            if (toolbarChanged(shown, loaded)) {
+                // The page itself, not its state: the toolbar is part of the component, and a State
+                // would leave the buttons of the previous render on screen. Drawn by the crud, as the
+                // route draws it — the bare view model would replace the page with a form of its own,
+                // no back arrow and its buttons on the other side.
+                var page = redrawnPage(loaded, httpRequest);
+                return page != null ? page : loaded;
+            }
             return new State(loaded);
         }
         return new State(this);
+    }
+
+    /** The process page around {@code loaded}, as the crud's view route draws it; null when it cannot be. */
+    Object redrawnPage(Object loaded, HttpRequest httpRequest) {
+        var crud = processesPage == null ? null : processesPage.getIfAvailable();
+        return crud == null ? null : crud.viewPage(loaded, httpRequest);
+    }
+
+    /** Whether the actions on offer or the tabs shown differ from the page's ({@code shown}, from its state). */
+    static boolean toolbarChanged(Object shown, Object loaded) {
+        return loaded instanceof SimpleProcessViewModel model && model.toolbar != null
+                && !model.toolbar.equals(shown);
+    }
+
+    /**
+     * The toolbar actions this render offers, comma-separated, then — after a {@code |} — the conditional
+     * tabs and fields it shows (see {@link #toolbar}).
+     */
+    String toolbarSignature() {
+        return String.join(",", TOOLBAR_ACTIONS.stream().filter(action -> !isHidden(action, null)).toList())
+                + "|" + String.join(",", CONDITIONAL_MEMBERS.stream().filter(member -> !isHidden(member, null)).toList());
     }
 
 

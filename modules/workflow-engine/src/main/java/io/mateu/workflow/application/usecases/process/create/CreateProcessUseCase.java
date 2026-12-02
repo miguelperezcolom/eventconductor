@@ -148,7 +148,8 @@ public class CreateProcessUseCase {
         // repository instead would let an editor round-trip bake the default in permanently.
         var workflowDefinition = StepTimeoutDefaults.applyTo(
                 command.definition() != null ? command.definition()
-                        : workflowDefinitionRepository.findById(command.workflowDefinitionId())
+                        : embeddedDefinition(command)
+                        .or(() -> workflowDefinitionRepository.findById(command.workflowDefinitionId()))
                         .orElseThrow(() -> new UnknownWorkflowDefinitionException(command.workflowDefinitionId())),
                 defaultStepTimeoutMillis);
 
@@ -181,9 +182,10 @@ public class CreateProcessUseCase {
                         command.parentStepExecutionId()
                 );
         String initiatingActor = command.caller() == null ? null : command.caller().subject();
-        var origin = command.parentStepExecutionId() == null ? null
-                : stepExecutionRepository.findById(command.parentStepExecutionId())
-                    .flatMap(parent -> processRepository.findById(parent.getProcessId())).orElse(null);
+        var parentExecution = command.parentStepExecutionId() == null ? null
+                : stepExecutionRepository.findById(command.parentStepExecutionId()).orElse(null);
+        var origin = parentExecution == null ? null
+                : processRepository.findById(parentExecution.getProcessId()).orElse(null);
         if (command.parentStepExecutionId() != null)
             initiatingActor = origin == null ? null : origin.getInitiatingActor();
         if (origin == null && command.continuedFromProcessId() != null)
@@ -195,6 +197,10 @@ public class CreateProcessUseCase {
         var creationEvents = process.popEvents();
         process = process.withInitiatingActor(initiatingActor).withTestRun(testRun)
                 .withTestRunRequestDigest(testDigest);
+        if (parentExecution != null && origin != null) {
+            process = process.withInheritedBusinessKey(inheritedBusinessKey(parentExecution, origin))
+                    .withStructuredVariables(structuredVariables(parentExecution, origin));
+        }
         creationEvents.forEach(process::send);
         if (workflowDefinition.paused()) {
             // Born paused: creation is deliberately still accepted while the definition is
@@ -312,6 +318,81 @@ public class CreateProcessUseCase {
      * @throws FlowAuthorizationDeniedException if the caller is missing anything the definition requires
      */
     /** A creation a PROCESS step asked for, under the deterministic key of its first child. */
+    /**
+     * The definition of a child whose PROCESS step writes its workflow in line (see
+     * {@link io.mateu.workflow.domain.services.EmbeddedProcessDefinitions}), built from the parent
+     * process's snapshot — empty for every other creation.
+     *
+     * <p>Only the step that owns the body can ask for it: the request must come from that PROCESS step
+     * execution, under one of its child keys, and name the id its body becomes. Anything else — an
+     * upstream record naming {@code booking.rooms}, the console, MCP — goes to the repository, which
+     * holds no such definition, and is refused as unknown. That is what keeps an inline body from being
+     * started on its own.
+     */
+    private java.util.Optional<io.mateu.workflow.domain.aggregates.WorkflowDefinition> embeddedDefinition(
+            CreateProcessCommand command) {
+        var parentStepExecutionId = command.parentStepExecutionId();
+        if (parentStepExecutionId == null || parentStepExecutionId.isBlank() || command.businessKey() == null
+                || !command.businessKey().startsWith(ChildProcesses.firstKey(parentStepExecutionId))) {
+            return java.util.Optional.empty();
+        }
+        var parentExecution = stepExecutionRepository.findById(parentStepExecutionId).orElse(null);
+        if (parentExecution == null || parentExecution.getStepJson() == null) {
+            return java.util.Optional.empty();
+        }
+        var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(parentExecution.getStepJson(),
+                io.mateu.workflow.domain.aggregates.Step.class);
+        if (!io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.isInlineProcess(step)) {
+            return java.util.Optional.empty();
+        }
+        var parentProcess = processRepository.findById(parentExecution.getProcessId()).orElse(null);
+        if (parentProcess == null) {
+            return java.util.Optional.empty();
+        }
+        var parentDefinition = parentProcess.getWorkflowDefinitionJson() == null ? null
+                : io.mateu.core.infra.JsonSerializer.pojoFromJson(parentProcess.getWorkflowDefinitionJson(),
+                        io.mateu.workflow.domain.aggregates.WorkflowDefinition.class);
+        if (parentDefinition == null) {
+            return java.util.Optional.empty();
+        }
+        var embedded = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.of(parentDefinition, step);
+        if (!embedded.id().equals(command.workflowDefinitionId())) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(embedded);
+    }
+
+    /**
+     * The business key a child's templates and guards read as {@code businessKey}: for a child an inline
+     * body became, the one its parent reads (the owner's — a body is part of its parent's definition, so
+     * {@code ${businessKey}} in it means what it means next to it); null — its own — for a named child.
+     */
+    private static String inheritedBusinessKey(StepExecution parentExecution, Process parent) {
+        var step = parentStep(parentExecution);
+        return io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.isInlineProcess(step)
+                ? parent.templateBusinessKey() : null;
+    }
+
+    /**
+     * The variables a child reads as structure: those its parent did (they reach it as variables too), and,
+     * for the child of one forEach item, the iteration's {@code as} and {@code indexAs} — which arrive as
+     * process variables, strings, and would otherwise leave {@code ${room.number}} empty. Null for none.
+     */
+    private static String structuredVariables(StepExecution parentExecution, Process parent) {
+        var names = new java.util.LinkedHashSet<>(parent.structuredVariableNames());
+        var step = parentStep(parentExecution);
+        if (parentExecution.getParentExecutionId() != null && step != null && step.forEach() != null) {
+            names.add(step.forEach().itemVariable());
+            names.add(step.forEach().indexVariable());
+        }
+        return names.isEmpty() ? null : String.join(",", names);
+    }
+
+    private static io.mateu.workflow.domain.aggregates.Step parentStep(StepExecution parentExecution) {
+        return parentExecution.getStepJson() == null ? null : io.mateu.core.infra.JsonSerializer.pojoFromJson(
+                parentExecution.getStepJson(), io.mateu.workflow.domain.aggregates.Step.class);
+    }
+
     private static boolean isAPROCESSStepsChild(CreateProcessCommand command) {
         return command.parentStepExecutionId() != null && !command.parentStepExecutionId().isBlank()
                 && ChildProcesses.firstKey(command.parentStepExecutionId()).equals(command.businessKey());

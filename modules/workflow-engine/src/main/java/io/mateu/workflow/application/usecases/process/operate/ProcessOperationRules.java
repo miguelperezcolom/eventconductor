@@ -291,12 +291,16 @@ public class ProcessOperationRules {
         if (!ProcessStatus.ERROR.equals(process.getStatus())) {
             return false;
         }
-        var outcome = compensationService.decide(steps).outcome();
-        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.WAITING;
+        var outcome = compensationService.decide(process, steps).outcome();
+        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.RUN_AGAIN
+                || outcome == CompensationService.Outcome.WAITING;
     }
 
     /** A final failure that holds the flow: ERROR, or a TIMEOUT that does not route anywhere. */
     public static boolean blocksTheFlow(StepExecution se) {
+        if (se.isCleanupCompensation()) {
+            return false;
+        }
         if (StepExecutionStatus.ERROR.equals(se.getStatus())) {
             return true;
         }

@@ -10,6 +10,19 @@
 - **Array order means nothing** — steps run by preconditions; all eligible steps run concurrently.
   `parallel` is ignored.
 - **Cycles** — rejected; use `repeat` (one step) or `loopBack` (a section).
+- **Non-idempotent compensations** — a step cancelled mid-flight whose work completes later is
+  compensated, possibly without the id its create returned: compensate by a business key, accept 404.
+- **Expecting cancel to undo** — an operator cancel (REST/console/CANCEL batch) only cancels, children
+  included; nothing is compensated. Only when the *engine* cuts a running child short (parent rollback,
+  `failFast` forEach, `compensateLosers`/`compensateAbandoned`) does the child roll itself back.
+- **Double undo of a sub-process** — a child cut short undoes its own steps; the parent's
+  `compensationStepId` runs only for a child that had already completed. Don't also undo the child's
+  work in the parent's compensation for the cut-short case.
+- **`compensateLosers` / `compensateAbandoned` / `compensate` elsewhere** — only on an XOR `JOIN` / an
+  `END` / an `END`; refused on any other step, and `compensate` is refused beside `compensateAbandoned`.
+- **Failing on purpose to undo** — don't make a step fail (or a fake worker throw) to get a rollback
+  for a business decision ("the guest cancelled"): end that branch with `END` `compensate: true`. It
+  reads as a decision, not an incident, and is not counted as a failed process.
 - **AND-JOIN after a CHOICE or guarded branch** — the branches not taken never complete, the JOIN never
   fires, and the process completes implicitly, cancelling everything after it. Use `joinType: XOR`
   after a CHOICE; the plugin warns about JOINs on guarded steps.
@@ -32,9 +45,13 @@
 - **forEach outputs are not on the process** — read the `output` variable.
 - **`maxIterations` is required** on `repeat`/`loopBack`; exceeding any cap fails the step.
 - **PROCESS children** get ALL parent variables and return only `outputVariables`; their business key is
-  `parent:<stepExecutionId>`.
+  `parent:<stepExecutionId>` — but inside an **inline body** (`steps:`) templates and guards read
+  `${businessKey}` as the parent's. Under `forEach` a child also gets `as`/`indexAs`, the item read as
+  structure in its templates (`${room.number}`).
 - **USER_TASK** needs forms-engine with the form loaded from `forms.directory-import.directories` or git —
-  forms are NOT read from the classpath. In tests, `completeUserTask` needs no forms-engine.
+  forms are NOT read from the classpath. Embedded: forms-engine in the same app takes the USER_TASK in
+  process (no broker, no StreamBridge; up to 2.39.0 the app failed to start). In tests, `completeUserTask`
+  needs no forms-engine (the kit sets `forms.embedded.serve-user-tasks=false` when it is there).
 - **Secrets in definitions** — literal HTTP credentials, `${secret:}` outside an inline `auth` block, or an
   LLM key in a definition fail validation.
 - **Embedded `topic`** — ignored; one `EmbeddedTaskExecutor` gets every task (no per-topic beans).

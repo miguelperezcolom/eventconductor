@@ -133,7 +133,8 @@ public class WorkflowOrchestrationService {
         // A process whose flow is blocked by a failed step stops launching forEach iterations (its
         // compensations aside); see advanceContainer. Read off the steps, not the process status: a
         // step an operator is retrying leaves the process ERROR for a moment with nothing blocking.
-        boolean failed = pass.current().stream().anyMatch(se -> isBlockingError(se, stepCache));
+        boolean failed = process.isRollbackRequested()
+                || pass.current().stream().anyMatch(se -> isBlockingError(se, stepCache));
 
         // forEach containers first: their iterations are driven here, never by the precondition graph.
         for (var container : pass.current()) {
@@ -165,6 +166,13 @@ public class WorkflowOrchestrationService {
         // always was. A loop that went round has superseded its section's executions with fresh
         // CREATED ones, so every barrier, latch and guard in it starts over without knowing why.
         var current = pass.current();
+        if (process.isRollbackRequested()) {
+            // Rolled back from outside (its parent cancelled it): no step of its own failed, but the
+            // flow is held exactly as a failed step holds it — only its compensations run.
+            Process updatedProcess = pass.process.getStatus() == ProcessStatus.ERROR
+                    ? pass.process : pass.process.withStatus(ProcessStatus.ERROR);
+            return new TransitionResult(updatedProcess, pass.saved(List.of()), false, false, pass.followUp);
+        }
         for (StepExecution stepExecution : current) {
             if (isBlockingError(stepExecution, stepCache)) {
                 // A step that failed blocks the flow: don't schedule successors or complete the process.
@@ -223,7 +231,8 @@ public class WorkflowOrchestrationService {
                     iteration.supersede(null);
                     pass.save(iteration);
                     pass.create(StepExecution.iterationOf(container, iteration.getStepJson(),
-                            iteration.getItemIndex() == null ? 0 : iteration.getItemIndex(), iteration.scope()));
+                            iteration.getItemIndex() == null ? 0 : iteration.getItemIndex(), iteration.scope(),
+                            iteration.getItemLabel()));
                 }
             }
             container.beginIterations(pass.process, total, container.compensatedStepId());
@@ -256,8 +265,9 @@ public class WorkflowOrchestrationService {
             return;
         }
         for (int i = 0; i < items.size(); i++) {
-            pass.create(StepExecution.iterationOf(container, container.getStepJson(), i,
-                    MultiInstance.scopeFor(forEach, items.get(i), i)));
+            var scope = MultiInstance.scopeFor(forEach, items.get(i), i);
+            pass.create(StepExecution.iterationOf(container, container.getStepJson(), i, scope,
+                    labelOf(container, forEach, pass.process, scope, i)));
         }
     }
 
@@ -291,12 +301,16 @@ public class WorkflowOrchestrationService {
             pass.save(container);
             return;
         }
-        var failedIteration = iterations.stream()
+        var failedIterations = iterations.stream()
                 .filter(i -> i.getStatus() == StepExecutionStatus.ERROR || i.getStatus() == StepExecutionStatus.TIMEOUT)
-                .findFirst().orElse(null);
-        if (failedIteration != null) {
+                .toList();
+        var failedIteration = failedIterations.isEmpty() ? null : failedIterations.getFirst();
+        // onIterationFailure: failFast (the default, and always for a compensation) fails the container
+        // with the first failure; continue and compensateAll let the other iterations run to their end.
+        boolean waitsForEveryIteration = !compensation && forEach.waitsForEveryIteration();
+        if (failedIteration != null && !waitsForEveryIteration) {
             cancelIterations(iterations, pass);
-            container.failIterations(failedIteration.getStatus(), "Iteration " + failedIteration.getItemIndex()
+            container.failIterations(failedIteration.getStatus(), failedIteration.iterationPhrase()
                     + " of step " + container.getStepId() + " ended " + failedIteration.getStatus()
                     + (compensation ? "; the compensation cannot go on." : "; the step fails."));
             pass.save(container);
@@ -304,13 +318,33 @@ public class WorkflowOrchestrationService {
         }
         int completed = (int) iterations.stream().filter(i -> i.getStatus() == StepExecutionStatus.COMPLETED).count();
         int active = (int) iterations.stream().filter(i -> i.getStatus().keepsTheProcessInFlight()).count();
+        // Waiting for every iteration, one an operator cancelled has ended too — without it the container
+        // would wait for it forever — and it counts as failed: it did not do its work.
+        int failed = failedIterations.size() + (waitsForEveryIteration ? (int) iterations.stream()
+                .filter(i -> i.getStatus() == StepExecutionStatus.CANCELLED).count() : 0);
+        if (waitsForEveryIteration && failed > 0 && completed + failed == total) {
+            // Every iteration has ended, some of them failed.
+            if (ForEach.COMPENSATE_ALL.equals(forEach.failurePolicy())) {
+                container.failIterations(failedIteration == null ? StepExecutionStatus.ERROR : failedIteration.getStatus(), failed + " of " + total + " iterations of step "
+                        + container.getStepId() + " failed or were cancelled"
+                        + (failedIteration == null ? "" : " (first failure: " + failedIteration.iterationName() + ")")
+                        + "; onIterationFailure compensateAll: the step fails and the " + completed
+                        + " completed ones are compensated.");
+                pass.save(container);
+            } else {
+                completeContainer(container, forEach, iterations, total, pass, "forEach on step "
+                        + container.getStepId() + " completed: " + completed + " of " + total
+                        + " iterations completed, " + failed + " failed (onIterationFailure continue).");
+            }
+            return;
+        }
         String why = null;
         if (completed == total) {
             why = "forEach on step " + container.getStepId() + " completed: all " + total + " iterations.";
         } else if (completed > 0 && forEach.completesOnAny()) {
             why = "forEach on step " + container.getStepId() + " completed with its first completed iteration (completion: any).";
         } else if (completed > 0 && forEach.completionCondition() != null
-                && MultiInstance.conditionHolds(forEach, pass.process, iterations, total, completed, active)) {
+                && MultiInstance.conditionHolds(forEach, pass.process, iterations, total, completed, active, failed)) {
             why = "forEach on step " + container.getStepId() + " completed after " + completed + " of " + total
                     + " iterations: '" + forEach.completionCondition() + "' holds.";
         }
@@ -329,6 +363,18 @@ public class WorkflowOrchestrationService {
                 pass.save(iteration);
                 inFlight++;
             }
+        }
+    }
+
+    /** The iteration's {@code label}, or null — a label that will not evaluate is logged on the container, never fatal. */
+    private static String labelOf(StepExecution container, ForEach forEach, Process process,
+                                  Map<String, String> scope, int index) {
+        try {
+            return MultiInstance.label(forEach, process, scope);
+        } catch (RuntimeException e) {
+            container.logInfo("forEach on step " + container.getStepId() + ": the label of iteration " + index
+                    + " ('" + forEach.label() + "') could not be evaluated, so it has none: " + e.getMessage());
+            return null;
         }
     }
 
@@ -558,6 +604,10 @@ public class WorkflowOrchestrationService {
     }
 
     private boolean isBlockingError(StepExecution stepExecution, Map<String, Step> cache) {
+        if (stepExecution.isCleanupCompensation()) {
+            // A failed cleanup of an abandoned branch is an incident, not a failure of the flow.
+            return false;
+        }
         if (StepExecutionStatus.ERROR.equals(stepExecution.getStatus())) {
             return true;
         }
@@ -607,17 +657,20 @@ public class WorkflowOrchestrationService {
             return isAnEntryPoint(step) && evaluatePreconditionExpression(step, process);
         }
 
-        // A CHOICE is an exclusive split: of its successors it takes exactly one. A successor of a
-        // CHOICE therefore runs only if it is the branch that CHOICE picks — and the pick latches, so
-        // once a sibling has left the starting gate a variable changing later cannot hand the branch
-        // to another. See pickedChoiceBranch for the ordering.
-        var choiceLink = choiceLinkInto(step, stepExecutions, cache);
-        if (choiceLink != null) {
-            return isPickedChoiceBranch(step, choiceLink.stepId(), process, stepExecutions, cache);
-        }
         // A precondition is satisfied once its step has a COMPLETED execution AND its own guard,
         // if it declares one, holds. An XOR join proceeds as soon as ANY incoming branch is
         // satisfied; every other step — including an AND join, the default barrier — needs them ALL.
+        //
+        // A link that comes from a CHOICE is satisfied only if this step is the branch that CHOICE
+        // picks: a CHOICE is an exclusive split, and of its successors it takes exactly one — and
+        // the pick latches, so once a sibling has left the starting gate a variable changing later
+        // cannot hand the branch to another. See isPickedChoiceBranch for the ordering.
+        //
+        // That is a property of the LINK, not of the step. An XOR join fed by a CHOICE's default
+        // branch and by another route (the CHOICE's other branch, a few steps on) must still proceed
+        // on that other route when the CHOICE took it. Reading the whole step as "a CHOICE branch"
+        // discarded such a join as a branch not taken, and the process completed around it without
+        // ever running what came after the join.
         //
         // A guard that is false leaves its link unsatisfied, which on an AND join means the step
         // waits: "wait for all of them" is read literally, and a branch whose condition never comes
@@ -626,6 +679,10 @@ public class WorkflowOrchestrationService {
         // than its author wrote. A guard reads process variables, so one that is false now becomes
         // true later if the variable changes, and the step is released then.
         java.util.function.Predicate<Precondition> satisfied = precondition -> {
+            Step predecessor = stepById(precondition.stepId(), stepExecutions, cache);
+            if (predecessor != null && predecessor.type() == StepType.CHOICE) {
+                return isPickedChoiceBranch(step, precondition.stepId(), process, stepExecutions, cache);
+            }
             boolean completed = stepExecutions.stream()
                     .filter(se -> precondition.stepId().equals(se.getStepId()))
                     .anyMatch(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus()));
@@ -810,11 +867,12 @@ public class WorkflowOrchestrationService {
         var variables = new HashMap<String, Object>();
         variables.put("process", process);
         variables.put("step", step);
-        process.getVariables().forEach(variable -> variables.put(variable.name(), variable.value()));
+        variables.putAll(process.expressionVariables());
         // Seeded AFTER the variables so the canonical value always wins: JEXL runs with
         // RESTRICTED permissions (no introspection of domain classes), so businessKey must
         // be available as a plain context variable — `process.businessKey` cannot evaluate.
-        variables.put("businessKey", process.getBusinessKey());
+        // Inside an inline PROCESS body it is the owner's, as in the body's templates.
+        variables.put("businessKey", process.templateBusinessKey());
         return variables;
     }
 
@@ -884,9 +942,19 @@ public class WorkflowOrchestrationService {
                         .withFinishedAt(now))
                 .forEach(stepsToSave::add);
 
-        // Cancel all remaining uncompleted steps
+        var compensating = endSteps.stream()
+                .filter(stepExecution -> getStep(stepExecution, cache).compensates())
+                .findFirst().orElse(null);
+        if (compensating != null) {
+            return handleCompensatingEnd(pass, stepExecutions, endSteps, compensating, stepsToSave, cache);
+        }
+
+        // Cancel all remaining uncompleted steps — but not a cleanup compensation of an abandoned
+        // branch: it undoes work already done, and must finish whatever ends the flow (see
+        // AbandonedBranchService).
         stepExecutions.stream()
                 .filter(execution -> !endSteps.contains(execution))
+                .filter(execution -> !execution.isCleanupCompensation())
                 .filter(execution -> List.of(StepExecutionStatus.PENDING,
                                 StepExecutionStatus.CREATED,
                                 StepExecutionStatus.RUNNING,
@@ -911,6 +979,69 @@ public class WorkflowOrchestrationService {
         Process updatedProcess = completeProcess(process);
         boolean processCompleted = process.getStatus() != ProcessStatus.COMPLETED;
         return new TransitionResult(updatedProcess, pass.saved(stepsToSave), processCompleted, false, pass.followUp);
+    }
+
+    /**
+     * An END with {@code compensate: true}: the flow decided to undo what the process did — a business
+     * decision ("the guest cancelled"), not a failure. The process is rolled back exactly as the engine
+     * rolls back a process it cut short from outside ({@link Process#getRollbackReason()}): it is marked
+     * ERROR with the reason, which holds its flow and starts the saga rollback in
+     * StepExecutionStatusUpdatedEventHandler — every compensable step that completed is compensated,
+     * newest first, and the process ends COMPENSATED (COMPENSATION_FAILED if a compensation fails), also
+     * when there was nothing to undo. Not counted as a failed process.
+     *
+     * <p>What is still waiting or in flight is cancelled, as an END cancels it — except the compensation
+     * steps, which are the rollback itself (they wait CREATED for it to start them), a cleanup already
+     * running, and an agent's invocation, which is left to reach a known outcome first (as in
+     * RollBackProcessUseCase). A cancelled step whose work completes anyway is compensated by the
+     * rollback, and a cancelled PROCESS step's child is rolled back (CancelChildProcessService reads the
+     * rollback off this process).
+     */
+    private TransitionResult handleCompensatingEnd(Pass pass, List<StepExecution> stepExecutions,
+                                                   List<StepExecution> endSteps, StepExecution end,
+                                                   List<StepExecution> stepsToSave, Map<String, Step> cache) {
+        var compensationStepIds = new java.util.HashSet<String>();
+        for (var execution : stepExecutions) {
+            var step = getStep(execution, cache);
+            if (step != null && step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
+                compensationStepIds.add(step.compensationStepId());
+            }
+        }
+        stepExecutions.stream()
+                .filter(execution -> !endSteps.contains(execution))
+                .filter(execution -> !execution.isCleanupCompensation() && execution.compensatedStepId() == null)
+                .filter(execution -> !compensationStepIds.contains(execution.getStepId()))
+                .filter(execution -> execution.getInvocationId() == null)
+                .filter(execution -> List.of(StepExecutionStatus.PENDING,
+                                StepExecutionStatus.CREATED,
+                                StepExecutionStatus.RUNNING,
+                                StepExecutionStatus.AWAITING_RETRY,
+                                StepExecutionStatus.WAITING_ON_LOCK)
+                        .contains(execution.getStatus()))
+                .map(execution -> execution.withStatus(StepExecutionStatus.CANCELLED))
+                .forEach(stepsToSave::add);
+        stepsToSave.stream()
+                .filter(execution -> StepExecutionStatus.CANCELLED.equals(execution.getStatus()) && execution.isContainer())
+                .toList()
+                .forEach(container -> StepExecutions.iterationsOf(container, pass.working).stream()
+                        .filter(iteration -> iteration.getStatus() == StepExecutionStatus.CREATED
+                                || iteration.getStatus().keepsTheProcessInFlight())
+                        .map(iteration -> iteration.withStatus(StepExecutionStatus.CANCELLED))
+                        .forEach(stepsToSave::add));
+        var reason = "the flow reached END '" + end.getStepId() + "', which compensates what the process did";
+        stepsToSave.stream().filter(execution -> execution.getId().equals(end.getId())).findFirst()
+                .ifPresent(completed -> {
+                    completed.logInfo("Rolling the process back on purpose: " + reason + ".");
+                    // Completed here by a plain status flip, which announces nothing: announced, so the
+                    // handler of status changes looks at the process and starts its rollback.
+                    completed.announceStatusAgain();
+                });
+        var process = pass.process;
+        var rollingBack = process.withRollbackReason(reason).withStatus(ProcessStatus.ERROR);
+        if (rollingBack.getStarted() == null) {
+            rollingBack = rollingBack.withStarted(EngineClock.now());
+        }
+        return new TransitionResult(rollingBack, pass.saved(stepsToSave), false, false, pass.followUp);
     }
 
     private TransitionResult handleStandardOrImplicitCompletionTransition(Pass pass, List<StepExecution> stepExecutions, List<StepExecution> executableSteps, Map<String, Step> cache) {

@@ -1,7 +1,7 @@
 import {customElement, property, state} from "lit/decorators.js";
 import {css, html, LitElement, nothing, svg} from "lit";
 import type {ELK, ElkNode, ElkExtendedEdge} from "elkjs/lib/elk.bundled.js";
-import {neutralButtonStyles, iconCog, iconSitemap, iconFit, iconDownload} from "./neutralChrome";
+import {neutralButtonStyles, iconCog, iconSitemap, iconFit, iconDownload, iconMinimap} from "./neutralChrome";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
 //
@@ -138,6 +138,14 @@ interface WorkflowStep {
     messageVariables?: string[];
     /** PROCESS only: the child's variables copied back into the parent. */
     outputVariables?: string[];
+    /** PROCESS only: the child workflow written in line, instead of `childWorkflowDefinitionId`. */
+    steps?: WorkflowStep[];
+    /** XOR JOIN only: abandon the losing branches and compensate what they completed. */
+    compensateLosers?: boolean;
+    /** END only: compensate what the branches this END cuts short had completed. */
+    compensateAbandoned?: boolean;
+    /** END only: reaching it rolls the process back on purpose (compensates what completed; ends COMPENSATED). */
+    compensate?: boolean;
     /** LOCK / UNLOCK: the lock domain, and a JEXL expression giving the key locked. */
     lockName?: string;
     lockKey?: string;
@@ -180,6 +188,10 @@ interface ForEachSpec {
     output?: string;
     outputElement?: string;
     completion?: string;
+    /** What a failed iteration does to the others: failFast (default), continue or compensateAll. */
+    onIterationFailure?: string;
+    /** JEXL naming each iteration ("'Hab. ' + room.number"), shown instead of "item N". */
+    label?: string;
 }
 
 /** A step's `repeat` block. */
@@ -452,14 +464,43 @@ interface StepOverlay {
     startedAt?: string;
     worker?: string;
     variables?: { name: string; value: string }[];
+    /** USER_TASK only: the form the task shows, who it is assigned to and who it is offered to. */
+    form?: string;
+    assignee?: string;
+    candidates?: string;
+    /**
+     * A loop's step that ran (and completed) on an earlier pass and whose later pass — this run
+     * number — was cancelled: drawn as the completed step it was, with the cancelled pass noted.
+     */
+    cancelledPass?: number;
     /** True when a DYNAMIC step injected this step into the process at runtime (not declared). */
     injected?: boolean;
     /** The DYNAMIC step execution that injected it — provenance, for tooling that traces it back. */
     injectedBy?: string;
-    /** Process view, forEach steps: how its iterations stand. */
-    iterations?: {total: number; completed: number; failed: number; active: number};
+    /** Process view, forEach steps: how its iterations stand, and (`items`) each one, in item order. */
+    iterations?: {total: number; completed: number; failed: number; active: number; items?: IterationItem[]};
+    /** Process view, PROCESS steps: the child run this step started (opened on a double click). */
+    childProcessId?: string;
+    /** Process view, an inline PROCESS body without forEach: how each body step stands in the child run. */
+    body?: Record<string, StepState>;
     /** Process view, looped steps: how many times the step has run (passes of a repeat/loopBack). */
     runs?: number;
+}
+
+/** One forEach iteration as the process view sends it (see ProcessGraphProjection). */
+interface IterationItem {
+    index: number;
+    /** Absent while the iteration has not been reached. */
+    state?: StepState;
+    reason?: string;
+    error?: string;
+    attempt?: number;
+    /** For a forEach over PROCESS: the child run this iteration started. */
+    childProcessId?: string;
+    /** The iteration's forEach label ("Hab. 101"), when the step declares one. */
+    itemLabel?: string;
+    /** For a forEach over an inline PROCESS body: how each body step stands in this iteration's run. */
+    body?: Record<string, StepState>;
 }
 
 interface NodePos { x: number; y: number; }
@@ -472,6 +513,186 @@ interface Box { x: number; y: number; w: number; h: number; }
 const NODE_W = 176;
 const NODE_H = 60;
 const PAD = 60;
+
+/** The minimap's largest box, its distance from the canvas edges, and its collapsed button. */
+const MINIMAP_W = 168, MINIMAP_H = 116, MINIMAP_MARGIN = 10, MINIMAP_BUTTON = 30;
+const MINIMAP_COLLAPSED_KEY = "ec-graph-minimap-collapsed";
+
+/** The minimap's size for a graph's bounds: the graph scaled to fit {@link MINIMAP_W}×{@link MINIMAP_H}. */
+function minimapSize(b: {w: number; h: number}) {
+    const scale = Math.min(MINIMAP_W / b.w, MINIMAP_H / b.h);
+    return {w: b.w * scale, h: b.h * scale, scale};
+}
+
+/** Whether the reader folded the minimap away last time; false when storage cannot be read. */
+function readMinimapCollapsed(): boolean {
+    try { return window.localStorage.getItem(MINIMAP_COLLAPSED_KEY) === "1"; } catch { return false; }
+}
+
+// An expanded forEach (process view, double click): the node opens into a frame with one small card
+// per iteration, stacked, fanning out of the frame's left edge and back into its right one — so the
+// iterations hang off the same incoming and outgoing edges as the collapsed node.
+const EXP_W = 236;
+/** Room above the first iteration for the step's title and id. */
+const EXP_HEAD = 44;
+/** Horizontal room either side of the iteration cards for the fan-in/fan-out lines. */
+const EXP_SIDE = 30;
+const EXP_PAD_B = 12;
+const ITER_H = 24;
+const ITER_GAP = 6;
+/** More than this and the rest are summarised in one "+N more" row (the Steps tab lists them all). */
+const MAX_EXPANDED_ITERATIONS = 20;
+/** The glyph an iteration card ends with, by state; a card not reached yet has none. */
+const ITERATION_MARKS: Record<string, string> = {
+    COMPLETED: "✓", ERROR: "✕", TIMEOUT: "⏱", CANCELLED: "⊘", RUNNING: "…", PENDING: "…",
+    WAITING_ON_LOCK: "🔒", REVIEW_REQUIRED: "!",
+};
+
+// An expanded inline PROCESS body: one lane per run (per forEach iteration, or the one child run;
+// in a definition, the body once), each drawing the body's steps in columns by dependency depth.
+const BODY_W = 104;
+const BODY_H = 24;
+const BODY_COL_GAP = 22;
+const BODY_ROW_GAP = 6;
+const LANE_HEAD = 24;
+const LANE_PAD_X = 10;
+const LANE_PAD_B = 9;
+const LANE_GAP = 8;
+const BODY_LABEL_CHARS = 14;
+
+/** One level up from an inline body being edited: the definition it sits in and how that level was being viewed. */
+interface BodyFrame {
+    stepId: string;
+    wf: WorkflowDefinition;
+    positions: Record<string, NodePos>;
+    elkPositioned: Set<string>;
+    expanded: Set<string>;
+    beforeExpansion: {positions: Record<string, NodePos>; elkPositioned: Set<string>} | null;
+    zoomK: number;
+    panX: number;
+    panY: number;
+    viewTouched: boolean;
+    selectedId: string | null;
+    overlayData: Record<string, StepOverlay>;
+}
+
+/** A PROCESS step that writes its child in line (`steps:`), rather than naming one. */
+function hasInlineBody(step: WorkflowStep): boolean {
+    return step.type === "PROCESS" && (step.steps?.length ?? 0) > 0;
+}
+
+/** The values of a forEach's `onIterationFailure` (the engine's LoopRules.ON_ITERATION_FAILURE); absent = failFast. */
+const ON_ITERATION_FAILURE = ["failFast", "continue", "compensateAll"] as const;
+
+/** What definition-analysis (LoopRules) would say about a forEach's failure policy, or "" when nothing. */
+function forEachFailureProblem(fe: ForEachSpec | undefined): string {
+    const policy = fe?.onIterationFailure?.trim();
+    if (!fe || !policy) return "";
+    const known = ON_ITERATION_FAILURE.find(p => p.toLowerCase() === policy.toLowerCase());
+    if (!known) return `onIterationFailure '${policy}' is not one of ${ON_ITERATION_FAILURE.join(", ")}.`;
+    const completion = fe.completion?.trim();
+    if (known === "compensateAll" && completion && completion.toLowerCase() !== "all") {
+        return `compensateAll waits for every iteration, which completion '${completion}' would cut short; `
+            + "use completion all (the default), or continue / failFast.";
+    }
+    return "";
+}
+
+/** What definition-analysis (BranchCleanupRules) would say about a step's branch-cleanup flags, or "". */
+function branchCleanupProblem(step: WorkflowStep): string {
+    if (step.compensateLosers === true && !(step.type === "JOIN" && step.joinType === "XOR")) {
+        return "compensateLosers is only allowed on a JOIN with joinType XOR.";
+    }
+    if (step.compensateAbandoned === true && step.type !== "END") {
+        return "compensateAbandoned is only allowed on an END.";
+    }
+    if (step.compensate === true && step.type !== "END") {
+        return "compensate is only allowed on an END.";
+    }
+    if (step.compensate === true && step.compensateAbandoned === true) {
+        return "compensate and compensateAbandoned cannot both be set: compensate already undoes every branch.";
+    }
+    return "";
+}
+
+/** The smallest body a PROCESS gets when it is switched to "written in line": a START and an END. */
+function starterBody(): WorkflowStep[] {
+    return [
+        {id: "start", type: "START", name: "Start"} as WorkflowStep,
+        {id: "end", type: "END", name: "End", preconditionStepId: "start"} as WorkflowStep,
+    ];
+}
+
+/** The body's steps placed for a lane: columns by dependency depth, START/END and compensations left out. */
+interface BodyLayout {
+    nodes: {step: WorkflowStep; col: number; row: number}[];
+    edges: {from: string; to: string}[];
+    cols: number;
+    rows: number;
+}
+
+function bodyLayout(steps: WorkflowStep[]): BodyLayout {
+    const byId = new Map(steps.map(s => [s.id, s]));
+    const comp = compTargets(steps);
+    const depth = new Map<string, number>();
+    const depthOf = (id: string, seen: Set<string>): number => {
+        if (depth.has(id)) return depth.get(id)!;
+        if (seen.has(id)) return 0;   // a cycle: cut it, never loop
+        seen.add(id);
+        const step = byId.get(id);
+        const preds = step ? preconditionsOf(step).filter(p => byId.has(p)) : [];
+        const d = preds.length === 0 ? 0 : Math.max(...preds.map(p => depthOf(p, seen))) + 1;
+        seen.delete(id);
+        depth.set(id, d);
+        return d;
+    };
+    const shown = steps.filter(s => s.type !== "START" && s.type !== "END" && !comp.has(s.id));
+    const shownIds = new Set(shown.map(s => s.id));
+    const levels = [...new Set(shown.map(s => depthOf(s.id, new Set())))].sort((a, b) => a - b);
+    const colOf = new Map(levels.map((d, i) => [d, i]));
+    const rowsInCol = new Map<number, number>();
+    const nodes = shown.map(step => {
+        const col = colOf.get(depth.get(step.id)!)!;
+        const row = rowsInCol.get(col) ?? 0;
+        rowsInCol.set(col, row + 1);
+        return {step, col, row};
+    });
+    const edges = shown.flatMap(s => preconditionsOf(s).filter(p => shownIds.has(p)).map(p => ({from: p, to: s.id})));
+    return {nodes, edges, cols: Math.max(1, levels.length), rows: Math.max(1, ...rowsInCol.values())};
+}
+
+/** One lane of an expanded inline body: a run of it (live) or the body as declared (not live). */
+interface BodyLane {
+    key: string;
+    title: string;
+    live: boolean;
+    state?: StepState;
+    childProcessId?: string;
+    index?: number;
+    states: Record<string, StepState>;
+    tip: string;
+}
+
+/** What an expanded node draws: iteration cards (a forEach over anything else) or body lanes. */
+type ExpandedView =
+    | {kind: "cards"; items: IterationItem[]; hidden: number}
+    | {kind: "lanes"; lanes: BodyLane[]; hidden: number; body: BodyLayout};
+
+/** A lane's box for a body laid out as `body`. */
+function laneSize(body: BodyLayout): {w: number; h: number} {
+    return {
+        w: body.cols * BODY_W + (body.cols - 1) * BODY_COL_GAP + 2 * LANE_PAD_X,
+        h: LANE_HEAD + body.rows * BODY_H + (body.rows - 1) * BODY_ROW_GAP + LANE_PAD_B,
+    };
+}
+
+/** The hover text of one iteration: its name, why it is where it is, and what a double click does. */
+function iterationTip(item: IterationItem): string {
+    return [item.itemLabel ? `${item.itemLabel} (item ${item.index})` : `item ${item.index}`, item.reason,
+        item.error && item.error !== item.reason ? item.error : "",
+        item.attempt ? `attempt ${item.attempt + 1}` : "",
+        item.childProcessId ? "Double-click to open its child process" : ""].filter(Boolean).join("\n");
+}
 
 const STEP_TYPES: StepType[] = [
     "START", "ACTION", "USER_TASK", "RULE", "TIMER",
@@ -608,8 +829,19 @@ function isTaskStepType(t: StepType): boolean {
 function formatTimeout(ms: number): string {
     if (!ms || ms <= 0) return "—";
     if (ms < 60000) return `${Math.round(ms / 1000)}s`;
+    if (ms >= 3600000) {
+        const hrs = Math.floor(ms / 3600000), mins = Math.round((ms % 3600000) / 60000);
+        return mins ? `${hrs}h ${mins}m` : `${hrs}h`;
+    }
     const m = Math.floor(ms / 60000), s = Math.round((ms % 60000) / 1000);
     return s ? `${m}m ${s}s` : `${m}m`;
+}
+/** The on-timeout edge's chip: "⏱ timeout 30s", or "⏱ timeout · deadline" for a step bounded by a moment. */
+function timeoutChipText(timeoutMs: number, deadline: boolean): string {
+    return "⏱ timeout" + (timeoutMs > 0 ? " " + formatTimeout(timeoutMs) : deadline ? " · deadline" : "");
+}
+function timeoutChipSize(text: string): {w: number; h: number} {
+    return {w: Math.max(34, text.length * 6.3 + 20), h: 19};
 }
 function sizeOf(t: StepType): {w: number; h: number} {
     return (isEventType(t) || isGatewayType(t)) ? {w: EVENT_SIZE, h: EVENT_SIZE} : {w: NODE_W, h: NODE_H};
@@ -695,7 +927,8 @@ function badgeOf(step: WorkflowStep): string {
         case "CHOICE": return "◇ CHOICE";
         case "LOCK": return "🔒 " + lockLabel(step);
         case "UNLOCK": return "🔓 " + lockLabel(step);
-        case "PROCESS": return "⚙ " + (step.childWorkflowDefinitionId || "subprocess");
+        case "PROCESS": return "⚙ " + (hasInlineBody(step) ? "inline · " + step.steps!.length + " steps"
+            : (step.childWorkflowDefinitionId || "subprocess"));
         case "DYNAMIC": return "⚡ " + (step.topic ? "→ " + step.topic : "DYNAMIC");
         case "REPLY": return "↩ " + (step.replyVariables && step.replyVariables.length
             ? step.replyVariables.join(", ") : step.replyExpression ? "expression"
@@ -1182,21 +1415,33 @@ function compTargets(steps: WorkflowStep[]): Set<string> {
  * that lead to it said the opposite of what the file says. It also made alt+drag look
  * destructive: naming a step as a compensation appeared to delete its preconditions.
  */
-function flowLinksOf(step: WorkflowStep, targets: Set<string>): Precondition[] {
+function flowLinksOf(step: WorkflowStep, targets: Set<string>, timeouts?: Set<string>): Precondition[] {
     const links = linksOf(step);
-    if (!targets.has(step.id)) return links;
-    return links.filter(l => (l.expression ?? step.preconditionExpression)?.trim() !== "false");
+    const anchored = (l: Precondition) => (l.expression ?? step.preconditionExpression)?.trim() === "false";
+    // The same kind of anchor on a route reached only by a timeout: a `false`-guarded link from the
+    // step whose onTimeoutStepId this is. Nothing arrives along it — the on-timeout edge, drawn as
+    // one, is how the flow gets here — so it is not drawn as a second, "false"-guarded line.
+    const timeoutOnly = (l: Precondition) => !!timeouts?.has(`${l.stepId}->${step.id}`) && anchored(l);
+    return links.filter(l => !(targets.has(step.id) && anchored(l)) && !timeoutOnly(l));
+}
+
+/** `from->to` for every step's on-timeout route, for {@link flowLinksOf}. */
+function timeoutRoutes(steps: WorkflowStep[]): Set<string> {
+    const t = new Set<string>();
+    for (const s of steps) if (s.onTimeoutStepId) t.add(`${s.id}->${s.onTimeoutStepId}`);
+    return t;
 }
 
 function allPaths(steps: WorkflowStep[]): string[][] {
     const ids = new Set(steps.map(s => s.id));
     const targets = compTargets(steps);
+    const timeouts = timeoutRoutes(steps);
     const outgoing: Record<string, string[]> = {};
     const hasIncoming = new Set<string>();
     for (const s of steps) {
         // Normal sequence edges — but not the false-guarded anchor that keeps a compensation
         // step valid at load: nothing ever arrives by it, so no token walks it.
-        for (const {stepId: from} of flowLinksOf(s, targets)) {
+        for (const {stepId: from} of flowLinksOf(s, targets, timeouts)) {
             if (!ids.has(from)) continue;
             (outgoing[from] ??= []).push(s.id);
             hasIncoming.add(s.id);
@@ -1358,6 +1603,28 @@ export class MateuWorkflowElk extends LitElement {
     /** Parsed monitoring overlay (see the `overlay` property): stepId → live count / state. */
     @state() private overlayData: Record<string, StepOverlay> = {};
     @state() private positions: Record<string, NodePos> = {};
+    /**
+     * Process view: the forEach steps opened (double click) into their iterations. Purely a way of
+     * looking — never written into the definition, never emitted.
+     */
+    @state() private expanded = new Set<string>();
+    /**
+     * The arrangement as it was before the first expansion, restored as it was when the last one is
+     * collapsed — so opening and closing a forEach leaves the graph exactly where it found it,
+     * including the positions a file declares.
+     */
+    private beforeExpansion: {positions: Record<string, NodePos>; elkPositioned: Set<string>} | null = null;
+    /**
+     * The inline PROCESS bodies being edited, outermost first. Editing a body swaps it in as the
+     * graph (`wf` becomes the body's steps) so every tool — palette, links, panel, delete — works on
+     * it unchanged; each frame keeps the level it came from (its definition and its view) to go back
+     * to. `emit` puts the edited body back into its PROCESS step, frame by frame, so the host only
+     * ever sees the whole definition.
+     */
+    private bodyFrames: BodyFrame[] = [];
+    @state() private bodyPath: string[] = [];
+    /** The sizes the current layout was computed for; a change (iterations arriving) relays it out. */
+    private expansionSignature = "";
     @state() private layoutReady = false;
     @state() private layoutPending = false;
     private layoutGeneration = 0;
@@ -1376,6 +1643,14 @@ export class MateuWorkflowElk extends LitElement {
     @state() private paletteHoverNode: string | null = null;
     /** Node the pointer is over in monitoring view — drives the diagnostic hover tooltip. */
     @state() private hoverId: string | null = null;
+    /**
+     * Monitoring views: the step whose diagnostic card a click pinned open. Hover still shows the
+     * card of whatever is under the pointer; leaving it falls back to the pinned one, and a second
+     * click on the step (or a click on the empty canvas, or Escape) unpins it.
+     */
+    @state() private pinnedId: string | null = null;
+    /** A press that began on a node: the canvas's plain-click handling must not unpin what the click is about to toggle. */
+    private nodePressed = false;
     /**
      * Pending close of the hover card. The card sits 8px below the node, so moving the pointer from
      * the node onto the card crosses a gap where neither is hovered; a short grace timer bridges it,
@@ -1477,19 +1752,34 @@ export class MateuWorkflowElk extends LitElement {
     private didInitialFit = false;
     private viewportSetup = false;
     private resizeObs?: ResizeObserver;
+    /**
+     * The reader has zoomed or panned by hand since the graph was last fitted. While false the
+     * graph follows its container: hiding VS Code's Explorer after a file is open widens the panel,
+     * and the fit made for the narrower one left the nodes huddled (or cut off) on one side. Once
+     * the reader has chosen a viewport, a resize keeps it. The Fit button hands control back.
+     */
+    private viewTouched = false;
+    /** Last measured size of the workspace (canvas + palette + step panel): the HOST's resize signal. */
+    private hostW = 0;
+    private hostH = 0;
     /** Background pan drag state. */
     private panning = false;
     private panMoved = false;
+    /** Whether the node being pressed has actually been dragged anywhere since mousedown. */
+    private dragMoved = false;
     private panStart = {x: 0, y: 0, panX: 0, panY: 0};
     /** True while dragging inside the minimap to scrub the viewport. */
     private miniDrag = false;
+    /** The minimap folded away to a button — the reader's choice, remembered per browser. */
+    @state() private minimapCollapsed = readMinimapCollapsed();
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     updated(changed: Map<string, unknown>) {
         if (changed.has("value")) {
             try {
-                const parsed: WorkflowDefinition = JSON.parse(this.value);
+                const root: WorkflowDefinition = JSON.parse(this.value);
+                const parsed = (this.bodyFrames?.length ?? 0) ? this.reopenBodiesIn(root) : root;
                 // Detect if the step list changed so we re-run ELK
                 const oldIds = new Set((this.wf.steps ?? []).map(s => s.id));
                 const newIds = new Set((parsed.steps ?? []).map(s => s.id));
@@ -1507,7 +1797,9 @@ export class MateuWorkflowElk extends LitElement {
                 // as well as placed, so the run below only has to find room for the steps the file
                 // says nothing about — a step added since the arrangement was made, or one a DYNAMIC
                 // step injected into a running process.
-                this.adoptLayout(this.wf.layout);
+                // While a forEach is expanded the file's arrangement is set aside (it is restored on
+                // collapse) — re-pinning it here, on every poll, would pull the expanded layout apart.
+                if (this.expanded.size === 0 && (this.bodyFrames?.length ?? 0) === 0) this.adoptLayout(this.wf.layout);
                 if (structureChanged || !this.layoutReady) {
                     this.didInitialFit = false;   // re-fit the new graph in view
                     this.runElkLayout();
@@ -1527,10 +1819,19 @@ export class MateuWorkflowElk extends LitElement {
             this.refreshFlowPaths();
         }
         if (changed.has("overlay")) {
+            let data: Record<string, StepOverlay> = {};
             try {
-                this.overlayData = this.overlay ? JSON.parse(this.overlay) : {};
+                data = this.overlay ? JSON.parse(this.overlay) : {};
             } catch {
-                this.overlayData = {};
+                data = {};
+            }
+            // Keyed by the outer level's step ids: inside a body it would paint the wrong nodes.
+            if ((this.bodyFrames?.length ?? 0)) this.bodyFrames[0].overlayData = data;
+            else this.overlayData = data;
+            // An expanded forEach is as tall as its iterations: when they arrive (or the node stops
+            // having any), the boxes changed size and the layout has to make room again.
+            if (this.expanded.size > 0 && this.layoutReady && this.currentExpansionSignature() !== this.expansionSignature) {
+                void this.layoutForExpansion();
             }
         }
         // Keep the token-flow loop in sync with the toggle and layout readiness. A monitoring
@@ -1569,12 +1870,33 @@ export class MateuWorkflowElk extends LitElement {
         if (!svg || !wrap) return;
         this.viewportSetup = true;
         this.svgEl = svg;
-        const measure = () => { this.viewW = wrap.clientWidth; this.viewH = wrap.clientHeight; };
+        // The canvas is measured for the fit; the workspace around it says whether the HOST changed
+        // size. Opening the step panel narrows the canvas but not the workspace, and re-fitting on
+        // every selection would rescale the graph under the pointer that just clicked it.
+        const host = (root.querySelector(".workspace") as HTMLElement | null) ?? wrap;
+        const measure = () => this.onViewportResize(
+            {w: wrap.clientWidth, h: wrap.clientHeight}, {w: host.clientWidth, h: host.clientHeight});
         measure();
         this.resizeObs = new ResizeObserver(measure);
         this.resizeObs.observe(wrap);
+        if (host !== wrap) this.resizeObs.observe(host);
         // Native listener (not @wheel) so we can preventDefault the page scroll while zooming.
         svg.addEventListener("wheel", this.onWheel, {passive: false});
+    }
+
+    /**
+     * Records the canvas size and, when the host itself changed size, re-fits the graph — unless the
+     * reader has zoomed or panned by hand, whose viewport is kept as they left it.
+     */
+    private onViewportResize(view: {w: number; h: number}, host: {w: number; h: number}) {
+        this.viewW = view.w;
+        this.viewH = view.h;
+        const hostChanged = host.w !== this.hostW || host.h !== this.hostH;
+        this.hostW = host.w;
+        this.hostH = host.h;
+        if (!hostChanged || !this.didInitialFit || this.viewTouched) return;
+        if (!this.layoutReady || this.layoutPending || view.w === 0 || view.h === 0) return;
+        this.fitToView();
     }
 
     /**
@@ -1678,8 +2000,9 @@ export class MateuWorkflowElk extends LitElement {
     private layoutEdges(steps: WorkflowStep[]): ElkExtendedEdge[] {
         const ids = new Set(steps.map(s => s.id));
         const targets = compTargets(steps);
+        const timeouts = timeoutRoutes(steps);
         const flow = steps.flatMap(s =>
-            flowLinksOf(s, targets)
+            flowLinksOf(s, targets, timeouts)
                 .map(l => l.stepId)
                 .filter(from => ids.has(from))
                 .map(from => ({
@@ -1732,7 +2055,7 @@ export class MateuWorkflowElk extends LitElement {
                 "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
             },
             children: steps.map(s => {
-                const {w, h} = sizeOf(s.type);
+                const {w, h} = this.sizeOfStep(s);
                 return {id: s.id, width: w, height: h};
             }),
             edges: this.layoutEdges(steps),
@@ -1768,7 +2091,7 @@ export class MateuWorkflowElk extends LitElement {
     // ── Mutation helpers ──────────────────────────────────────────────────────
 
     private emit() {
-        const json = JSON.stringify(this.wf, null, 2);
+        const json = JSON.stringify(this.composeRoot(), null, 2);
         this.dispatchEvent(new CustomEvent("value-changed", {detail: {value: json}, bubbles: true, composed: true}));
     }
 
@@ -2045,12 +2368,22 @@ export class MateuWorkflowElk extends LitElement {
      * from under someone editing its name would be the worst possible reading of the key.
      */
     private onKeyDown(e: KeyboardEvent) {
-        if (this.readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
         const target = e.composedPath()[0] as HTMLElement | undefined;
         const tag = target?.tagName?.toLowerCase();
         if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
             return;
         }
+        if (e.key === "Escape" && this.pinnedId) {
+            e.preventDefault();
+            this.pinnedId = null;
+            return;
+        }
+        if (e.key === "Escape" && (this.bodyFrames?.length ?? 0) && !this.palettePlacing && !this.linkCursor) {
+            e.preventDefault();
+            this.leaveBody();
+            return;
+        }
+        if (this.readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
         if (this.selectedEdge) {
             e.preventDefault();
             this.deleteEdge(this.selectedEdge);
@@ -2063,6 +2396,7 @@ export class MateuWorkflowElk extends LitElement {
     // ── Drag & drop ───────────────────────────────────────────────────────────
 
     private onNodeMouseDown(e: MouseEvent, id: string) {
+        this.nodePressed = true;
         // shift+drag = precondition; alt+drag = compensation; shift+alt+drag = on-timeout. The two
         // task-only links start only from a step type that can have them (does work / can time out).
         const type = this.wf.steps.find(s => s.id === id)?.type;
@@ -2078,6 +2412,7 @@ export class MateuWorkflowElk extends LitElement {
         if (this.readOnly) return;
         e.preventDefault();
         this.draggingId = id;
+        this.dragMoved = false;
         const pos = this.positions[id] ?? {x: 0, y: 0};
         const pt = this.toSvgPoint(e);
         this.dragOffset = {x: pt.x - pos.x, y: pt.y - pos.y};
@@ -2089,15 +2424,17 @@ export class MateuWorkflowElk extends LitElement {
     private onMouseMove = (e: MouseEvent) => {
         if (!this.draggingId || !this.svgEl) return;
         const pt = this.toSvgPoint(e);
+        const next = {
+            x: Math.max(0, pt.x - this.dragOffset.x),
+            y: Math.max(0, pt.y - this.dragOffset.y),
+        };
+        const pos = this.positions[this.draggingId];
+        // A press that does not move the node (a click to select it) is not an arrangement.
+        if (pos && Math.round(pos.x) === Math.round(next.x) && Math.round(pos.y) === Math.round(next.y)) return;
+        this.dragMoved = true;
         // Mark as manually positioned so ELK won't override it next run
         this.elkPositioned.add(this.draggingId);
-        this.positions = {
-            ...this.positions,
-            [this.draggingId]: {
-                x: Math.max(0, pt.x - this.dragOffset.x),
-                y: Math.max(0, pt.y - this.dragOffset.y),
-            },
-        };
+        this.positions = {...this.positions, [this.draggingId]: next};
     };
 
     private onMouseUp = () => {
@@ -2106,8 +2443,12 @@ export class MateuWorkflowElk extends LitElement {
         window.removeEventListener("mousemove", this.onMouseMove);
         window.removeEventListener("mouseup", this.onMouseUp);
         // On the way up, not on every frame of the way across: emitting from onMouseMove would ask
-        // the host to rewrite the file a few hundred times for one drag.
-        if (moved) this.captureLayout();
+        // the host to rewrite the file a few hundred times for one drag. Only when the node really
+        // moved: a click that selects a node used to write the whole `layout` block into a file
+        // nobody had arranged.
+        const dragged = this.dragMoved;
+        this.dragMoved = false;
+        if (moved && dragged) this.captureLayout();
     };
 
     // ── Edge drawing ────────────────────────────────────────────────────────────
@@ -2236,6 +2577,438 @@ export class MateuWorkflowElk extends LitElement {
         if (!this.readOnly) this.emit();
     }
 
+    // ── forEach expansion and child runs (process view) ───────────────────────
+
+    /** A step's box: its type's, or — for an expanded forEach — the frame holding its iterations. */
+    private sizeOfStep(step: WorkflowStep): {w: number; h: number} {
+        const view = this.expandedView(step);
+        if (!view) return sizeOf(step.type);
+        if (view.kind === "cards") {
+            const rows = view.items.length + (view.hidden > 0 ? 1 : 0);
+            return {w: EXP_W, h: EXP_HEAD + rows * ITER_H + (rows - 1) * ITER_GAP + EXP_PAD_B};
+        }
+        const lane = laneSize(view.body);
+        const n = view.lanes.length;
+        return {
+            w: Math.max(EXP_W, lane.w + 2 * EXP_SIDE),
+            h: EXP_HEAD + n * lane.h + (n - 1) * LANE_GAP + (view.hidden > 0 ? LANE_GAP + ITER_H : 0) + EXP_PAD_B,
+        };
+    }
+
+    /**
+     * What a node draws expanded, or null when it is not (or has nothing to open into). A forEach
+     * over a named child or a task opens into its iteration cards; an inline PROCESS body opens into
+     * lanes — one per iteration with its runs' states, the one child run, or (in a definition, or
+     * before any run exists) the body once as declared.
+     */
+    private expandedView(step: WorkflowStep): ExpandedView | null {
+        if (!this.expanded.has(step.id)) return null;
+        const ov = this.overlayData[step.id];
+        if (!hasInlineBody(step)) {
+            const shown = this.expandedIterations(step.id);
+            return shown ? {kind: "cards", ...shown} : null;
+        }
+        const body = bodyLayout(step.steps!);
+        const declared = (): ExpandedView => ({kind: "lanes", hidden: 0, body, lanes: [{
+            key: "declared", live: false, states: {},
+            title: step.forEach ? "× each of " + (step.forEach.items || "items") : "inline body",
+            tip: step.forEach ? "One run of this body per item of " + (step.forEach.items || "items") : "The child workflow, written in line",
+        }]});
+        if (!this.hasStateOverlay()) return declared();
+        if (step.forEach) {
+            const shown = this.expandedIterations(step.id);
+            if (!shown) return declared();
+            return {kind: "lanes", body, hidden: shown.hidden, lanes: shown.items.map(item => ({
+                key: "item-" + item.index, live: true, index: item.index,
+                title: item.itemLabel || "item " + item.index,
+                state: item.state, childProcessId: item.childProcessId, states: item.body ?? {},
+                tip: iterationTip(item),
+            }))};
+        }
+        if (!ov?.childProcessId) return declared();
+        return {kind: "lanes", body, hidden: 0, lanes: [{
+            key: "run", live: true, title: "child run", state: ov.state, childProcessId: ov.childProcessId,
+            states: ov.body ?? {}, tip: "Double-click to open the child process",
+        }]};
+    }
+
+    /** The iterations an expanded node draws (and how many it leaves out), or null when it is not expanded. */
+    private expandedIterations(id: string): {items: IterationItem[]; hidden: number} | null {
+        if (!this.expanded.has(id)) return null;
+        const items = this.overlayData[id]?.iterations?.items ?? [];
+        if (items.length === 0) return null;
+        const total = Math.max(this.overlayData[id]?.iterations?.total ?? items.length, items.length);
+        const shown = items.slice(0, MAX_EXPANDED_ITERATIONS);
+        return {items: shown, hidden: total - shown.length};
+    }
+
+    private currentExpansionSignature(): string {
+        return [...this.expanded].sort().map(id => {
+            const sz = this.sizeOfStepById(id);
+            return `${id}:${sz.w}x${sz.h}`;
+        }).join("|");
+    }
+
+    private sizeOfStepById(id: string) {
+        const step = (this.wf.steps ?? []).find(s => s.id === id);
+        return step ? this.sizeOfStep(step) : {w: 0, h: 0};
+    }
+
+    /**
+     * Double click, process view only — a definition, in the editor or with live counts on it, has
+     * no single run to open, so there the gesture does what it always did (nothing).
+     *
+     * <p>On a forEach it opens the node into its iterations, or closes it again; that comes first
+     * even for a forEach over PROCESS, whose node has no one child to go to — each iteration has its
+     * own, opened by double clicking that iteration. On a plain PROCESS step it opens the child run.
+     */
+    private onNodeDblClick(e: MouseEvent, id: string) {
+        const step = (this.wf.steps ?? []).find(s => s.id === id);
+        if (!step) return;
+        // An inline PROCESS body opens in line, wherever there is nothing to edit — a run, or a
+        // definition shown read-only. Its node has no one child to go to: each lane opens its own.
+        // In the editor the gesture stays as it was; the body shows there as the node's badge.
+        if (hasInlineBody(step)) {
+            e.stopPropagation();
+            if (this.hasStateOverlay() || this.readOnly) this.toggleExpanded(id);
+            else this.enterBody(id);
+            return;
+        }
+        if (!this.hasStateOverlay()) return;
+        const ov = this.overlayData[id];
+        if (!ov) return;
+        if (step.forEach) {
+            if (this.expanded.has(id) || (ov.iterations?.items?.length ?? 0) > 0) {
+                e.stopPropagation();
+                this.toggleExpanded(id);
+            }
+            return;
+        }
+        if (step.type === "PROCESS" && ov.childProcessId) {
+            e.stopPropagation();
+            this.openProcess(ov.childProcessId, id);
+        }
+    }
+
+    private onLaneDblClick(e: MouseEvent, stepId: string, lane: BodyLane) {
+        e.stopPropagation();
+        if (lane.childProcessId) this.openProcess(lane.childProcessId, stepId, lane.index);
+    }
+
+    private onIterationDblClick(e: MouseEvent, stepId: string, item: IterationItem) {
+        // Never the node's own double click underneath: that would collapse what was just opened.
+        e.stopPropagation();
+        if (item.childProcessId) this.openProcess(item.childProcessId, stepId, item.index);
+    }
+
+    /**
+     * Asks the host to show a child run. The component cannot navigate itself — it does not know
+     * where it is mounted, or whether there is anywhere to go (an IDE webview may have nowhere) — so
+     * it says what it wants and the host decides; a host that does not listen loses nothing.
+     */
+    private openProcess(processId: string, stepId: string, itemIndex?: number) {
+        this.dispatchEvent(new CustomEvent("ec-open-process", {
+            detail: {processId, stepId, ...(itemIndex === undefined ? {} : {itemIndex})},
+            bubbles: true, composed: true,
+        }));
+    }
+
+    // ── Editing an inline PROCESS body ───────────────────────────────────────
+
+    /** The whole definition: the body being edited put back into its PROCESS step, level by level. */
+    private composeRoot(): WorkflowDefinition {
+        let child: WorkflowDefinition = this.wf;
+        for (let i = (this.bodyFrames?.length ?? 0) - 1; i >= 0; i--) {
+            const frame = this.bodyFrames[i];
+            const steps = child.steps ?? [];
+            frame.wf = {...frame.wf, steps: (frame.wf.steps ?? []).map(s => s.id === frame.stepId ? {...s, steps} : s)};
+            child = frame.wf;
+        }
+        return child;
+    }
+
+    /**
+     * The body to show for an incoming definition while one is open: the frames are re-pointed at it,
+     * and when the path no longer leads to an inline body (the host replaced the file, the step was
+     * renamed away) every body is closed and the definition is shown as it is.
+     */
+    private reopenBodiesIn(root: WorkflowDefinition): WorkflowDefinition {
+        let level = root;
+        const levels: WorkflowDefinition[] = [];
+        for (const frame of this.bodyFrames) {
+            const step = (level.steps ?? []).find(s => s.id === frame.stepId);
+            if (!step || !hasInlineBody(step)) {
+                this.closeAllBodies(root);
+                return root;
+            }
+            levels.push(level);
+            level = {name: step.name || step.id, steps: step.steps!};
+        }
+        levels.forEach((wf, i) => this.bodyFrames[i].wf = wf);
+        return level;
+    }
+
+    /** Swaps the inline body of `stepId` in as the graph being edited (double click, or the panel's Edit ▸). */
+    private enterBody(stepId: string) {
+        const step = (this.wf.steps ?? []).find(s => s.id === stepId);
+        if (!step || !hasInlineBody(step)) return;
+        this.bodyFrames = [...this.bodyFrames, {
+            stepId, wf: this.wf, positions: this.positions, elkPositioned: this.elkPositioned,
+            expanded: this.expanded, beforeExpansion: this.beforeExpansion,
+            zoomK: this.zoomK, panX: this.panX, panY: this.panY, viewTouched: this.viewTouched,
+            selectedId: this.selectedId,
+            overlayData: this.overlayData,
+        }];
+        this.bodyPath = this.bodyFrames.map(f => f.stepId);
+        this.wf = {name: step.name || step.id, steps: step.steps!};
+        this.overlayData = {};
+        this.expanded = new Set();
+        this.beforeExpansion = null;
+        this.selectedId = null;
+        this.selectedEdge = null;
+        this.positions = {};
+        this.elkPositioned = new Set();
+        this.layoutReady = false;
+        this.didInitialFit = false;
+        this.viewTouched = false;
+        void this.runElkLayout();
+    }
+
+    /** Back out of the innermost `levels` bodies, to where each was opened from — positions, zoom and selection as they were. */
+    private leaveBody(levels = 1) {
+        if ((this.bodyFrames?.length ?? 0) === 0) return;
+        const root = this.composeRoot();
+        let frame: BodyFrame | undefined;
+        for (let i = 0; i < levels && (this.bodyFrames?.length ?? 0); i++) frame = this.bodyFrames.pop();
+        this.bodyFrames = [...this.bodyFrames];
+        this.bodyPath = this.bodyFrames.map(f => f.stepId);
+        const f = frame!;
+        // The level we are back on, with the edits made below it: composeRoot synced every frame.
+        this.wf = (this.bodyFrames?.length ?? 0) ? f.wf : root;
+        this.positions = f.positions;
+        this.elkPositioned = f.elkPositioned;
+        this.expanded = f.expanded;
+        this.beforeExpansion = f.beforeExpansion;
+        this.zoomK = f.zoomK; this.panX = f.panX; this.panY = f.panY; this.viewTouched = f.viewTouched;
+        this.selectedId = f.selectedId;
+        this.selectedEdge = null;
+        this.overlayData = f.overlayData;
+        this.layoutReady = true;
+        // A body that changed size (its badge, an expanded view of it) keeps its place; ELK only
+        // places what has no position yet.
+        void this.runElkLayout();
+    }
+
+    private closeAllBodies(root?: WorkflowDefinition) {
+        if ((this.bodyFrames?.length ?? 0) === 0) return;
+        const outer = this.bodyFrames[0];
+        this.bodyFrames = [];
+        this.bodyPath = [];
+        this.wf = root ?? outer.wf;
+        this.positions = outer.positions;
+        this.elkPositioned = outer.elkPositioned;
+        this.expanded = outer.expanded;
+        this.beforeExpansion = outer.beforeExpansion;
+        this.zoomK = outer.zoomK; this.panX = outer.panX; this.panY = outer.panY; this.viewTouched = outer.viewTouched;
+        this.selectedId = null;
+        this.selectedEdge = null;
+        this.overlayData = outer.overlayData;
+    }
+
+    /** Switches a PROCESS between naming its child and writing it in line; the side switched away from is kept for this session. */
+    private setProcessKind(step: WorkflowStep, kind: "named" | "inline") {
+        if (kind === (hasInlineBody(step) ? "inline" : "named")) return;
+        const stash = this.processKindStash.get(step.id) ?? {};
+        if (kind === "inline") {
+            this.processKindStash.set(step.id, {...stash, childWorkflowDefinitionId: step.childWorkflowDefinitionId});
+            this.updateStep(step.id, {childWorkflowDefinitionId: undefined, steps: stash.steps?.length ? stash.steps : starterBody()});
+        } else {
+            this.processKindStash.set(step.id, {...stash, steps: step.steps});
+            this.updateStep(step.id, {steps: undefined, childWorkflowDefinitionId: stash.childWorkflowDefinitionId});
+        }
+    }
+    private processKindStash = new Map<string, {steps?: WorkflowStep[]; childWorkflowDefinitionId?: string}>();
+
+    private toggleExpanded(id: string) {
+        const next = new Set(this.expanded);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        if (this.expanded.size === 0 && next.size > 0) {
+            this.beforeExpansion = {positions: {...this.positions}, elkPositioned: new Set(this.elkPositioned)};
+        }
+        const anchor = this.positions[id];
+        this.expanded = next;
+        if (next.size === 0 && this.beforeExpansion) {
+            // The last one closed: back to the arrangement from before, untouched.
+            this.positions = this.beforeExpansion.positions;
+            this.elkPositioned = this.beforeExpansion.elkPositioned;
+            this.beforeExpansion = null;
+            this.expansionSignature = "";
+            this.keepOnScreen(id, anchor);
+            return;
+        }
+        void this.layoutForExpansion(id, anchor);
+    }
+
+    /**
+     * A fresh layout with the expanded frames at their real size, so the graph makes room for them
+     * rather than drawing them over their neighbours. Manual and declared positions are set aside
+     * for it (they come back on collapse); they were placed for boxes of another size.
+     */
+    private async layoutForExpansion(anchorId?: string, anchor?: NodePos) {
+        this.expansionSignature = this.currentExpansionSignature();
+        // Every position recomputed (none pinned), but the old ones stay on screen until it lands.
+        this.elkPositioned = new Set();
+        await this.runElkLayout();
+        if (anchorId) this.keepOnScreen(anchorId, anchor);
+    }
+
+    /** Pans so the node that was double clicked stays where the pointer left it. */
+    private keepOnScreen(id: string, before?: NodePos) {
+        const after = this.positions[id];
+        if (!before || !after) return;
+        this.panX -= (after.x - before.x) * this.zoomK;
+        this.panY -= (after.y - before.y) * this.zoomK;
+    }
+
+    /** The expanded frame of a forEach: title, then one card per iteration on a fan in and out. */
+    private renderExpandedShape(step: WorkflowStep, shown: {items: IterationItem[]; hidden: number},
+                                w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
+        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
+        const badge = badgeOf(step);
+        const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
+        const cw = w - 2 * EXP_SIDE;
+        const rowY = (i: number) => EXP_HEAD + i * (ITER_H + ITER_GAP);
+        const midY = h / 2;
+        const fan = (y: number) => svg`
+            <path class="iter-fan" d="M 0 ${midY} C ${EXP_SIDE * 0.7} ${midY}, ${EXP_SIDE * 0.3} ${y}, ${EXP_SIDE} ${y}"/>
+            <path class="iter-fan" d="M ${w - EXP_SIDE} ${y} C ${w - EXP_SIDE * 0.3} ${y}, ${w - EXP_SIDE * 0.7} ${midY}, ${w} ${midY}"/>`;
+        const cards = shown.items.map((item, i) => {
+            const y = rowY(i);
+            const state = (item.state ?? "NOT_STARTED").toLowerCase();
+            const mark = ITERATION_MARKS[item.state ?? ""] ?? "";
+            const tip = iterationTip(item);
+            const name = item.itemLabel || `item ${item.index}`;
+            const shownName = name.length > 28 ? name.slice(0, 27) + "…" : name;
+            return svg`
+                ${fan(y + ITER_H / 2)}
+                <g class="iter-node st-${state} ${item.childProcessId ? "has-child" : ""}" data-iteration="${item.index}"
+                   transform="translate(${EXP_SIDE}, ${y})"
+                   @dblclick="${(e: MouseEvent) => this.onIterationDblClick(e, step.id, item)}">
+                    <title>${tip}</title>
+                    <rect width="${cw}" height="${ITER_H}" rx="6"/>
+                    <text class="iter-label" x="9" y="${ITER_H / 2 + 4}">${shownName}</text>
+                    ${item.childProcessId ? svg`<text class="iter-child" x="${cw - 26}" y="${ITER_H / 2 + 4}" text-anchor="middle">↗</text>` : nothing}
+                    <text class="iter-mark" x="${cw - 10}" y="${ITER_H / 2 + 4}" text-anchor="middle">${mark}</text>
+                </g>`;
+        });
+        const more = shown.hidden > 0 ? svg`
+            ${fan(rowY(shown.items.length) + ITER_H / 2)}
+            <g class="iter-more" transform="translate(${EXP_SIDE}, ${rowY(shown.items.length)})">
+                <title>The Steps tab lists every iteration.</title>
+                <rect width="${cw}" height="${ITER_H}" rx="6"/>
+                <text x="${cw / 2}" y="${ITER_H / 2 + 4}" text-anchor="middle">+${shown.hidden} more</text>
+            </g>` : nothing;
+        return svg`
+            <text class="node-badge" x="2" y="-7">${badgeText}</text>
+            <rect class="node-shape node-expanded" width="${w}" height="${h}" rx="12"
+                  fill="${st.fill}" stroke="${st.stroke}" stroke-width="1.4" style="--ec-tint: ${st.stroke}"/>
+            <g class="node-symbol" transform="translate(${w - 23}, 9)"
+               fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
+               stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
+            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-id" x="14" y="34">${step.id} · double-click to collapse</text>
+            ${cards}
+            ${more}`;
+    }
+
+    /**
+     * The expanded frame of an inline PROCESS body: title, then one lane per run — its label and
+     * state in the header, the body's steps inside coloured by how they stand in that run — on the
+     * same fan in and out as the iteration cards. A lane not live (a definition, or no run yet) draws
+     * the body once with no state.
+     */
+    private renderLanesShape(step: WorkflowStep, view: {lanes: BodyLane[]; hidden: number; body: BodyLayout},
+                             w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
+        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
+        const badge = badgeOf(step);
+        const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
+        const lw = w - 2 * EXP_SIDE;
+        const lh = laneSize(view.body).h;
+        const laneY = (i: number) => EXP_HEAD + i * (lh + LANE_GAP);
+        const midY = h / 2;
+        const fan = (y: number) => svg`
+            <path class="iter-fan" d="M 0 ${midY} C ${EXP_SIDE * 0.7} ${midY}, ${EXP_SIDE * 0.3} ${y}, ${EXP_SIDE} ${y}"/>
+            <path class="iter-fan" d="M ${w - EXP_SIDE} ${y} C ${w - EXP_SIDE * 0.3} ${y}, ${w - EXP_SIDE * 0.7} ${midY}, ${w} ${midY}"/>`;
+        // Centred in the lane's width when the frame is wider than the body (a short body, a long title).
+        const bodyX = LANE_PAD_X + Math.max(0, (lw - laneSize(view.body).w) / 2);
+        const at = new Map(view.body.nodes.map(n => [n.step.id, {
+            x: bodyX + n.col * (BODY_W + BODY_COL_GAP),
+            y: LANE_HEAD + n.row * (BODY_H + BODY_ROW_GAP),
+        }]));
+        const lanes = view.lanes.map((lane, i) => {
+            const y = laneY(i);
+            const laneState = lane.live ? (lane.state ?? "NOT_STARTED").toLowerCase() : "declared";
+            const mark = lane.live ? (ITERATION_MARKS[lane.state ?? ""] ?? "") : "";
+            const title = lane.title.length > 34 ? lane.title.slice(0, 33) + "…" : lane.title;
+            const edges = view.body.edges.map(e => {
+                const a = at.get(e.from), b = at.get(e.to);
+                if (!a || !b) return nothing;
+                const x1 = a.x + BODY_W, y1 = a.y + BODY_H / 2, x2 = b.x, y2 = b.y + BODY_H / 2;
+                const mx = (x1 + x2) / 2;
+                return svg`<path class="body-edge" d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2 - 3} ${y2}"/>
+                           <path class="body-arrow" d="M ${x2 - 6} ${y2 - 3} L ${x2} ${y2} L ${x2 - 6} ${y2 + 3} Z"/>`;
+            });
+            const nodes = view.body.nodes.map(n => {
+                const p = at.get(n.step.id)!;
+                const s = lane.live ? lane.states[n.step.id] : undefined;
+                const cls = lane.live ? (s ?? "NOT_STARTED").toLowerCase() : "declared";
+                const name = n.step.name || n.step.id;
+                const shown = name.length > BODY_LABEL_CHARS ? name.slice(0, BODY_LABEL_CHARS - 1) + "…" : name;
+                const tint = styleOf(n.step.type).stroke;
+                return svg`
+                    <g class="iter-node body-node st-${cls}" transform="translate(${p.x}, ${p.y})" style="--ec-tint: ${tint}">
+                        <title>${name} (${n.step.id}) · ${n.step.type}${lane.live ? " — " + (s ?? "not reached") : ""}</title>
+                        <rect width="${BODY_W}" height="${BODY_H}" rx="6"/>
+                        <text class="iter-label" x="8" y="${BODY_H / 2 + 4}">${shown}</text>
+                        ${lane.live && s ? svg`<text class="iter-mark" x="${BODY_W - 9}" y="${BODY_H / 2 + 4}" text-anchor="middle">${ITERATION_MARKS[s] ?? ""}</text>` : nothing}
+                    </g>`;
+            });
+            return svg`
+                ${fan(y + lh / 2)}
+                <g class="body-lane st-${laneState} ${lane.childProcessId ? "has-child" : ""}" data-lane="${lane.key}"
+                   transform="translate(${EXP_SIDE}, ${y})">
+                    <rect class="lane-box" width="${lw}" height="${lh}" rx="8"/>
+                    <g class="lane-head" @dblclick="${(e: MouseEvent) => this.onLaneDblClick(e, step.id, lane)}">
+                        <title>${lane.tip}</title>
+                        <rect class="lane-head-hit" width="${lw}" height="${LANE_HEAD - 2}" rx="8"/>
+                        <text class="lane-title" x="10" y="15">${title}</text>
+                        ${lane.childProcessId ? svg`<text class="iter-child" x="${lw - 26}" y="15" text-anchor="middle">↗</text>` : nothing}
+                        <text class="lane-mark" x="${lw - 10}" y="15" text-anchor="middle">${mark}</text>
+                    </g>
+                    ${edges}
+                    ${nodes}
+                </g>`;
+        });
+        const more = view.hidden > 0 ? svg`
+            ${fan(laneY(view.lanes.length) + ITER_H / 2)}
+            <g class="iter-more" transform="translate(${EXP_SIDE}, ${laneY(view.lanes.length)})">
+                <title>The Steps tab lists every iteration.</title>
+                <rect width="${lw}" height="${ITER_H}" rx="6"/>
+                <text x="${lw / 2}" y="${ITER_H / 2 + 4}" text-anchor="middle">+${view.hidden} more</text>
+            </g>` : nothing;
+        return svg`
+            <text class="node-badge" x="2" y="-7">${badgeText}</text>
+            <rect class="node-shape node-expanded" width="${w}" height="${h}" rx="12"
+                  fill="${st.fill}" stroke="${st.stroke}" stroke-width="1.4" style="--ec-tint: ${st.stroke}"/>
+            <g class="node-symbol" transform="translate(${w - 23}, 9)"
+               fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
+               stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
+            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-id" x="14" y="34">${step.id}${step.forEach ? " · ×" + (this.overlayData[step.id]?.iterations?.total ?? "N") : ""} · double-click to collapse</text>
+            ${lanes}
+            ${more}`;
+    }
+
     // ── Canvas size ───────────────────────────────────────────────────────────
 
     private canvasSize() {
@@ -2243,7 +3016,7 @@ export class MateuWorkflowElk extends LitElement {
         for (const s of this.wf.steps ?? []) {
             const p = this.positions[s.id];
             if (!p) continue;
-            const sz = sizeOf(s.type);
+            const sz = this.sizeOfStep(s);
             w = Math.max(w, p.x + sz.w + PAD);
             h = Math.max(h, p.y + sz.h + PAD);
         }
@@ -2256,7 +3029,7 @@ export class MateuWorkflowElk extends LitElement {
         if (steps.length === 0) return null;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const s of steps) {
-            const p = this.positions[s.id], sz = sizeOf(s.type);
+            const p = this.positions[s.id], sz = this.sizeOfStep(s);
             minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
             maxX = Math.max(maxX, p.x + sz.w); maxY = Math.max(maxY, p.y + sz.h + 18); // +caption
         }
@@ -2265,19 +3038,57 @@ export class MateuWorkflowElk extends LitElement {
 
     private clampZoom(k: number) { return Math.max(0.1, Math.min(2.5, k)); }
 
-    /** Scale + centre the whole graph so it all fits inside the visible canvas area. */
+    /**
+     * Scale + centre the whole graph so it all fits inside the visible canvas area — and clear of
+     * the minimap. Fitted to the whole canvas first; when that puts a node under the minimap (at
+     * 1280×720 the right-most END sat beneath it), fitted again beside it or above it, whichever
+     * keeps the graph larger. A collapsed minimap is a small button and is cleared the same way.
+     */
     private fitToView = () => {
         const b = this.graphBounds();
         if (!b || this.viewW === 0 || this.viewH === 0) return;
-        const raw = Math.min(this.viewW / b.w, this.viewH / b.h);
-        // Embedded, start from the standard size (1:1) and only shrink to fit — never enlarge past
-        // natural size to fill an empty panel. Expanded (fullscreen), the point is to use the whole
-        // screen, so scale up to fill too. Either way, centre it in the viewport.
-        const k = this.clampZoom(this.fullscreen ? raw : Math.min(1, raw));
-        this.zoomK = k;
-        this.panX = (this.viewW - k * b.w) / 2 - k * b.minX;
-        this.panY = (this.viewH - k * b.h) / 2 - k * b.minY;
+        const fitIn = (w: number, h: number) => {
+            const raw = Math.min(Math.max(1, w) / b.w, Math.max(1, h) / b.h);
+            // Embedded, start from the standard size (1:1) and only shrink to fit — never enlarge past
+            // natural size to fill an empty panel. Expanded (fullscreen), the point is to use the whole
+            // screen, so scale up to fill too. Either way, centre it in the area given.
+            const k = this.clampZoom(this.fullscreen ? raw : Math.min(1, raw));
+            return {k, panX: (w - k * b.w) / 2 - k * b.minX, panY: (h - k * b.h) / 2 - k * b.minY};
+        };
+        let fit = fitIn(this.viewW, this.viewH);
+        const mini = this.minimapRect(b);
+        if (mini && this.nodeUnder(mini, fit.k, fit.panX, fit.panY)) {
+            const gap = 2 * MINIMAP_MARGIN;
+            const beside = fitIn(this.viewW - mini.w - gap, this.viewH);
+            const above = fitIn(this.viewW, this.viewH - mini.h - gap);
+            fit = beside.k >= above.k ? beside : above;
+        }
+        this.zoomK = fit.k;
+        this.panX = fit.panX;
+        this.panY = fit.panY;
+        this.viewTouched = false;
     };
+
+    /** The minimap's box on screen (canvas coords, margin included), or null when none is drawn. */
+    private minimapRect(b = this.graphBounds()): {x: number; y: number; w: number; h: number} | null {
+        if (!b || !this.showsMinimap()) return null;
+        const size = this.minimapCollapsed ? {w: MINIMAP_BUTTON, h: MINIMAP_BUTTON} : minimapSize(b);
+        const w = size.w + 2, h = size.h + 2;   // + its border
+        return {x: this.viewW - MINIMAP_MARGIN - w, y: this.viewH - MINIMAP_MARGIN - h, w, h};
+    }
+
+    /** Whether any node (caption included) lands on {@code r} at zoom {@code k} and pan. */
+    private nodeUnder(r: {x: number; y: number; w: number; h: number}, k: number, panX: number, panY: number): boolean {
+        const slack = 6;
+        return (this.wf.steps ?? []).some(s => {
+            const p = this.positions[s.id];
+            if (!p) return false;
+            const sz = this.sizeOfStep(s);
+            const x1 = p.x * k + panX, y1 = p.y * k + panY;
+            const x2 = (p.x + sz.w) * k + panX, y2 = (p.y + sz.h + 18) * k + panY;
+            return x2 > r.x - slack && x1 < r.x + r.w + slack && y2 > r.y - slack && y1 < r.y + r.h + slack;
+        });
+    }
 
     /**
      * The whole graph as a standalone SVG document: everything at 1:1 regardless of the current
@@ -2433,6 +3244,7 @@ export class MateuWorkflowElk extends LitElement {
         const sx = (cx - this.panX) / this.zoomK, sy = (cy - this.panY) / this.zoomK;
         this.panX = cx - sx * newK; this.panY = cy - sy * newK;
         this.zoomK = newK;
+        this.viewTouched = true;
     };
 
     private onCanvasMouseDown = (e: MouseEvent) => {
@@ -2451,24 +3263,27 @@ export class MateuWorkflowElk extends LitElement {
     private onPanMove = (e: MouseEvent) => {
         if (!this.panning) return;
         const dx = e.clientX - this.panStart.x, dy = e.clientY - this.panStart.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) this.panMoved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 3) { this.panMoved = true; this.viewTouched = true; }
         this.panX = this.panStart.panX + dx; this.panY = this.panStart.panY + dy;
     };
     private onPanUp = () => {
         this.panning = false;
         window.removeEventListener("mousemove", this.onPanMove);
         window.removeEventListener("mouseup", this.onPanUp);
-        if (!this.panMoved) {                                 // a plain click clears the selection
+        if (!this.panMoved && !this.nodePressed) {            // a plain click clears the selection
             this.selectedId = null;
             this.selectedEdge = null;
+            this.pinnedId = null;
             this.clearFocus();
         }
+        this.nodePressed = false;
     };
 
     /** Recentre the viewport on a scene point (used by minimap click/drag). */
     private centerOn(sceneX: number, sceneY: number) {
         this.panX = this.viewW / 2 - this.zoomK * sceneX;
         this.panY = this.viewH / 2 - this.zoomK * sceneY;
+        this.viewTouched = true;
     }
 
     /** Center-plus-size box of a step (by id), honouring its per-type shape size. */
@@ -2476,7 +3291,7 @@ export class MateuWorkflowElk extends LitElement {
         const pos = this.positions[id];
         const step = (this.wf.steps ?? []).find(s => s.id === id);
         if (!pos || !step) return null;
-        const {w, h} = sizeOf(step.type);
+        const {w, h} = this.sizeOfStep(step);
         return {x: pos.x + w / 2, y: pos.y + h / 2, w, h};
     }
 
@@ -2501,9 +3316,10 @@ export class MateuWorkflowElk extends LitElement {
     private computeEdges(): {key: string; from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; pts: Pt[]}[] {
         const steps = this.wf.steps ?? [];
         const targets = compTargets(steps);
+        const timeouts = timeoutRoutes(steps);
         const raw: {from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean}[] = [];
         for (const s of steps) {
-            for (const {stepId: f} of flowLinksOf(s, targets)) {
+            for (const {stepId: f} of flowLinksOf(s, targets, timeouts)) {
                 if (this.boxForId(f) && this.boxForId(s.id)) raw.push({from: f, to: s.id, comp: false, timeout: false});
             }
         }
@@ -2641,6 +3457,13 @@ export class MateuWorkflowElk extends LitElement {
 
     private onNodeClick(e: MouseEvent, id: string) {
         e.stopPropagation();
+        this.nodePressed = false;
+        // In a monitoring view a click pins the step's card open (and a second click unpins it):
+        // hover only shows it while the pointer is there, and the card is what the click was for.
+        if (this.hasStateOverlay() && !e.shiftKey) {
+            this.pinnedId = this.pinnedId === id ? null : id;
+            this.cancelHoverHide();
+        }
         this.dispatchEvent(new CustomEvent("ec-step-selected", {
             detail: {stepId: id}, bubbles: true, composed: true,
         }));
@@ -2996,7 +3819,7 @@ export class MateuWorkflowElk extends LitElement {
             if (g) g.classList.toggle("err", this.pulseColor[s.id] === "#dc2626" && dt < 0.5);
             if (dt > 0.6) { ring.setAttribute("opacity", "0"); continue; }
             const k = dt / 0.6;
-            const base = Math.max(sizeOf(s.type).w, sizeOf(s.type).h) / 2;
+            const base = Math.max(this.sizeOfStep(s).w, this.sizeOfStep(s).h) / 2;
             ring.style.fill = this.pulseColor[s.id] || "";  // red on error nodes, else default
             ring.setAttribute("r", String(base + k * 16));
             ring.setAttribute("opacity", String((1 - k) * 0.45));
@@ -3015,13 +3838,31 @@ export class MateuWorkflowElk extends LitElement {
                          x2="${this.linkCursor.x}" y2="${this.linkCursor.y}"/>`;
     }
 
-    /** A modux-style minimap: the whole graph in miniature with the current viewport framed. */
+    /** Whether the graph is big enough to have a minimap at all (collapsed or not). */
+    private showsMinimap(): boolean {
+        return (this.wf.steps ?? []).length >= 2 && this.viewW > 0 && !!this.graphBounds();
+    }
+
+    /** Collapses or restores the minimap, remembered per browser (best effort: storage may be off). */
+    private toggleMinimap(collapsed: boolean) {
+        this.minimapCollapsed = collapsed;
+        try { window.localStorage.setItem(MINIMAP_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch { /* not remembered */ }
+    }
+
+    /**
+     * A modux-style minimap: the whole graph in miniature with the current viewport framed. It can
+     * be collapsed to a small button (and the fit clears whichever of the two is drawn).
+     */
     private renderMinimap() {
         const b = this.graphBounds();
-        if (!b || (this.wf.steps ?? []).length < 2 || this.viewW === 0) return nothing;
-        const MW = 168, MH = 116;
-        const scale = Math.min(MW / b.w, MH / b.h);
-        const mw = b.w * scale, mh = b.h * scale;
+        if (!b || !this.showsMinimap()) return nothing;
+        if (this.minimapCollapsed) {
+            return html`
+                <button class="minimap-open" title="Show the minimap"
+                        @mousedown="${(e: MouseEvent) => e.stopPropagation()}"
+                        @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleMinimap(false); }}">${iconMinimap}</button>`;
+        }
+        const {w: mw, h: mh, scale} = minimapSize(b);
         // The scene rectangle currently visible on screen, in scene coords.
         const vx = -this.panX / this.zoomK, vy = -this.panY / this.zoomK;
         const vw = this.viewW / this.zoomK, vh = this.viewH / this.zoomK;
@@ -3040,12 +3881,15 @@ export class MateuWorkflowElk extends LitElement {
                     ${(this.wf.steps ?? []).map(s => {
                         const p = this.positions[s.id];
                         if (!p) return nothing;
-                        const sz = sizeOf(s.type), st = styleOf(s.type);
+                        const sz = this.sizeOfStep(s), st = styleOf(s.type);
                         return svg`<rect class="mini-node" x="${p.x - b.minX}" y="${p.y - b.minY}" width="${sz.w}" height="${sz.h}"
                                          rx="4" fill="${st.fill}" stroke="${st.stroke}" stroke-width="2" style="--ec-tint: ${st.stroke}"/>`;
                     })}
                     <rect class="mini-view" x="${vx - b.minX}" y="${vy - b.minY}" width="${vw}" height="${vh}"/>
                 </svg>
+                <button class="minimap-close" title="Hide the minimap"
+                        @mousedown="${(e: MouseEvent) => e.stopPropagation()}"
+                        @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleMinimap(true); }}">×</button>
             </div>`;
     }
 
@@ -3175,11 +4019,12 @@ export class MateuWorkflowElk extends LitElement {
             <div class="root ${this.fullscreen ? "fullscreen" : ""}"
                  tabindex="0" @keydown="${this.onKeyDown}">
                 ${this.readOnly ? nothing : this.renderToolbar()}
-                ${this.showMeta ? this.renderMeta() : ""}
+                ${this.showMeta && (this.bodyFrames?.length ?? 0) === 0 ? this.renderMeta() : ""}
                 ${this.layoutError ? html`<div class="error">⚠ ${this.layoutError}</div>` : ""}
                 <div class="workspace">
                     ${this.readOnly ? nothing : this.renderPalette()}
                     <div class="canvas-wrap">
+                        ${this.renderBodyCrumbs()}
                         ${this.renderViewbar()}
                         <svg width="100%" height="100%" class="canvas ${this.panning ? "panning" : ""}"
                              @mousedown="${this.onCanvasMouseDown}">
@@ -3229,6 +4074,24 @@ export class MateuWorkflowElk extends LitElement {
                     </div>` : nothing}
             </div>
         `;
+    }
+
+    /** Where the graph is while an inline body is being edited: the definition › each PROCESS › …, each one a way back. */
+    private renderBodyCrumbs() {
+        if ((this.bodyFrames?.length ?? 0) === 0) return nothing;
+        const names = this.bodyFrames.map((f, i) => {
+            const step = (f.wf.steps ?? []).find(s => s.id === f.stepId);
+            return {label: i === 0 ? (f.wf.name || "workflow") : "", step: step?.name || f.stepId};
+        });
+        const depth = (this.bodyFrames?.length ?? 0);
+        return html`
+            <div class="body-crumbs" role="navigation" aria-label="Inline body path">
+                <button class="crumb" title="Back to the workflow" @click="${() => this.leaveBody(depth)}">${names[0].label}</button>
+                ${names.map((n, i) => html`<span class="crumb-sep">›</span>${i === depth - 1
+                    ? html`<span class="crumb current" title="Editing the inline body of ${n.step}">${n.step} <em>(inline body)</em></span>`
+                    : html`<button class="crumb" @click="${() => this.leaveBody(depth - 1 - i)}">${n.step}</button>`}`)}
+                <button class="crumb-back nbtn" title="Back (Esc)" @click="${() => this.leaveBody()}">↩ Back</button>
+            </div>`;
     }
 
     /** The left rail: one draggable chip per step type. Drag a chip onto the canvas to create it. */
@@ -3332,8 +4195,8 @@ export class MateuWorkflowElk extends LitElement {
         const status = this.declaredState();
         return html`
             <div class="toolbar">
-                <span class="wf-name">${this.wf.name}</span>
-                <span class="badge badge-${status.toLowerCase()}">${status}</span>
+                <span class="wf-name">${(this.bodyFrames?.length ?? 0) ? this.bodyFrames[0].wf.name : this.wf.name}</span>
+                ${(this.bodyFrames?.length ?? 0) ? nothing : html`<span class="badge badge-${status.toLowerCase()}">${status}</span>`}
                 <div style="flex:1"></div>
                 ${this.hostExecution && !this.readOnly ? html`
                     <button class="nbtn run-workflow" ?disabled="${this.hostExecutionStopping}" title="Run this workflow on the configured test engine"
@@ -3350,11 +4213,13 @@ export class MateuWorkflowElk extends LitElement {
                     ${iconSitemap}
                     Re-layout
                 </button>
-                ${!this.readOnly ? html`
+                ${!this.readOnly && (this.bodyFrames?.length ?? 0) === 0 ? html`
                     <button class="nbtn" @click="${() => this.showMeta = !this.showMeta}">
                         ${iconCog}
                         Settings
                     </button>
+                ` : nothing}
+                ${!this.readOnly ? html`
                     <button class="nbtn ${this.showHelp ? "on" : ""}" title="Editing gestures"
                             @click="${() => this.showHelp = !this.showHelp}">
                         <span class="help-q">?</span>
@@ -3384,6 +4249,7 @@ export class MateuWorkflowElk extends LitElement {
                 ${row("Click a line", "edit that link's precondition")}
                 ${row("Delete", "remove the selected step or line")}
                 ${row("Drag a node", "move it · drag the canvas to pan · wheel to zoom")}
+                ${row("Double-click inline PROCESS", "edit its body in place of the graph · Esc goes back")}
             </div>
         `;
     }
@@ -3480,6 +4346,13 @@ export class MateuWorkflowElk extends LitElement {
     private renderEdges() {
         const edges = this.computeEdges();
         this.edgeCache = new Map(edges.map(e => [e.key, e.pts])); // token & guards reuse these routes
+        let rects: Rect[] | null = null;
+        const nodeRects = () => rects ??= (this.wf.steps ?? []).flatMap(st => {
+            const pos = this.positions[st.id];
+            if (!pos) return [];
+            const {w, h} = this.sizeOfStep(st);
+            return [{x: pos.x, y: pos.y, w, h}];
+        });
         const prior: [Pt, Pt][] = [];
         const out: unknown[] = [];
         const mon = this.hasStateOverlay();
@@ -3508,9 +4381,13 @@ export class MateuWorkflowElk extends LitElement {
                 : svg`<path class="edge ${monDim} ${focusDim} ${sel}" data-edge="${e.key}"
                              d="${d}" marker-end="url(#ec-arrow)"/>`);
             // A clock chip with the timeout, mid-route, so the on-timeout branch reads at a glance.
+            // Placed clear of the nodes: a short hop into the next layer would otherwise put the chip
+            // over the card it leads to.
             if (e.timeout) {
                 const src = (this.wf.steps ?? []).find(s => s.id === e.from);
-                out.push(this.renderTimeoutChip(polylinePointAt(e.pts, 0.5), src?.timeout ?? 0, e.key));
+                const timeoutMs = src?.timeout ?? 0, deadline = !!src?.deadline;
+                const at = clearPointOn(e.pts, timeoutChipSize(timeoutChipText(timeoutMs, deadline)), nodeRects());
+                out.push(this.renderTimeoutChip(at, timeoutMs, e.key, deadline, monDim));
             }
             // A 1.6px line is not a click target. This invisible one rides on top of the painted
             // route and is the thing the pointer actually hits — drawn after, so it is never
@@ -3550,7 +4427,7 @@ export class MateuWorkflowElk extends LitElement {
         for (const step of steps) {
             const pos = this.positions[step.id];
             if (!pos) continue;
-            const {w, h} = sizeOf(step.type);
+            const {w, h} = this.sizeOfStep(step);
             taken.push({x: pos.x, y: pos.y, w, h});
         }
         const chips: {key: string; chip: unknown}[] = [];
@@ -3570,7 +4447,7 @@ export class MateuWorkflowElk extends LitElement {
 
         // Only the links that are drawn: a chip on the undrawn compensation anchor would float
         // over the canvas attached to nothing.
-        for (const link of flowLinksOf(step, this.compensationTargets())) {
+        for (const link of flowLinksOf(step, this.compensationTargets(), timeoutRoutes(this.wf.steps ?? []))) {
             const expr = link.expression?.trim();
             if (!expr) continue;
             const edgeKey = `${link.stepId}->${step.id}`;
@@ -3587,7 +4464,7 @@ export class MateuWorkflowElk extends LitElement {
 
         const stepExpr = step.preconditionExpression?.trim();
         if (stepExpr) {
-            const {w} = sizeOf(step.type);
+            const {w} = this.sizeOfStep(step);
             // Above the node, centred on it: this one is about the step, not about a way in.
             const size = guardChipSize(stepExpr);
             const at = clearOf({x: to.x + w / 2, y: to.y - 40}, size, taken,
@@ -3658,14 +4535,16 @@ export class MateuWorkflowElk extends LitElement {
         `;
     }
 
-    /** A "⏱ 30s" chip on the on-timeout edge, showing the source step's timeout. */
-    private renderTimeoutChip(at: Pt, timeoutMs: number, edgeKey: string) {
-        const text = "⏱ " + formatTimeout(timeoutMs);
-        const w = Math.max(34, text.length * 6.3 + 20);
-        const h = 19;
+    /**
+     * A "⏱ timeout 30s" chip on the on-timeout edge: says the route is taken when the source runs
+     * out of time, and how long it has — or "deadline" for one bounded by a moment, not a duration.
+     */
+    private renderTimeoutChip(at: Pt, timeoutMs: number, edgeKey: string, deadline = false, monDim = "") {
+        const text = timeoutChipText(timeoutMs, deadline);
+        const {w, h} = timeoutChipSize(text);
         const focusDim = this.focusPaint && !this.focusPaint.edges.has(edgeKey) ? "focus-dim" : "";
         return svg`
-            <g class="timeout-chip ${focusDim}" data-edge="${edgeKey}"
+            <g class="timeout-chip ${focusDim} ${monDim}" data-edge="${edgeKey}"
                transform="translate(${at.x}, ${at.y})">
                 <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="9.5"/>
                 <text x="0" y="3.6" text-anchor="middle">${text}</text>
@@ -3676,19 +4555,29 @@ export class MateuWorkflowElk extends LitElement {
     /** A small violet chip under a task card: what a forEach runs over, or what a repeat waits for. */
     private renderMiBadge(label: string, w: number, h: number, kind: string) {
         const text = label.length > LOOP_CHIP_CHARS ? label.slice(0, LOOP_CHIP_CHARS - 1) + "…" : label;
-        const cw = Math.max(30, text.length * 6 + 14);
+        // The leading glyph (∥ ⇣ ↻) on its own, at a size where its strokes read as what they are: at
+        // 10px bold, "∥" collapsed into a short bar that read as a clipped "I".
+        const glyph = /^[∥⇣↻↺]\s/.test(text) ? text.slice(0, 1) : "";
+        const rest = glyph ? text.slice(2) : text;
+        // Sized for 10px bold with room to spare: 6px a character undercounted wide letters and the
+        // text spilled over the pill's ends.
+        const cw = Math.max(30, Math.ceil(rest.length * 6.6 + (glyph ? 14 : 0) + 18));
+        // A forEach's card is drawn as a stack peeking 8px below it: the chip goes under the stack,
+        // not across its edges.
+        const y = kind === "mi-foreach" ? h + 12 : h + 4;
         return svg`
-            <g class="mi-badge ${kind}" transform="translate(${w / 2 - cw / 2}, ${h + 4})">
+            <g class="mi-badge ${kind}" transform="translate(${w / 2 - cw / 2}, ${y})">
                 <title>${label}</title>
-                <rect width="${cw}" height="16" rx="8"/>
-                <text x="${cw / 2}" y="11.5" text-anchor="middle">${text}</text>
+                <rect width="${cw}" height="18" rx="9"/>
+                <text x="${cw / 2}" y="9" dominant-baseline="central" text-anchor="middle">${glyph
+                    ? svg`<tspan class="mi-glyph">${glyph}</tspan> ${rest}` : rest}</text>
             </g>`;
     }
 
     private renderNode(step: WorkflowStep) {
         const pos = this.positions[step.id] ?? {x: PAD, y: PAD};
         const st = styleOf(step.type);
-        const {w, h} = sizeOf(step.type);
+        const {w, h} = this.sizeOfStep(step);
         const sel = this.selectedId === step.id ? "sel" : "";
         const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
 
@@ -3700,9 +4589,18 @@ export class MateuWorkflowElk extends LitElement {
         if (isEventType(step.type)) {
             // BPMN event: circle (START thin green, END thick red), name below.
             const kind = step.type === "END" ? "ev-end" : "ev-start";
+            // An END that rolls the process back (compensate: true) carries BPMN's compensation
+            // marker: two triangles pointing back, "rewind".
+            const cx = w / 2, cy = h / 2;
+            const rewind = step.type === "END" && step.compensate === true
+                ? svg`<path class="ev-compensate" data-compensate-marker="${step.id}"
+                            d="M${cx},${cy - 6} L${cx - 8},${cy} L${cx},${cy + 6} Z M${cx + 8},${cy - 6} L${cx},${cy} L${cx + 8},${cy + 6} Z"
+                            fill="${st.stroke}" style="--ec-tint: ${st.stroke}"/>`
+                : svg``;
             shape = svg`
                 <circle class="node-shape ${kind}" cx="${w / 2}" cy="${h / 2}" r="${w / 2 - 3}"
                         fill="${st.fill}" stroke="${st.stroke}" style="--ec-tint: ${st.stroke}"/>
+                ${rewind}
                 <text class="node-caption" x="${w / 2}" y="${h + 15}" text-anchor="middle">${label}</text>`;
         } else if (isGatewayType(step.type)) {
             // BPMN gateway diamond. Parallel (FORK / AND-JOIN) shows "+", exclusive (XOR-JOIN and
@@ -3717,6 +4615,10 @@ export class MateuWorkflowElk extends LitElement {
                 <polygon class="node-shape gateway" points="${pts}" fill="${st.fill}" stroke="${st.stroke}" style="--ec-tint: ${st.stroke}"/>
                 ${glyph}
                 <text class="node-caption" x="${w / 2}" y="${h + 15}" text-anchor="middle">${label}</text>`;
+        } else if (this.expandedView(step)) {
+            const view = this.expandedView(step)!;
+            shape = view.kind === "cards" ? this.renderExpandedShape(step, view, w, h, st)
+                : this.renderLanesShape(step, view, w, h, st);
         } else {
             // BPMN task: rounded card with a corner glyph, an uppercase caption, title + id.
             const badge = badgeOf(step);
@@ -3806,6 +4708,15 @@ export class MateuWorkflowElk extends LitElement {
                 <path class="ov-bar" d="M -4.6 0 L 4.6 0"/>
             </g>` : nothing;
 
+        // A step that ran on an earlier pass of a loop and whose later pass was cancelled: it keeps
+        // the tick of the run that happened, and a small grey bar beside it says the next one did not.
+        const cancelledPass = ov?.cancelledPass && ov.state === "COMPLETED" ? svg`
+            <g class="ov-cancel ov-cancel-pass" transform="translate(${w - 30}, ${h - 4})">
+                <title>Run ${ov.cancelledPass} was cancelled</title>
+                <circle r="8"/>
+                <path class="ov-bar" d="M -3.4 0 L 3.4 0"/>
+            </g>` : nothing;
+
         // An amber clock on timed-out steps: a timeout is not a plain error — the step ran out of
         // time rather than failing outright — so it gets its own badge and colour in that corner.
         const timedOut = ov?.state === "TIMEOUT" ? svg`
@@ -3832,8 +4743,11 @@ export class MateuWorkflowElk extends LitElement {
         // "×3", the times it ran. Top edge, centred — clear of every corner badge.
         const it = ov?.iterations;
         const iterLabel = it ? `${it.completed}/${it.total}` : (ov?.runs && ov.runs > 1 ? `×${ov.runs}` : "");
+        // Right-aligned rather than centred, clear of the count badge in the corner: centred, it sat on
+        // the caption above the card ("INLINE · 3 STEPS") and hid half of it.
+        const iterHalf = (iterLabel.length * 6.8 + 16) / 2;
         const iterationsBadge = iterLabel ? svg`
-            <g class="ov-iterations" transform="translate(${w / 2}, -2)">
+            <g class="ov-iterations" transform="translate(${Math.max(w / 2, w - 18 - iterHalf)}, -2)">
                 <title>${it ? `${it.completed} of ${it.total} iterations completed, ${it.active} in flight, ${it.failed} failed`
                     : `Ran ${ov!.runs} times`}</title>
                 <rect x="${-(iterLabel.length * 3.4 + 8)}" y="-8" width="${iterLabel.length * 6.8 + 16}" height="16" rx="8"
@@ -3860,13 +4774,16 @@ export class MateuWorkflowElk extends LitElement {
             </g>` : nothing;
 
         const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`;
-        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) ? "mon-dim" : "";
+        // An expanded forEach is never dimmed: it was opened to be read, and its iterations carry
+        // their own states (the container may still read PENDING while they run).
+        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) ? "mon-dim" : "";
         const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
         return svg`
             <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""}"
                style="${heatOn ? `--heat:${heatPct}` : ""}" data-node="${step.id}" transform="translate(${pos.x},${pos.y})"
                @mousedown="${(e: MouseEvent) => this.onNodeMouseDown(e, step.id)}"
                @click="${(e: MouseEvent) => this.onNodeClick(e, step.id)}"
+               @dblclick="${(e: MouseEvent) => this.onNodeDblClick(e, step.id)}"
                @mouseenter="${() => this.onNodeHover(step.id)}"
                @mouseleave="${() => this.onNodeHover(null)}">
                 ${pulse}
@@ -3876,6 +4793,7 @@ export class MateuWorkflowElk extends LitElement {
                 ${done}
                 ${failed}
                 ${cancelled}
+                ${cancelledPass}
                 ${timedOut}
                 ${injectedBadge}
                 ${triggerBadge}
@@ -3925,11 +4843,12 @@ export class MateuWorkflowElk extends LitElement {
      * moving onto it keeps it open (see {@link cancelHoverHide}).
      */
     private renderOverlayTooltip() {
-        const id = this.hoverId;
+        const id = this.hoverId ?? this.pinnedId;
         if (!id) return nothing;
         // Not while a gesture is under way: a card trailing a dragged node, or sitting over the
-        // node a line is being drawn to, is in the way of the very thing the pointer is doing.
-        if (this.draggingId || this.linkingFrom || this.panning || this.palettePlacing) return nothing;
+        // node a line is being drawn to, is in the way of the very thing the pointer is doing. A
+        // press that has not moved is not a pan yet — it is the click that pins the card.
+        if (this.draggingId || this.linkingFrom || (this.panning && this.panMoved) || this.palettePlacing) return nothing;
         const ov = this.overlayData[id];
         const step = this.wf.steps.find(s => s.id === id);
         const pos = this.positions[id];
@@ -3937,7 +4856,7 @@ export class MateuWorkflowElk extends LitElement {
         // Monitoring view with something to say about this step -> the diagnostic card. A step the
         // run has not reached has no overlay entry, and it still gets its name card.
         if (!ov || !this.hasStateOverlay()) return this.renderNameTip(step, pos);
-        const {h} = sizeOf(step?.type ?? "ACTION");
+        const {h} = step ? this.sizeOfStep(step) : sizeOf("ACTION");
         const left = this.panX + pos.x * this.zoomK;
         const top = this.panY + (pos.y + h) * this.zoomK + 8;
         const fmt = (s?: string) => s ? s.replace("T", " ").slice(0, 16) : "";
@@ -3946,6 +4865,8 @@ export class MateuWorkflowElk extends LitElement {
         // Says what the amber means, so the colour does not have to be learned from the docs.
         const undoneChip = this.ranAsCompensation(id)
             ? html`<span class="tip-chip tip-undone">COMPENSATION</span>` : nothing;
+        const cancelledPassChip = ov.cancelledPass
+            ? html`<span class="tip-chip tip-cancelled">RUN ${ov.cancelledPass} CANCELLED</span>` : nothing;
         const row = (k: string, v?: string | null) => v == null || v === ""
             ? nothing : html`<div class="tip-row"><span class="tip-k">${k}</span><span class="tip-v">${v}</span></div>`;
         const attempt = ov.attempt != null
@@ -3954,10 +4875,13 @@ export class MateuWorkflowElk extends LitElement {
             <div class="ov-tip" style="left:${left}px; top:${top}px;"
                  @mouseenter="${() => this.cancelHoverHide()}"
                  @mouseleave="${() => this.scheduleHoverHide()}">
-                <div class="tip-head"><span class="tip-name">${step.name || id}</span>${chip}${undoneChip}</div>
+                <div class="tip-head"><span class="tip-name">${step.name || id}</span>${chip}${undoneChip}${cancelledPassChip}</div>
                 <div class="tip-sub">${id} · ${step.type}</div>
                 ${ov.reason ? html`<div class="tip-reason">${ov.reason}</div>` : nothing}
                 ${ov.error ? html`<div class="tip-errmsg">${ov.error}</div>` : nothing}
+                ${row("Form", ov.form)}
+                ${row("Assignee", ov.assignee)}
+                ${row("Offered to", ov.candidates)}
                 ${row("Attempt", attempt)}
                 ${row("Awaiting", ov.awaitingMessage)}
                 ${row("Key", ov.correlationKey)}
@@ -3983,7 +4907,7 @@ export class MateuWorkflowElk extends LitElement {
      * no pointer events — it can never be the thing a click, a drag or a hover lands on.
      */
     private renderNameTip(step: WorkflowStep, pos: NodePos) {
-        const {w, h} = sizeOf(step.type);
+        const {w, h} = this.sizeOfStep(step);
         const round = isEventType(step.type) || isGatewayType(step.type);
         // Centred on the node, but kept inside the canvas: the card is at most 320px wide.
         const centre = this.panX + (pos.x + w / 2) * this.zoomK;
@@ -4062,6 +4986,22 @@ export class MateuWorkflowElk extends LitElement {
                             <option value="AND" ?selected="${(step.joinType ?? "AND") === "AND"}">AND — wait for all</option>
                             <option value="XOR" ?selected="${step.joinType === "XOR"}">XOR — any one</option>
                         </select>`) : nothing}
+                    ${step.type === "JOIN" && (step.joinType === "XOR" || step.compensateLosers) ? field("Compensate losers", html`
+                        <input type="checkbox" ?disabled="${ro}" data-compensate-losers="${step.id}"
+                               title="Once the join goes on with the first branch, cancel the others and compensate what they had completed (a cleanup beside the flow, not a rollback)"
+                               ?checked="${step.compensateLosers === true}"
+                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {compensateLosers: (e.target as HTMLInputElement).checked || undefined})}"/>`) : nothing}
+                    ${branchCleanupProblem(step) ? html`<div class="field-problem bc-problem">${branchCleanupProblem(step)}</div>` : nothing}
+                    ${step.type === "END" ? field("Compensate abandoned", html`
+                        <input type="checkbox" ?disabled="${ro}" data-compensate-abandoned="${step.id}"
+                               title="Reaching this END also compensates what the branches it cuts short had completed (a cleanup: the process still completes)"
+                               ?checked="${step.compensateAbandoned === true}"
+                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {compensateAbandoned: (e.target as HTMLInputElement).checked || undefined})}"/>`) : nothing}
+                    ${step.type === "END" ? field("Compensate (roll back)", html`
+                        <input type="checkbox" ?disabled="${ro}" data-compensate="${step.id}"
+                               title="Reaching this END rolls the process back on purpose: what is in flight is cancelled and every completed compensable step is compensated, newest first. The process ends COMPENSATED. For a business decision to undo — the guest cancelled"
+                               ?checked="${step.compensate === true}"
+                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {compensate: (e.target as HTMLInputElement).checked || undefined})}"/>`) : nothing}
                     <!-- Conditions live on connections, not on the step: draw a line to add an
                          incoming link, select a line to set its precondition (the Connection panel),
                          press Delete to remove it. The legacy step-level condition is not edited
@@ -4118,7 +5058,18 @@ export class MateuWorkflowElk extends LitElement {
                                .value="${(step.messageVariables ?? []).join(", ")}"
                                @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {messageVariables: parseNameList((e.target as HTMLInputElement).value)})}"/>`) : nothing}
                     ${step.type === "PROCESS" ? html`
-                        ${field("Child workflow ID", html`
+                        ${field("Child workflow", html`
+                            <select class="inp proc-kind" ?disabled="${ro}"
+                                    @change="${ro ? nothing : (e: Event) => this.setProcessKind(step, (e.target as HTMLSelectElement).value as "named" | "inline")}">
+                                <option value="named" ?selected="${!hasInlineBody(step)}">a definition, by id</option>
+                                <option value="inline" ?selected="${hasInlineBody(step)}">written in line (steps)</option>
+                            </select>`)}
+                        ${hasInlineBody(step) ? field("Inline body", html`
+                            <div class="pair">
+                                <input class="inp" readonly .value="${step.steps!.length + " steps"}"/>
+                                <button class="nbtn edit-body" title="Edit the body (double-click the node does the same; Esc comes back)"
+                                        @click="${() => this.enterBody(step.id)}">${ro ? "Open ▸" : "Edit ▸"}</button>
+                            </div>`) : field("Child workflow ID", html`
                             <input class="inp" ?readonly="${ro}" .value="${step.childWorkflowDefinitionId ?? ""}"
                                    @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {childWorkflowDefinitionId: (e.target as HTMLInputElement).value || undefined})}"/>`)}
                         ${field("Output variables", html`
@@ -4335,6 +5286,17 @@ export class MateuWorkflowElk extends LitElement {
                         ${field("Output variable", text(step.forEach.output, "results", v => setForEach({output: v}), "fe-output"))}
                         ${field("Output element", text(step.forEach.outputElement, "reservationId", v => setForEach({outputElement: v}), "fe-element"))}
                         ${field("Completion", text(step.forEach.completion, "all | any | condition", v => setForEach({completion: v}), "fe-completion"))}
+                        ${field("On iteration failure", html`
+                            <select class="inp fe-on-failure" ?disabled="${ro}"
+                                    title="failFast: the first iteration that fails for good fails the step. continue: every iteration runs to its end and the step completes, output carrying each one's status. compensateAll: every iteration runs to its end; if any failed, the completed ones are compensated and the step fails."
+                                    @change="${ro ? nothing : (e: Event) => {
+                                        const v = (e.target as HTMLSelectElement).value;
+                                        setForEach({onIterationFailure: v === "failFast" ? undefined : v});
+                                    }}">
+                                ${ON_ITERATION_FAILURE.map(p => html`<option value="${p}" ?selected="${(step.forEach!.onIterationFailure ?? "failFast") === p}">${p}${p === "failFast" ? " (default)" : ""}</option>`)}
+                            </select>`)}
+                        ${forEachFailureProblem(step.forEach) ? html`<div class="field-problem fe-problem">${forEachFailureProblem(step.forEach)}</div>` : nothing}
+                        ${field("Iteration label", text(step.forEach.label, "'Hab. ' + room.number", v => setForEach({label: v}), "fe-label"))}
                     ` : nothing}
                 </div>` : nothing}
             ${repeatable && !step.forEach ? html`
@@ -4480,6 +5442,7 @@ export class MateuWorkflowElk extends LitElement {
             --ec-edge: #94a3b8;
             --ec-primary: #2563eb;
             --ec-hover: #f1f5f9;
+            --ec-danger: #dc2626;
         }
         :host([dark]) {
             --ec-canvas-bg: var(--lumo-shade-5pct, #16181a);
@@ -4491,6 +5454,7 @@ export class MateuWorkflowElk extends LitElement {
             --ec-edge: var(--lumo-tertiary-text-color, #7d838b);
             --ec-primary: var(--lumo-primary-color, #60a5fa);
             --ec-hover: var(--lumo-contrast-10pct, #2a2e34);
+            --ec-danger: var(--lumo-error-text-color, #f87171);
         }
 
         .root {display: flex; flex-direction: column; height: 100%; position: relative; background: var(--ec-surface);}
@@ -4656,6 +5620,22 @@ export class MateuWorkflowElk extends LitElement {
             backdrop-filter: blur(2px);
         }
         .minimap svg {display: block;}
+        .minimap-close {
+            position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0;
+            display: flex; align-items: center; justify-content: center;
+            border: none; border-radius: 4px; cursor: pointer; font-size: 14px; line-height: 1;
+            background: color-mix(in srgb, var(--ec-surface) 70%, transparent); color: var(--ec-text-dim);
+        }
+        .minimap-close:hover {background: var(--ec-hover); color: var(--ec-text);}
+        .minimap-open {
+            position: absolute; right: 10px; bottom: 10px; z-index: 5;
+            width: 30px; height: 30px; padding: 0; display: flex; align-items: center; justify-content: center;
+            border: 1px solid var(--ec-border); border-radius: 8px; cursor: pointer;
+            background: color-mix(in srgb, var(--ec-surface) 88%, transparent); color: var(--ec-text-dim);
+            box-shadow: 0 2px 8px #0000001a;
+        }
+        .minimap-open:hover {background: var(--ec-hover); color: var(--ec-text);}
+        .minimap-open svg {width: 16px; height: 16px;}
         .minimap .mini-view {
             fill: color-mix(in srgb, var(--ec-primary) 12%, transparent);
             stroke: var(--ec-primary); stroke-width: 2; vector-effect: non-scaling-stroke;
@@ -4785,7 +5765,8 @@ export class MateuWorkflowElk extends LitElement {
            may never arrive at — and at .3 the two were the same picture. Lifted to sit between the
            untouched steps and the ones already done, which is where it belongs. */
         .node.mon-dim.ov-pending {opacity: .62;}
-        .edge.mon-dim, .comp-edge.mon-dim {opacity: .18;}
+        .edge.mon-dim, .comp-edge.mon-dim, .timeout-edge.mon-dim {opacity: .18;}
+        .timeout-chip.mon-dim {opacity: .35;}
 
         /* stopped/waiting heatmap (definition view): --heat is 0–100, set per node. The fill mix is
            capped so even the hottest card keeps its dark title/id legible; the stroke goes fully warm
@@ -4914,12 +5895,68 @@ export class MateuWorkflowElk extends LitElement {
         .node-stack {fill: var(--ec-surface, #fff); stroke-width: 1.2;}
         .mi-badge rect {fill: #f5f3ff; stroke: #7c3aed; stroke-width: 1;}
         .mi-badge text {font-size: 10px; fill: #5b21b6; font-weight: 700;}
+        .mi-badge .mi-glyph {font-size: 12px; font-weight: 400;}
         .mi-badge.mi-continue rect {fill: #fdf2f8; stroke: #db2777;}
         .mi-badge.mi-continue text {fill: #9d174d;}
+        /* Under a dark host the pastel chips glared as the brightest thing on the board: same hue,
+           sunk into the surface, with a light text of that hue. */
+        :host([dark]) .mi-badge rect, :host([dark]) .loop-chip rect {fill: color-mix(in srgb, #7c3aed 24%, var(--ec-surface));}
+        :host([dark]) .mi-badge text, :host([dark]) .loop-chip text {fill: #c4b5fd;}
+        :host([dark]) .mi-badge.mi-continue rect {fill: color-mix(in srgb, #db2777 24%, var(--ec-surface));}
+        :host([dark]) .mi-badge.mi-continue text {fill: #f9a8d4;}
+        :host([dark]) .timeout-chip rect {fill: color-mix(in srgb, #d97706 22%, var(--ec-surface));}
+        :host([dark]) .timeout-chip text {fill: #fcd34d;}
         .priority-chip rect {fill: var(--ec-surface); stroke: var(--ec-border); stroke-width: 1;}
         .priority-chip text {font-size: 9.5px; font-weight: 700; fill: var(--ec-text);}
         .ov-iterations rect {fill: #7c3aed;}
         .ov-iterations text {font-size: 10px; fill: #fff; font-weight: 700;}
+        /* An expanded forEach: the frame, the fan of lines, and one card per iteration coloured by
+           its state with the same palette as the nodes. */
+        .node-expanded {stroke-dasharray: 6 3;}
+        .iter-fan {fill: none; stroke: var(--ec-edge); stroke-width: 1.2;}
+        .iter-node rect {fill: var(--ec-surface, #fff); stroke: #94a3b8; stroke-width: 1.3;}
+        .iter-node text {font-size: 11px; fill: #1e293b; user-select: none;}
+        .iter-node .iter-label {font-weight: 600;}
+        .iter-node .iter-mark {font-weight: 700;}
+        .iter-node .iter-child {fill: var(--ec-primary); font-weight: 700;}
+        .iter-node.has-child {cursor: pointer;}
+        .iter-node.has-child:hover rect {stroke-width: 2.2;}
+        .iter-node.st-completed rect {stroke: #16a34a; fill: #f0fdf4;}
+        .iter-node.st-completed .iter-mark {fill: #16a34a;}
+        .iter-node.st-error rect, .iter-node.st-timeout rect {stroke: #dc2626; fill: #fef2f2; stroke-width: 1.8;}
+        .iter-node.st-error .iter-mark, .iter-node.st-timeout .iter-mark {fill: #dc2626;}
+        .iter-node.st-running rect, .iter-node.st-review_required rect {stroke: #d97706; fill: #fffbeb; stroke-dasharray: 6 3;
+                                                                     animation: ec-march 1s linear infinite;}
+        .iter-node.st-pending rect, .iter-node.st-waiting_on_lock rect {stroke: #64748b; stroke-dasharray: 4 2;
+                                                                        animation: ec-march 2.6s linear infinite;}
+        .iter-node.st-cancelled rect {stroke: #94a3b8; opacity: .7;}
+        .iter-node.st-not_started rect {stroke: #cbd5e1; stroke-dasharray: 2 3;}
+        .iter-node.st-not_started text {fill: #94a3b8;}
+        :host([dark]) .iter-node rect {fill: var(--ec-surface);}
+        :host([dark]) .iter-node .iter-label {fill: var(--ec-text);}
+        :host([dark]) .iter-node.st-not_started text {fill: var(--ec-text-faint);}
+        @media (prefers-reduced-motion: reduce) {.iter-node rect {animation: none !important;}}
+        .iter-more rect {fill: none; stroke: var(--ec-border); stroke-dasharray: 3 3;}
+        /* An expanded inline PROCESS body: one lane per run, the body's steps inside it. */
+        .body-lane .lane-box {fill: var(--ec-surface, #fff); fill-opacity: .55; stroke: var(--ec-border, #cbd5e1); stroke-width: 1.1;}
+        .body-lane.st-completed .lane-box {stroke: #16a34a;}
+        .body-lane.st-error .lane-box, .body-lane.st-timeout .lane-box {stroke: #dc2626; stroke-width: 1.8;}
+        .body-lane.st-running .lane-box, .body-lane.st-review_required .lane-box {stroke: #d97706;}
+        .body-lane.st-cancelled .lane-box {opacity: .7;}
+        .body-lane.st-declared .lane-box, .body-lane.st-not_started .lane-box {stroke-dasharray: 4 3;}
+        .body-lane .lane-head-hit {fill: transparent;}
+        .body-lane.has-child .lane-head {cursor: pointer;}
+        .body-lane.has-child .lane-head:hover .lane-head-hit {fill: var(--ec-primary, #2563eb); fill-opacity: .08;}
+        .body-lane .lane-title {font-size: 11px; font-weight: 700; fill: var(--ec-text, #1e293b); user-select: none;}
+        .body-lane .lane-mark {font-size: 11px; font-weight: 700; fill: var(--ec-text-dim, #475569);}
+        .body-lane.st-completed .lane-mark {fill: #16a34a;}
+        .body-lane.st-error .lane-mark, .body-lane.st-timeout .lane-mark {fill: #dc2626;}
+        .body-lane .iter-child {fill: var(--ec-primary); font-weight: 700; font-size: 11px;}
+        .body-edge {fill: none; stroke: var(--ec-edge, #94a3b8); stroke-width: 1.1;}
+        .body-arrow {fill: var(--ec-edge, #94a3b8);}
+        .body-node text {font-size: 10.5px;}
+        .body-node.st-declared rect {stroke: var(--ec-tint); fill: var(--ec-surface, #fff);}
+        .iter-more text {font-size: 10.5px; fill: var(--ec-text-dim); font-style: italic;}
         .loop-section {border-top: 1px dashed var(--ec-border, #e2e8f0); padding-top: 6px; margin-top: 4px;}
         .pair {display: flex; gap: 6px;}
         .pair .inp {flex: 1; min-width: 0;}
@@ -4975,7 +6012,7 @@ export class MateuWorkflowElk extends LitElement {
 
         /* properties panel */
         .properties {
-            width: 280px; flex-shrink: 0;
+            width: 280px; flex-shrink: 0; color: var(--ec-text);
             border-left: 1px solid var(--ec-border);
             display: flex; flex-direction: column;
             background: var(--ec-surface);
@@ -5027,6 +6064,18 @@ export class MateuWorkflowElk extends LitElement {
         .check input {margin: 0;}
         .check em {color: var(--ec-text-faint); font-style: normal;}
         .check-empty {font-size: .78rem; color: var(--ec-text-faint);}
+        .body-crumbs {
+            position: absolute; top: 8px; left: 8px; z-index: 4; display: flex; align-items: center; gap: 4px;
+            padding: 3px 6px; border-radius: 8px; background: var(--ec-surface); border: 1px solid var(--ec-border);
+            font-size: .8rem; color: var(--ec-text); box-shadow: 0 1px 3px rgba(0,0,0,.08);
+        }
+        .body-crumbs .crumb {background: none; border: none; padding: 2px 4px; cursor: pointer; color: var(--ec-primary); font: inherit;}
+        .body-crumbs .crumb:hover {text-decoration: underline;}
+        .body-crumbs .crumb.current {color: var(--ec-text); cursor: default;}
+        .body-crumbs .crumb em {color: var(--ec-text-faint); font-style: normal;}
+        .body-crumbs .crumb-sep {color: var(--ec-text-faint);}
+        .body-crumbs .crumb-back {margin-left: 6px;}
+        .field-problem {font-size: .75rem; color: var(--ec-danger); margin: -2px 0 6px;}
     `];
 }
 

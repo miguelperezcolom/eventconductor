@@ -99,7 +99,7 @@ never coming.
 
 ## Git import (`workflow.git-import.*`)
 
-Clones Git repositories at startup and imports workflow definition files (`.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's first-class extension — its content may be JSON or YAML (detected automatically). Works with either `workflow.persistence`: with `memory` the definitions are held in the heap and imported again at every start; with `jpa` they are stored (with version history), and what each source imported is remembered across restarts so a definition removed from the repository is archived.
+Clones Git repositories at startup and imports workflow definition files (`*.ec.yaml` recommended; also `.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's own extension — its content may be JSON or YAML (detected automatically). Works with either `workflow.persistence`: with `memory` the definitions are held in the heap and imported again at every start; with `jpa` they are stored (with version history), and what each source imported is remembered across restarts so a definition removed from the repository is archived.
 
 | Property | Default | Description |
 |---|---|---|
@@ -217,6 +217,12 @@ public class MyApplication {
 ```
 
 `@FormsEmbeddedApplication` is provided by the `forms-engine` module and follows the same pattern as `@WorkflowEmbeddedApplication`.
+
+**Forms engine next to an embedded workflow engine.** Add `forms-engine` to a `@WorkflowEmbeddedApplication` and the two talk in process — no broker: the forms engine takes every `USER_TASK` that names a `formId` (plus its escalations and cancellations) before the application's `EmbeddedTaskExecutor`, puts it in the task inbox, and a submitted form completes the step on the engine directly. Task events (`HumanTaskChanged`) are published as Spring application events (`@EventListener void on(HumanTaskChanged changed)`) instead of on the `humanTasks` binding. Forms are loaded with `forms.directory-import.directories[]` or `forms.git-import.*`, not from the classpath.
+
+| Property | Default | Description |
+|---|---|---|
+| `forms.embedded.serve-user-tasks` | `true` | `false` leaves USER_TASKs to the application's `EmbeddedTaskExecutor`, as without forms-engine. The workflow-test kit (`@EventConductorTest`) sets it, so `completeUserTask` keeps answering them. |
 
 For `workflow.mode=kafka`, use `@SpringBootApplication` as normal — both engines integrate as regular Spring Boot auto-configurations.
 
@@ -529,7 +535,7 @@ In kafka mode that is the orchestrator itself, or the optional `llm-worker-stand
 | `workflow.llm.connections.<name>.provider` | `anthropic` | `anthropic` or `openai` (OpenAI and any OpenAI-compatible endpoint). Needs `spring-ai-anthropic` / `spring-ai-openai` on the classpath. |
 | `workflow.llm.connections.<name>.model` | — | The model steps use unless they name another (e.g. `claude-sonnet-5-5`). |
 | `workflow.llm.connections.<name>.api-key` | — | Required. Configuration only — from an env var, a K8s secret, Vault; never in a definition. |
-| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. |
+| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. For `openai` the API root **with** `/v1` (`http://vllm:8000/v1`; a bare host gets `/v1` added); for `anthropic` the host **without** it (`https://api.anthropic.com`; a trailing `/v1` is dropped). See [LLM Calls](/guides/llm-calls/#base-url-and-v1). |
 | `workflow.llm.connections.<name>.temperature` | *(unset)* | Default temperature; unset sends none (current Claude models accept only the default). |
 | `workflow.llm.connections.<name>.max-tokens` | `4096` | Default most output tokens. |
 | `workflow.llm.connections.<name>.timeout` | `PT60S` | One call's limit; a longer one fails the step as `LLM_IO` (retried). |
@@ -773,6 +779,7 @@ Mounted either way, they sit behind the access rule above: the check is made on 
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflow.ui.enabled` | boolean | `true` | Mount the admin UI. `false` drops every console bean the EventConductor modules contribute (`io.mateu.workflow.infra.in.ui`: the workflow, workflow-admin, rules and forms consoles and the task-project zips) before it is created, so those routes answer `404` — also when `@EnableWorkflowUi` mounted them. An application whose own Mateu UI mounts `WorkflowMenu` must drop that too |
+| `workflow.ui.locale` | string | `en` | The language the console is drawn in, a BCP 47 tag. The engine's pages are written in English; this makes Mateu's own words on them (the *New* button, the search box, confirmations, toasts) match, instead of following the browser's `Accept-Language`. `auto` follows the browser, as before 2.41. An application that declares its own Mateu `Translator` keeps deciding the language (and translating) |
 
 The MCP server is the application's (the `spring-ai-starter-mcp-server-webmvc` starter and the `ToolCallbackProvider` it registers), so it is switched off with Spring AI's own `spring.ai.mcp.server.enabled=false`.
 

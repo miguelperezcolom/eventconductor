@@ -44,7 +44,7 @@ import io.mateu.workflow.domain.TaskQuery;
 import io.mateu.workflow.infra.out.persistence.FormExecutionEntityRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -66,7 +66,7 @@ import static io.mateu.core.infra.JsonSerializer.listFromJson;
  */
 @Service
 @Slf4j
-@Title("Tasks v2")
+@Title("Task inbox")
 @RequiredArgsConstructor
 public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHandler, ActionSupplier,
         ValidationSupplier, RestSourceSupplier {
@@ -81,7 +81,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
     final FormRepository formRepository;
     final CompleteTaskUseCase completeTaskUseCase;
     final TaskAuthorization taskAuthorization;
-    final StreamBridge streamBridge;
+    final StreamOperations streamBridge;
     final TaskInbox taskInbox;
     final TaskCallers taskCallers;
     final ClaimTaskUseCase claimTaskUseCase;
