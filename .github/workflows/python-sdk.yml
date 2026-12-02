@@ -25,7 +25,8 @@ concurrency:
 jobs:
   test:
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    # setup-python has no 3.9 build for Ubuntu 26.04 (ubuntu-latest); 24.04 still carries every supported one.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
