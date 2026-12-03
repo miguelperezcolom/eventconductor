@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.43.0] - 2026-12-03
+
 ### Added
 - **AI usage and cost accounting.** Every step that calls a model — `LLM_CALL`, `AGENT`, or any worker that reports the reserved `__usage` reply variable (with a completion or a failure) — is recorded in an AI usage ledger: one record per step attempt and model, with input/output/cached tokens and the cost, stated by the reporter or priced from the new `workflow.ai.pricing` table (per million tokens, longest model prefix wins). Failed attempts and late replies count; a redelivered reply does not. `__usage` never becomes a process variable. Exposed as an *AI usage* tab on the process page, `GET /workflow/api/processes/{id}/ai-usage` and `GET /workflow/api/ai-usage/summary`, the MCP tools `getProcessAiUsage` / `getAiUsageSummary`, the Micrometer counters `eventconductor.ai.tokens` / `eventconductor.ai.cost`, and OpenTelemetry `gen_ai.*` attributes on the step spans. `llm-call@1` always reports its usage; `TaskFailure.reporting(...)` reports variables with a failure; the test kit gets `LlmStub.withUsage(...)` and `WorkflowTestRuntime.aiUsage(...)`. New table `ai_usage_record` (Flyway `V63`, purged with its process). See [AI Usage and Cost](doc/src/content/docs/guides/ai-usage-and-cost.md); the design and the next phases (evaluation, RAG ingestion, MLOps templates) are in [design/ai-features.md](design/ai-features.md).
 
