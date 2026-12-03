@@ -19,6 +19,8 @@ The machine-readable description is published with these docs: **[`/openapi/even
 | `GET /workflow/api/processes/{id}/variables` | Its variables, by name (a [sensitive](/guides/sensitive-data-and-encryption/) one reads `••••`) | `200` `{name: value}` |
 | `POST /workflow/api/processes/{id}/variables/{name}/reveal` | One sensitive variable's value `{reason}` — needs a `workflow.security.sensitive.reveal-roles` role; audited | `200` `RevealedVariable`; `403` without the role |
 | `GET /workflow/api/processes/{id}/logs` | Its log, oldest first | `200` `LogEntry[]` |
+| `GET /workflow/api/processes/{id}/ai-usage` | What its steps spent on models: totals, per model, every record ([guide](/guides/ai-usage-and-cost/)) | `200` `ProcessAiUsage` |
+| `GET /workflow/api/ai-usage/summary?workflowDefinitionId=&from=&to=` | Tokens and cost per definition, model and currency over a period | `200` `SummaryRow[]` |
 | `POST /workflow/api/processes/{id}/cancel` | Cancel (not a `COMPLETED` process) | `202` |
 | `POST /workflow/api/processes/{id}/pause` | Pause a `PENDING` or `RUNNING` process | `202` |
 | `POST /workflow/api/processes/{id}/resume` | Resume a `PAUSED` process | `202` |

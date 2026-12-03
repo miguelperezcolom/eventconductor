@@ -111,6 +111,11 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Hidden
     io.mateu.workflow.application.out.ProcessUpdateRepository processUpdateRepository;
 
+    /** Field-injected and optional: the AI usage ledger, for the AI usage tab. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Hidden
+    io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
     /**
      * The crud this view is the record page of: a refresh that redraws the page whole asks it for the page
      * ({@link Processes#viewPage}), so the redraw is the fresh render. A provider, and field-injected: the
@@ -181,7 +186,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * mid-run, so each is part of {@link #toolbar}.
      */
     static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs",
-            "replyOutcome", "updates", "operations");
+            "replyOutcome", "updates", "operations", "aiUsage");
 
     // Explicit tab names: since mateu 379440d83 consecutive @Tab annotations with the SAME
     // value (and bare @Tab means value "") are merged into one tab, which stacked these four
@@ -219,6 +224,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Tab("Updates")
     @Label("")
     List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.UpdateEntry> updates;
+
+    /**
+     * What the process's steps spent on models — tokens and cost per step attempt and model, the process total
+     * first. Hidden for a process that used none.
+     */
+    @Tab("AI usage")
+    @Label("")
+    List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry> aiUsage;
 
     @Tab
     @Label("")
@@ -329,6 +342,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         loadReply(process);
         this.updates = updateEntries(id, processUpdateRepository,
                 io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process));
+        this.aiUsage = aiUsageEntries(id, aiUsageService);
         this.returnTo = httpRequest.getParameterValue("returnTo");
         this.toolbar = toolbarSignature();
 
@@ -411,6 +425,36 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                     .forEach(into::add);
             childErrors(rootId, where, childSteps, depth + 1, into);
         });
+    }
+
+    /** The AI usage tab: the process total, then one line per record, oldest first; empty without usage. */
+    static List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry> aiUsageEntries(
+            String processId, io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        if (aiUsageService == null) {
+            return List.of();
+        }
+        var usage = aiUsageService.usageOf(processId);
+        if (usage.records().isEmpty()) {
+            return List.of();
+        }
+        var rows = new java.util.ArrayList<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry>();
+        var totals = usage.totals();
+        rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(processId, "total", null,
+                "Total", null, null, totals.calls() + " calls", null, totals.inputTokens(), totals.outputTokens(),
+                totals.totalTokens(), costText(totals.cost())));
+        usage.records().forEach(record -> rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(
+                processId, record.id(), record.recordedAt(), record.stepId(), record.stepType(), record.attempt(),
+                record.outcome(), record.model(), record.inputTokens(), record.outputTokens(), record.totalTokens(),
+                record.cost() == null ? null : record.cost().toPlainString() + " " + record.currency())));
+        return rows;
+    }
+
+    private static String costText(java.util.Map<String, java.math.BigDecimal> cost) {
+        if (cost == null || cost.isEmpty()) {
+            return null;
+        }
+        return String.join(" + ", cost.entrySet().stream()
+                .map(e -> e.getValue().stripTrailingZeros().toPlainString() + " " + e.getKey()).toList());
     }
 
     /**
@@ -927,6 +971,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         }
         if ("updates".equals(memberName)) {
             return updates == null || updates.isEmpty();
+        }
+        if ("aiUsage".equals(memberName)) {
+            return aiUsage == null || aiUsage.isEmpty();
         }
         if ("operations".equals(memberName)) {
             return operations == null || operations.isEmpty();

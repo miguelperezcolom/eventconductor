@@ -69,6 +69,39 @@ class BuiltInTaskStubsTest {
     }
 
     @Test
+    void whatAnLlmCallSpentIsInTheAiUsageLedgerAndNeverAVariable(WorkflowTestRuntime runtime) {
+        runtime.whenLlmCall("triage").withUsage(1200, 300).thenAnswer("{\"category\":\"noise\"}");
+
+        var process = runtime.start("triage", "llm-usage", Map.of("guest", "Cy", "complaint", "noise"));
+
+        assertThat(process).isCompleted().hasVariable("category", "noise");
+        assertThat(process.variables()).doesNotContainKey("__usage");
+        var usage = runtime.aiUsage(process);
+        assertThat(usage.totals().calls()).isEqualTo(1);
+        assertThat(usage.totals().inputTokens()).isEqualTo(1200);
+        assertThat(usage.totals().outputTokens()).isEqualTo(300);
+        assertThat(usage.totals().totalTokens()).isEqualTo(1500);
+        var record = usage.records().getFirst();
+        assertThat(record.stepId()).isEqualTo("triage");
+        assertThat(record.stepType()).isEqualTo("LLM_CALL");
+        assertThat(record.outcome()).isEqualTo("COMPLETED");
+        assertThat(record.provider()).isEqualTo("stub");
+    }
+
+    @Test
+    void aFlowCanRouteOnWhatItsLlmCallSpent(WorkflowTestRuntime runtime) {
+        // The example of the "AI Usage and Cost" guide (doc/src/content/docs/guides/ai-usage-and-cost.md).
+        runtime.whenTask("triage-accepted").thenComplete(Map.of());
+        runtime.whenLlmCall("triage").withUsage(4000, 500).thenAnswer("room");
+        var expensive = runtime.start("triage-budget", "budget-1", Map.of("complaint", "noise"));
+        assertThat(expensive).isWaitingAt("review");
+
+        runtime.whenLlmCall("triage").withUsage(100, 10).thenAnswer("room");
+        var cheap = runtime.start("triage-budget", "budget-2", Map.of("complaint", "noise"));
+        assertThat(cheap).isCompleted().hasVariable("triageTokens", 110);
+    }
+
+    @Test
     void anLlmFailureAndAMissingStubFailTheStep(WorkflowTestRuntime runtime) {
         runtime.whenLlmCall("triage").thenFail("LLM_RATE_LIMITED", false);
         var limited = runtime.start("triage", "llm-2", Map.of("guest", "Bo", "complaint", "cold"));

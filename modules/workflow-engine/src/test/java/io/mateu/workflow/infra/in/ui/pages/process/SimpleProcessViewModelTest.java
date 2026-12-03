@@ -520,6 +520,32 @@ class SimpleProcessViewModelTest {
     }
 
     @Test
+    void theAiUsageTabListsTheTotalThenEachRecordAndHidesWithoutUsage() {
+        var ledger = new io.mateu.workflow.infra.out.memory.InMemoryAiUsageRepository();
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(java.util.Map.of("ledger", ledger));
+        var service = new io.mateu.workflow.application.aiusage.AiUsageService(
+                beans.getBeanProvider(io.mateu.workflow.application.out.AiUsageRepository.class),
+                beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowMetrics.class),
+                beans.getBeanProvider(io.mateu.workflow.infra.config.AiPricingProperties.class));
+        assertThat(SimpleProcessViewModel.aiUsageEntries("p-1", service)).isEmpty();
+        assertThat(SimpleProcessViewModel.aiUsageEntries("p-1", null)).isEmpty();
+        ledger.saveIfAbsent(new io.mateu.workflow.domain.aggregates.AiUsageRecord("se:0:0", "p-1", "d", "se", "triage",
+                "LLM_CALL", 0, "COMPLETED", "anthropic", "claude", 10L, 5L, 15L, null,
+                new java.math.BigDecimal("0.25"), "USD", "REPORTED", java.time.LocalDateTime.now()));
+
+        var entries = SimpleProcessViewModel.aiUsageEntries("p-1", service);
+        assertThat(entries).hasSize(2);
+        assertThat(entries.get(0).step()).isEqualTo("Total");
+        assertThat(entries.get(0).cost()).isEqualTo("0.25 USD");
+        assertThat(entries.get(1).model()).isEqualTo("claude");
+
+        var view = new SimpleProcessViewModel(null, null, null, null, null, null, null, null, null, null);
+        assertThat(view.isHidden("aiUsage", null)).isTrue();
+        view.aiUsage = entries;
+        assertThat(view.isHidden("aiUsage", null)).isFalse();
+    }
+
+    @Test
     void aProcessNobodyInvokedSynchronouslyHasNoBadge() {
         var view = new SimpleProcessViewModel(null, null, null, null, null, null, null, null, null, null);
         view.loadReply(io.mateu.workflow.domain.aggregates.Process.builder().id("p-2").variables(java.util.List.of()).build());
