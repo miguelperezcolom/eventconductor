@@ -104,6 +104,34 @@ class RecordProcessTraceServiceTest {
         return emitted.stream().filter(s -> name.equals(s.name())).findFirst().orElseThrow();
     }
 
+    /** A step that used models carries the OpenTelemetry GenAI attributes, summed over its attempts. */
+    @Test
+    void aStepThatUsedModelsCarriesTheGenAiAttributes() {
+        var llm = execution("triage", T0.plusSeconds(1), T0.plusSeconds(2))
+                .withStepJson("{\"id\":\"triage\",\"type\":\"LLM_CALL\",\"name\":\"Triage\"}");
+        given(llm, execution("plain", T0.plusSeconds(2), T0.plusSeconds(3)));
+        var ledger = new io.mateu.workflow.infra.out.memory.InMemoryAiUsageRepository();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            ledger.saveIfAbsent(new io.mateu.workflow.domain.aggregates.AiUsageRecord("se-triage:" + attempt + ":0",
+                    "p-1", "orders", "se-triage", "triage", "LLM_CALL", attempt, "COMPLETED", "anthropic",
+                    "claude-sonnet-5-5", 100L, 20L, 120L, null, new java.math.BigDecimal("0.0006"), "USD",
+                    "PRICE_TABLE", T0));
+        }
+        service.setAiUsageRepository(ledger);
+
+        service.processReachedTerminalStatus(process());
+
+        assertThat(span("Triage").tags())
+                .containsEntry("gen_ai.operation.name", "chat")
+                .containsEntry("gen_ai.provider.name", "anthropic")
+                .containsEntry("gen_ai.request.model", "claude-sonnet-5-5")
+                .containsEntry("gen_ai.usage.input_tokens", "200")
+                .containsEntry("gen_ai.usage.output_tokens", "40")
+                .containsEntry("eventconductor.ai.cost", "0.0012")
+                .containsEntry("eventconductor.ai.currency", "USD");
+        assertThat(span("plain").tags()).doesNotContainKey("gen_ai.operation.name");
+    }
+
     /** TRACE-07. Two steps that overlapped come out as two spans that overlap. */
     @Test
     void stepsThatRanAtTheSameTimeProduceOverlappingSpans() {

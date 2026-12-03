@@ -282,4 +282,13 @@ public interface WorkflowMetrics {
      * {@code action} ({@code reassign}, {@code notify}, {@code escalateTo}) and the definition.
      */
     default void taskEscalated(String workflowDefinitionId, String action) {}
+
+    /**
+     * A step attempt's model usage was recorded in the AI usage ledger (once per ledger row, so a
+     * redelivered reply is not counted twice).
+     *
+     * @param cost null when the usage could not be priced
+     */
+    default void aiUsageRecorded(String workflowDefinitionId, String stepType, String model, Long inputTokens,
+                                 Long outputTokens, java.math.BigDecimal cost, String currency) {}
 }

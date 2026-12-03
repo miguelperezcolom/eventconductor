@@ -158,6 +158,40 @@ class UpdateStepExecutionUseCaseTest {
     }
 
     @Test
+    void aLateReplysModelUsageIsStillRecordedButNothingElseOfItApplies() {
+        // The step already timed out: the answer is dropped, but the tokens it cost were spent.
+        var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.TIMEOUT)
+                .dispatchCount(2).build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+        var ledger = org.mockito.Mockito.mock(io.mateu.workflow.application.aiusage.AiUsageService.class);
+        useCase.setAiUsageService(ledger);
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("__usage", "{\"inputTokens\":7}"),
+                new Variable("k", "v")), "", StepExecutionStatus.COMPLETED));
+
+        verify(ledger).record(eq(se), eq(2), eq("COMPLETED"), any());
+        verify(processRepository, never()).save(any(Process.class));
+    }
+
+    @Test
+    void theUsageNeverReachesTheProcessAsAVariable() {
+        var se = stepExecution("se-1", "p-1");
+        var proc = process("p-1");
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(proc));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("__usage", "{\"inputTokens\":7}"),
+                new Variable("k", "v")), "", StepExecutionStatus.COMPLETED));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(Process.class);
+        verify(processRepository).save(saved.capture());
+        org.assertj.core.api.Assertions.assertThat(saved.getValue().getVariables()).extracting(Variable::name)
+                .containsExactly("k");
+    }
+
+    @Test
     void updatesProcessVariablesFromCommand() {
         var se = stepExecution("se-1", "p-1");
         var proc = process("p-1");

@@ -17,7 +17,7 @@ curl -X POST "$E/processes" -H 'X-Api-Key: dev-key' -H 'Content-Type: applicatio
      -d '{"definitionId":"booking-saga","businessKey":"B-1","variables":{"amount":120}}'
 curl "$E/processes?definitionId=booking-saga&status=ERROR&page=0&size=20" -H 'X-Api-Key: dev-key'
 curl "$E/processes/by-key?businessKey=B-1" -H 'X-Api-Key: dev-key'
-curl "$E/processes/$ID/steps" -H 'X-Api-Key: dev-key'      # also /variables, /logs, /updates
+curl "$E/processes/$ID/steps" -H 'X-Api-Key: dev-key'      # also /variables, /logs, /updates, /ai-usage (tokens & cost)
 curl -X POST "$E/processes/$ID/cancel" -H 'X-Api-Key: dev-key'   # also /pause /resume /retry /restart
 ```
 
@@ -107,7 +107,7 @@ A purged ERROR process cannot be retried; its business key is free again.
 ## MCP tools (Spring AI MCP server, Mateu `/mateu/mcp`)
 
 - Processes: `listProcesses`, `getProcessDetails`, `findProcessByBusinessKey`,
-  `listRunsOfBusinessKey`, `listInFlightProcesses`, `countProcessesByStatus`, `getProcessLogs`,
+  `listRunsOfBusinessKey`, `listInFlightProcesses`, `countProcessesByStatus`, `getProcessLogs`, `getProcessAiUsage`, `getAiUsageSummary`,
   `retryProcess`, `restartProcess`, `pauseProcess`, `resumeProcess`, `pauseWorkflow`, `resumeWorkflow`,
   `sendMessage`, `getWorkflowAnalytics`, `findBottleneck`, `importWorkflowDefinitionsFromGit`.
 - Operations: `setProcessVariables`, `completeStepManually`, `retryProcessFromStep`,
