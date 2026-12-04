@@ -38,6 +38,14 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
     final org.springframework.beans.factory.ObjectProvider<
             io.mateu.workflow.application.out.RollupAnalyticsPort> rollupAnalytics;
 
+    /** Seals the sensitive variables of a step's row and of the events it emits; opens them on the way back. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    final io.mateu.workflow.application.services.VariableProtection protection;
+
+    private io.mateu.workflow.application.services.VariableProtection protection() {
+        return protection == null ? io.mateu.workflow.application.services.VariableProtection.none() : protection;
+    }
+
     @Override
     public Optional<StepExecution> findById(String id) {
         return stepExecutionEntityRepository.findById(id).map(this::map);
@@ -50,7 +58,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 entity.getWorkflowDefinitionId(),
                 entity.getStepId(),
                 entity.getStepJson(),
-                listFromJson(entity.getVariables(), Variable.class),
+                protection().variablesFromJson(entity.getVariables()),
                 StepExecutionStatus.valueOf(entity.getStatus()),
                 entity.getWorkerId(),
                 entity.getOrder(),
@@ -62,12 +70,25 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 entity.getAwaitingCorrelationKey(),
                 entity.getVersion(),
                 entity.getInjectedByStepExecutionId(),
-                entity.getDispatchCount() == null ? 0 : entity.getDispatchCount()
+                entity.getInvocationId(), protection().openBlob(entity.getAgentRequest()), entity.getAgentHoldReason(), entity.getLastAgentStateSequence(), entity.isFailureNonRetryable(),
+                entity.getDispatchCount() == null ? 0 : entity.getDispatchCount(),
+                // Loops and forEach (V47): rows written before read as the first pass of an ordinary step.
+                entity.getIteration() == null ? 0 : entity.getIteration(),
+                Boolean.TRUE.equals(entity.getSuperseded()),
+                entity.getLoopDecision(),
+                entity.getParentExecutionId(),
+                entity.getItemIndex(),
+                protection().openBlob(entity.getScopeJson()),
+                protection().openBlob(entity.getOutputJson()),
+                // A label is made from the item, which may be sensitive: sealed like the scope.
+                protection().openBlob(entity.getItemLabel())
         );
     }
 
     @Override
     public String save(StepExecution stepExecution) {
+        // The policy of the step's process: its rendered requests, forEach scope and collected output too.
+        var sensitive = protection().policies().ofProcessId(stepExecution.getProcessId());
         var entity = new StepExecutionEntity(
             stepExecution.id(),
                 stepExecution.getProcessId(),
@@ -75,7 +96,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 stepExecution.getStepId(),
                 stepExecution.getStepJson(),
                 stepExecution.stepTypeName(),
-                toJson(stepExecution.getVariables()),
+                protection().variablesJson(stepExecution.getVariables(), sensitive),
                 stepExecution.getStatus().name(),
                 stepExecution.getWorkerId(),
                 stepExecution.getOrder(),
@@ -85,10 +106,23 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 stepExecution.getDeadlineAt(),
                 stepExecution.getAwaitingMessageName(),
                 stepExecution.getAwaitingCorrelationKey(),
+                null, null,
                 stepExecution.getVersion(),
-                stepExecution.getInjectedByStepExecutionId()
+                stepExecution.getInjectedByStepExecutionId(),
+                stepExecution.getInvocationId(),
+                // The rendered agent request embeds whatever taskPrompt and input read: sealed whole, like a forEach scope.
+                protection().sealBlob(stepExecution.getAgentRequest(), sensitive),
+                stepExecution.getAgentHoldReason(), stepExecution.getLastAgentStateSequence(), stepExecution.isFailureNonRetryable()
         );
         entity.setDispatchCount(stepExecution.getDispatchCount());
+        entity.setIteration(stepExecution.getIteration());
+        entity.setSuperseded(stepExecution.isSuperseded());
+        entity.setLoopDecision(stepExecution.getLoopDecision());
+        entity.setParentExecutionId(stepExecution.getParentExecutionId());
+        entity.setItemIndex(stepExecution.getItemIndex());
+        entity.setScopeJson(protection().sealBlob(stepExecution.getScopeJson(), sensitive));
+        entity.setOutputJson(protection().sealBlob(stepExecution.getOutputJson(), sensitive));
+        entity.setItemLabel(protection().sealBlob(stepExecution.getItemLabel(), sensitive));
         stepExecutionEntityRepository.save(entity);
 
         // Captured here, at the one moment the event and the context that produced it are both
@@ -97,6 +131,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         var outbox = stepExecution.popEvents().stream()
                 .map(event -> {
                     var row = new OutboxMessageEntity(event, traceContext);
+                    row.setPayload(protection().sealPayload(row.getPayload(), sensitive));
                     // Driving this process inline (the synchronous fast path): its own rows are
                     // written already claimed by this pod, so no relay races the driver for them.
                     var claim = io.mateu.workflow.infra.out.async.InlineDrive.claimFor(event);
@@ -127,6 +162,23 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         return stepExecutionEntityRepository.findAllByProcessIdOrderByOrder(processId).stream()
                 .map(this::map).toList();
     }
+
+    @Override
+    public java.util.Map<String, List<StepExecution>> findByProcessIds(java.util.Collection<String> processIds) {
+        var result = new java.util.LinkedHashMap<String, List<StepExecution>>();
+        if (processIds == null || processIds.isEmpty()) return result;
+        // Chunked, like the child-link lookup: some databases cap the length of an IN list.
+        var ids = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(processIds));
+        for (int from = 0; from < ids.size(); from += PROCESS_ID_CHUNK) {
+            for (var entity : stepExecutionEntityRepository.findAllByProcessIdInOrderByOrder(
+                    ids.subList(from, Math.min(from + PROCESS_ID_CHUNK, ids.size())))) {
+                result.computeIfAbsent(entity.getProcessId(), k -> new java.util.ArrayList<>()).add(map(entity));
+            }
+        }
+        return result;
+    }
+
+    private static final int PROCESS_ID_CHUNK = 500;
 
     @Override
     public List<StepExecution> findPendingOrRunning() {

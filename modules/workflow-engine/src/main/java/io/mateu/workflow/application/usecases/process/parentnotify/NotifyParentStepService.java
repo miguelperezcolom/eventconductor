@@ -37,16 +37,31 @@ public class NotifyParentStepService {
         if (process.getParentStepExecutionId() == null) {
             return;
         }
+        if (process.getContinuedAsProcessId() != null) {
+            // A CONTINUE_AS_NEW handed the work on to the next run of the chain, which carries the same
+            // parent step: the parent hears when the LAST run ends, not when this one does.
+            return;
+        }
         var parentStepExecution = stepExecutionRepository.findById(process.getParentStepExecutionId()).orElse(null);
         if (parentStepExecution == null) {
             log.warn("Child process {} references unknown parent step execution {}",
                     process.getId(), process.getParentStepExecutionId());
             return;
         }
-        if (!StepExecutionStatus.PENDING.equals(parentStepExecution.getStatus())) {
+        boolean completedForACancelledRun = ProcessStatus.COMPLETED.equals(process.getStatus())
+                && StepExecutionStatus.CANCELLED.equals(parentStepExecution.getStatus())
+                && !parentStepExecution.isContainer();
+        if (!StepExecutionStatus.PENDING.equals(parentStepExecution.getStatus()) && !completedForACancelledRun) {
             // Idempotency: the parent step already left its wait (earlier notification,
             // timeout, cancellation, …) — a late or redelivered notification must not
             // resurrect it.
+            //
+            // Except a child that COMPLETED for a parent step the parent cancelled meanwhile — a
+            // forEach iteration whose forEach failed fast, or a PROCESS step on a parallel branch the
+            // rollback cancelled — while this child was finishing: its work happened, so it is
+            // reported. The step update decides (UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun):
+            // it keeps the run as a completed one for the saga to compensate when its step declares a
+            // compensation and the parent is rolling back, and drops it otherwise, as before.
             return;
         }
         var step = pojoFromJson(parentStepExecution.getStepJson(), Step.class);

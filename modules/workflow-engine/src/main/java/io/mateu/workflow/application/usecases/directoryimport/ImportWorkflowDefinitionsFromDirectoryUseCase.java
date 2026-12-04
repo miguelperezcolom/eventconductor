@@ -298,6 +298,11 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                     .withTriggers(definition.triggers())
                     .withTags(definition.tags())
                     .withRetention(definition.retention())
+                    .withSearchAttributes(definition.searchAttributes())
+                    .withSensitiveVariables(definition.sensitiveVariables())
+                    .withUpdates(definition.updates())
+                    .withStartPolicy(definition.startPolicy())
+                    .withBusinessKeyPolicy(definition.businessKeyPolicy())
                     // The narrower constructor above declares ACTIVE: keep what the file says.
                     .withDeclaredStatus(definition.declaredStatus());
         }
@@ -380,7 +385,12 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                 .withSchedules(fromFile.schedules())
                 .withTriggers(fromFile.triggers())
                 .withTags(fromFile.tags())
-                .withRetention(fromFile.retention());
+                .withRetention(fromFile.retention())
+                .withSearchAttributes(fromFile.searchAttributes())
+                .withSensitiveVariables(fromFile.sensitiveVariables())
+                .withUpdates(fromFile.updates())
+                .withStartPolicy(fromFile.startPolicy())
+                .withBusinessKeyPolicy(fromFile.businessKeyPolicy());
     }
 
     /**

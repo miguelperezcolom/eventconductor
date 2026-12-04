@@ -43,6 +43,29 @@ public class ProcessDBRepository implements ProcessRepository {
     final org.springframework.beans.factory.ObjectProvider<
             io.mateu.workflow.application.out.ReplySignal> replySignal;
     final org.springframework.beans.factory.ObjectProvider<ReplyNotifier> replyNotifier;
+    final io.mateu.workflow.application.services.SearchAttributeIndexer searchAttributeIndexer;
+
+    /**
+     * For the listing queries built per filter (search attributes, the batch walk). The shared,
+     * transaction-bound EntityManager, constructor-injected and final like every other collaborator:
+     * the admin UI rebuilds the views holding this repository from their state and treats final
+     * fields as injected — a field-injected one came back null — and never serializes it (it is a
+     * JDK proxy).
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    final jakarta.persistence.EntityManager entityManager;
+
+    /**
+     * Seals the sensitive variables (and the reply, and the outbox rows) on the way to the database and
+     * opens them on the way back — see VARIABLE-ENCRYPTION-PLAN.md. Final and constructor-injected like
+     * the rest, for the reason given on {@link #entityManager}.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    final io.mateu.workflow.application.services.VariableProtection protection;
+
+    private io.mateu.workflow.application.services.VariableProtection protection() {
+        return protection == null ? io.mateu.workflow.application.services.VariableProtection.none() : protection;
+    }
 
     @Override
     public Optional<Process> findById(String id) {
@@ -50,15 +73,40 @@ public class ProcessDBRepository implements ProcessRepository {
                 .map(this::map);
     }
 
+    @Override
+    public ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
+        var found = processEntityRepository.findDirectChildren(parentProcessId, stepId, PageRequest.of(page, size));
+        return new ChildrenPage(found.getContent().stream().map(this::map).toList(), page, size, found.getTotalElements());
+    }
+
+    @Override
+    public java.util.Map<String, String> findChildIdsByParentStepExecutionIds(java.util.Collection<String> parentStepExecutionIds) {
+        var result = new java.util.HashMap<String, String>();
+        if (parentStepExecutionIds == null || parentStepExecutionIds.isEmpty()) {
+            return result;
+        }
+        // Chunked: a forEach over PROCESS has one parent execution per item, and some databases cap
+        // the length of an IN list (Oracle at 1000).
+        var ids = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(parentStepExecutionIds));
+        for (int from = 0; from < ids.size(); from += CHILD_LINK_CHUNK) {
+            for (var link : processEntityRepository.findChildLinks(ids.subList(from, Math.min(from + CHILD_LINK_CHUNK, ids.size())))) {
+                result.put(link.getParentStepExecutionId(), link.getId());
+            }
+        }
+        return result;
+    }
+
+    private static final int CHILD_LINK_CHUNK = 500;
+
     private Process map(ProcessEntity entity) {
-        return new Process(
+        var process = new Process(
                 entity.getId(),
                 entity.getName(),
                 entity.getWorkflowDefinitionId(),
                 entity.getWorkflowDefinitionVersion(),
                 entity.getWorkflowDefinitionJson(),
-                entity.getBusinessKey(),
-                listFromJson(entity.getVariables(), Variable.class),
+                entity.getBusinessKey() != null ? entity.getBusinessKey() : entity.getReleasedBusinessKey(),
+                protection().variablesFromJson(entity.getVariables()),
                 ProcessStatus.valueOf(entity.getStatus()),
                 entity.getCompletionPercentage(),
                 entity.getCreated(),
@@ -67,18 +115,32 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getPausedAt(),
                 entity.getParentStepExecutionId(),
                 entity.getVersion(),
-                replyOf(entity)
+                replyOf(entity, protection()),
+                entity.getContinuedFromProcessId(),
+                entity.getContinuedAsProcessId(),
+                entity.getBusinessKey() == null && entity.getReleasedBusinessKey() != null,
+                entity.getInitiatingActor(), entity.isTestRun(), entity.getTestRunRequestDigest(),
+                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables()
         );
+        // Registered, so its step executions and events find the process's policy without loading it again.
+        protection().policies().of(process);
+        return process;
     }
 
     /** The recorded reply, or null while the process has not replied (no outcome stored). */
     static io.mateu.workflow.domain.aggregates.ProcessReply replyOf(ProcessEntity entity) {
+        return replyOf(entity, io.mateu.workflow.application.services.VariableProtection.none());
+    }
+
+    /** The recorded reply, opened (it is sealed whole when the process has sensitive variables). */
+    static io.mateu.workflow.domain.aggregates.ProcessReply replyOf(ProcessEntity entity,
+            io.mateu.workflow.application.services.VariableProtection protection) {
         if (entity.getReplyOutcome() == null) {
             return null;
         }
         return new io.mateu.workflow.domain.aggregates.ProcessReply(
                 entity.getReplyStepId(),
-                entity.getReplyJson(),
+                protection.openBlob(entity.getReplyJson()),
                 io.mateu.workflow.domain.aggregates.ProcessReply.Outcome.valueOf(entity.getReplyOutcome()),
                 entity.getReplyCompensation() == null ? null
                         : io.mateu.workflow.domain.aggregates.ProcessReply.Compensation.valueOf(entity.getReplyCompensation()),
@@ -95,26 +157,32 @@ public class ProcessDBRepository implements ProcessRepository {
         // Read-model event, emitted at the one point every status transition funnels through: if the
         // read model is on and this save changes the status, ride a ProcessStatusChanged through the
         // outbox alongside the other domain events. Off → no prior-status read, no event.
+        // Search attributes, at the same chokepoint: recomputed from the variables, stored when they changed.
+        var searchAttributes = searchAttributeIndexer.index(process);
         if (processStatusAnnouncer.isEnabled()) {
             var previousStatus = processEntityRepository.findById(process.getId())
                     .map(entity -> ProcessStatus.valueOf(entity.getStatus()))
                     .orElse(null);
-            processStatusAnnouncer.announceIfChanged(process, previousStatus);
+            processStatusAnnouncer.announceIfChanged(process, previousStatus, searchAttributes);
         }
-        // Normalize empty businessKey to null so the unique constraint does not
-        // reject multiple processes that have no business key.
+        // Normalize empty businessKey to null: no key, nothing to claim.
         var businessKey = (process.getBusinessKey() == null || process.getBusinessKey().isBlank())
                 ? null : process.getBusinessKey();
+        // A run that handed its key over keeps it apart: the UNIQUE column names only the run holding it.
+        var released = businessKey != null && process.isBusinessKeyReleased();
         var reply = process.getReply();
         // Whether this save is the one that records the reply — the moment the other pods are told.
         // Read before the save: afterwards the row says replied either way.
         boolean newlyReplied = reply != null && processEntityRepository.findById(process.getId())
                 .map(entity -> entity.getRepliedAt() == null).orElse(true);
+        // What this process's definition version declares sensitive: sealed in its row, its reply and the
+        // events it emits; everything else as it was.
+        var sensitive = protection().policies().of(process);
         processEntityRepository.save(new ProcessEntity(
                 process.getId(),
-                businessKey,
+                released ? null : businessKey,
                 process.getName(),
-                toJson(process.getVariables()),
+                protection().variablesJson(process.getVariables(), sensitive),
                 process.getStatus().name(),
                 process.getCompletionPercentage(),
                 "log",
@@ -128,11 +196,16 @@ public class ProcessDBRepository implements ProcessRepository {
                 process.getParentStepExecutionId(),
                 process.getVersion(),
                 reply == null ? null : reply.stepId(),
-                reply == null ? null : reply.payload(),
+                reply == null ? null : protection().sealBlob(reply.payload(), sensitive),
                 reply == null ? null : reply.outcome().name(),
                 reply == null ? null : reply.compensation().name(),
                 reply == null ? null : reply.error(),
-                reply == null ? null : reply.repliedAt()
+                reply == null ? null : reply.repliedAt(),
+                process.getContinuedFromProcessId(),
+                process.getContinuedAsProcessId(),
+                released ? businessKey : null,
+                process.getInitiatingActor(), process.isTestRun(), process.getTestRunRequestDigest(),
+                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables()
         ));
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
@@ -140,6 +213,7 @@ public class ProcessDBRepository implements ProcessRepository {
         var outbox = process.popEvents().stream()
                 .map(event -> {
                     var row = new OutboxMessageEntity(event, traceContext);
+                    row.setPayload(protection().sealPayload(row.getPayload(), sensitive));
                     // Driving this process inline (the synchronous fast path): its own rows are
                     // written already claimed by this pod, so no relay races the driver for them.
                     var claim = io.mateu.workflow.infra.out.async.InlineDrive.claimFor(event);
@@ -185,13 +259,59 @@ public class ProcessDBRepository implements ProcessRepository {
 
     @Override
     public Optional<Process> findByBusinessKey(String businessKey) {
-        return processEntityRepository.findByBusinessKey(businessKey)
-                .map(this::map);
+        if (businessKey == null || businessKey.isBlank()) {
+            return Optional.empty();
+        }
+        // The run that holds the key now: the UNIQUE column names it and nothing else.
+        return processEntityRepository.findByBusinessKey(businessKey).map(this::map);
+    }
+
+    @Override
+    public List<Process> findAllByBusinessKey(String businessKey) {
+        if (businessKey == null || businessKey.isBlank()) {
+            return List.of();
+        }
+        return processEntityRepository.findAllRunsOfBusinessKey(businessKey).stream().map(this::map).toList();
+    }
+
+    /**
+     * The release goes through the ordinary save (so the optimistic version fences a concurrent takeover: two
+     * starts racing to take the key from one run cannot both win) and is flushed at once: the next run's insert
+     * of the same key must reach the UNIQUE column after it, and Hibernate orders a flush's inserts first.
+     */
+    @Override
+    public void releaseBusinessKey(String processId) {
+        findById(processId).ifPresent(process -> {
+            process.releaseBusinessKey();
+            save(process);
+            flush();
+        });
+    }
+
+    /**
+     * Inside a transaction, writes what it holds now; outside one there is nothing to write — each save has
+     * already committed on its own (the release then commits before the next run's insert, and the UNIQUE
+     * column still refuses a second holder if another start slips in between).
+     */
+    @Override
+    public void flush() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            entityManager.flush();
+        }
     }
 
     @Override
     public long countByStatus(ProcessStatus status) {
         return processEntityRepository.countByStatus(status.name());
+    }
+
+    @Override
+    public java.util.Map<String, Long> countByDefinitionWithStatus(ProcessStatus status) {
+        var counts = new java.util.TreeMap<String, Long>();
+        for (var row : processEntityRepository.countGroupedByDefinitionWithStatus(status.name())) {
+            counts.put(String.valueOf(row.getKey()), row.getCount());
+        }
+        return counts;
     }
 
     /**
@@ -261,6 +381,11 @@ public class ProcessDBRepository implements ProcessRepository {
     @Override
     public ProcessSummaryPage searchSummaries(
             io.mateu.workflow.application.out.ProcessListingFilter filter, int page, int size) {
+        // The fixed query has a slot per field it was written with; attribute conditions and the
+        // top-level toggle are answered by the query built per filter, with the same conditions.
+        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly()) {
+            return searchWithAttributes(filter, page, size);
+        }
         var searchText = filter.normalisedSearchText();
         var pattern = searchText == null ? null : "%" + searchText.toLowerCase() + "%";
         var businessKey = filter.normalisedBusinessKey();
@@ -290,9 +415,52 @@ public class ProcessDBRepository implements ProcessRepository {
                         view.getCompletionPercentage(),
                         view.getCreated(),
                         view.getStarted(),
-                        view.getFinished()))
+                        view.getFinished(),
+                        view.getBusinessKey(),
+                        view.getWorkflowDefinitionId()))
                 .toList();
         return new ProcessSummaryPage(content, total, served.number(), served.size());
+    }
+
+    /** The listing narrowed by search attributes: the same conditions, built per filter (see ProcessListingJpql). */
+    private ProcessSummaryPage searchWithAttributes(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                                    int page, int size) {
+        var where = ProcessListingJpql.of(filter);
+        var count = entityManager.createQuery("select count(p) from ProcessEntity p" + where.text(), Long.class);
+        where.params().forEach(count::setParameter);
+        long total = count.getSingleResult();
+        var served = ServedPage.of(page, size, total);
+        var select = entityManager.createQuery("select p.id, p.name, p.status, p.completionPercentage, p.created,"
+                + " p.started, p.finished, p.businessKey, p.workflowDefinitionId from ProcessEntity p"
+                + where.text() + " order by p.created desc nulls last", Object[].class);
+        where.params().forEach(select::setParameter);
+        select.setFirstResult((int) served.offset());
+        select.setMaxResults(served.size());
+        var content = select.getResultList().stream()
+                .map(row -> new ProcessSummary((String) row[0], (String) row[1],
+                        ProcessStatus.valueOf((String) row[2]), ((Number) row[3]).intValue(),
+                        (LocalDateTime) row[4], (LocalDateTime) row[5], (LocalDateTime) row[6],
+                        (String) row[7], (String) row[8]))
+                .toList();
+        return new ProcessSummaryPage(content, total, served.number(), served.size());
+    }
+
+    /** One query: the filter's conditions, after the id, in id order — the batch operation's walk. */
+    @Override
+    public List<String> findIdsMatching(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                        String afterId, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        var where = ProcessListingJpql.of(filter);
+        var query = entityManager.createQuery("select p.id from ProcessEntity p" + where.text()
+                + (afterId == null ? "" : " and p.id > :afterId") + " order by p.id", String.class);
+        where.params().forEach(query::setParameter);
+        if (afterId != null) {
+            query.setParameter("afterId", afterId);
+        }
+        query.setMaxResults(limit);
+        return query.getResultList();
     }
 
     @Override

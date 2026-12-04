@@ -14,7 +14,80 @@ import java.util.Optional;
 
 public interface ProcessRepository extends CrudStore<Process> {
 
+    record ChildrenPage(List<Process> content, int page, int size, long totalElements) {}
+
+    /**
+     * Direct descendants only; iteration/retry identity remains on parentStepExecutionId.
+     *
+     * <p>{@code parentStepIds} are the parent's own step executions (already narrowed to {@code stepId}
+     * by the caller), so they scope the page to {@code parentProcessId}. This in-memory default scans
+     * {@code findAll()}, which suits memory mode only; the JPA store answers with an indexed join.
+     */
+    default ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
+        var children = findAll().stream().filter(process -> parentStepIds.contains(process.getParentStepExecutionId()))
+                .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(Process::getId)).toList();
+        int start = (int) Math.min((long) page * size, children.size());
+        return new ChildrenPage(children.subList(start, Math.min(start + size, children.size())), page, size, children.size());
+    }
+
+
+    /**
+     * Which process each of these step executions started, as {@code parentStepExecutionId → child
+     * process id} — what the process graph needs to open a PROCESS step's child run (one per
+     * iteration for a forEach over PROCESS). Step executions that started nothing are absent; if one
+     * started several runs, the latest created wins.
+     *
+     * <p>This default scans {@code findAll()}, which suits memory mode only; the JPA store answers
+     * from the {@code parentStepExecutionId} index.
+     */
+    default java.util.Map<String, String> findChildIdsByParentStepExecutionIds(java.util.Collection<String> parentStepExecutionIds) {
+        var result = new java.util.HashMap<String, String>();
+        if (parentStepExecutionIds == null || parentStepExecutionIds.isEmpty()) {
+            return result;
+        }
+        var wanted = new java.util.HashSet<>(parentStepExecutionIds);
+        findAll().stream()
+                .filter(process -> process.getParentStepExecutionId() != null && wanted.contains(process.getParentStepExecutionId()))
+                .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(Process::getId))
+                .forEach(process -> result.put(process.getParentStepExecutionId(), process.getId()));
+        return result;
+    }
+
+    /**
+     * The process that holds this business key now — the only one, unless the definition's
+     * {@code businessKeyPolicy} or a CONTINUE_AS_NEW let later runs take the key over, in which case it is
+     * the latest of them.
+     */
     Optional<Process> findByBusinessKey(String businessKey);
+
+    /**
+     * Makes the run {@code processId} let go of its business key, now — so a later run of the chain can take it,
+     * in this same unit of work. A database store writes it before returning: the key is unique, and the new run's
+     * insert must not be flushed ahead of this update.
+     */
+    default void releaseBusinessKey(String processId) {
+        findById(processId).ifPresent(process -> {
+            process.releaseBusinessKey();
+            save(process);
+        });
+    }
+
+    /** Writes what this unit of work has saved so far (a no-op where saves are immediate). */
+    default void flush() {
+    }
+
+    /** Every run that has had this business key, oldest first (2.33: a key may name a chain of runs). */
+    default List<Process> findAllByBusinessKey(String businessKey) {
+        if (businessKey == null) {
+            return List.of();
+        }
+        return findAll().stream().filter(process -> businessKey.equals(process.getBusinessKey()))
+                .sorted(java.util.Comparator.comparing(Process::getCreated,
+                        java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())))
+                .toList();
+    }
 
     /**
      * Which of these processes have recorded a reply — the one question the pods waiting on
@@ -31,6 +104,20 @@ public interface ProcessRepository extends CrudStore<Process> {
 
     default long countByStatus(ProcessStatus status) {
         return findAll().stream().filter(process -> status.equals(process.getStatus())).count();
+    }
+
+    /**
+     * How many processes are in this status, per workflow definition id; definitions with none are
+     * absent. The JPA store answers it with one grouped count over {@code idx_process_status}.
+     */
+    default java.util.Map<String, Long> countByDefinitionWithStatus(ProcessStatus status) {
+        var counts = new java.util.TreeMap<String, Long>();
+        for (var process : findAll()) {
+            if (status.equals(process.getStatus())) {
+                counts.merge(String.valueOf(process.getWorkflowDefinitionId()), 1L, Long::sum);
+            }
+        }
+        return counts;
     }
 
     /**
@@ -59,6 +146,7 @@ public interface ProcessRepository extends CrudStore<Process> {
      */
     default List<ProcessAnalyticsRow> findAnalyticsRows(LocalDateTime createdFrom, LocalDateTime createdTo) {
         return findAll().stream()
+                .filter(process -> !process.isTestRun())
                 .filter(process -> withinWindow(process.getCreated(), createdFrom, createdTo))
                 .map(ProcessAnalyticsRow::from)
                 .toList();
@@ -162,25 +250,8 @@ public interface ProcessRepository extends CrudStore<Process> {
      * question that was asked, and nothing on screen says so.
      */
     default ProcessSummaryPage searchSummaries(ProcessListingFilter filter, int page, int size) {
-        var needle = filter.normalisedSearchText() == null
-                ? "" : filter.normalisedSearchText().toLowerCase();
-        var businessKeyNeedle = filter.normalisedBusinessKey() == null
-                ? null : filter.normalisedBusinessKey().toLowerCase();
         var matching = findAll().stream()
-                .filter(process -> !filter.onlyErrors() || ProcessStatus.ERROR.equals(process.getStatus()))
-                .filter(process -> filter.status() == null || filter.status().isEmpty()
-                        || filter.status().contains(process.getStatus()))
-                .filter(process -> filter.workflowDefinitionId() == null
-                        || filter.workflowDefinitionId().equals(process.getWorkflowDefinitionId()))
-                .filter(process -> filter.normalisedDefinitionIds() == null
-                        || filter.normalisedDefinitionIds().contains(process.getWorkflowDefinitionId()))
-                .filter(process -> businessKeyNeedle == null
-                        || (process.getBusinessKey() != null
-                                && process.getBusinessKey().toLowerCase().contains(businessKeyNeedle)))
-                .filter(process -> filter.createdFrom() == null && filter.createdTo() == null
-                        || withinWindow(process.getCreated(), filter.createdFrom(), filter.createdTo()))
-                .filter(process -> needle.isEmpty()
-                        || process.searchableText().toLowerCase().contains(needle))
+                .filter(listingPredicate(filter))
                 // nullsFirst before the reverse, so a process with no creation date sorts last
                 .sorted(Comparator.comparing(Process::getCreated,
                         Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())).reversed())
@@ -192,6 +263,51 @@ public interface ProcessRepository extends CrudStore<Process> {
                 .map(ProcessSummary::from)
                 .toList();
         return new ProcessSummaryPage(content, matching.size(), served.number(), served.size());
+    }
+
+    /**
+     * The ids of the processes the filter matches that sort after {@code afterId}, in id order, at most
+     * {@code limit} — how a batch operation walks a filter: by key, not by page number, so processes
+     * leaving the filter as the batch acts on them (cancelled, retried) do not shift the pages under it,
+     * and a batch resumed after a restart carries on from the last id it reached.
+     *
+     * <p>This default is the in-memory one; the JPA store runs it as one query.
+     *
+     * @param afterId exclusive lower bound; null starts from the first
+     */
+    default List<String> findIdsMatching(ProcessListingFilter filter, String afterId, int limit) {
+        return findAll().stream()
+                .filter(process -> afterId == null || process.getId().compareTo(afterId) > 0)
+                .filter(listingPredicate(filter))
+                .map(Process::getId)
+                .sorted()
+                .limit(Math.max(0, limit))
+                .toList();
+    }
+
+    /** Every field of the filter, as a test on a loaded process — the in-memory stores' listing. */
+    static java.util.function.Predicate<Process> listingPredicate(ProcessListingFilter filter) {
+        var needle = filter.normalisedSearchText() == null
+                ? "" : filter.normalisedSearchText().toLowerCase();
+        var businessKeyNeedle = filter.normalisedBusinessKey() == null
+                ? null : filter.normalisedBusinessKey().toLowerCase();
+        var attributes = filter.normalisedSearchAttributes();
+        return process -> (!filter.onlyErrors() || ProcessStatus.ERROR.equals(process.getStatus()))
+                && (!filter.topLevelOnly() || process.getParentStepExecutionId() == null)
+                && (filter.status() == null || filter.status().isEmpty() || filter.status().contains(process.getStatus()))
+                && (filter.workflowDefinitionId() == null
+                        || filter.workflowDefinitionId().equals(process.getWorkflowDefinitionId()))
+                && (filter.normalisedDefinitionIds() == null
+                        || filter.normalisedDefinitionIds().contains(process.getWorkflowDefinitionId()))
+                && (businessKeyNeedle == null
+                        || (process.getBusinessKey() != null
+                                && process.getBusinessKey().toLowerCase().contains(businessKeyNeedle)))
+                && (filter.createdFrom() == null && filter.createdTo() == null
+                        || withinWindow(process.getCreated(), filter.createdFrom(), filter.createdTo()))
+                && (needle.isEmpty() || process.searchableText().toLowerCase().contains(needle))
+                // In memory the attributes are computed from the process itself: nothing to keep in step.
+                && (attributes == null || io.mateu.workflow.search.SearchAttributeFilter.matchAll(attributes,
+                        io.mateu.workflow.domain.services.SearchAttributeEvaluator.evaluate(process)));
     }
 
 

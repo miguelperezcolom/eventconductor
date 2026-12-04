@@ -265,12 +265,214 @@ public record Step(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        AwaitReply awaitReply
+        AwaitReply awaitReply,
+        /**
+         * Multi-instance: run this step once per element of a list (see {@link ForEach}). Left out of
+         * the JSON when absent, so a step that declares none hashes into a definition version exactly
+         * as before.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        ForEach forEach,
+        /** Run this step again until a condition holds (see {@link Repeat}). Absent = runs once. */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Repeat repeat,
+        /** An explicit back-edge re-running the section from {@code to} to this step (see {@link LoopBack}). */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        LoopBack loopBack,
+        /**
+         * USER_TASK only: who the task is for — assignee, candidate users and groups — and how urgent
+         * it is (see {@link TaskAssignment}), rendered from the process when the task is created. Left
+         * out of the JSON when absent, so a step without one hashes into a definition version as before.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        TaskAssignment assignment,
+        /**
+         * USER_TASK only: what happens while the task stays open — reassign, notify, or route the
+         * process elsewhere — each {@code after} a duration from the task's creation (see
+         * {@link Escalation}). Timer-driven by the deadline scan. Absent or empty: none.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<Escalation> escalation,
+        /**
+         * True: this step's {@code outputVariables} are sensitive — added to the definition's
+         * {@code sensitiveVariables} (encrypted at rest and in transit, masked, kept out of search
+         * attributes and LLM prompts). Left out of the JSON when absent, so a step without it hashes into
+         * a definition version as before.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean sensitiveOutputs,
+        /**
+         * Worker steps only (ACTION, HTTP_CALL, LLM_CALL, RULE): 0–100, higher first; null means
+         * the default, 50. Honoured by the HTTP worker queue, the embedded worker pool and the rate-limited
+         * dispatch queue; carried on the task for Kafka workers (a topic keeps its own order). Left out of the
+         * JSON when absent, so a step without one hashes into a definition version as before.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Integer priority,
+        /**
+         * CONTINUE_AS_NEW only: which definition version the next run starts from and which variables it
+         * carries (see {@link ContinueAsNew}); null means the same version with every variable.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        ContinueAsNew continueAsNew,
+        /** AGENT only: published catalogue reference and explicit task input. */
+        @HiddenInList
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        AgentCall agent,
+        /**
+         * XOR JOIN only: true makes the join, once it goes on with the first branch, abandon the others —
+         * their steps still waiting or running are cancelled, and the compensable steps of theirs that
+         * completed are compensated, newest first, as a cleanup beside the flow (not a saga rollback:
+         * the process carries on, and a cleanup that fails is an incident). Absent or false: the other
+         * branches run on, as they always have. Left out of the JSON unless true, so a step without it
+         * hashes into a definition version as before.
+         */
+        @HiddenInList
+        @Hidden("state['type'] != 'JOIN' || state['joinType'] != 'XOR'")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean compensateLosers,
+        /**
+         * END only: true makes reaching this END also compensate, as a cleanup, the compensable steps
+         * that completed on the branches it cut short (a branch with a step the END cancelled). Absent or
+         * false: only the steps whose work completed <em>after</em> the END cancelled them are
+         * compensated. Left out of the JSON unless true, so a step without it hashes into a definition
+         * version as before.
+         */
+        @HiddenInList
+        @Hidden("state['type'] != 'END'")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean compensateAbandoned,
+        /**
+         * PROCESS only: the child workflow written in line — the same steps a definition has — as the
+         * alternative to naming one with {@code childWorkflowDefinitionId} (a step declares exactly one
+         * of the two). Each run of the step, each item under a {@code forEach}, starts a child process
+         * of it, exactly as it would of a named child; see
+         * {@link io.mateu.workflow.domain.services.EmbeddedProcessDefinitions}. Left out of the JSON when
+         * absent, so a step without one hashes into a definition version as before.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<Step> steps,
+        /**
+         * END only: true makes reaching this END roll the process back on purpose — what is still in
+         * flight is cancelled and every compensable step that completed is compensated, newest first,
+         * exactly as a failed process's saga rollback does; the process ends COMPENSATED
+         * (COMPENSATION_FAILED if a compensation fails). For a business decision to undo ("the guest
+         * cancelled"), where nothing failed. Absent or false: the END completes the process. Left out of
+         * the JSON unless true, so a step without it hashes into a definition version as before.
+         */
+        @HiddenInList
+        @Hidden("state['type'] != 'END'")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Boolean compensate
 ) implements Identifiable {
 
+    /** The shape this record had before {@code compensate}, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, null);
+    }
+
+    /** Whether this is an END that rolls the process back on purpose (see {@link #compensate}). */
+    public boolean compensates() {
+        return Boolean.TRUE.equals(compensate);
+    }
+
+    /** The shape this record had before {@code compensateLosers}/{@code compensateAbandoned} and inline PROCESS bodies, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, null, null, null, null);
+    }
+
+    /** Whether this is an XOR JOIN that abandons, and cleans up after, the branches it does not go on with. */
+    public boolean compensatesLosers() {
+        return Boolean.TRUE.equals(compensateLosers);
+    }
+
+    /** Whether this is an END that cleans up after the branches it cuts short. */
+    public boolean compensatesAbandoned() {
+        return Boolean.TRUE.equals(compensateAbandoned);
+    }
+
+    /** The shape this record had before {@code agent}, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, null, null, null, null, null);
+    }
+
     public Step {
+        if (type == StepType.AGENT && timeout == 0) timeout = 300000;
+        // false is the default: kept out of the JSON like absent, so it never changes a version hash.
+        if (Boolean.FALSE.equals(compensateLosers)) compensateLosers = null;
+        if (Boolean.FALSE.equals(compensateAbandoned)) compensateAbandoned = null;
+        if (Boolean.FALSE.equals(compensate)) compensate = null;
         requiredScopes = requiredScopes == null ? List.of() : List.copyOf(requiredScopes);
         requiredRoles = requiredRoles == null ? List.of() : List.copyOf(requiredRoles);
+        steps = steps == null || steps.isEmpty() ? null : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(steps));
     }
 
     /** The shape this record had before {@code awaitReply}, so every caller of the full constructor keeps compiling. */
@@ -320,6 +522,126 @@ public record Step(
         return withMessageName(awaitReply.messageName())
                 .withCorrelationExpression(awaitReply.correlationExpression())
                 .withOnEvent(awaitReply.onEvent());
+    }
+
+    /** The shape this record had before loops and multi-instance, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, null, null, null);
+    }
+
+    /** The shape this record had before USER_TASK assignment and escalation, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, null, null);
+    }
+
+    /** The shape this record had before task priority and CONTINUE_AS_NEW, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs, null, null);
+    }
+
+    /** The priority its task is dispatched with: the declared one, or 50. */
+    public int effectivePriority() {
+        return priority == null ? io.mateu.workflow.analysis.FlowControlRules.DEFAULT_PRIORITY
+                : Math.max(io.mateu.workflow.analysis.FlowControlRules.MIN_PRIORITY,
+                        Math.min(io.mateu.workflow.analysis.FlowControlRules.MAX_PRIORITY, priority));
+    }
+
+    /** The shape this record had before {@code sensitiveOutputs}, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, (Boolean) null);
+    }
+
+    /** The escalations of this step, in the order they fire; empty when it declares none. */
+    public List<Escalation> escalations() {
+        if (escalation == null || escalation.isEmpty()) {
+            return List.of();
+        }
+        return escalation.stream()
+                .filter(Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(Escalation::afterDuration))
+                .toList();
+    }
+
+    /** The steps this step's escalations may route the process to ({@code escalateTo}). */
+    public List<String> escalationTargets() {
+        return escalations().stream()
+                .map(Escalation::escalateTo)
+                .filter(target -> target != null && !target.isBlank())
+                .toList();
+    }
+
+    /** Whether completing this step may send the flow round again (a {@code repeat} or a {@code loopBack}). */
+    public boolean loops() {
+        return repeat != null || loopBack != null;
     }
 
     /**

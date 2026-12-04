@@ -5,7 +5,7 @@ description: How to implement workers that handle ACTION steps in your workflows
 
 A worker performs the business logic of an `ACTION` step: it is handed the process variables, does its work, and reports the outcome and any output variables back to the engine. Workers are **stateless** — the orchestrator handles retries, timeouts and error tracking.
 
-There are two ways to write one. The **recommended** way is to declare a *task contract* and let EventConductor generate the typed interface you implement — you write only the business logic, and the same handler runs unchanged over Kafka or embedded in the engine. Underneath it sits a **low-level protocol** (`WorkerReply`, `EmbeddedTaskExecutor`) that you can still use directly when you need to; it is documented in full further down.
+Workers run embedded in the engine, consume a Kafka topic, or — in any language — [long-poll the engine over HTTP](/guides/http-workers/). There are two ways to write a Java one. The **recommended** way is to declare a *task contract* and let EventConductor generate the typed interface you implement — you write only the business logic, and the same handler runs unchanged over Kafka or embedded in the engine. Underneath it sits a **low-level protocol** (`WorkerReply`, `EmbeddedTaskExecutor`) that you can still use directly when you need to; it is documented in full further down.
 
 ## Generating a worker from a task contract
 
@@ -111,9 +111,9 @@ The host decides the transport; the handler does not change:
   synchronously, on the listener thread; the binder commits the task's offset only after that
   returns. A crash before the reply is out leaves the offset uncommitted and the task is
   redelivered — handlers must be idempotent. A reply the broker still refuses after the runtime's
-  own retries is rethrown, so the binder retries it (`max-attempts`) and then applies its error
-  handling; set `enable-dlq` on the `consumeWorkerEvent-in-0` binding if a task must survive a
-  prolonged broker outage. Tasks run one at a time per consumer thread: raise
+  own retries is rethrown, and the task is redelivered with exponential back-off, without limit,
+  until the reply goes out (`eventconductor.worker.consumer.retry.*`, see
+  [Consumer redelivery](/reference/configuration/#consumer-redelivery-workflowconsumerretry)). Tasks run one at a time per consumer thread: raise
   `spring.cloud.stream.bindings.consumeWorkerEvent-in-0.consumer.concurrency` (up to the task
   topic's partition count) for parallelism, and keep a handler under the consumer's
   `max.poll.interval.ms` (5 minutes by default) — use an [asynchronous worker](#asynchronous-workers)
@@ -247,6 +247,8 @@ so an explicit value always wins.
 
 When running in embedded mode, register a single Spring bean of type `EmbeddedTaskExecutor`. All ACTION steps are routed to that bean regardless of the `topic` field in the workflow definition. The bean receives the full `TaskExecutionRequested` — use `request.stepId()` to branch between steps. Each branch calls `updateStepExecution` independently with its own output variables.
 
+The bean also receives the built-in tasks — `http-call@1`, `llm-call@1` and `publish-event@1` (every `PUBLISH_EVENT` step is one). An application with a hand-written `EmbeddedTaskExecutor` must serve `publish-event@1` itself, or its `PUBLISH_EVENT` steps never complete; with `worker-embedded` (or the `io.mateu.workflow:builtin-workers` aggregator) they are served for you, and your own workers are written as [task handlers](#generating-a-worker-from-a-task-contract) instead.
+
 Output variables produced by a step are automatically included in `request.variables()` for all subsequent steps, so later steps can read values written by earlier ones.
 
 ```java
@@ -292,7 +294,7 @@ public EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase updateStepEx
 }
 ```
 
-A working example with two sequential steps is available in `demo/embedded-headless`.
+A working example with two sequential steps is available in `testbench/workflow-embedded-headless`.
 
 ### The thread the worker runs on
 

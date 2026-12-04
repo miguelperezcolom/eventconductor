@@ -24,8 +24,11 @@ import java.util.stream.Stream;
  *
  * <p>By default it scans, under the project's resources, {@code workflows/}, {@code forms/}
  * and {@code rules/} for {@code *.ec}, {@code *.ecform}, {@code *.ecrule}, {@code *.json},
- * {@code *.yaml} and {@code *.yml} files — the same six the engine imports, and the same layout
- * it loads from the classpath. Each directory is validated against the matching specification.
+ * {@code *.yaml} and {@code *.yml} files — the same six the engine imports. Workflows, rules and task
+ * contracts are also what the engines load from the classpath; forms are not — the forms engine reads them
+ * through {@code forms.directory-import} or {@code forms.git-import} — so {@code forms/} is simply where a
+ * project keeps the forms it ships that way, and {@code formsDirectory} can point anywhere else. Each
+ * directory is validated against the matching specification.
  *
  * <p>A {@code cron.yaml} (or {@code cron.yml}) under the workflows directory is a schedule file, and an
  * {@code events.yaml} (or {@code events.yml}) an event-trigger file, not a definition: each is validated
@@ -40,47 +43,51 @@ public class ValidateMojo extends AbstractMojo {
 
     /** Directory holding workflow definitions. */
     @Parameter(defaultValue = "${project.basedir}/src/main/resources/workflows")
-    private File workflowsDirectory;
+    File workflowsDirectory;
 
-    /** Directory holding form definitions. */
+    /**
+     * Directory holding form definitions. Validated only: the forms engine never loads forms from the
+     * classpath, it imports them with {@code forms.directory-import} or {@code forms.git-import}, so point
+     * this wherever those read from (the default suits a repository that keeps them beside the workflows).
+     */
     @Parameter(defaultValue = "${project.basedir}/src/main/resources/forms")
-    private File formsDirectory;
+    File formsDirectory;
 
     /** Directory holding rule definitions. */
     @Parameter(defaultValue = "${project.basedir}/src/main/resources/rules")
-    private File rulesDirectory;
+    File rulesDirectory;
 
     /** Directory holding task contracts ({@code .ectask}). */
     @Parameter(defaultValue = "${project.basedir}/src/main/resources/tasks")
-    private File tasksDirectory;
+    File tasksDirectory;
 
     /** Validate workflow definitions. */
     @Parameter(property = "eventconductor.validate.workflows", defaultValue = "true")
-    private boolean validateWorkflows;
+    boolean validateWorkflows;
 
     /** Validate form definitions. */
     @Parameter(property = "eventconductor.validate.forms", defaultValue = "true")
-    private boolean validateForms;
+    boolean validateForms;
 
     /** Validate rule definitions. */
     @Parameter(property = "eventconductor.validate.rules", defaultValue = "true")
-    private boolean validateRules;
+    boolean validateRules;
 
     /** Validate task contracts. */
     @Parameter(property = "eventconductor.validate.tasks", defaultValue = "true")
-    private boolean validateTasks;
+    boolean validateTasks;
 
     /** Fail the build when a definition is invalid (otherwise only warn). */
     @Parameter(property = "eventconductor.validate.failOnError", defaultValue = "true")
-    private boolean failOnError;
+    boolean failOnError;
 
     /** Fail the build when a configured directory has no definitions at all. */
     @Parameter(property = "eventconductor.validate.failOnMissing", defaultValue = "false")
-    private boolean failOnMissing;
+    boolean failOnMissing;
 
     /** Skip validation entirely. */
     @Parameter(property = "eventconductor.validate.skip", defaultValue = "false")
-    private boolean skip;
+    boolean skip;
 
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
@@ -99,7 +106,13 @@ public class ValidateMojo extends AbstractMojo {
             validated += validateEventFiles(validator, failures);
         }
         if (validateForms) {
-            validated += validateDirectory(validator, SpecValidator.Kind.FORM, formsDirectory, failures);
+            int forms = validateDirectory(validator, SpecValidator.Kind.FORM, formsDirectory, failures);
+            if (forms > 0) {
+                getLog().info("EventConductor: " + forms + " form(s) validated in " + formsDirectory
+                        + " — forms are not loaded from the classpath; ship them with forms.directory-import"
+                        + " or forms.git-import.");
+            }
+            validated += forms;
         }
         if (validateRules) {
             validated += validateDirectory(validator, SpecValidator.Kind.RULE, rulesDirectory, failures);
@@ -191,7 +204,7 @@ public class ValidateMojo extends AbstractMojo {
             List.of(".workflow.yaml", ".workflow.yml",
                     ".ec", ".ecform", ".ecrule", ".ectask", ".json", ".yaml", ".yml");
 
-    private static boolean isDefinitionFile(Path path) {
+    static boolean isDefinitionFile(Path path) {
         String name = path.getFileName().toString().toLowerCase();
         return DEFINITION_EXTENSIONS.stream().anyMatch(name::endsWith)
                 && !io.mateu.workflow.analysis.ScheduleRules.isCronFileName(name)
@@ -318,7 +331,7 @@ public class ValidateMojo extends AbstractMojo {
      * directory, definition extensions stripped (repeatedly), separators turned into dots — a copy of
      * {@code DerivedIds.forFile}, for the reason {@link #DEFINITION_EXTENSIONS} is one.
      */
-    private static String derivedId(Path root, Path file) {
+    static String derivedId(Path root, Path file) {
         String relative = root.relativize(file).toString().replace('\\', '/');
         for (boolean stripped = true; stripped; ) {
             stripped = false;

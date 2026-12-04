@@ -58,6 +58,8 @@ public class StepOverProcessUseCase {
     final ObjectProvider<StepOverProcessUseCase> self;
     // A provider: only needed to link a REPLY's span back to its synchronous caller's trace.
     final ObjectProvider<io.mateu.workflow.application.out.InvocationRepository> invocationRepository;
+    // A provider: creating a process reaches the step pipeline that leads back here (CONTINUE_AS_NEW).
+    final ObjectProvider<io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase> createProcessUseCase;
 
     /** Where PUBLISH_EVENT steps may publish; optional so hand-built instances (tests) still work. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -92,10 +94,20 @@ public class StepOverProcessUseCase {
                         processTrace.contextFor(command.processId()),
                         "eventconductor.step-over",
                         java.util.Map.of("eventconductor.process.id", command.processId()),
-                        () -> doHandle(command)));
+                        () -> {
+                            // A pass that materialised executions (forEach iterations, a loop's next
+                            // pass) saved them CREATED; the next pass, now that they are stored, starts
+                            // them. Bounded: each follow-up only starts what the one before created.
+                            for (int passes = 0; passes < MAX_FOLLOW_UP_PASSES && doHandle(command); passes++) {
+                                log.debug("Step-over of process {} runs a follow-up pass", command.processId());
+                            }
+                        }));
     }
 
-    private void doHandle(StepOverProcessCommand command) {
+    private static final int MAX_FOLLOW_UP_PASSES = 8;
+
+    /** @return whether another pass should run right away (see {@code TransitionResult.followUp}) */
+    private boolean doHandle(StepOverProcessCommand command) {
         // Steps first, process second, and the order is load-bearing. This query auto-flushes
         // whatever writes are pending on JPA — including a version bump on this very process, left
         // by a caller that saved it just before (ResumeProcessUseCase does exactly that). Mapping
@@ -111,12 +123,31 @@ public class StepOverProcessUseCase {
         // makes no progress at all until it is admitted. Reentrant, so once this instance holds the
         // lock every later step-over sails through; the terminal-state releaseAll below frees it.
         if (!holdsProcessLockOrParks(process)) {
-            return;
+            return false;
         }
 
         // Taken before the transition: in memory mode start() moves the very instances read above.
         var pendingBefore = alreadyPending(stepExecutions);
+        // Status as it was before the transition decided anything — taken now, because the
+        // orchestration service moves some executions in place (a step it starts, an iteration it
+        // cancels); this is the only way to tell a step that was merely waiting its turn from one a
+        // worker is running right now.
+        var statusBefore = stepExecutions.stream()
+                .collect(java.util.stream.Collectors.toMap(StepExecution::getId, StepExecution::getStatus));
+
         var result = workflowOrchestrationService.calculateNextTransitions(process, stepExecutions);
+        boolean awaitingAgentCancellation = false;
+        for (var changed : result.getStepsToSave()) {
+            var original = stepExecutions.stream().filter(step -> step.id().equals(changed.id())).findFirst().orElse(null);
+            if (changed.getStatus() == StepExecutionStatus.CANCELLED && changed.getInvocationId() != null
+                    && original != null && original.getStatus().isInFlightAtAWorker()) {
+                changed.holdAgent("END");
+                awaitingAgentCancellation = true;
+            }
+        }
+        if (awaitingAgentCancellation) result = new io.mateu.workflow.domain.services.WorkflowOrchestrationService.TransitionResult(
+                result.getUpdatedProcess().withStatus(ProcessStatus.PAUSED).withPausedAt(io.mateu.workflow.time.EngineClock.now()),
+                result.getStepsToSave(), false, false);
 
         // Resolve any LOCK/UNLOCK step that just started this pass. It runs in this same transaction,
         // which already holds the process lock, so acquire/release is serialized per process here and
@@ -128,38 +159,54 @@ public class StepOverProcessUseCase {
         // stands and recorded on it, in this same transaction, so the reply commits with the
         // transition that produced it.
         boolean replied = resolveReplySteps(result.getUpdatedProcess(), result.getStepsToSave());
-        // And any PUBLISH_EVENT: the event rides this transaction into the outbox with the step's
-        // completion — published if and only if the step completed.
+        // And any PUBLISH_EVENT: its event is rendered here and its publish-event task rides this
+        // transaction into the outbox — dispatched if and only if the step started.
         resolvePublishSteps(result.getUpdatedProcess(), result.getStepsToSave(), pendingBefore);
 
-        if (result.getUpdatedProcess() != process || replied) {
-            processRepository.save(result.getUpdatedProcess());
+        // A CONTINUE_AS_NEW that completed this pass ended the process (as an END does): the next run of
+        // the chain is created below, after this one is saved, in this same transaction.
+        var continuation = continuationOf(result.getUpdatedProcess(), result.getStepsToSave(), statusBefore);
+        if (continuation != null) {
+            result.getUpdatedProcess().continueAs(continuation.nextProcessId());
+            // The next run takes the key: this one lets go of it in the same save.
+            result.getUpdatedProcess().releaseBusinessKey();
         }
-        tagOutcome(result.getUpdatedProcess(), result.getStepsToSave());
 
-        // Status as it was before the transition decided anything. The orchestration service is
-        // pure and hands back copies (@With), so the list read above still holds the old values —
-        // which is the only way to tell a step that was merely waiting its turn from one a worker
-        // is running right now.
-        var statusBefore = stepExecutions.stream()
-                .collect(java.util.stream.Collectors.toMap(StepExecution::getId, StepExecution::getStatus));
-
-        result.getStepsToSave().forEach(stepExecution -> {
-            stepExecutionRepository.save(stepExecution);
-            // A branch still running at a worker when another branch reaches END is cancelled here
-            // by a plain status flip, which reaches nobody: the worker finishes and reports on a
-            // process that is already over. Same reasoning — and same event — as the saga rollback
-            // path and CancelProcessUseCase.
-            var before = statusBefore.get(stepExecution.getId());
-            if (StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())
-                    && before != null && before.isInFlightAtAWorker()) {
-                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId()),
-                        stepExecution.topic());
+        // All of this pass's writes land before any of their consequences run (see DeferredEvents): in
+        // memory mode a save acts on its events at once, and an embedded worker answering inline would
+        // otherwise drive the process on between two of these saves and have the second overwrite it.
+        final var outcome = result;
+        final boolean repliedNow = replied;
+        io.mateu.workflow.application.services.DeferredEvents.batch(() -> {
+            if (outcome.getUpdatedProcess() != process || repliedNow || continuation != null) {
+                processRepository.save(outcome.getUpdatedProcess());
             }
-            // END-transition and implicit-completion cancellations (and start-time errors)
-            // flow through here — a PROCESS step ending CANCELLED/ERROR must take its
-            // still-running child down with it.
-            cancelChildProcessService.stepReachedTerminalStatus(stepExecution);
+            if (continuation != null) {
+                // Written before the next run's insert: business_key is UNIQUE, and a flush orders inserts first.
+                processRepository.flush();
+                startNextRun(outcome.getUpdatedProcess(), continuation);
+            }
+            tagOutcome(outcome.getUpdatedProcess(), outcome.getStepsToSave());
+
+            outcome.getStepsToSave().forEach(stepExecution -> {
+                stepExecutionRepository.save(stepExecution);
+                // A branch still running at a worker when another branch reaches END is cancelled here
+                // by a plain status flip, which reaches nobody: the worker finishes and reports on a
+                // process that is already over. Same reasoning — and same event — as the saga rollback
+                // path and CancelProcessUseCase.
+                var before = statusBefore.get(stepExecution.getId());
+                if (StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())
+                        && before != null && before.isInFlightAtAWorker()) {
+                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
+                            stepExecution.topic());
+                }
+            });
+            // END-transition and implicit-completion cancellations (and start-time errors) flow
+            // through here — a PROCESS step ending CANCELLED/ERROR must take its still-running child
+            // down with it. Once every step of the pass is saved: whether the child is rolled back
+            // or only cancelled is read off the parent's state (an END with compensateAbandoned that
+            // completed in this very pass, a sibling iteration that failed), which must be complete.
+            outcome.getStepsToSave().forEach(cancelChildProcessService::stepReachedTerminalStatus);
         });
 
         // The UNLOCK steps above are persisted now; wake whoever they handed the lock to.
@@ -177,7 +224,7 @@ public class StepOverProcessUseCase {
         // run or in flight is still changing what its locks protect, so it keeps them until the
         // rollback ends (COMPENSATED or COMPENSATION_FAILED, which this same check then releases).
         if (endsHoldingNothing(result.getUpdatedProcess().getStatus())
-                && !rollingBack(result.getUpdatedProcess().getStatus(), stepExecutions)) {
+                && !rollingBack(result.getUpdatedProcess(), stepExecutions)) {
             releaseLocksOf(process.getId());
         }
 
@@ -201,6 +248,61 @@ public class StepOverProcessUseCase {
             // finally known, so it is where it can be written out as a trace.
             recordProcessTraceService.processReachedTerminalStatus(result.getUpdatedProcess());
         }
+        return result.isFollowUp();
+    }
+
+    /** The next run a CONTINUE_AS_NEW asks for: its id, the variables it carries, the definition it starts from. */
+    record Continuation(String stepId, String nextProcessId, List<io.mateu.workflow.domain.aggregates.Variable> variables,
+                        WorkflowDefinition definition) {
+    }
+
+    /**
+     * The continuation a CONTINUE_AS_NEW step that completed in this pass asks for; null when none did. Its
+     * variables are computed from the process as it stands — every variable, the listed ones, or each
+     * template of a map rendered over the process. A template that fails carries no value for its name
+     * (logged): the next run still starts, as a continuation that must not be lost.
+     */
+    private Continuation continuationOf(Process process, List<StepExecution> stepsToSave,
+                                        java.util.Map<String, StepExecutionStatus> statusBefore) {
+        if (process.getStatus() != ProcessStatus.COMPLETED || process.getContinuedAsProcessId() != null) {
+            return null;
+        }
+        for (var stepExecution : stepsToSave) {
+            if (!StepExecutionStatus.COMPLETED.equals(stepExecution.getStatus())
+                    || StepExecutionStatus.COMPLETED.equals(statusBefore.get(stepExecution.getId()))) {
+                continue;
+            }
+            var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+            if (!StepType.CONTINUE_AS_NEW.equals(step.type())) {
+                continue;
+            }
+            var variables = io.mateu.workflow.domain.services.ContinueAsNewVariables.of(step, process,
+                    problem -> stepExecution.logError(problem));
+            WorkflowDefinition definition = null;
+            if (step.continueAsNew() == null || !step.continueAsNew().latest()) {
+                try {
+                    definition = pojoFromJson(process.getWorkflowDefinitionJson(), WorkflowDefinition.class);
+                } catch (RuntimeException e) {
+                    definition = null; // no readable snapshot: the definition as it is now
+                }
+            }
+            var next = java.util.UUID.randomUUID().toString();
+            stepExecution.logInfo("Continued as new: process " + next + " carries on with "
+                    + variables.size() + " variable(s)" + (definition == null ? " on the latest version." : "."));
+            return new Continuation(step.id(), next, variables, definition);
+        }
+        return null;
+    }
+
+    /** Creates the next run of the chain: same definition (snapshot or latest), same business key, same parent. */
+    private void startNextRun(Process ended, Continuation continuation) {
+        log.info("Process {} continues as new: process {} (business key '{}')", ended.getId(),
+                continuation.nextProcessId(), ended.getBusinessKey());
+        createProcessUseCase.getObject().handle(new io.mateu.workflow.application.usecases.process.create.CreateProcessCommand(
+                continuation.nextProcessId(), ended.getWorkflowDefinitionId(), ended.getBusinessKey(),
+                continuation.variables(), ended.getParentStepExecutionId(),
+                io.mateu.workflow.security.AuthorizationContext.SYSTEM, null, ended.getId(), continuation.definition()));
+        workflowMetrics.processContinuedAsNew(ended.getWorkflowDefinitionId());
     }
 
     /**
@@ -324,15 +426,15 @@ public class StepOverProcessUseCase {
     }
 
     /**
-     * Renders and emits each PUBLISH_EVENT step that {@code start()} just moved to PENDING, then
-     * completes it — or fails it (so retries and compensation engage) when the destination is unknown
-     * or the payload cannot be rendered.
+     * Renders each PUBLISH_EVENT step that {@code start()} just moved to PENDING and dispatches it to the
+     * built-in publish-event task, which sends it and completes the step — or fails it here (so retries
+     * and compensation engage) when the destination is unknown or the payload cannot be rendered.
      */
     private void resolvePublishSteps(Process process, List<StepExecution> stepsToSave, java.util.Set<String> alreadyPending) {
         for (var stepExecution : stepsToSave) {
             if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())
-                    // A PUBLISH_EVENT waiting for its reply stays PENDING across step-overs: it was
-                    // published when it started, and must not be published again on every later pass.
+                    // A PUBLISH_EVENT stays PENDING across step-overs until its worker (or its reply)
+                    // completes it: it was dispatched when it started, and must not be again on every pass.
                     || alreadyPending.contains(stepExecution.getId())) {
                 continue;
             }
@@ -348,16 +450,15 @@ public class StepOverProcessUseCase {
                     // of its own per attempt, or a responder deduplicating on it would drop the re-ask.
                     event = withEventId(event, stepExecution.id() + "-" + stepExecution.getAttemptCount());
                 }
-                stepExecution.publish(event);
-                stepExecution.logInfo("Event '" + event.eventType() + "' published to '" + event.destination()
-                        + "' with key '" + event.key() + "'.");
+                stepExecution.dispatchPublication(event);
+                stepExecution.logInfo("Event '" + event.eventType() + "' for '" + event.destination()
+                        + "' with key '" + event.key() + "' handed to the publish-event task.");
                 if (step.awaitsReply()) {
                     // Armed in start(), in this same unit of work: the reply completes the step
-                    // (CompleteMessageStepHandler), or its timeout routes or fails it.
+                    // (CompleteMessageStepHandler), or its timeout routes or fails it; the worker's own
+                    // report leaves it waiting (UpdateStepExecutionUseCase).
                     stepExecution.logInfo("Waiting for reply '" + step.awaitReply().messageName() + "'.");
-                    continue;
                 }
-                stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
             } catch (IllegalArgumentException | io.mateu.workflow.template.Templates.TemplateException e) {
                 log.warn("PUBLISH_EVENT step {} of process {} failed: {}", step.id(), process.getId(), e.getMessage());
                 stepExecution.logError(e.getMessage());
@@ -389,12 +490,13 @@ public class StepOverProcessUseCase {
     }
 
     /** A failed process whose saga rollback has a compensation still to run or in flight. */
-    private boolean rollingBack(ProcessStatus status, List<StepExecution> stepExecutions) {
-        if (status != ProcessStatus.ERROR) {
+    private boolean rollingBack(io.mateu.workflow.domain.aggregates.Process process, List<StepExecution> stepExecutions) {
+        if (process.getStatus() != ProcessStatus.ERROR) {
             return false;
         }
-        var outcome = compensationService.decide(stepExecutions).outcome();
-        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.WAITING;
+        var outcome = compensationService.decide(process, stepExecutions).outcome();
+        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.RUN_AGAIN
+                || outcome == CompensationService.Outcome.WAITING;
     }
 
     /** The statuses a process never leaves on its own: it holds no lock in any of them. */

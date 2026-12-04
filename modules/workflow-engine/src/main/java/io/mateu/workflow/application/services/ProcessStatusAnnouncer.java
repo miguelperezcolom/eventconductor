@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.dtos.events.domain.ProcessStatusChanged;
@@ -54,7 +55,45 @@ public class ProcessStatusAnnouncer {
      * @param previousStatus the status currently persisted, or {@code null} if the process is new.
      */
     public void announceIfChanged(Process process, ProcessStatus previousStatus) {
-        if (!enabled || previousStatus == process.getStatus()) {
+        announceIfChanged(process, previousStatus, SearchAttributeIndexer.Indexed.NONE);
+    }
+
+    /**
+     * Queues a {@link ProcessStatusChanged} whatever the status did — for a change the index must learn
+     * that leaves the status alone: a migration moving the process onto another definition version
+     * (2.31). Nothing when the read model is off. The event says nothing of search attributes (null), so
+     * the index keeps what it has unless the save re-indexes them.
+     */
+    public void announce(Process process) {
+        if (!enabled) {
+            return;
+        }
+        process.send(new ProcessStatusChanged(
+                process.getId(),
+                process.getBusinessKey(),
+                process.getName(),
+                process.getWorkflowDefinitionId(),
+                process.getWorkflowDefinitionVersion(),
+                process.getStatus() == null ? null : process.getStatus().name(),
+                process.getCompletionPercentage(),
+                process.getCreated(),
+                process.getStarted(),
+                process.getFinished(),
+                EngineClock.now(),
+                shardId,
+                null));
+    }
+
+    /**
+     * As {@link #announceIfChanged(Process, ProcessStatus)}, and also when only the process's search
+     * attributes changed with this save: the index row is upserted whole, so it learns the new values
+     * without a status change. The event carries the attributes whenever the definition declares any
+     * ({@code null} otherwise, which tells the index to keep what it has).
+     */
+    public void announceIfChanged(Process process, ProcessStatus previousStatus,
+                                  SearchAttributeIndexer.Indexed searchAttributes) {
+        var indexed = searchAttributes == null ? SearchAttributeIndexer.Indexed.NONE : searchAttributes;
+        if (!enabled || (previousStatus == process.getStatus() && !indexed.changed())) {
             return;
         }
         process.send(new ProcessStatusChanged(
@@ -70,9 +109,10 @@ public class ProcessStatusAnnouncer {
                 process.getFinished(),
                 // Stamp the emit time here, in causal order — this, not the projector's consume time,
                 // is what orders the read model (see ProcessStatusChanged#occurredAt).
-                java.time.LocalDateTime.now(),
+                EngineClock.now(),
                 // The owning shard, stamped here rather than read by the projector, so a fanned-out
                 // projector still records where the process lives (see ProcessStatusChanged#shardId).
-                shardId));
+                shardId,
+                indexed.values()));
     }
 }

@@ -81,6 +81,36 @@ class UpstreamInputGuardTest {
     }
 
     @Test
+    void aManualOperationCarryingTooMuchIsRefused() {
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.SetProcessVariablesRequested(
+                "p-1", List.of(new Variable("v", TOO_BIG_VALUE)), List.of(), "r", "alice")))
+                .isInstanceOf(InputRejectedException.class);
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.SetProcessVariablesRequested(
+                "p-1", List.of(), List.of(TOO_LONG_KEY), "r", "alice")))
+                .isInstanceOf(InputRejectedException.class);
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.CompleteStepManuallyRequested(
+                "p-1", TOO_LONG_KEY, List.of(), "r", "alice")))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("stepExecutionId");
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.RetryFromStepRequested(
+                "p-1", "s", TOO_BIG_VALUE, "alice")))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("reason");
+        assertThatCode(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.RetryFromStepRequested(
+                "p-1", "s", "fixed", null))).doesNotThrowAnyException();
+        assertThatCode(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.MigrateProcessRequested(
+                "p-1", 2, java.util.Map.of("b", "b2"), java.util.Map.of("x", "1"), "fix", "alice"))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.MigrateProcessRequested(
+                "p-1", 2, java.util.Map.of("b", TOO_LONG_KEY), null, "fix", "alice")))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("step mapping");
+        var many = new java.util.HashMap<String, String>();
+        for (int i = 0; i <= io.mateu.workflow.input.InputLimits.MAX_VARIABLES; i++) {
+            many.put("s" + i, "t" + i);
+        }
+        assertThatThrownBy(() -> UpstreamInputGuard.checkMapping(many, "a mapping"))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("entries");
+        assertThatCode(() -> UpstreamInputGuard.checkMapping(null, "a mapping")).doesNotThrowAnyException();
+    }
+
+    @Test
     void ordinaryEventsPass() {
         assertThatCode(() -> {
             UpstreamInputGuard.check(new ProcessCreationRequested("wd-1", "BK",

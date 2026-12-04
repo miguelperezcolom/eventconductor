@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.process.inject;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
@@ -119,12 +120,18 @@ public class InjectStepsUseCase {
         // Effective step budget: the definition's own maxSteps when it declares one (> 0), else the
         // engine-wide default. The definition is loaded from the same process it owns; if it has
         // gone missing, fall back to the global default rather than block a live injection on it.
-        int effectiveBudget = workflowDefinitionRepository.findById(process.getWorkflowDefinitionId())
+        var budgetDefinition = process.isTestRun()
+                ? java.util.Optional.of(pojoFromJson(process.getWorkflowDefinitionJson(), io.mateu.workflow.domain.aggregates.WorkflowDefinition.class))
+                : workflowDefinitionRepository.findById(process.getWorkflowDefinitionId());
+        int effectiveBudget = budgetDefinition
                 .map(io.mateu.workflow.domain.aggregates.WorkflowDefinition::maxSteps)
                 .filter(maxSteps -> maxSteps > 0)
                 .orElse(maxStepsPerProcess);
 
-        var rejection = validate(injectedSteps, existingExecutions, effectiveBudget);
+        // Judged on the current execution of each step: a loop's earlier passes and a forEach's iterations
+        // are runs of steps already counted, not more steps.
+        var rejection = validate(injectedSteps,
+                io.mateu.workflow.domain.services.StepExecutions.current(existingExecutions), effectiveBudget);
         if (rejection != null) {
             reject(injectingStep, rejection);
             return;
@@ -286,7 +293,7 @@ public class InjectStepsUseCase {
                 injectingStep.getStepId(), injectingStep.getProcessId(), reason);
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
-                LocalDateTime.now(),
+                EngineClock.now(),
                 injectingStep.getProcessId(),
                 injectingStep.id(),
                 MessageType.Error.name(),

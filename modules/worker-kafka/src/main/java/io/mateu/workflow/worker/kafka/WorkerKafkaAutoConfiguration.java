@@ -14,6 +14,7 @@ import io.mateu.workflow.worker.api.TransactionAwareReplySink;
 import io.mateu.workflow.worker.api.WorkerApiAutoConfiguration;
 import io.mateu.workflow.worker.api.WorkerProperties;
 import java.util.function.Consumer;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
@@ -34,9 +35,11 @@ import org.springframework.messaging.Message;
  * reply is published (synchronously, see {@code WorkerReply}) on the listener thread, <em>before</em>
  * the consumer returns, and the binder commits the record's offset only after it returns. A crash
  * anywhere before the reply is published leaves the offset uncommitted, so the task is redelivered
- * (handlers must be idempotent). A reply the broker refuses surfaces as an exception, which the
- * binder retries ({@code max-attempts}) and then hands to its error handling — configure a DLQ
- * ({@code enable-dlq}) if a task must survive a prolonged broker outage. For parallelism use the
+ * (handlers must be idempotent). A reply the broker refuses surfaces as an exception, and the
+ * container's error handler ({@link io.mateu.workflow.kafka.TaskConsumerRedelivery}, from {@code shared}) redelivers the task with exponential
+ * back-off, without limit, until the reply goes through: a lost reply is a process that never moves
+ * again, so it is never discarded. (Before, the binder's in-memory retry gave up after
+ * {@code max-attempts}, three by default, and committed the record.) For parallelism use the
  * binding's {@code consumer.concurrency} (at most one thread per partition).
  *
  * <p>Bean names are namespaced ({@code eventconductor...}) and every bean backs off when the
@@ -47,6 +50,7 @@ import org.springframework.messaging.Message;
 @AutoConfigureAfter(WorkerApiAutoConfiguration.class)
 @ConditionalOnClass(StreamOperations.class)
 public class WorkerKafkaAutoConfiguration {
+
 
     @Bean("eventconductorCancelledTasks")
     @ConditionalOnMissingBean(CancelledTasks.class)
@@ -70,9 +74,13 @@ public class WorkerKafkaAutoConfiguration {
     @ConditionalOnMissingBean(TaskDispatcher.class)
     public TaskDispatcher taskDispatcher(TaskRegistry registry, TaskReplySink sink,
                                          Cancellations cancellations, WorkerProperties properties,
-                                         ObjectProvider<TaskTracing> tracing) {
+                                         ObjectProvider<TaskTracing> tracing,
+                                         ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys) {
+        // A Kafka worker receives the engine's sensitive variables sealed: with the same keys it opens them
+        // (and seals its answer); without, its handlers see the ec:enc:v1:… strings.
         return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(),
-                tracing.getIfAvailable(() -> TaskTracing.NOOP));
+                tracing.getIfAvailable(() -> TaskTracing.NOOP),
+                properties.workerEncryption(keys.getIfAvailable()));
     }
 
     /**
@@ -84,8 +92,12 @@ public class WorkerKafkaAutoConfiguration {
      *
      * <p>Messages rather than bare payloads so the record's W3C trace headers — which the engine
      * puts on every task — reach the dispatcher, and the handler runs in the engine's trace.
+     *
+     * <p>Backs off for an application's own {@code consumeWorkerEvent}, like every other bean here: a
+     * service that hand-wires its consumer keeps it, with the SDK's dispatcher available to it.
      */
     @Bean
+    @ConditionalOnMissingBean(name = "consumeWorkerEvent")
     public Consumer<Message<DomainEvent>> consumeWorkerEvent(TaskDispatcher dispatcher,
                                                              CancelledTasks cancelledTasks) {
         return message -> route(dispatcher, cancelledTasks, message.getPayload(),

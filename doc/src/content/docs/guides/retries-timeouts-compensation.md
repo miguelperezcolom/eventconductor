@@ -5,6 +5,11 @@ description: Handling failures, timeouts, and saga compensation in EventConducto
 
 EventConductor provides built-in support for retries, timeouts, and compensation (saga pattern) — all configured declaratively in the workflow definition JSON.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/hp2AEy1vulI" title="EventConductor · 4. When a room can't be booked: the guest decides" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 4 of <em>EventConductor in N minutes</em> (4:23) · English, with English and Spanish subtitles</p>
+</div>
+
 ## Retries
 
 Set the `retries` field on a step to automatically re-dispatch the task when it reports an `ERROR` or times out.
@@ -213,6 +218,130 @@ any step fails after exhausting its retries:
 
 If nothing compensable had completed when the step failed (for instance `reserve-hotel` itself
 fails), there is nothing to roll back: no compensation runs and the process stays in plain `ERROR`.
+
+### Compensation on a business decision
+
+**Compensation is the mechanism; who decides to trigger it is your business rule.** Everything above
+triggers it automatically, on a failure. That is right when the steps are one technical
+all-or-nothing unit — charging the card and reserving the stock for one request: half of it is worth
+nothing, and nobody needs to be asked.
+
+It is wrong when undoing is a decision somebody should make. A hotel that cannot book one room of
+three does not silently cancel the other two: it tells the guest, proposes another room, and cancels
+only if the guest says so. Write that as a flow, and let the cancel branch end with an `END` that
+compensates:
+
+```yaml
+id: booking-the-guest-decides
+name: Booking where the guest decides
+steps:
+  - { id: start, type: START, name: Start }
+  - id: rooms
+    type: ACTION
+    name: Book a room
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: cancel-room
+    forEach:
+      items: rooms
+      as: room
+      onIterationFailure: continue      # keep what was booked; the step completes anyway
+      output: roomBookings
+  - { id: ask-guest, type: ACTION, name: Ask the guest, preconditionStepId: rooms }
+  - { id: guest-decision, type: CHOICE, name: What did the guest say, preconditionStepId: ask-guest }
+  - id: cancelled-by-guest
+    type: END
+    name: Cancelled by the guest
+    compensate: true                    # undo what was booked, because the guest decided so
+    preconditions:
+      - { stepId: guest-decision, expression: "decision == 'cancel'" }
+  - { id: confirm, type: ACTION, name: Confirm the booking, preconditionStepId: guest-decision }
+  - { id: done, type: END, name: Booked, preconditionStepId: confirm }
+  - { id: cancel-room, type: ACTION, name: Cancel the room }
+```
+
+Reaching `cancelled-by-guest` cancels whatever is still in flight and runs the compensations of every
+compensable step that completed, newest first — one per room that was booked, none for the room that
+was not — and the process ends `COMPENSATED`. It is the same rollback a failure starts, with three
+differences: nothing failed, so no step is `ERROR` and the process is not counted as failed; the
+reason is recorded on the process (`rollbackReason`) and in the `END`'s log; and it is written where
+the decision is, so it reads as one. In a child process it fails the parent's `PROCESS` step, which
+may roll the parent back in turn. See [`END` → `compensate`](/reference/step-types/#compensate).
+
+Don't get the same effect by failing a step on purpose: that is an incident in the Errors tab, a
+failed process in the metrics, and a flow that says the opposite of what happened.
+
+### A cancelled step whose work completes anyway
+
+The engine cancels steps that are still running: at the end of a rollback (a sibling branch failed),
+when another branch reaches `END`, and when an `XOR` join with `compensateLosers` goes on without
+them. Cancelling races with the work. A worker that had already made the booking, or a child process
+that had already completed, reports `COMPLETED` after the cancellation — and that report used to be
+dropped as stale, leaving the booking behind with nothing to undo it.
+
+When the step declares a compensation, that late `COMPLETED` is now kept as a completed run, with what
+it reported (on the run, not in the process variables — the compensation sees it), and undone:
+
+- **In a failed process** the rollback picks it up. If the rollback had already finished, the process
+  goes back to `ERROR`, runs a new pass of the compensation over just that run, and ends `COMPENSATED`
+  again.
+- **In a process that did not fail** (`END` reached, or an `XOR` join with `compensateLosers`) it is
+  compensated as a *cleanup* — see below.
+
+A late answer for a step without a compensation is still ignored, and so is one for a process an
+operator cancelled: cancelling a process is not a rollback. Workers should still be idempotent, and a
+compensation must tolerate undoing work that completed late.
+
+### A child process cut short
+
+A `PROCESS` step whose child is still running when the engine cancels the step leaves that child
+half done: it may have held the room and not yet confirmed it. What happens to the child depends on
+why the step was cancelled.
+
+| The parent step was cancelled because… | The child |
+|---|---|
+| the parent is **rolling back** (a step failed and there is something to compensate), a `forEach` over `PROCESS` **failed fast**, an `XOR` join with `compensateLosers` abandoned its branch, or an `END` with `compensateAbandoned` cut its branch | is **rolled back**: what it has in flight is cancelled and its completed compensable steps are compensated, newest first. It ends `COMPENSATED` (`COMPENSATION_FAILED` if a compensation fails), also when it had nothing to undo. Its own children still running are rolled back the same way. |
+| an **operator cancelled** the parent, an `END` without `compensateAbandoned` cut its branch, a `forEach` completed early (`completion: any` or a condition), or the parent failed with nothing to compensate | is **cancelled**, as before — nothing is undone. |
+
+A child is undone **once, by one side**:
+
+- **Child already `COMPLETED`** → the parent's compensation of its `PROCESS` step (`compensationStepId`)
+  undoes it, as for any completed step — even when the completion is reported after the step was
+  cancelled ([above](#a-cancelled-step-whose-work-completes-anyway)). The child itself is left alone.
+- **Child still running** → the child undoes its own steps. The parent's `PROCESS` step stays
+  `CANCELLED`, so its `compensationStepId` does not run.
+
+A parent that is rolling back waits for the children it rolled back: it ends `COMPENSATED` only once
+they have, and `COMPENSATION_FAILED` if one of them could not finish undoing. Cancelling a process
+from the console, REST or MCP is still not a rollback, for it or for its children.
+
+### Branches the flow abandons
+
+Two things end a branch without failing the process: another branch reaching `END`, and an `XOR`
+join going on with another branch. What those branches completed **in time** stands by default —
+that is how they have always behaved. Two opt-ins undo it:
+
+| Where | Field | What it compensates |
+|---|---|---|
+| an `XOR` `JOIN` | `compensateLosers: true` | The losing branches are cancelled as the join fires, and their completed compensable steps are compensated. Exactly one branch wins — the first whose link step completed (ties: the first listed in `preconditionStepIds`) — so a branch that completed too before the join was evaluated still loses, and is compensated. |
+| an `END` | `compensateAbandoned: true` | The completed compensable steps of the branches this `END` cut short (not on the way to it, with a step after them it cancelled). |
+
+Work that completed **late** — after the cancellation — is compensated with or without them.
+
+With `compensateLosers`, a losing branch's outputs are **discarded**: once another branch has reached
+the join, what a step of a losing branch reports is kept on its own run (its compensation sees it — the
+booking id to cancel) and is not written to the process variables, so it never overwrites the
+winner's. Without `compensateLosers` a losing branch runs on and its outputs are written as always.
+
+These compensations are a **cleanup beside the flow**, not a rollback:
+
+- They run one at a time, newest first, each over the runs it undoes.
+- They do not change the process status: an `XOR` cleanup runs while the process carries on, an
+  `END` cleanup runs after it is `COMPLETED`. Reaching `END` never cancels a cleanup in progress.
+- If one fails after its retries, it is an **incident** — the failed compensation shows in the Errors
+  tab for an operator — and the process neither fails nor rolls back because of it. A rollback that
+  starts later for another reason does not halt on it either; it undoes the rest.
+- A run a cleanup undid counts as undone: a later rollback does not undo it twice.
 
 ## Conditional skipping
 

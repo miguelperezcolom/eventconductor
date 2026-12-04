@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.checktimeout.checksteptimeout;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.StepExecutionRepository;
@@ -56,7 +57,7 @@ public class CheckStepTimeoutHandler {
         }
 
         var timeoutAt = stepExecution.currentDeadline();
-        if (timeoutAt == null || LocalDateTime.now().isBefore(timeoutAt)) {
+        if (timeoutAt == null || EngineClock.now().isBefore(timeoutAt)) {
             return;
         }
         // Which limit was reached, for the log: the timeout counted from the start, or the deadline.
@@ -65,19 +66,22 @@ public class CheckStepTimeoutHandler {
 
         // A deadline is a business moment, not a per-attempt budget: once reached, a retry would
         // start past it, so the step's retries are not spent on it.
-        stepExecution.updateStatus(StepExecutionStatus.TIMEOUT, !byTimeout);
+        if (step.type() == io.mateu.workflow.domain.aggregates.StepType.AGENT) stepExecution.holdAgent("TIMEOUT");
+        else stepExecution.updateStatus(StepExecutionStatus.TIMEOUT, !byTimeout);
         // Parked for its retry in this same transaction when attempts remain, so the TIMEOUT is
         // never read as final in between (see AutoRetryService).
-        autoRetryService.parkForRetryIfAttemptsLeft(stepExecution, !byTimeout);
+        boolean reviewHoldsRetry = stepExecutionRepository.findByProcessId(stepExecution.getProcessId()).stream()
+                .anyMatch(execution -> execution.getStatus() == StepExecutionStatus.REVIEW_REQUIRED);
+        if (!reviewHoldsRetry) autoRetryService.parkForRetryIfAttemptsLeft(stepExecution, !byTimeout);
         stepExecutionRepository.save(stepExecution);
 
         workflowMetrics.stepExecutionFinished(stepExecution.getWorkflowDefinitionId(),
                 StepExecutionStatus.TIMEOUT,
-                Duration.between(stepExecution.getStartedAt(), LocalDateTime.now()));
+                Duration.between(stepExecution.getStartedAt(), EngineClock.now()));
 
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
-                LocalDateTime.now(),
+                EngineClock.now(),
                 stepExecution.getProcessId(),
                 stepExecution.id(),
                 MessageType.Error.name(),

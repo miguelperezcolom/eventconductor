@@ -12,7 +12,43 @@ import java.util.Optional;
 
 public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, String> {
 
+    @Query(value = """
+            select child from ProcessEntity child, StepExecutionEntity parentStep
+            where child.parentStepExecutionId = parentStep.id and parentStep.processId = :parentId
+              and (:stepId is null or parentStep.stepId = :stepId)
+            order by child.created, child.id
+            """, countQuery = """
+            select count(child) from ProcessEntity child, StepExecutionEntity parentStep
+            where child.parentStepExecutionId = parentStep.id and parentStep.processId = :parentId
+              and (:stepId is null or parentStep.stepId = :stepId)
+            """)
+    org.springframework.data.domain.Page<ProcessEntity> findDirectChildren(@Param("parentId") String parentId, @Param("stepId") String stepId, Pageable pageable);
+
+
+    /**
+     * The runs these step executions started, as (parent step execution, child id) pairs, oldest
+     * first — answered from {@code idx_process_parent_step}, never touching a row's JSON columns.
+     */
+    @Query("""
+            select p.parentStepExecutionId as parentStepExecutionId, p.id as id
+            from ProcessEntity p
+            where p.parentStepExecutionId in :ids
+            order by p.created, p.id
+            """)
+    List<ChildLink> findChildLinks(@Param("ids") Collection<String> parentStepExecutionIds);
+
+    /** Projection for {@link #findChildLinks}. */
+    interface ChildLink {
+        String getParentStepExecutionId();
+        String getId();
+    }
+
+    /** The run that holds this key now (the column is UNIQUE; a run that handed it over keeps it apart). */
     Optional<ProcessEntity> findByBusinessKey(String businessKey);
+
+    /** Every run with this key, oldest first: a chain of CONTINUE_AS_NEW runs, or the runs a reuse policy allowed. */
+    @Query("select p from ProcessEntity p where p.businessKey = :key or p.releasedBusinessKey = :key order by p.created")
+    List<ProcessEntity> findAllRunsOfBusinessKey(@Param("key") String businessKey);
 
     /** Which of these processes have replied — one query for every caller waiting on a pod. */
     @Query("select p.id from ProcessEntity p where p.id in :ids and p.repliedAt is not null")
@@ -27,6 +63,10 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
     /** Process counts grouped by workflow definition id — one row per definition, for the home charts. */
     @Query("select p.workflowDefinitionId as key, count(p) as count from ProcessEntity p group by p.workflowDefinitionId")
     List<CountByKey> countGroupedByDefinition();
+
+    /** Process counts in one status, grouped by workflow definition id — one row per definition that has any. */
+    @Query("select p.workflowDefinitionId as key, count(p) as count from ProcessEntity p where p.status = :status group by p.workflowDefinitionId")
+    List<CountByKey> countGroupedByDefinitionWithStatus(@Param("status") String status);
 
     /**
      * Process counts for one definition, grouped by the definition version they ran with and their
@@ -58,12 +98,13 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
     @Query(value = """
             select p.id as id, p.name as name, p.status as status,
                    p.completionPercentage as completionPercentage,
-                   p.created as created, p.started as started, p.finished as finished
+                   p.created as created, p.started as started, p.finished as finished,
+                   coalesce(p.businessKey, p.releasedBusinessKey) as businessKey, p.workflowDefinitionId as workflowDefinitionId
             from ProcessEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern)
-              and (:businessKey is null or lower(coalesce(p.businessKey, '')) like :businessKey)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern)
+              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey)
               and (:definitionId is null or p.workflowDefinitionId = :definitionId)
               and (:anyDefinition = true or p.workflowDefinitionId in :definitionIds)
               and (:anyStatus = true or p.status in :statuses)
@@ -94,8 +135,8 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
             from ProcessEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern)
-              and (:businessKey is null or lower(coalesce(p.businessKey, '')) like :businessKey)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern)
+              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey)
               and (:definitionId is null or p.workflowDefinitionId = :definitionId)
               and (:anyDefinition = true or p.workflowDefinitionId in :definitionIds)
               and (:anyStatus = true or p.status in :statuses)
@@ -123,6 +164,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
                    p.created as created, p.started as started, p.finished as finished
             from ProcessEntity p
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             """)
@@ -138,6 +180,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
                    count(p) as count, min(p.name) as anyName
             from ProcessEntity p
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             group by p.workflowDefinitionId, p.status
@@ -150,6 +193,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
             select p.workflowDefinitionId as definitionId, cast(p.created as LocalDate) as day, count(p) as count
             from ProcessEntity p
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             group by p.workflowDefinitionId, cast(p.created as LocalDate)
@@ -162,6 +206,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
             select p.workflowDefinitionId as definitionId, cast(p.finished as LocalDate) as day, count(p) as count
             from ProcessEntity p
             where p.created is not null and p.finished is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             group by p.workflowDefinitionId, cast(p.finished as LocalDate)
@@ -188,6 +233,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
                    ) as p95Nanos
             from ProcessEntity p
             where p.created is not null and p.finished is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             group by p.workflowDefinitionId
@@ -237,7 +283,8 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
         int getCompletionPercentage();
         LocalDateTime getCreated();
         LocalDateTime getStarted();
-        LocalDateTime getFinished();
+        LocalDateTime getFinished();        String getBusinessKey();
+        String getWorkflowDefinitionId();
     }
 
     /** Projection for the grouped-count queries above. */

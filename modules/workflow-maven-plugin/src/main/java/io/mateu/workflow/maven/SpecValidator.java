@@ -3,8 +3,7 @@ package io.mateu.workflow.maven;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
-import com.networknt.schema.SchemaRegistry;
-import com.networknt.schema.SpecificationVersion;
+import io.mateu.workflow.analysis.DefinitionSchemas;
 import org.apache.commons.jexl3.JexlBuilder;
 import org.apache.commons.jexl3.JexlEngine;
 import org.springframework.scheduling.support.CronExpression;
@@ -73,7 +72,7 @@ public class SpecValidator {
             if (stream == null) {
                 throw new IllegalStateException("Bundled schema not found on classpath: " + resource);
             }
-            return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7).getSchema(stream);
+            return DefinitionSchemas.registry().getSchema(stream);
         } catch (IOException e) {
             throw new UncheckedIOException("Could not load schema " + resource, e);
         }
@@ -84,6 +83,12 @@ public class SpecValidator {
         List<String> violations = new ArrayList<>();
         switch (kind) {
             case WORKFLOW -> {
+                addRemovedStepTypes(document, violations);
+                if (!violations.isEmpty()) {
+                    // A removed step type would also read as "not in the enum" and its block as an unknown
+                    // property: report only what to use instead.
+                    return violations;
+                }
                 addSchemaViolations(workflowSchema, document, violations);
                 addWorkflowSemantics(document, violations);
             }
@@ -137,6 +142,7 @@ public class SpecValidator {
                         isSet(text(step, "correlationExpression"))));
             }
         }
+        warnings.addAll(loopAnalysis(wf).warnings());
         java.util.Map<String, JsonNode> stepsById = new java.util.HashMap<>();
         for (JsonNode step : steps) {
             String id = text(step, "id");
@@ -159,6 +165,18 @@ public class SpecValidator {
                             + "' — if its guard is false the join never fires and the flow beyond it is cancelled.");
                 }
             }
+        }
+    }
+
+    /** Steps whose type was removed from the engine, each with what to use instead (as the engine says it). */
+    private static void addRemovedStepTypes(JsonNode wf, List<String> violations) {
+        JsonNode steps = wf == null ? null : wf.get("steps");
+        if (steps == null || !steps.isArray()) {
+            return;
+        }
+        for (JsonNode step : steps) {
+            io.mateu.workflow.analysis.RemovedStepTypes.violation(text(step, "id"), text(step, "type"))
+                    .ifPresent(violations::add);
         }
     }
 
@@ -211,6 +229,125 @@ public class SpecValidator {
                 io.mateu.workflow.analysis.EventTriggerRules.duplicateIdViolations(ids, "workflow '" + workflow + "'")));
     }
 
+    /**
+     * Sensitive variables: the engine's own SensitiveVariableRules — the patterns, a step's sensitiveOutputs,
+     * no search attribute over one, no LLM prompt reading one without llm.allowSensitiveVariables. Whether
+     * the engine has an encryption key is configuration, judged when it loads the definition.
+     */
+    /** compensateLosers only on an XOR join, compensateAbandoned and compensate only on an END (see BranchCleanupRules). */
+    private void addBranchCleanupSemantics(JsonNode wf, List<String> violations) {
+        JsonNode steps = wf.get("steps");
+        if (steps == null || !steps.isArray()) {
+            return;
+        }
+        for (JsonNode step : steps) {
+            JsonNode losers = step.get("compensateLosers");
+            JsonNode abandoned = step.get("compensateAbandoned");
+            JsonNode compensate = step.get("compensate");
+            violations.addAll(io.mateu.workflow.analysis.BranchCleanupRules.stepViolations(
+                    text(step, "type"), text(step, "joinType"),
+                    losers != null && losers.isBoolean() ? losers.asBoolean() : null,
+                    abandoned != null && abandoned.isBoolean() ? abandoned.asBoolean() : null,
+                    compensate != null && compensate.isBoolean() ? compensate.asBoolean() : null,
+                    "step '" + text(step, "id") + "'"));
+        }
+    }
+
+    private void addSensitiveVariableSemantics(JsonNode wf, List<String> violations) {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        List<String> patterns = new ArrayList<>();
+        JsonNode declared = wf.get("sensitiveVariables");
+        if (declared != null && declared.isArray()) {
+            List<Object> raw = new ArrayList<>();
+            declared.forEach(node -> raw.add(node.isTextual() ? node.asText() : null));
+            violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.violations(raw, "sensitiveVariables"));
+            declared.forEach(node -> {
+                if (node.isTextual()) patterns.add(node.asText());
+            });
+        }
+        List<List<String>> stepOutputs = new ArrayList<>();
+        JsonNode steps = wf.get("steps");
+        if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                JsonNode flag = step.get("sensitiveOutputs");
+                List<String> outputs = new ArrayList<>();
+                JsonNode declaredOutputs = step.get("outputVariables");
+                if (declaredOutputs != null && declaredOutputs.isArray()) {
+                    declaredOutputs.forEach(node -> {
+                        if (node.isTextual()) outputs.add(node.asText());
+                    });
+                }
+                Boolean sensitiveOutputs = flag != null && flag.isBoolean() ? flag.asBoolean() : null;
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.stepViolations(
+                        sensitiveOutputs, outputs, "step '" + text(step, "id") + "'"));
+                if (Boolean.TRUE.equals(sensitiveOutputs)) {
+                    stepOutputs.add(outputs);
+                }
+            }
+        }
+        var effective = io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(patterns, stepOutputs);
+        if (effective.isEmpty()) {
+            return;
+        }
+        var sensitive = io.mateu.workflow.analysis.SensitiveVariableRules.matcher(effective);
+        JsonNode searchAttributes = wf.get("searchAttributes");
+        if (searchAttributes != null && searchAttributes.isObject()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> attributes = mapper.convertValue(searchAttributes, LinkedHashMap.class);
+            violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.searchAttributeViolations(attributes, sensitive));
+        }
+        violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                text(wf.get("processLock"), "key"), sensitive, "processLock.key"));
+        // Flow-control and business keys (2.33) are stored in clear too.
+        violations.addAll(io.mateu.workflow.analysis.FlowControlRules.sensitiveKeyViolations(
+                text(wf.get("startPolicy"), "key"), sensitive, "startPolicy.key"));
+        JsonNode triggers = wf.get("triggers");
+        if (triggers != null && triggers.isArray()) {
+            for (int i = 0; i < triggers.size(); i++) {
+                JsonNode trigger = triggers.get(i);
+                JsonNode mapped = trigger.get("variables");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> variables = mapped == null || mapped.isNull() ? null
+                        : mapper.convertValue(mapped, LinkedHashMap.class);
+                violations.addAll(io.mateu.workflow.analysis.FlowControlRules.triggerKeyViolations(
+                        text(trigger, "businessKey"), variables, sensitive, "triggers[" + i + "].businessKey"));
+                violations.addAll(io.mateu.workflow.analysis.FlowControlRules.triggerKeyViolations(
+                        text(trigger.get("startPolicy"), "key"), variables, sensitive, "triggers[" + i + "].startPolicy.key"));
+            }
+        }
+        if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                String where = "step '" + text(step, "id") + "'";
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                        text(step, "correlationExpression"), sensitive, where + " correlationExpression"));
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                        text(step, "lockKey"), sensitive, where + " lockKey"));
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                        text(step.get("onEvent"), "correlationKey"), sensitive, where + " onEvent.correlationKey"));
+                JsonNode awaitReply = step.get("awaitReply");
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                        text(awaitReply, "correlationExpression"), sensitive, where + " awaitReply.correlationExpression"));
+                violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
+                        text(awaitReply == null ? null : awaitReply.get("onEvent"), "correlationKey"), sensitive,
+                        where + " awaitReply.onEvent.correlationKey"));
+                JsonNode llm = step.get("llm");
+                if (llm != null && llm.isObject() && "LLM_CALL".equals(text(step, "type"))) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> llmMap = mapper.convertValue(llm, LinkedHashMap.class);
+                    violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.llmViolations(
+                            llmMap, sensitive, "step '" + text(step, "id") + "'"));
+                }
+                JsonNode agent = step.get("agent");
+                if (agent != null && agent.isObject() && "AGENT".equals(text(step, "type"))) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> agentMap = mapper.convertValue(agent, LinkedHashMap.class);
+                    violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.agentViolations(
+                            agentMap, sensitive, "step '" + text(step, "id") + "'"));
+                }
+            }
+        }
+    }
+
     private void addCronSemantics(JsonNode document, List<String> violations) {
         List<JsonNode> entries = cronEntries(document);
         for (int i = 0; i < entries.size(); i++) {
@@ -244,6 +381,19 @@ public class SpecValidator {
                     e.getValue().isTextual() ? e.getValue().asText() : e.getValue().toString()));
             violations.addAll(io.mateu.workflow.analysis.RetentionRules.violations(null, byStatus, "retention"));
         }
+        JsonNode searchAttributes = wf.get("searchAttributes");
+        if (searchAttributes != null && !searchAttributes.isNull()) {
+            if (!searchAttributes.isObject()) {
+                violations.add("searchAttributes: must be an object of name: \"${expression}\" or name: { value, type }");
+            } else {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> declared = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .convertValue(searchAttributes, LinkedHashMap.class);
+                violations.addAll(io.mateu.workflow.analysis.SearchAttributeRules.violations(declared, "searchAttributes"));
+            }
+        }
+        addSensitiveVariableSemantics(wf, violations);
+        addBranchCleanupSemantics(wf, violations);
         JsonNode cron = wf.get("cronExpression");
         if (cron != null && cron.isTextual() && !cron.asText().isBlank()
                 && !CronExpression.isValidExpression(cron.asText().trim())) {
@@ -263,6 +413,20 @@ public class SpecValidator {
             schedules.forEach(schedule -> scheduleIds.add(text(schedule, "id")));
             violations.addAll(io.mateu.workflow.analysis.ScheduleRules.duplicateIdViolations(scheduleIds, "schedules"));
         }
+        // Flow control and the business-key policy (2.33): the engine's own FlowControlRules.
+        JsonNode startPolicy = wf.get("startPolicy");
+        if (startPolicy != null && !startPolicy.isNull()) {
+            Object policy = TEMPLATE_READER.convertValue(startPolicy, Object.class);
+            violations.addAll(io.mateu.workflow.analysis.FlowControlRules.startPolicyViolations(policy, "startPolicy"));
+            JsonNode sync = wf.get("syncInvocation");
+            violations.addAll(io.mateu.workflow.analysis.FlowControlRules.syncInvocationViolations(policy,
+                    sync != null && !sync.isNull(), "startPolicy"));
+        }
+        JsonNode keyPolicy = wf.get("businessKeyPolicy");
+        if (keyPolicy != null && !keyPolicy.isNull()) {
+            violations.addAll(io.mateu.workflow.analysis.FlowControlRules.businessKeyPolicyViolations(
+                    keyPolicy.isTextual() ? keyPolicy.asText() : keyPolicy.toString(), null));
+        }
         // Event triggers: the engine's own EventTriggerRules, then their filter and templates.
         JsonNode triggers = wf.get("triggers");
         if (triggers != null && triggers.isArray()) {
@@ -274,6 +438,11 @@ public class SpecValidator {
                 violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
                         text(trigger, "id"), text(trigger, "destination"), text(trigger, "type"), where));
                 checkEventReading(trigger, "businessKey", where, violations);
+                JsonNode triggerPolicy = trigger.get("startPolicy");
+                if (triggerPolicy != null && !triggerPolicy.isNull()) {
+                    violations.addAll(io.mateu.workflow.analysis.FlowControlRules.startPolicyViolations(
+                            TEMPLATE_READER.convertValue(triggerPolicy, Object.class), where + ".startPolicy"));
+                }
             }
             violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.duplicateIdViolations(triggerIds, "triggers"));
         }
@@ -321,19 +490,49 @@ public class SpecValidator {
             if ("START".equals(type) && !preconditions.isEmpty()) {
                 violations.add("START step '" + id + "' cannot have preconditions.");
             }
+            // Task priority and CONTINUE_AS_NEW (2.33): the engine's own FlowControlRules.
+            JsonNode priority = step.get("priority");
+            if (priority != null && !priority.isNull()) {
+                violations.addAll(io.mateu.workflow.analysis.FlowControlRules.priorityViolations(id, type,
+                        priority.isNumber() ? (Object) priority.numberValue() : priority.asText()));
+            }
+            JsonNode continueAsNew = step.get("continueAsNew");
+            if ("CONTINUE_AS_NEW".equals(type) || (continueAsNew != null && !continueAsNew.isNull())) {
+                var successors = new ArrayList<String>();
+                for (JsonNode other : steps) {
+                    if (text(other, "id") != null && preconditions(other).contains(id)) {
+                        successors.add(text(other, "id"));
+                    }
+                }
+                violations.addAll(io.mateu.workflow.analysis.FlowControlRules.continueAsNewViolations(id, type,
+                        continueAsNew == null || continueAsNew.isNull() ? null
+                                : TEMPLATE_READER.convertValue(continueAsNew, Object.class),
+                        successors, has(step, "forEach") || has(step, "repeat")
+                                || has(step, "loopBack")));
+            }
             if (!"START".equals(type) && !"WAIT_FOR_MESSAGE".equals(type) && preconditions.isEmpty()
                     && !compensationTargets.contains(id)) {
                 violations.add("Step '" + id + "' has no preconditions and is not a START, a"
                         + " WAIT_FOR_MESSAGE or another step's compensation — nothing would ever"
                         + " start it.");
             }
+            JsonNode inlineBody = step.get("steps");
+            boolean inline = inlineBody != null && inlineBody.isArray() && !inlineBody.isEmpty();
             if ("PROCESS".equals(type)) {
                 String childWorkflowDefinitionId = text(step, "childWorkflowDefinitionId");
-                if (!isSet(childWorkflowDefinitionId)) {
-                    violations.add("Process step '" + id + "' must define a childWorkflowDefinitionId.");
-                } else if (childWorkflowDefinitionId.equals(workflowId)) {
+                if (isSet(childWorkflowDefinitionId) && inline) {
+                    violations.add("Process step '" + id + "' declares both a childWorkflowDefinitionId and inline"
+                            + " steps; it must declare one.");
+                } else if (!isSet(childWorkflowDefinitionId) && !inline) {
+                    violations.add("Process step '" + id + "' must define a childWorkflowDefinitionId or inline steps.");
+                } else if (isSet(childWorkflowDefinitionId) && childWorkflowDefinitionId.equals(workflowId)) {
                     violations.add("Process step '" + id + "' cannot start this workflow itself as its child.");
                 }
+                if (inline) {
+                    addInlineBodySemantics(workflowId, id, inlineBody, violations);
+                }
+            } else if (inline) {
+                violations.add("Step '" + id + "' declares inline steps, which only a PROCESS step has.");
             }
             String precExpr = text(step, "preconditionExpression");
             if (isSet(precExpr)) {
@@ -360,6 +559,13 @@ public class SpecValidator {
                 checkJexl(replyExpr, "step '" + id + "' replyExpression", violations);
             }
             checkTemplate(step.get("replyTemplate"), "step '" + id + "' replyTemplate", violations);
+            if ("AGENT".equals(type)) {
+                JsonNode agent = step.get("agent");
+                if (agent != null) {
+                    checkTemplate(agent.get("taskPrompt"), "step '" + id + "' agent.taskPrompt", violations);
+                    checkTemplate(agent.get("input"), "step '" + id + "' agent.input", violations);
+                }
+            }
             if ("HTTP_CALL".equals(type)) {
                 JsonNode http = step.get("http");
                 @SuppressWarnings("unchecked")
@@ -430,6 +636,27 @@ public class SpecValidator {
                     checkEventReading(replyEvent, "correlationKey", "Step '" + id + "' awaitReply.onEvent", violations);
                 }
             }
+            // forEach / repeat / loopBack: their shape is LoopRules' (below); their expressions here.
+            JsonNode forEach = step.get("forEach");
+            if (forEach != null && forEach.isObject()) {
+                checkJexl(text(forEach, "items"), "step '" + id + "' forEach.items", violations);
+                checkJexl(text(forEach, "outputElement"), "step '" + id + "' forEach.outputElement", violations);
+                checkJexl(text(forEach, "label"), "step '" + id + "' forEach.label", violations);
+                String completion = text(forEach, "completion");
+                if (isSet(completion) && !"all".equalsIgnoreCase(completion.trim()) && !"any".equalsIgnoreCase(completion.trim())) {
+                    checkJexl(completion, "step '" + id + "' forEach.completion", violations);
+                }
+            }
+            JsonNode repeat = step.get("repeat");
+            if (repeat != null && repeat.isObject()) {
+                checkJexl(text(repeat, "until"), "step '" + id + "' repeat.until", violations);
+            }
+            JsonNode loopBack = step.get("loopBack");
+            if (loopBack != null && loopBack.isObject() && isSet(text(loopBack, "while"))) {
+                checkJexl(text(loopBack, "while"), "step '" + id + "' loopBack.while", violations);
+            }
+            // USER_TASK assignment and escalation: the engine's own UserTaskRules, then their templates.
+            checkUserTask(step, id, type, ids, violations);
             JsonNode event = step.get("event");
             if (event != null && event.isObject()) {
                 checkTemplate(event.get("payload"), "step '" + id + "' event.payload", violations);
@@ -454,7 +681,26 @@ public class SpecValidator {
         // The REPLY rules run the engine's own analysis (definition-analysis), which assumes an
         // acyclic graph — so only once the cycle check found nothing.
         if (violations.size() == violationsBeforeCycles) {
+            violations.addAll(loopAnalysis(wf).errors());
             violations.addAll(replyAnalysis(wf).errors());
+        }
+    }
+
+    /**
+     * A PROCESS step's inline body is a workflow of its own (the engine runs it as
+     * {@code <workflow>.<step>}), held to every rule a definition is; each of its problems is reported
+     * with where it is, {@code <workflow>.<step>: …}, nested bodies compounding.
+     */
+    private void addInlineBodySemantics(String workflowId, String stepId, JsonNode body, List<String> violations) {
+        String bodyId = workflowId + "." + stepId;
+        var child = TEMPLATE_READER.createObjectNode();
+        child.put("id", bodyId);
+        child.set("steps", body);
+        var inner = new ArrayList<String>();
+        addWorkflowSemantics(child, inner);
+        for (String problem : inner) {
+            violations.add(problem.startsWith(bodyId + ".") || problem.startsWith(bodyId + ":")
+                    ? problem : bodyId + ": " + problem);
         }
     }
 
@@ -486,6 +732,46 @@ public class SpecValidator {
         checkTemplate(source.get("variables"), where + " variables", violations);
     }
 
+    /** A USER_TASK's assignment and escalation (definition-analysis {@code UserTaskRules}), then every template in them. */
+    @SuppressWarnings("unchecked")
+    private void checkUserTask(JsonNode step, String id, String type, Set<String> ids, List<String> violations) {
+        JsonNode assignment = step.get("assignment");
+        JsonNode escalation = step.get("escalation");
+        boolean hasAssignment = assignment != null && assignment.isObject();
+        boolean hasEscalation = escalation != null && escalation.isArray() && !escalation.isEmpty();
+        if (!hasAssignment && !hasEscalation) {
+            return;
+        }
+        Map<String, Object> assignmentMap = hasAssignment ? TEMPLATE_READER.convertValue(assignment, Map.class) : null;
+        List<Map<String, Object>> entries = new ArrayList<>();
+        if (hasEscalation) {
+            escalation.forEach(entry -> entries.add(entry.isObject() ? TEMPLATE_READER.convertValue(entry, Map.class) : null));
+        }
+        JsonNode forEach = step.get("forEach");
+        JsonNode deadline = step.get("deadline");
+        var problems = io.mateu.workflow.analysis.UserTaskRules.violations(id, type, assignmentMap,
+                hasEscalation ? entries : null, forEach != null && forEach.isObject(),
+                deadline != null && !deadline.isNull(), ids);
+        violations.addAll(problems);
+        if (!problems.isEmpty()) {
+            return;
+        }
+        if (hasAssignment) {
+            checkTemplate(assignment, "USER_TASK step '" + id + "' assignment", violations);
+        }
+        for (int i = 0; hasEscalation && i < escalation.size(); i++) {
+            JsonNode entry = escalation.get(i);
+            String where = "USER_TASK step '" + id + "' escalation[" + i + "]";
+            checkTemplate(entry.get("to"), where + ".to", violations);
+            JsonNode publishEvent = entry.get("publishEvent");
+            if (publishEvent != null && publishEvent.isObject()) {
+                checkTemplate(publishEvent.get("payload"), where + ".publishEvent.payload", violations);
+                checkTemplate(publishEvent.get("payloadTemplate"), where + ".publishEvent.payloadTemplate", violations);
+                checkTemplate(publishEvent.get("key"), where + ".publishEvent.key", violations);
+            }
+        }
+    }
+
     private void checkTemplate(JsonNode template, String where, List<String> violations) {
         if (template == null || template.isNull()) {
             return;
@@ -505,6 +791,29 @@ public class SpecValidator {
 
     private static final com.fasterxml.jackson.databind.ObjectMapper TEMPLATE_READER =
             new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** The shared loop and multi-instance rules (definition-analysis {@code LoopRules}) over this document's steps. */
+    private static io.mateu.workflow.analysis.LoopRules.Report loopAnalysis(JsonNode wf) {
+        JsonNode steps = wf.get("steps");
+        List<io.mateu.workflow.analysis.LoopRules.Node> nodes = new ArrayList<>();
+        if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                String id = text(step, "id");
+                if (id == null) continue;
+                nodes.add(new io.mateu.workflow.analysis.LoopRules.Node(id, text(step, "type"), preconditions(step),
+                        text(step, "compensationStepId"), block(step, "forEach"), block(step, "repeat"),
+                        block(step, "loopBack"),
+                        block(step, "awaitReply") != null
+                                && ("HTTP_CALL".equals(text(step, "type")) || "PUBLISH_EVENT".equals(text(step, "type")))));
+            }
+        }
+        return io.mateu.workflow.analysis.LoopRules.analyze(nodes);
+    }
+
+    private static java.util.Map<?, ?> block(JsonNode step, String field) {
+        JsonNode value = step.get(field);
+        return value == null || !value.isObject() ? null : TEMPLATE_READER.convertValue(value, java.util.Map.class);
+    }
 
     /** The shared REPLY path analysis over this document's steps. */
     private static io.mateu.workflow.analysis.ReplyPathAnalyzer.Report replyAnalysis(JsonNode wf) {
@@ -634,6 +943,11 @@ public class SpecValidator {
         if (node == null) return null;
         JsonNode value = node.get(field);
         return value != null && value.isTextual() ? value.asText() : null;
+    }
+
+    private static boolean has(JsonNode node, String field) {
+        var value = node.get(field);
+        return value != null && !value.isNull();
     }
 
     private static boolean isSet(String value) {

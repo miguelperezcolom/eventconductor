@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.EventReceiptRepository;
 import io.mateu.workflow.application.out.EventTriggerRepository;
 import io.mateu.workflow.application.out.TriggerPauseRepository;
@@ -75,7 +76,14 @@ public class EventTriggerService {
      * {@code variables} null means "data's top-level members", empty means none.
      */
     public record TriggerDraft(String id, String workflowId, String destination, String type, String filter,
-                               String businessKey, Map<String, Object> variables) {
+                               String businessKey, Map<String, Object> variables,
+                               io.mateu.workflow.domain.aggregates.StartPolicy startPolicy) {
+
+        /** A draft with no start policy of its own (the definition's applies, if any). */
+        public TriggerDraft(String id, String workflowId, String destination, String type, String filter,
+                            String businessKey, Map<String, Object> variables) {
+            this(id, workflowId, destination, type, filter, businessKey, variables, null);
+        }
     }
 
     /** No trigger has that key. */
@@ -125,7 +133,7 @@ public class EventTriggerService {
                               Map<String, Object> variables, String workflowStatus, boolean workflowPaused,
                               boolean paused, Instant pausedAt, String pausedBy, TriggerState state,
                               String origin, String source, String sourceLabel, String declaredIn, String duplicateOf,
-                              boolean editable) {
+                              boolean editable, io.mateu.workflow.domain.aggregates.StartPolicy startPolicy) {
 
         /** The key the trigger's pause is kept under: {@code <workflow>/<trigger>}. */
         public String key() {
@@ -222,7 +230,7 @@ public class EventTriggerService {
             violations.add("a trigger's workflow never changes: delete it and create one for '" + draft.workflowId() + "'");
         }
         var trigger = validated(entry.trigger().id(), new TriggerDraft(triggerId, workflowId, draft.destination(), draft.type(),
-                draft.filter(), draft.businessKey(), draft.variables()), violations);
+                draft.filter(), draft.businessKey(), draft.variables(), draft.startPolicy()), violations);
         authorize(workflowId, caller, "event trigger '" + triggerId + "'");
         fileTriggers.save(new EventFileTrigger(EventFileTrigger.API_SOURCE, 0, workflowId, trigger));
         log.info("Event trigger '{}' of workflow '{}' updated ({} on {})", triggerId, workflowId, trigger.type(), trigger.destination());
@@ -312,24 +320,36 @@ public class EventTriggerService {
         var workflowId = draft.workflowId() == null ? null : draft.workflowId().trim();
         if (workflowId == null || workflowId.isEmpty()) {
             violations.add("a trigger needs the id of the workflow it starts ('workflowId')");
-        } else if (workflowDefinitionRepository.findById(workflowId).isEmpty()) {
-            violations.add("unknown workflow '" + workflowId + "'");
+        } else {
+            var definition = workflowDefinitionRepository.findById(workflowId);
+            if (definition.isEmpty()) {
+                violations.add("unknown workflow '" + workflowId + "'");
+            } else if (definition.get().sensitiveMatcher() != null) {
+                // Its keys are stored in clear: they may not read what the workflow keeps sealed.
+                violations.addAll(io.mateu.workflow.domain.aggregates.WorkflowDefinition.sensitiveTriggerKeyViolations(
+                        new EventTrigger(id, draft.destination(), draft.type(), draft.filter(), draft.businessKey(),
+                                draft.variables(), draft.startPolicy()), definition.get().sensitiveMatcher(), "the trigger"));
+            }
         }
         violations.addAll(EventTriggerRules.triggerViolations(id, draft.destination(), draft.type(), null));
         // The same template check a definition's triggers get: a filter or template that does not parse
         // would only fail later, as an ERROR receipt on every event.
         violations.addAll(io.mateu.workflow.domain.aggregates.WorkflowDefinition.eventTemplateProblems(
                 draft.filter(), draft.businessKey(), draft.variables(), "the trigger"));
+        if (draft.startPolicy() != null) {
+            violations.addAll(draft.startPolicy().violations("startPolicy"));
+        }
         if (!violations.isEmpty()) {
             throw new InvalidTriggerException(violations);
         }
-        return new EventTrigger(id, draft.destination(), draft.type(), draft.filter(), draft.businessKey(), draft.variables());
+        return new EventTrigger(id, draft.destination(), draft.type(), draft.filter(), draft.businessKey(), draft.variables(),
+                draft.startPolicy());
     }
 
     /** Pauses a trigger: events that arrive while it is paused start nothing, and are not replayed on resume. */
     public TriggerView pause(String workflowId, String triggerId, String by) {
         get(workflowId, triggerId);
-        pauses.save(new TriggerPause(TriggerPause.keyOf(workflowId, triggerId), Instant.now(), by));
+        pauses.save(new TriggerPause(TriggerPause.keyOf(workflowId, triggerId), EngineClock.instant(), by));
         return get(workflowId, triggerId);
     }
 
@@ -342,7 +362,15 @@ public class EventTriggerService {
 
     /** The most recent receipts first: what each received event did. */
     public List<EventReceipt> received(int limit, String workflowId) {
-        return receipts.recent(limit <= 0 ? 100 : Math.min(limit, 1000), workflowId == null || workflowId.isBlank() ? null : workflowId);
+        return received(limit, workflowId, null);
+    }
+
+    /** {@link #received(int, String)}, only the receipts of one flow-control key when {@code flowKey} is not blank. */
+    public List<EventReceipt> received(int limit, String workflowId, String flowKey) {
+        var max = limit <= 0 ? 100 : Math.min(limit, 1000);
+        var workflow = workflowId == null || workflowId.isBlank() ? null : workflowId;
+        return flowKey == null || flowKey.isBlank() ? receipts.recent(max, workflow)
+                : receipts.recentOfFlowKey(max, workflow, flowKey);
     }
 
     /**
@@ -388,7 +416,7 @@ public class EventTriggerService {
                 definition.status().name(), definition.paused(), pause != null,
                 pause == null ? null : pause.pausedAt(), pause == null ? null : pause.pausedBy(), state,
                 entry.origin().name(), entry.source(), entry.sourceLabel(), entry.declaredIn(), entry.duplicateOf(),
-                entry.editable());
+                entry.editable(), trigger.startPolicy());
     }
 
     private List<WorkflowDefinition> definitions() {

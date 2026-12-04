@@ -1,5 +1,6 @@
 package io.mateu.workflow.domain.aggregates;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.uidl.annotations.Hidden;
 import io.mateu.uidl.annotations.ReadOnly;
 import io.mateu.uidl.interfaces.Identifiable;
@@ -88,6 +89,177 @@ public class Process extends AggregateRoot implements Identifiable {
      */
     @Hidden
     private ProcessReply reply;
+    /**
+     * The run this one continues (CONTINUE_AS_NEW): the previous process of the chain, same business key.
+     * Null for a process that started any other way.
+     */
+    @Hidden
+    private String continuedFromProcessId;
+    /**
+     * The run that continues this one: set when a CONTINUE_AS_NEW step ended this process (COMPLETED,
+     * outcome {@code continued}). Null otherwise.
+     */
+    @Hidden
+    private String continuedAsProcessId;
+    /**
+     * Whether this run has handed its business key over to a later run (a CONTINUE_AS_NEW, or a start the
+     * definition's {@code businessKeyPolicy} let reuse the key). It still shows the key; it no longer holds it:
+     * the store keeps a released key apart ({@code process_entity.released_business_key}) so the UNIQUE column
+     * {@code business_key} names only the run that holds it now.
+     */
+    @Hidden
+    private boolean businessKeyReleased;
+
+    /** Audit only: stable initiator subject. Never a credential or an authorization grant. */
+    @Hidden
+    private String initiatingActor;
+
+    /** A manually started IDE test; its definition is frozen without publishing it. */
+    @Hidden
+    private boolean testRun;
+    /** Immutable fingerprint of the original test request, not of its mutable process variables. */
+    @Hidden
+    private String testRunRequestDigest;
+
+    /**
+     * Set when the engine rolls this process back from outside: its parent cancelled the PROCESS step
+     * that started it while it was still running (the parent is rolling back, its forEach failed fast,
+     * or the flow abandoned the branch with {@code compensateLosers}/{@code compensateAbandoned}). The
+     * process is then failed without a step of its own having failed: what it has in flight is
+     * cancelled and its completed compensable steps are undone, as for any saga rollback. Also set when
+     * its own flow reaches an END with {@code compensate: true} — a business decision to undo what the
+     * process did, rolled back the same way. Null for every other process — including one an operator
+     * cancels, which is not rolled back.
+     */
+    @Hidden
+    private String rollbackReason;
+
+    /**
+     * Set on a child an inline PROCESS body ({@code steps:}) became: the business key its templates and
+     * guards read as {@code businessKey} — the one of the process that owns the body (itself inherited,
+     * for a body inside a body). The child keeps its own key ({@code parent:<id>}, {@link #businessKey})
+     * for everything else. Null for every other process, which reads its own. See
+     * {@link #templateBusinessKey()}.
+     */
+    @Hidden
+    private String inheritedBusinessKey;
+
+    /**
+     * Set on a child a PROCESS step started for one item of its {@code forEach}: the names, comma
+     * separated, of the variables that came from the iteration's scope (its {@code as} and
+     * {@code indexAs}, and those its parent had itself). Templates and guards read them as structure — a
+     * variable holding a JSON object or array is that object or array, so {@code ${room.number}} works
+     * in the child as it does in an iteration of any other step. Null for every other process.
+     */
+    @Hidden
+    private String structuredVariables;
+
+    /** Source compatibility for processes created before inline bodies inherited the item and the key. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest, String rollbackReason) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, rollbackReason, null, null);
+    }
+
+    /**
+     * What a template or a guard reads as {@code businessKey}: inside an inline PROCESS body, the key of
+     * the process that owns the body (see {@link #inheritedBusinessKey}); this process's own otherwise.
+     */
+    public String templateBusinessKey() {
+        return inheritedBusinessKey != null ? inheritedBusinessKey : businessKey;
+    }
+
+    /** The names in {@link #structuredVariables}; empty for a process that has none. */
+    public java.util.Set<String> structuredVariableNames() {
+        if (structuredVariables == null || structuredVariables.isBlank()) {
+            return java.util.Set.of();
+        }
+        var names = new java.util.LinkedHashSet<String>();
+        for (var name : structuredVariables.split(",")) {
+            if (!name.isBlank()) {
+                names.add(name.strip());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The process variables as templates and guards see them: by name, each one's value — read as
+     * structure for the variables in {@link #structuredVariables}, as the string it is for the rest.
+     */
+    public java.util.Map<String, Object> expressionVariables() {
+        var structured = structuredVariableNames();
+        var values = new java.util.HashMap<String, Object>();
+        if (variables != null) {
+            variables.forEach(variable -> values.put(variable.name(), structured.contains(variable.name())
+                    ? io.mateu.workflow.domain.services.MultiInstance.structured(variable.value())
+                    : variable.value()));
+        }
+        return values;
+    }
+
+    /** Source compatibility for processes created before engine-requested rollbacks. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, null, null, null);
+    }
+
+    /** Whether the engine asked this process to roll back (see {@link #rollbackReason}). */
+    public boolean isRollbackRequested() {
+        return rollbackReason != null;
+    }
+
+    /** Source compatibility for processes created before IDE test runs. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, false, null);
+    }
+
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, null, null, false, null);
+    }
+
+    /** The shape before the initiating actor was recorded: none. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, null);
+    }
 
     public static Process create(
             String processId,
@@ -112,7 +284,7 @@ public class Process extends AggregateRoot implements Identifiable {
                 .businessKey(businessKey)
                 .variables(variables)
                 .status(ProcessStatus.PENDING)
-                .created(LocalDateTime.now())
+                .created(EngineClock.now())
                 .parentStepExecutionId(parentStepExecutionId)
                 .build();
         process.send(new ProcessCreated(processId, variables.stream()
@@ -148,6 +320,42 @@ public class Process extends AggregateRoot implements Identifiable {
             this.variables.removeIf(x -> x.name().equals(v.name()));
         });
         this.variables.addAll(variables);
+    }
+
+    /**
+     * Deletes the named variables, if present — an operator's correction of a live process
+     * ({@code SetProcessVariablesUseCase}). Names it does not hold are ignored.
+     */
+    public void removeVariables(java.util.Collection<String> names) {
+        if (names == null || names.isEmpty() || this.variables == null) {
+            return;
+        }
+        if (!(this.variables instanceof java.util.ArrayList)) {
+            this.variables = new java.util.ArrayList<>(this.variables);
+        }
+        this.variables.removeIf(variable -> names.contains(variable.name()));
+    }
+
+    /** {@code continued} for a run a CONTINUE_AS_NEW ended (the next run carries on), else null. */
+    public String outcome() {
+        return continuedAsProcessId != null ? "continued" : null;
+    }
+
+    /** Hands this run's business key over to a later run: it keeps showing it, no longer holds it. */
+    public void releaseBusinessKey() {
+        if (businessKey != null && !businessKey.isBlank()) {
+            this.businessKeyReleased = true;
+        }
+    }
+
+    /** Marks this new process as the run that continues {@code previousRunId} (CONTINUE_AS_NEW). */
+    public void continues(String previousRunId) {
+        this.continuedFromProcessId = previousRunId;
+    }
+
+    /** Ends this run as continued by {@code nextProcessId}: COMPLETED, with the link to its successor. */
+    public void continueAs(String nextProcessId) {
+        this.continuedAsProcessId = nextProcessId;
     }
 
     /** Whether this process has already given its (one) reply. */

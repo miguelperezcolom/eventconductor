@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.sync;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.InvocationRepository;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.UnknownWorkflowDefinitionException;
@@ -18,11 +19,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,8 +57,22 @@ public class SyncInvocationService {
     final io.mateu.workflow.application.out.LogMessageRepository logMessageRepository;
     final io.mateu.workflow.application.out.LockService lockService;
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.InlineExecution> inlineExecution;
+
+    /**
+     * Keys the request fingerprint: with encryption configured it is an HMAC under a key derived from the
+     * active key, never a plain digest a card number could be guessed back from (see {@code Fingerprints}).
+     */
+    private io.mateu.workflow.crypto.VariableEncryption encryption = io.mateu.workflow.crypto.VariableEncryption.DISABLED;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void encryption(io.mateu.workflow.crypto.VariableEncryption encryption) {
+        this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
+    }
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessPlacementRepository> placement;
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessTrace> processTrace;
+    /** Flow control of starts (startPolicy); optional, so hand-built instances (tests) work without it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
 
     @org.springframework.beans.factory.annotation.Value("${workflow.sharding.enabled:false}")
     boolean sharding;
@@ -110,16 +122,16 @@ public class SyncInvocationService {
                     "Workflow '" + definition.id() + "' is " + definition.status() + " and accepts no new instances.");
         }
         var wait = waitFor(definition, request.requestedWait());
-        var hash = hashOf(request);
+        var hash = encryption.fingerprint(canonicalOf(request));
 
         var existing = invocationRepository.findByKey(definition.id(), request.idempotencyKey());
         if (existing.isPresent()) {
-            return retried(existing.get(), hash, wait);
+            return retried(existing.get(), request, wait);
         }
 
         placeOnThisShardOrRefuse(definition.id(), request);
 
-        var now = LocalDateTime.now();
+        var now = EngineClock.now();
         var invocation = new Invocation(UUID.randomUUID().toString(), definition.id(), request.idempotencyKey(),
                 hash, UUID.randomUUID().toString(), now.plus(wait), now, now.plus(retention),
                 workflowTracing.currentTraceParent());
@@ -150,7 +162,7 @@ public class SyncInvocationService {
             // invocation is the one; this request joins it.
             var winner = invocationRepository.findByKey(definition.id(), request.idempotencyKey())
                     .orElseThrow(() -> e);
-            return retried(winner, hash, wait);
+            return retried(winner, request, wait);
         } catch (RuntimeException e) {
             if (slot != null) slot.abandon();
             throw e;
@@ -228,8 +240,10 @@ public class SyncInvocationService {
         return waitFor(null, requested == null ? Duration.ZERO : requested);
     }
 
-    private Started retried(Invocation existing, String hash, Duration wait) {
-        if (!existing.requestHash().equals(hash)) {
+    private Started retried(Invocation existing, StartRequest request, Duration wait) {
+        // Verified under the key the stored fingerprint names: a key rotation inside the invocation's
+        // retention does not turn a genuine retry into a "key reused" refusal.
+        if (!encryption.fingerprintMatches(existing.requestHash(), canonicalOf(request))) {
             throw reject(existing.workflowDefinitionId(), SyncInvocationRejectedException.Reason.IDEMPOTENCY_KEY_REUSED,
                     "Idempotency key '" + existing.idempotencyKey() + "' was already used for a different request.");
         }
@@ -244,10 +258,63 @@ public class SyncInvocationService {
                 .toList();
         var businessKey = request.businessKey() == null || request.businessKey().isBlank()
                 ? null : request.businessKey();
-        if (businessKey != null && processRepository.findByBusinessKey(businessKey).isPresent()) {
-            throw reject(definition.id(), SyncInvocationRejectedException.Reason.BUSINESS_KEY_TAKEN,
-                    "A process with business key '" + businessKey + "' already exists.");
+        if (businessKey != null) {
+            var holder = processRepository.findByBusinessKey(businessKey);
+            // Taken, unless the definition's businessKeyPolicy lets a new run take the key over from it.
+            if (holder.isPresent() && (!definition.id().equals(holder.get().getWorkflowDefinitionId())
+                    || definition.keyPolicy().decide(holder.get().getStatus())
+                    == io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.Decision.KEEP)) {
+                throw reject(definition.id(), SyncInvocationRejectedException.Reason.BUSINESS_KEY_TAKEN,
+                        "A process with business key '" + businessKey + "' already exists.");
+            }
         }
+        var flow = flowControl == null ? null : flowControl.getIfAvailable();
+        if (definition.startPolicy() != null && flow != null) {
+            admitUnderPolicy(flow, definition, invocation, request, businessKey, variables);
+            return;
+        }
+        createNow(definition, invocation, request, businessKey, variables);
+    }
+
+    /**
+     * The definition's {@code startPolicy} decides (2.33), with nothing held back: a synchronous caller is
+     * answered now. Started (a singleton's replacement included) → the invocation goes on; a singleton that
+     * skips → {@code SINGLETON_RUNNING}; no room in the throttle's window → {@code THROTTLED}, whatever its
+     * {@code onLimit} — the invocation is rolled back with the refusal, so a retry is a new request.
+     */
+    private void admitUnderPolicy(io.mateu.workflow.application.flowcontrol.FlowControlService flow,
+                                  WorkflowDefinition definition, Invocation invocation, StartRequest request,
+                                  String businessKey, List<Variable> variables) {
+        var values = new java.util.LinkedHashMap<String, String>();
+        variables.forEach(v -> values.put(v.name(), v.value()));
+        String flowKey;
+        try {
+            flowKey = io.mateu.workflow.application.flowcontrol.FlowKeys.overVariables(definition.startPolicy(),
+                    definition.id(), businessKey, values);
+        } catch (io.mateu.workflow.application.flowcontrol.FlowKeys.UnrenderableKeyException e) {
+            throw new IllegalArgumentException(e.getMessage());
+        }
+        var start = new io.mateu.workflow.application.flowcontrol.FlowStart(
+                io.mateu.workflow.application.flowcontrol.FlowStart.startScope(definition.id()), flowKey, definition.id(),
+                businessKey, values, request.caller(), io.mateu.workflow.application.flowcontrol.FlowStart.START, null,
+                definition.startPolicy(), false);
+        var decision = flow.admit(start, s -> {
+            createNow(definition, invocation, request, businessKey, variables);
+            return new io.mateu.workflow.application.flowcontrol.FlowControlService.Started(invocation.processId(), businessKey);
+        }, io.mateu.workflow.application.flowcontrol.FlowControlService.Mode.IMMEDIATE_ONLY);
+        switch (decision.outcome()) {
+            case STARTED, REPLACED -> {
+            }
+            case SKIPPED -> throw reject(definition.id(), SyncInvocationRejectedException.Reason.SINGLETON_RUNNING,
+                    "A start of '" + definition.id() + "'" + (flowKey.isEmpty() ? "" : " for key '" + flowKey + "'")
+                            + " is still running (startPolicy singleton: skip).");
+            default -> throw reject(definition.id(), SyncInvocationRejectedException.Reason.THROTTLED,
+                    "Start of '" + definition.id() + "' " + decision.detail() + "; retry later.");
+        }
+    }
+
+    private void createNow(WorkflowDefinition definition, Invocation invocation, StartRequest request,
+                           String businessKey, List<Variable> variables) {
         boolean tookLock = takeProcessLockOrRefuse(definition, invocation, businessKey, variables);
         try {
             createProcessUseCase.handle(new CreateProcessCommand(invocation.processId(),
@@ -347,15 +414,15 @@ public class SyncInvocationService {
      * differently and is still the same request).
      */
     static String hashOf(StartRequest request) {
+        return io.mateu.workflow.crypto.Fingerprints.of(canonicalOf(request), null);
+    }
+
+    /** The request in the canonical form its fingerprint is computed over. */
+    static String canonicalOf(StartRequest request) {
         var canonical = new StringBuilder();
         canonical.append("bk=").append(request.businessKey() == null ? "" : request.businessKey()).append('\n');
         new TreeMap<>(request.variables() == null ? Map.<String, String>of() : request.variables())
                 .forEach((name, value) -> canonical.append(name).append('=').append(value).append('\n'));
-        try {
-            var digest = MessageDigest.getInstance("SHA-256").digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return canonical.toString();
     }
 }

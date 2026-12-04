@@ -14,7 +14,7 @@ only useful if its boundary is clear.
 
 These are covered by SemVer. A backward-incompatible change to any of them is a MAJOR release.
 
-- **The workflow, rule and form definition formats** — the JSON/YAML (`.ec`) documents you author,
+- **The workflow, rule and form definition formats** — the JSON/YAML (`*.ec.yaml`, `.ec`) documents you author,
   as described by the published JSON Schemas. This is the primary contract: it is both the design an
   analyst reads and the artifact the engine runs. Each format carries a versioned schema `$id`
   (`urn:eventconductor:workflow-definition-schema:1`, `…:rule-schema:1`, `…:form-schema:1`) — see
@@ -105,6 +105,11 @@ Within a MAJOR line the migrations are **forward-only and additive** — a newer
 older schema in place with no manual step, and no migration drops or rewrites existing data. Always
 take a backup before a MAJOR upgrade. Run one engine version at a time through the migration;
 skipping intermediate MAJORs is not supported unless a release note says otherwise.
+
+A MINOR upgrade can be rolled — old and new pods side by side on one database — unless its release
+note says otherwise: its migrations keep every column and constraint the previous MINOR reads. 2.33's,
+for instance, keeps `process_entity.business_key` `UNIQUE` and builds its new indexes `CONCURRENTLY` on
+PostgreSQL; see [Long-running processes](/guides/long-running-processes/#upgrading-to-233-rolling).
 
 The migration files themselves are **not** part of the public contract: their names, numbering and
 contents are implementation detail, like the schema they build. What is stable is that upgrading the

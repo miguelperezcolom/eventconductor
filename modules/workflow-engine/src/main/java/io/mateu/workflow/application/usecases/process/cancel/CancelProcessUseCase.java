@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.process.cancel;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
@@ -39,6 +40,15 @@ public class CancelProcessUseCase {
     private record Cancellation(Process cancelledProcess, List<StepExecution> cancelledSteps, boolean repeated) {
     }
 
+    /**
+     * Whether a process in {@code status} is cancelled by a request: anything but COMPLETED. A process
+     * already CANCELLED is accepted, because the request re-runs its (idempotent) cascade. Shared with
+     * the REST API, which refuses the rest synchronously.
+     */
+    public static boolean acceptsFrom(ProcessStatus status) {
+        return !ProcessStatus.COMPLETED.equals(status);
+    }
+
     public void handle(CancelProcessCommand command) {
         // This process's own read-check-write runs under its lock, like every other writer of it:
         // the cancel can no longer interleave with the relay moving the process (a step-over
@@ -57,8 +67,9 @@ public class CancelProcessUseCase {
         // holding one lock each while waiting for the other's.
         for (var stepExecution : cancellation.cancelledSteps()) {
             // A cancelled PROCESS step must take its still-running child down with it
-            // (which cascades into grandchildren through this very use case).
-            cancelChildProcessService.stepReachedTerminalStatus(stepExecution);
+            // (which cascades into grandchildren through this very use case) — cancelled, not rolled
+            // back: an operator's cancel does not undo what the process did, nor what its children did.
+            cancelChildProcessService.stepCancelledWithItsProcess(stepExecution);
         }
         var cancelledProcess = cancellation.cancelledProcess();
         if (cancellation.repeated()) {
@@ -84,7 +95,7 @@ public class CancelProcessUseCase {
      */
     private Cancellation cancelUnderLock(CancelProcessCommand command) {
         var process = processRepository.findById(command.processId()).orElseThrow();
-        if (ProcessStatus.COMPLETED.equals(process.getStatus())) {
+        if (!acceptsFrom(process.getStatus())) {
             return null;
         }
         if (ProcessStatus.CANCELLED.equals(process.getStatus())) {
@@ -94,6 +105,19 @@ public class CancelProcessUseCase {
             return new Cancellation(process, cancelledSteps, true);
         }
 
+        var activeAgents = stepExecutionRepository.findByProcess(process).stream()
+                .filter(step -> step.getInvocationId() != null && (step.getStatus().isInFlightAtAWorker()
+                        || step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)).toList();
+        if (!activeAgents.isEmpty()) {
+            // Cancellation is a request until all dispatched effects have known outcomes.
+            processRepository.save(process.withStatus(ProcessStatus.PAUSED).withPausedAt(EngineClock.now()));
+            for (var agent : activeAgents) {
+                if (agent.getStatus() != StepExecutionStatus.REVIEW_REQUIRED) agent.holdAgent("CANCELLED");
+                stepExecutionRepository.save(agent);
+            }
+            return null;
+        }
+
         // Mark the process CANCELLED first: the step-status events emitted below re-enter
         // the orchestration loop, which must see the process as cancelled and not
         // dispatch any still-CREATED step in the middle of the cancellation.
@@ -101,7 +125,7 @@ public class CancelProcessUseCase {
         // A cancelled process has ended: stamp when, as every other terminal transition does, so the
         // retention purge (counted from the end) and the duration metrics have something to count from.
         if (cancelledProcess.getFinished() == null) {
-            cancelledProcess = cancelledProcess.withFinished(java.time.LocalDateTime.now());
+            cancelledProcess = cancelledProcess.withFinished(EngineClock.now());
         }
         processRepository.save(cancelledProcess);
         workflowMetrics.processCancelled(process.getWorkflowDefinitionId(), WorkflowMetrics.durationOf(process));
@@ -112,7 +136,7 @@ public class CancelProcessUseCase {
             if (!StepExecutionStatus.ERROR.equals(stepExecution.getStatus()) && !StepExecutionStatus.COMPLETED.equals(stepExecution.getStatus())
                     && !StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())) {
                 if (stepExecution.getStatus().isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId()),
+                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
                             stepExecution.topic());
                 }
                 stepExecution.updateStatus(StepExecutionStatus.CANCELLED);

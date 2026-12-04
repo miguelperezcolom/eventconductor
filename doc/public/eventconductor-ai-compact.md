@@ -1,203 +1,332 @@
 # EventConductor — AI Reference (Compact)
 
-EventConductor is an event-driven **workflow / saga orchestration engine** for Java/Spring. You describe a business process as a **workflow definition** (JSON or YAML) made of **steps**; the engine drives the state machine and delegates business logic to **workers**. It scales from a single in-process JVM (no Kafka, no DB) up to a multi-pod Kubernetes cluster (Kafka + PostgreSQL) with **no change to business code**.
+EventConductor is an event-driven **workflow / saga orchestration engine** for Java/Spring. A business
+process is a **workflow definition** (YAML or JSON) made of **steps** and the preconditions between them;
+the engine schedules steps, enforces retries/timeouts/deadlines and runs compensation, and delegates business
+logic to **workers** (or to built-in steps: HTTP_CALL, LLM_CALL, PUBLISH_EVENT…). The same
+definitions run in one JVM with no dependencies or on a Kafka + PostgreSQL cluster.
 
-**Maven dependency:**
+Artifacts: `io.mateu.workflow:*`, one version for all (2.33.0 at the time of writing; if Central does not
+serve it yet, use the newest `<release>` of `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`).
+Spring Boot 4.1, Java 21. Full reference: `eventconductor-ai-full.md`. Examples of every pattern:
+`.claude/skills/eventconductor/reference/patterns.md` in the repo.
+
+---
+
+## Set up a project (no archetype, no BOM)
+
 ```xml
-<dependency>
-  <groupId>io.mateu.workflow</groupId>
-  <artifactId>workflow-engine</artifactId>
-  <version>2.1.1</version> <!-- check Maven Central / CHANGELOG.md for the newest release -->
-</dependency>
-<!-- add io.mateu.workflow:forms-engine only if you use USER_TASK / human forms -->
+<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.1.1</version></parent>
+<properties><java.version>21</java.version><eventconductor.version>2.33.0</eventconductor.version></properties>
+<dependencies>
+  <dependency><groupId>io.mateu.workflow</groupId><artifactId>workflow-engine</artifactId><version>${eventconductor.version}</version></dependency>
+  <dependency><groupId>io.mateu.workflow</groupId><artifactId>workflow-test</artifactId><version>${eventconductor.version}</version><scope>test</scope></dependency>
+</dependencies>
+<build><plugins>
+  <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+  <plugin><groupId>io.mateu.workflow</groupId><artifactId>workflow-maven-plugin</artifactId><version>${eventconductor.version}</version>
+    <executions><execution><goals><goal>validate</goal></goals></execution></executions></plugin>
+</plugins></build>
 ```
-
----
-
-## Deployment modes (two independent properties)
-
-| Property | Values | Default |
-|---|---|---|
-| `workflow.mode` | `embedded` \| `kafka` | `embedded` |
-| `workflow.persistence` | `memory` \| `jpa` | `memory` |
-
-- **`embedded` + `memory`** (default): everything in-process, no external deps. Ideal for tests, local dev, embedding. State lost on restart.
-- **`embedded` + `jpa`**: in-process dispatch, state in a DB (PostgreSQL/MariaDB/Oracle/H2). Survives restarts.
-- **`kafka` + `jpa`**: full distributed. Events flow through Kafka topics, keyed by process so each process is owned by exactly one orchestrator (partition ownership), fenced by an optimistic-locking version. (`embedded` mode has no partitions, so it uses a per-process row lock — `SELECT … FOR UPDATE` — instead.)
-
-Kafka/JPA autoconfiguration is excluded automatically in embedded/memory mode — no manual `spring.autoconfigure.exclude` needed.
-
----
-
-## The model: a workflow is a list of steps
-
-```json
-{
-  "id": "order-processing",
-  "name": "Order Processing",
-  "version": 1,
-  "steps": [
-    { "id": "start",    "type": "START",  "name": "Start" },
-    { "id": "validate", "type": "ACTION", "name": "Validate", "topic": "order-validator",
-      "preconditionStepId": "start" },
-    { "id": "charge",   "type": "ACTION", "name": "Charge",   "topic": "payment-service",
-      "preconditionStepId": "validate", "timeout": "PT30S", "retries": 2 },
-    { "id": "end", "type": "END", "name": "Done", "preconditionStepId": "charge" }
-  ]
-}
-```
-
-In `embedded`+`memory` mode, definitions are loaded from `classpath:/workflows/` at startup. In `jpa` mode they can also be imported from Git.
-
-### Core rules
-
-- Ordering is **pure data flow**, not array order: a step runs when **all** its preconditions (`preconditionStepIds` array, or the singular `preconditionStepId`) have completed and its guard holds. All eligible steps start **concurrently** — an active step never blocks unrelated branches. The `parallel` flag is deprecated and **ignored** (still deserializes).
-- **Roots rule:** a step with no preconditions does not run — it must be a `START`, a `WAIT_FOR_MESSAGE` beginning a flow, or another step's `compensationStepId` (started by the rollback pipeline); anything else is rejected at load. Migration for old definitions: add one `START` step and point the old first steps at it.
-- Declare one `END` step (recommended; the engine also completes implicitly when no runnable steps remain). With parallel branches, put a `JOIN` (with `preconditionStepIds` listing all branches) before the `END`.
-- `preconditionExpression` is a **JEXL** expression evaluated against process variables; while falsy the step is simply never run (stays `CREATED`) and is flipped to `CANCELLED` when the `END` step fires. **Trap:** dependents wait for `COMPLETED`, so a step whose guard never turns true permanently blocks every step whose `preconditionStepId` points at it — give such chains an alternative path to `END`.
-- A condition can also be written on **one incoming link** instead of on the step: `preconditions: [{stepId, expression?, onFalse?}]` (wins over `preconditionStepIds`/`preconditionStepId`), which says when arriving *by that route* counts. `onFalse` says what a falsy condition means — `WAIT` (default) holds the step until the variables change and keeps the process open around it, `DISCARD` makes it a branch not taken, skipped so the process can finish. A step-level `preconditionExpression` is folded into every link as a `DISCARD` guard, which is exactly what it has always meant.
-- Variables are `(name, value)` string pairs. Worker outputs are **merged** into process variables and visible to later steps and JEXL expressions.
-- Add `"$schema"` (JSON) or a `# yaml-language-server:` comment (YAML) pointing at `workflow-definition-schema.json` for editor autocomplete.
-
-### Step types
-
-| Type | Purpose | Key field |
-|---|---|---|
-| `START` | Entry point: no worker, completes instantly at process creation; must have **no** preconditions; several STARTs = concurrent entry branches | — |
-| `ACTION` | Dispatch a task to a worker | — (`topic` optional: routes to a worker pool of its own; `task` optional: names a task contract) |
-| `USER_TASK` | Pause for a human to submit a form | `formId` |
-| `RULE` | Evaluate a business rule; outputs become process variables | `ruleId` |
-| `TIMER` | Durable wait for a duration, until a date from a variable, or until a moment from the process's data that follows it (`until: {date, offset: -P3D, at, zone, ifPast: fire\|timeout}`) | `duration` / `untilVariable` / `until` |
-| `WAIT_FOR_MESSAGE` | Durable wait for a message (correlated by required JEXL `correlationExpression`; use `businessKey` for the business key); deliver via `POST /workflow/api/messages` (since 2.27.0 needs `X-Api-Key` = `workflow.message-api.api-key` or the app's Spring Security, else 401 unless `workflow.message-api.allow-anonymous=true`), Kafka `upstream` (`"type":"message-received"`), MCP `sendMessage`, or a `SEND_MESSAGE` step. Previously named `MESSAGE` (legacy alias still deserializes) | `messageName` + `correlationExpression` (both required) |
-| `SEND_MESSAGE` | Emit a `MessageReceived` (fire-and-forget, no worker) and complete immediately; carries only the variables listed in `messageVariables` (absent = none). Missing fields or an unevaluable correlation key → step `ERROR` (fails loud, unlike fail-closed precondition guards); a message matching no waiting process is discarded, not buffered | `messageName` + `correlationExpression` (both required) |
-| `PROCESS` | Run a child workflow: starts a child process (business key `parent:<stepExecutionId>`, idempotent) with ALL parent variables; parent step waits `PENDING`; on child `COMPLETED` copies back only the child variables named in `outputVariables` (absent = none); child `ERROR`/`CANCELLED` → parent step `ERROR`. `timeout` bounds the wait. Parent step CANCELLED/ERROR/TIMEOUT (retries exhausted) cancels a still-running child (cascades) | `childWorkflowDefinitionId` (≠ own workflow id) |
-| `FORK` | Explicit fan-out: no worker, completes instantly — all steps preconditioned on it start concurrently | — |
-| `JOIN` | Barrier: waits until ALL steps in its `preconditionStepIds` complete, then completes instantly | `preconditionStepIds` |
-| `LOCK` | Take a named per-key lock (no worker): serializes the critical section up to the matching `UNLOCK` against every process sharing the key. Acquired → completes; held by another → parks in `WAITING_ON_LOCK` and is admitted FIFO on release | `lockKey` (JEXL) + `lockName` |
-| `UNLOCK` | Release the lock a `LOCK` took, admitting the next waiter | `lockKey` (JEXL) + `lockName` |
-| `PUBLISH_EVENT` | Publish a domain event (no worker): written to the outbox with the step's completion; kafka → destination topic as a CloudEvent (binary by default), embedded → `ExternalEventPublisher` (default Spring `ExternalEventPublished`) | `event: {destination (config-mapped), type, key?, payload \| payloadTemplate \| payloadVariables, format?}`; optional `awaitReply: {messageName, correlationExpression, onEvent?}` — wait for the reply in the same step (armed before the request leaves; never lose a fast reply) |
-| `HTTP_CALL` | Call an HTTP endpoint via the built-in `http-call@1` task (`worker-http`; topic `http-calls` in kafka mode); response → variables; 4xx not retried by default | `http: {connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn}`; optional `awaitReply: {messageName, correlationExpression, onEvent?}` — wait for the reply in the same step (armed before the request leaves; never lose a fast reply) |
-| `LLM_CALL` | Ask a language model via the built-in `llm-call@1` task (`worker-llm`, Spring AI: Anthropic / OpenAI-compatible; topic `llm-calls` in kafka mode); answer → variables, optionally JSON validated against `responseSchema`; provider 4xx not retried | `llm: {connection, model?, system?, prompt, temperature?, maxTokens?, responseSchema?, output?, outputVariable?, usageVariable?}` |
-| `REPLY` | Emit the answer to a synchronous caller (no worker; completes at once, flow continues). At most one per run (two must sit on different `CHOICE` branches); first reply stands | `replyVariables` (array) or `replyExpression` (JEXL); neither = `{}` |
-| `END` | Complete the process | — |
-
-### Step fields
-
-`id`, `type`, `name`, `description`, `preconditionStepId` (single), `preconditionStepIds` (string array — ALL must complete; wins over the singular when non-empty), `preconditions` (array of `{stepId, expression?, onFalse?}` — per-link condition, `onFalse` ∈ `WAIT` (default, holds) / `DISCARD` (branch not taken); wins over both), `preconditionExpression` (JEXL, step-wide — folded into every link as a `DISCARD` guard), `parallel` (bool, **deprecated/ignored**), `topic` (ACTION, optional — the destination the task and its cancellation are dispatched to; defaults to `downstream`; Kafka mode only), `formId` (USER_TASK), `ruleId` (RULE), `childWorkflowDefinitionId` (PROCESS), `outputVariables` (PROCESS: string array of child variables copied back to the parent; absent = none), `duration` (TIMER: ISO-8601 or ms), `untilVariable` (TIMER: variable holding an ISO-8601 date/date-time; wins over `duration`), `until` (TIMER: moment `{date, offset, at, zone, ifPast}` or date template; follows variable changes), `deadline` (waiting steps: moment by which to finish; a timeout that retries do not extend; earlier of it and `timeout` wins), `messageName` + `correlationExpression` (WAIT_FOR_MESSAGE / SEND_MESSAGE, both **required**), `messageVariables` (SEND_MESSAGE: string array of process-variable names the outgoing message carries; empty/absent = none), `timeout` (ISO-8601 `PT30S`/`PT1H30M` or ms int; `0`=none), `retries` (int), `compensable` (bool), `compensationStepId`, `maxSuccessfulExecutions` (int), `task` (ACTION: `<id>` or `<id>@<version>` of a task contract), `lockName` + `lockKey` (LOCK/UNLOCK), `replyVariables` / `replyExpression` / `replyTemplate` (REPLY), `event` (PUBLISH_EVENT), `http` (HTTP_CALL), `llm` (LLM_CALL), `onEvent` (WAIT_FOR_MESSAGE: `{destination, type, correlationKey?, filter?, variables?}` — a domain event becomes the step's message; `correlationKey` is a template over the event, default the record key, else the subject; the same event is correlated once), `awaitReply` (HTTP_CALL / PUBLISH_EVENT: `{messageName, correlationExpression, onEvent?}` — the step waits for the reply to its request, armed in the transaction that sends it; completes on the reply; an HTTP 2xx before it is recorded, after it ignored; `timeout`/`retries`/`onTimeoutStepId` cover the exchange). Payload templates: JSON/YAML with `${JEXL}` leaves (a single-expression leaf keeps its type) or text; context = variables, `process`, `step`, `now`, `businessKey`.
-
-A workflow definition can also declare a `cronExpression` (Spring syntax) to start a new process instance at each occurrence, with deterministic business keys so multiple pods never duplicate an occurrence, a `schedules` list (`[{id?, cron, zone?, variables?}]` — several starts, each with an optional id (one schedule per id), its own IANA zone and initial variables; or the same entries plus `workflow: <id>` in a `cron.yaml` next to the definitions, which is never read as a definition; schedules can also be created, paused, run now and exported as `cron.yaml` from the admin UI, `/workflow/api/schedules` or MCP — a file entry with the same id takes one over on import), a `triggers` list (`[{id?, destination, type, filter?, businessKey?, variables?}]` — or the same entries plus `workflow: <id>` in an `events.yaml` next to the definitions, never read as a definition, so a CDC stream or a partner's events can be wired to a workflow without changing it; triggers can also be created, edited, deleted and exported as `events.yaml` from the admin UI, `/workflow/api/triggers` or MCP (`createEventTrigger`…), a file entry with the same workflow and id taking one over on import — domain events (CloudEvents) that start an instance: a logical destination (`workflow.events.destinations.<name>.topic`), a type (`*` wildcards), a JEXL filter and templates over the event (`data.x`, `id`, `subject`, `key`…) for the business key (default derived from the event) and initial variables (default: `data`'s members); each event starts at most one process per trigger; ACTIVE definitions only, paused triggers skip; Kafka consumer in kafka mode, `POST /workflow/api/events/{destination}`, MCP `publishInboundEvent`, the embedded `InboundEventService`/Spring `InboundEvent`, and in embedded mode this engine's own PUBLISH_EVENTs), a `defaultMaxStepExecutions` (int), and a `processLock` (`{name, key}` — serialize every instance of this definition by a JEXL key). Note: `defaultMaxStepExecutions` / `maxSuccessfulExecutions` are today validated metadata, not enforced at runtime.
-A workflow definition can declare `tags` (short labels such as `billing` or `team:payments`, metadata that mints no version; the Definitions page shows and searches them and the Processes page filters by tag). It can declare a `retention` (`P30D`, or per terminal status `{completed: P30D, error: P180D}`, or `forever`; ISO-8601 durations counted from the process end; metadata that mints no version): a purge job deletes finished process trees past it — root and children together, with their steps, history and ledger rows, never a process still running, retrying or holding a lock; engine defaults `workflow.processes.retention` / `retention-by-status.<status>` are off unless set; a purged ERROR process cannot be retried and its business key is free again. A workflow definition can also declare a `cronExpression` (Spring syntax) to start a new process instance at each occurrence, with deterministic business keys so multiple pods never duplicate an occurrence, a `schedules` list (`[{id?, cron, zone?, variables?}]` — several starts, each with an optional id (one schedule per id), its own IANA zone and initial variables; or the same entries plus `workflow: <id>` in a `cron.yaml` next to the definitions, which is never read as a definition; schedules can also be created, paused, run now and exported as `cron.yaml` from the admin UI, `/workflow/api/schedules` or MCP — a file entry with the same id takes one over on import), a `triggers` list (`[{id?, destination, type, filter?, businessKey?, variables?}]` — or the same entries plus `workflow: <id>` in an `events.yaml` next to the definitions, never read as a definition, so a CDC stream or a partner's events can be wired to a workflow without changing it — domain events (CloudEvents) that start an instance: a logical destination (`workflow.events.destinations.<name>.topic`), a type (`*` wildcards), a JEXL filter and templates over the event (`data.x`, `id`, `subject`, `key`…) for the business key (default derived from the event) and initial variables (default: `data`'s members); each event starts at most one process per trigger; ACTIVE definitions only, paused triggers skip; Kafka consumer in kafka mode, `POST /workflow/api/events/{destination}`, MCP `publishInboundEvent`, the embedded `InboundEventService`/Spring `InboundEvent`, and in embedded mode this engine's own PUBLISH_EVENTs), a `defaultMaxStepExecutions` (int), and a `processLock` (`{name, key}` — serialize every instance of this definition by a JEXL key). Note: `defaultMaxStepExecutions` / `maxSuccessfulExecutions` are today validated metadata, not enforced at runtime.
-
-### Serialization locks
-
-Make processes that touch the same entity run one at a time, keyed by a JEXL expression (e.g. `bookingId`): `LOCK`/`UNLOCK` steps around a critical section (only that stretch is serialized), or a definition-level `processLock: {name, key}` (the whole instance). Whoever cannot take the lock parks in the `WAITING_ON_LOCK` step status and is admitted in arrival order (FIFO). A parked step is active work — the process neither completes nor errors around it. Released by `UNLOCK`, on the process reaching a terminal state, or — the crash backstop — by a lease reaper (`workflow.lock.lease-ms`, default 15 min).
-
-### Task contracts
-
-An ACTION step may declare the task it runs with `task: <id>` or `task: <id>@<version>`. The contract lives in a `.ectask` file (`definitions/tasks/`) — `id`, `version`, `group`, `topic`, `description`, `input`, `output`, `errors` (schema `urn:eventconductor:task-contract-schema:1`) — imported alongside workflows (also from `tasks.directory-import` / `tasks.git-import`). Contracts are **versioned and append-only**: on import a bare `task: <id>` is pinned to `<id>@<latest>` (an explicit version is kept) and the contract's topic becomes the step's default; the pinned `<id>@<version>` is dispatched to the worker as its `taskId`. The `workflow-maven-plugin`'s `validateTasks` goal checks the schema, one group per id, unique `id@version`, and that every referenced task exists. Groundwork for generating worker types from contracts.
-
-### Built-in analytics
-
-`ProcessAnalyticsService` (Spring bean, any mode) computes per definition and time window: instance counts by status, completion/error/cancellation rates, throughput per day, avg/p95 process duration and avg/p95 per-step duration with the slowest step flagged as the bottleneck. Also exposed as an **Analytics** UI page and the `getWorkflowAnalytics` / `findBottleneck` MCP tools.
-
-**Observability:** Micrometer metrics for the workflow/forms/rule engines (`/actuator/prometheus` with a registry on the classpath) and OTLP tracing (`TRACING_SAMPLING`, `OTLP_TRACING_ENDPOINT`) — see `doc/src/content/docs/reference/observability.md`.
-
----
-
-## Start a process
-
-Kafka: send `ProcessCreationRequested` to the `upstream` topic. Any mode: call the bean.
+Add only what you use: `spring-boot-starter-webmvc` (serve REST/UI/MCP — optional in the engine),
+`forms-engine` (USER_TASK), `rule-engine`/`rule-runtime` (RULE), `worker-embedded` (typed `TaskHandler`s
+in-process; also serves PUBLISH_EVENT), `worker-http` + `worker-embedded` (HTTP_CALL in-process), `worker-llm` +
+`worker-embedded` + `spring-ai-anthropic`/`spring-ai-openai` (LLM_CALL) — or `builtin-workers` (all built-in
+steps in one dependency; LLM_CALL still needs a provider), `inbound-events-kafka` (kafka mode with
+triggers/`onEvent`), `flyway-core` (jpa).
 
 ```java
-@Autowired ProcessUpstreamEventUseCase processUpstreamEventUseCase;
-
-processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(
-    new ProcessCreationRequested("order-processing", "order-123",
-        List.of(new Variable("orderId", "123"), new Variable("amount", "99.90")))));
+@WorkflowEmbeddedApplication           // io.mateu.workflow.autoconfigure; NOT @SpringBootApplication in embedded mode
+public class OrdersApplication {
+    public static void main(String[] args) { SpringApplication.run(OrdersApplication.class, args); }
+}
 ```
+```properties
+workflow.mode=embedded            # embedded | kafka
+workflow.persistence=memory       # memory | jpa
+workflow.message-api.allow-anonymous=true   # LOCAL DEV ONLY — see Security
+```
+Definitions: `src/main/resources/workflows/<id>.ec.yaml` (recommended; also `.ec`, `.workflow.yaml`, `.yaml/.yml/.json`; `events.yaml`
+and `cron.yaml` there hold triggers/schedules). Loop: `mvn eventconductor:validate` → `mvn test` → `mvn spring-boot:run`.
 
-Cancel: `cancelProcessUseCase.handle(new CancelProcessCommand(processId))` — running/pending steps go `CANCELLED`, process → `CANCELLED`.
-Run a stopped (`ERROR`/`CANCELLED`) process again — from the failure or from the top:
-`RetryProcessRequested(processId)` / `RestartProcessRequested(processId)`, published so the pod that
-owns the process carries it out. MCP tools: `retryProcess`, `restartProcess`.
-Pause/resume: `pauseProcessUseCase.handle(new PauseProcessCommand(processId))` (PENDING/RUNNING → `PAUSED`) / `resumeProcessUseCase.handle(new ResumeProcessCommand(processId))`. Pause holds the frontier, not in-flight work: workers finish and their reports are accepted, messages still complete WAIT_FOR_MESSAGE steps, but successors don't start and timer/timeout clocks freeze (on resume `startedAt` is shifted forward by the pause duration). `PauseWorkflowUseCase.handle(defId)` / `ResumeWorkflowUseCase.handle(defId)` pause a whole definition (runtime `paused` flag, orthogonal to its lifecycle status): all its PENDING/RUNNING processes are paused and new instances — cron included — are still created, **born PAUSED**.
-Query: `ProcessRepository.findById(id)` / `.findByBusinessKey("order-123")` — both return `Optional<Process>`.
+## Deployment modes
+
+| mode + persistence | use | notes |
+|---|---|---|
+| `embedded` + `memory` (default) | tests, local, embedding | state lost on restart; migration only to the current version |
+| `embedded` + `jpa` | single node, durable | add `@EnableJpaRepositories` + `@AutoConfigurationPackage(basePackages = "io.mateu.workflow.infra.out.persistence")`, `flyway-core`, `ddl-auto=validate` |
+| `kafka` + `jpa` | multi-pod | events keyed by process (one owner per partition); set `spring.cloud.function.definition=consumeOutbox;consumeUpstream`; bindings are contributed by the engine |
+| sharded | very large | each shard its own DB and topics (`workflow.sharding.enabled`) |
+
+Flyway migrations target PostgreSQL and H2. Standalone images: `orchestrator-standalone-app`,
+`forms-standalone-app`, `worker-standalone-app`, `http-worker-standalone-app`, `llm-worker-standalone-app`,
+`rule-standalone-app`, `webhook-gateway-standalone-app` (`apps/docker-compose.yml`: orchestrator on 8105,
+HTTP Basic `admin:$SECURITY_PASSWORD`). The orchestrator serves HTTP_CALL, LLM_CALL and PUBLISH_EVENT itself
+(built-in workers, group `orchestrator-builtin-workers`, `BUILTIN_WORKER_TOPICS`); the http/llm worker images
+are optional, to keep egress and its secrets out of the orchestrator.
 
 ---
 
-## Implement a worker
+## Definition rules
 
-A worker receives a `TaskExecutionRequested`, does work, and reports a status back. It is **stateless**; the engine handles retries/timeouts/errors.
+- **Every step has `id`, `type`, `name`.** Unknown keys are schema errors.
+- **At most one `START`**; every other step needs a precondition — except compensation steps and a
+  `WAIT_FOR_MESSAGE` beginning a flow.
+- **Order is data flow**: a step runs when ALL its preconditions are `COMPLETED` and its guards hold; all
+  eligible steps run concurrently. Array order is irrelevant; `parallel` is ignored.
+- **No precondition cycles** — use `repeat` / `loopBack`.
+- **One `END`**; converge branches with `JOIN` (`joinType: AND` after FORK, `XOR` after CHOICE).
+- Preconditions: `preconditionStepId` (one), `preconditionStepIds` (all), or `preconditions: [{stepId,
+  expression?, onFalse?: WAIT|DISCARD}]` (a guard per incoming link; `WAIT` holds the step, `DISCARD` = branch
+  not taken). `preconditionExpression` = a step-wide `DISCARD` guard.
+- **Variables are strings** (JSON text for structures); worker outputs merge into the process. JEXL in guards
+  and mappings (`amount > 1000`, `status == 'OK'`); `${expr}` templates in payloads (a leaf that is exactly
+  one `${expr}` keeps its type; context: variables, `process`, `step`, `now`, `businessKey`).
+- **Saga:** `compensable: true` + `compensationStepId` on the step; the compensation step has NO
+  preconditions. On final failure completed compensable steps are undone in reverse → `COMPENSATED`
+  (`COMPENSATION_FAILED` if an undo fails; `ERROR` if nothing to undo). `rollbackable` = old spelling.
+  A compensable step cancelled while running (rollback, END in another branch, XOR join) whose work
+  completes anyway is kept as completed and undone too (in a non-failed process as a *cleanup*: status
+  unchanged, a failed cleanup = incident). Opt-ins: `compensateLosers: true` on an XOR `JOIN` (cancel and
+  undo the losing branches; one winner = first link to complete, losers' outputs discarded), `compensateAbandoned: true` on `END` (undo what the cut-short branches did). On a business decision
+  (guest cancelled), not a failure: an `END` with `compensate: true` rolls the process back on purpose —
+  in-flight work cancelled, completed compensable steps undone newest first → `COMPENSATED`.
+  A running child PROCESS the engine cuts short (parent rollback, `failFast` forEach, those two opt-ins)
+  rolls itself back first (child ends `COMPENSATED`; the parent waits for it, and its `compensationStepId`
+  is not run for that child); a child that already completed is undone by the parent's
+  `compensationStepId`. An operator cancel never rolls back.
+- **No secrets** in definitions (HTTP via profiles / `${secret:NAME}`, LLM keys in config).
 
-**Embedded mode** — register one `EmbeddedTaskExecutor` bean; branch on `stepId`. Note there are two `Variable` records: `UpdateStepExecutionCommand` takes `io.mateu.workflow.domain.aggregates.Variable`; the events (`TaskExecutionRequested`, `TaskStatusChanged`, `ProcessCreationRequested`) use `io.mateu.workflow.dtos.Variable`. The bean runs on the dispatching thread — under `persistence=jpa` the single outbox relay — so a worker that blocks stops every process in the JVM: use timeouts on outbound calls, and `workflow.embedded.worker-threads` to dispatch through a pool. A throw fails the step (reporting `ERROR` yourself is still better: a throw carries no output variables).
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+id: booking-saga
+name: Booking with a cooling-off period
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: reserve, type: ACTION, name: Reserve the room, topic: reserve-room, preconditionStepId: start,
+      compensable: true, compensationStepId: release }
+  - { id: charge, type: ACTION, name: Charge the card, topic: charge-card, preconditionStepId: reserve,
+      retries: 2, timeout: PT30S, compensable: true, compensationStepId: refund }
+  - { id: cooling-off, type: TIMER, name: Three days, duration: P3D, preconditionStepId: charge }
+  - { id: capture, type: ACTION, name: Capture the payment, topic: capture-payment, preconditionStepId: cooling-off }
+  - { id: release, type: ACTION, name: Release the room, topic: release-room }
+  - { id: refund, type: ACTION, name: Refund the card, topic: refund }
+  - { id: end, type: END, name: End, preconditionStepId: capture }
+```
+
+## Which step type / pattern?
+
+| You want | Use |
+|---|---|
+| work in your code | `ACTION` (+ worker; `topic` routes it in kafka mode, `task` names a contract) |
+| REST call without a worker | `HTTP_CALL` `http: {connection, method, path, body, output, retryOn}` |
+| model call / structured extraction | `LLM_CALL` `llm: {connection, system, prompt, responseSchema, output}` |
+| governed agent from the IA catalogue | `AGENT` `agent: {ref, taskPrompt, input, outputVariable}` |
+| human approval / input | `USER_TASK` `formId` (+ `assignment`, `escalation`) |
+| exactly one branch by data | `CHOICE` + guarded `preconditions` links (+ unguarded default) → `JOIN joinType: XOR` |
+| parallel branches | `FORK` … `JOIN` (`preconditionStepIds`) |
+| wait a duration / until a date | `TIMER` `duration` \| `untilVariable` \| `until: {date, offset, at, zone, ifPast}` |
+| finish by a moment / route on timeout | `deadline`, `timeout` + `onTimeoutStepId` |
+| wait for a callback | `WAIT_FOR_MESSAGE` `messageName` + `correlationExpression` (+ `onEvent` for a domain event) |
+| send a request and wait for its reply | `awaitReply` on `HTTP_CALL`/`PUBLISH_EVENT` (never request → separate wait: races) |
+| emit a domain event | `PUBLISH_EVENT` `event: {destination, type, key, payload}` |
+| start on an event / webhook / schedule | `triggers` (or `events.yaml`) / `webhook-gateway` / `schedules`, `cronExpression` (or `cron.yaml`) |
+| caller waits over HTTP | `syncInvocation.enabled` + `REPLY` |
+| change a running process, get an answer | definition `updates` (+ update-with-start) |
+| once per list item / poll / rework | `forEach` / `repeat` / `loopBack` (`maxIterations` required) |
+| sub-process | `PROCESS` `childWorkflowDefinitionId` or inline `steps:`, `outputVariables` |
+| several steps per list item (dynamic fork) | `PROCESS` + `forEach` + inline `steps:` (child def `<workflow>.<step>`) |
+| one-at-a-time per entity | `LOCK`/`UNLOCK` or `processLock` |
+| decision table | `RULE` `ruleId` |
+| debounce/throttle/singleton starts | `startPolicy` (definition or trigger) |
+| endless process | `CONTINUE_AS_NEW` + `businessKeyPolicy` |
+| find / clean up / protect | `searchAttributes`, `retention`, `sensitiveVariables` |
+
+## Step types
+
+| Type | Notes |
+|---|---|
+| `START` | single entry point; no preconditions |
+| `ACTION` | task to a worker; `timeout`, `retries`, `priority`, `task`, `topic` |
+| `USER_TASK` | `formId`; `assignment: {assignee, candidateUsers, candidateGroups, priority, dueDate, followUpDate}`; `escalation: [{after, action: reassign\|notify\|escalateTo, to, escalateTo, publishEvent}]`; submitted values → variables. Forms are loaded by `forms.directory-import.directories`/git, not the classpath |
+| `RULE` | `ruleId`; outputs → variables |
+| `TIMER` | exactly one of `duration`, `untilVariable`, `until` |
+| `WAIT_FOR_MESSAGE` | `messageName` + `correlationExpression` (`businessKey` for the key); `onEvent: {destination, type, correlationKey, filter, variables}`; unmatched messages are dropped, not buffered |
+| `SEND_MESSAGE` | emit a message (`messageVariables`); fire-and-forget |
+| `PUBLISH_EVENT` | domain event, rendered by the engine, sent by built-in `publish-event@1` (worker-events; topic `event-publications`), which completes the step after sending; at-least-once, stable `ce_id`; destination mapped by `workflow.events.destinations.<name>.topic`; CloudEvents on Kafka |
+| `HTTP_CALL` | built-in `http-call@1` (worker-http; topic `http-calls`, served by the orchestrator in kafka mode); `output` = JEXL over `{status, headers, body}`; default `retryOn: [5xx, io]` (4xx final); same `Idempotency-Key` (step execution id) on retries — a step header of the same name replaces it (business key, e.g. `${businessKey}-${room.number}`); no key support → `GET` with `successStatus: [200, 404]` + `CHOICE` |
+| `LLM_CALL` | built-in `llm-call@1` (worker-llm; `llm-calls`); `responseSchema` validated (`LLM_INVALID_OUTPUT`); `output` over `{text, json, usage, model}` |
+| `AGENT` | invoke an agent published in the IA catalogue (`ref` checked at import; prompt, model, tools, output schema are the catalogue's): task `run-agent@1` on `agent-calls`, variable `__agent`, `invocationId` on every reply; `retries: 0`, timeout 5 min; result = exactly `outputVariable` (JSON, `json:parse(x).f`); uncertain outcome → `REVIEW_REQUIRED` + process `PAUSED` until reconciled; `forEach` = one invocation per item |
+| `PROCESS` | child with ALL parent variables, key `parent:<stepExecutionId>`; `outputVariables` come back; the child is `childWorkflowDefinitionId` or the inline `steps:` (definition `<workflow>.<step>`, versioned with the parent, not startable alone; inside it `${businessKey}` is the parent's); under `forEach` each child also gets `as`/`indexAs`, the item read as structure (`${room.number}`) |
+| `FORK` / `JOIN` / `CHOICE` | gateways (see above); CHOICE picks the longest satisfied guard first, latches; XOR `JOIN` `compensateLosers: true` undoes the losing branches |
+| `LOCK` / `UNLOCK` | `lockName`, `lockKey` (JEXL); waiters park `WAITING_ON_LOCK`, FIFO |
+| `REPLY` | answer a sync caller: `replyVariables` \| `replyExpression` \| `replyTemplate`; at most one per run |
+| `CONTINUE_AS_NEW` | `continueAsNew: {version: same\|latest, variables}`; fresh run, same business key; nothing after it |
+| `DYNAMIC` | a worker injects steps at runtime (advanced) |
+| `END` | completes the process; `compensateAbandoned: true` undoes what the branches it cut short completed; `compensate: true` instead rolls the whole process back on purpose (→ `COMPENSATED`) |
+
+Top-level fields: `id`, `name`, `version`, `description`, `status` (`DRAFT|ACTIVE|DISABLED|ARCHIVED`), `steps`,
+`tags`, `triggers`, `schedules`, `cronExpression`, `syncInvocation {enabled, onFailure, onLockBusy,
+defaultDeadlineMs}`, `updates`, `startPolicy {key, debounce, throttle {limit, period, onLimit: queue|drop},
+singleton: skip|replace}`, `businessKeyPolicy` (`unique|allowAfterFinished|allowAfterFailed|terminateRunning`),
+`processLock {name, key}`, `retention` (`P30D` or per status, `forever`), `searchAttributes` (≤ 20, typed),
+`sensitiveVariables`, `requiredRoles`/`requiredScopes`, `defaultMaxStepExecutions`,
+`limitConcurrentExecutions`/`maxConcurrentExecutions`/`enqueueOnLimit`.
+
+### Short patterns
+
+Request and wait for the reply (armed in the same transaction as the request):
+```yaml
+- id: ask-quote
+  type: PUBLISH_EVENT
+  name: Ask for a quote
+  preconditionStepId: start
+  timeout: PT5M
+  onTimeoutStepId: no-quote
+  event: { destination: quote-requests, type: com.acme.quote.requested, key: "${process.businessKey}",
+           payload: { requestId: "${process.businessKey}", item: "${item}" } }
+  awaitReply:
+    messageName: quote-ready
+    correlationExpression: businessKey
+    onEvent: { destination: quote-replies, type: com.acme.quote.ready, correlationKey: "${data.requestId}",
+               variables: { price: "${data.price}" } }
+```
+
+Started by an event; HTTP call; fan-out:
+```yaml
+id: onboarding
+name: Booking onboarding
+version: 1
+triggers:
+  - { id: on-created, destination: bookings, type: com.acme.booking.created,
+      businessKey: "onboarding-${data.bookingId}", variables: { bookingId: "${data.bookingId}", rooms: "${data.rooms}" } }
+steps:
+  - { id: start, type: START, name: Start }
+  - id: register
+    type: HTTP_CALL
+    name: Register the booking
+    preconditionStepId: start
+    retries: 2
+    http: { connection: crm, method: POST, path: "/bookings/${bookingId}", output: { crmId: "body.id" } }
+  - id: prepare-room
+    type: ACTION
+    name: Prepare a room
+    topic: housekeeping
+    preconditionStepId: register
+    forEach: { items: rooms, as: room, mode: parallel, output: prepared }
+  - { id: end, type: END, name: End, preconditionStepId: prepare-room }
+```
+
+---
+
+## Workers
+
+- **Embedded, low level:** ONE `EmbeddedTaskExecutor` bean gets every task (topic ignored); branch on `stepId()`;
+  report with `UpdateStepExecutionUseCase` using `taskExecutionId` (not the step id) and
+  `io.mateu.workflow.domain.aggregates.Variable` (events use `io.mateu.workflow.dtos.Variable`). It runs on the
+  dispatching thread — use timeouts; `workflow.embedded.worker-threads` for a pool. It also receives built-in
+  HTTP/LLM tasks, so with those use typed handlers.
 ```java
 @Bean
 EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase update) {
-    return request -> {
-        // request.variables() includes outputs from previous steps
-        update.handle(new UpdateStepExecutionCommand(
-            request.taskExecutionId(),
-            List.of(new Variable("result", "ok")),   // output vars, merged into process
-            "",                                        // optional log
-            StepExecutionStatus.COMPLETED));           // RUNNING | COMPLETED | ERROR
-    };
+    return req -> update.handle(new UpdateStepExecutionCommand(
+            req.taskExecutionId(), List.of(new Variable("chargeId", "ch-1")), "",
+            StepExecutionStatus.COMPLETED));                 // RUNNING | COMPLETED | ERROR
 }
 ```
+- **Typed:** a `.ectask` contract + `generate-worker-sources` → implement `<Id>V1Task`; or a hand-made
+  `TaskRegistration<In, Out>` bean (`new TaskRegistration<>("charge", 1, "payments", In.class, Out.class, (in, ctx) -> out)`),
+  matched by task id or, for an ACTION with no `task`, its step id. Runs with `worker-embedded` or `worker-kafka`.
+  Throw `TaskFailure(code, reason, retryable)` for business failures.
+- **Kafka raw:** consume `TaskExecutionRequested` (`taskExecutionId, processId, workflowDefinitionId, stepId,
+  taskId, variables, attempt, priority`) from `downstream`/the topic; reply with `WorkerReply.completed(bridge, req,
+  vars)` / `WorkerReply.failed(bridge, req, vars, reason)` — never ignore `bridge.send`'s `false`. Idempotent handlers.
+- **HTTP, any language:** `workflow.workers.http.enabled=true`, `.topics=payments`, `.api-keys.<name>=<key>`;
+  `POST /workflow/api/workers/activate` (long poll), `/tasks/{id}/complete|fail|heartbeat`; Python SDK
+  `sdks/python/eventconductor-worker` (`Worker(url, api_key=…)`, `@worker.task("payments")`, `worker.run()`).
 
-**Kafka mode** — consume `TaskExecutionRequested` from `downstream`, publish `TaskStatusChanged` (status `COMPLETED` | `ERROR` | `RUNNING`) to `upstream`.
+## Validate and test
 
-Report `RUNNING` for progress (resets the timeout clock). Long tasks can return now and call `UpdateStepExecutionUseCase` later (it's a bean available anywhere).
+- `mvn eventconductor:validate` (plugin goal `validate`, bound to `process-resources`): schema + engine rules for
+  `src/main/resources/{workflows,forms,rules,tasks}`. `mvn eventconductor:check-migration -Dfrom=<git ref>`
+  before shipping a new version of a running workflow. For CI, one goal: `eventconductor:verify` (validate +
+  check-migration with `-Deventconductor.migration.from=<ref>` + workflow coverage floors `minStepCoverage`/`minBranchCoverage`).
+- `workflow-test` (`io.mateu.workflow.test`): `@EventConductorTest` boots the engine in memory with a test clock;
+  inject `WorkflowTestRuntime`:
+```java
+@EventConductorTest
+class BookingSagaTest {
+    @Test
+    void compensatesWhenTheCaptureFails(WorkflowTestRuntime runtime) {
+        runtime.whenTask("reserve-room").thenComplete();
+        runtime.whenTask("charge-card").thenComplete(Map.of("chargeId", "ch_2"));
+        runtime.whenTask("capture-payment").thenFail("CARD_EXPIRED", false);   // final
+        runtime.whenTask("refund").thenComplete();
+        runtime.whenTask("release-room").thenComplete();
+        var booking = runtime.start("booking-saga", "B-2", Map.of("amount", 120));
+        runtime.advanceTime(Duration.ofDays(3));                                // fires the TIMER
+        assertThat(booking).isCompensated().hasPassedSteps("refund", "release").hasNotPassedSteps("capture");
+    }
+}
+```
+  `whenTask(task|step id|topic)` / `whenStep(id)` → `thenComplete(map)`, `thenFail(code[, retryable])`,
+  `thenTimeout()`, `thenAnswer(fn)`; `whenHttpCall(step).thenRespond(status, body)` (+ `.whenIteration(i)` / `.whenItemHas(field, v)` /
+  `.whenRequest(pred)` scoped stubs per forEach item), `whenLlmCall(step).thenAnswer(text)` (validated against `responseSchema`;
+  `.thenInvalidAnswer(text)` for a bad model answer);
+  `whenAgent(step).thenOutput(json)` / `.thenReviewRequired()` (+ `resolveAgentReview(p, step)`) / `.thenFail(code, msg)`;
+  `completeUserTask(p, step, values)`,
+  `sendMessage`, `publishEvent`, `update`, `updateWithStart`, `advanceTime`. Assertions (`WorkflowAssertions.assertThat`):
+  `isCompleted/isCompensated/isFailed/isWaitingAt/hasPassedSteps/hasVariable/hasReplied/hasPublishedEvent`,
+  `hasCompensated/hasCompensatedInOrder/hasNoCompensations`, `hasEscalated(step[, n])`,
+  `iterations(step).hasSize/hasOnlyFailed/hasCompensated/iteration(index|label|item)`.
+  Unique business key per test; don't run kit tests in parallel in one JVM.
 
----
+## Call and operate (REST `/workflow/api`, MCP)
 
-## Retries, timeouts & sagas
+- Processes: `POST /processes {definitionId, businessKey?, variables?}` (201; 200 existing key; 202/429 by
+  `startPolicy`), `GET /processes?definitionId&status&tag&query&attr.<name>[.gte]…`, `/by-key?businessKey=`,
+  `/{id}`, `/steps`, `/variables`, `/logs`, `POST /{id}/cancel|pause|resume|retry|restart`. OpenAPI:
+  `/openapi/eventconductor-api.yaml`; live `/v3/api-docs/eventconductor` with springdoc + `workflow.api.openapi.enabled=true`.
+- `POST /messages {messageName, correlationKey, variables}`; `POST /events/{destination}` (CloudEvent);
+  `POST /definitions/{id}/invocations` (`Idempotency-Key`, `Prefer: wait=N`); `POST /processes/{id}/updates/{name}`;
+  `POST /definitions/{id}/update-with-start`.
+- Repair (audited, `reason` required): `POST /processes/{id}/variables {set, remove, reason}`,
+  `/steps/{stepExecutionId}/complete`, `/retry-from/{stepId}`; incidents `GET /incidents`, `POST /incidents/{key}/retry`.
+- Batch: `POST /batch-operations {type: CANCEL|RETRY|RESTART|PAUSE|RESUME|SET_VARIABLES|RETRY_FROM_STEP|MIGRATE, filter, …}`.
+- Migration: `POST /processes/{id}/migrate/dry-run` then `/migrate {targetVersion, stepMapping, reason}`.
+- Search query language: `customerId = "C-9" AND amount > 100` (ops `= > >= < <=`, AND only).
+- MCP tools: `listProcesses`, `getProcessDetails`, `sendMessage`, `retryProcess`, `restartProcess`,
+  `setProcessVariables`, `completeStepManually`, `retryProcessFromStep`, `listIncidents`, `retryIncident`,
+  `createBatchOperation`, `migrateProcess`, `updateProcess`, `updateWithStart`, `publishInboundEvent`,
+  schedule/trigger/forms/rules tools… No start-process tool.
 
-- `retries: N` — auto-retry on `ERROR` or `TIMEOUT` up to N times.
-- `timeout` — after it elapses the step goes `TIMEOUT`, then retries if any remain, else `ERROR`.
-- **Saga/compensation**: set `compensable: true` + `compensationStepId: "..."` on a step. When any step fails after exhausting retries, the compensations of **all executed compensable steps** run **sequentially in reverse execution order** (saga rollback); when the chain finishes the process ends in the terminal **`COMPENSATED`** state (a failed compensation halts the chain and leaves it `ERROR`). Define compensation steps as normal `ACTION` steps with **no preconditions** — being named as a `compensationStepId` is what makes them reachable. (Older definitions anchor them with `"preconditionExpression": "false"`; still supported.)
+## Security (secure by default since 2.27/2.28)
 
----
+- `/workflow/api/**`: `X-Api-Key` = `workflow.message-api.api-key`, or a Spring Security chain, or
+  `workflow.message-api.allow-anonymous=true`; else 401. Consoles (admin UI, MCP, rule reads): Spring Security or
+  `allow-anonymous`; else 403. `workflow.ui.enabled=false` unmounts the UI; `@EnableWorkflowUi` for embedded apps
+  mounting it. Standalone apps: HTTP Basic, set `SECURITY_PASSWORD`.
+- HTTP credentials: `workflow.http.connections.<name>`, profiles `workflow.http.auth.<name>` (bound to hosts via
+  `.hosts` or `workflow.http.allowed-hosts`, else `HTTP_FORBIDDEN_AUTH`), `${secret:NAME}` only from
+  `workflow.http.secrets.<NAME>`. LLM keys: `workflow.llm.connections.<name>.api-key`.
+- `sensitiveVariables` need `workflow.encryption.keys.<id>` (base64, 32 bytes) + `active-key`; masked in UI/REST/MCP;
+  reveal with `POST /processes/{id}/variables/{name}/reveal {reason}` for `workflow.security.sensitive.reveal-roles`;
+  never usable as search attribute, correlation, lock or startPolicy key; LLM_CALL needs `llm.allowSensitiveVariables: true`, AGENT (taskPrompt/input) `agent.allowSensitiveVariables: true`.
+- AGENT catalogue: `workflow.agents.catalogue-url`, `token-uri`, `client-id`, `client-secret` (`WORKFLOW_AGENTS_*`).
 
-## Statuses
+## Gotchas and upgrades
 
-- **Process**: `PENDING → RUNNING → COMPLETED | ERROR`, or `→ CANCELLED`. `ERROR` can be retried. `PENDING`/`RUNNING → PAUSED → RUNNING` (pause/resume; `PAUSED → CANCELLED` also works).
-- **StepExecution**: `CREATED → PENDING → RUNNING → COMPLETED | ERROR`; `TIMEOUT → PENDING (retry) | ERROR`; `CANCELLED` on process cancellation or when `END` fires with the step never run (e.g. falsy `preconditionExpression`). There is no `SKIPPED` status.
-- Workers may only report `RUNNING`, `COMPLETED`, `ERROR`.
-
----
-
-## Key beans (public API)
-
-| Bean | Use |
-|---|---|
-| `ProcessUpstreamEventUseCase` | Start processes; entry point for integration events |
-| `CancelProcessUseCase` / `RetryProcessUseCase` | Cancel / retry a process (`CancelProcessCommand` / `RetryProcessCommand`) |
-| `PauseProcessUseCase` / `ResumeProcessUseCase` | Pause / resume a process (`PauseProcessCommand` / `ResumeProcessCommand`) |
-| `PauseWorkflowUseCase` / `ResumeWorkflowUseCase` | Pause / resume a whole definition by id (`handle(String)`): bulk pause/resume + born-paused new instances |
-| `UpdateStepExecutionUseCase` | Report task progress from workers |
-| `ProcessRepository` | Query process state (`findById`/`findByBusinessKey` → `Optional<Process>`, `findAll`, `countByStatus`) |
-| `StepExecutionRepository` | Query step executions (`findByProcess(Process)`, `findPendingOrRunning()`) |
-| `WorkflowDefinitionRepository` | Manage definitions (plain CrudStore: `findById` → `Optional`, `findAll`, `save`, `deleteAllById`) |
-| `EmbeddedTaskExecutor` | (You implement) worker bean in embedded mode |
-
-`record Variable(String name, String value)`. Use `request.taskExecutionId()` (not stepId) when reporting via `UpdateStepExecutionCommand`.
-
----
-
-## Gotchas
-
-- **Order by preconditions, not array position.** All eligible steps start concurrently; `parallel` is deprecated and ignored.
-- **Roots rule.** A step with no preconditions does not run: it must be a `START`, a `WAIT_FOR_MESSAGE` beginning a flow, or another step's `compensationStepId`, or the definition is rejected at load. Old definitions migrate by adding one `START` and pointing the old first steps at it.
-- **Exactly one `END`.** Parallel branches must funnel through a `JOIN` (its `preconditionStepIds` = the branch ends) before `END`.
-- **Report with `taskExecutionId`**, the value from `TaskExecutionRequested` — not the workflow `stepId`.
-- **Variables are strings.** JEXL numeric comparisons operate on the string value (`amount > 1000`).
-- The `topic` field is **optional**, defaulting to the shared `downstream` destination. In **Kafka mode** it is the binding the task is sent on — an unbound topic becomes a dynamic destination, created on first use — and the step's `TaskCancellationRequested` follows it to the same place. In **embedded mode** it is ignored: one `EmbeddedTaskExecutor` takes every task. Within one topic, workers branch on `request.stepId()`.
-- Human steps (`USER_TASK`) need the `forms-engine` dependency and a form with matching `formId`.
-
-Full reference: `eventconductor-ai-full.md`. Canonical docs: `doc/src/content/docs/`.
-
-### Synchronous invocation
-A definition with `syncInvocation: {enabled: true, onFailure: REPLY_IMMEDIATELY|REPLY_AFTER_COMPENSATION, onLockBusy: WAIT|FAIL, defaultDeadlineMs}` can be started over HTTP and answered by its `REPLY` step: `POST /workflow/api/definitions/{id}/invocations` with `Idempotency-Key` (required) and `Prefer: wait=N` → 200 reply / 202 + `Location` (deadline passed; process continues; `GET /workflow/api/invocations/{id}`) / 502 failure (`outcome` FAILED·COMPENSATED·COMPENSATION_FAILED·CANCELLED + `compensation` NONE·IN_PROGRESS·DONE·FAILED) / 200 `COMPLETED_WITHOUT_REPLY`. Same key → same process. `Accept: text/event-stream` streams `status`/`step`/`log`/`reply`/`timeout` events. Config `workflow.sync.*`.
-
-### HTTP calls and domain events
-`HTTP_CALL` credentials: never literal — named auth profiles (`workflow.http.auth.<name>`: basic, bearer, api-key, oauth2-client-credentials) or inline with `${secret:NAME}` only (resolved in the worker). Absolute URLs: `workflow.http.allowed-hosts`, internal addresses always refused; use `workflow.http.connections.<name>` for internal services. `Idempotency-Key` = step execution id. `PUBLISH_EVENT` destinations: `workflow.events.destinations.<name>.topic` — definitions never name topics. `LLM_CALL` keys: never in a definition — `workflow.llm.connections.<name>.api-key` (provider, model, base-url, max-tokens, timeout); a `${secret:…}` in a prompt fails validation. A worker can mark a failure final with the reason prefix `[non-retryable] ` (or `TaskFailure(code, reason, false)`): the engine skips the step's retries.
+- A step without `name`, two STARTs, a step with no way in, a cycle → refused. AND-JOIN after a CHOICE never fires.
+- Business keys are unique across workflows: put the workflow in trigger keys. Reuse needs `businessKeyPolicy`.
+- forEach outputs are not on the process (read `output`); `maxIterations` required on `repeat`/`loopBack`.
+- `forEach.onIterationFailure`: `failFast` (default) | `continue` (step completes; `output` elements `{status, value|error}`) | `compensateAll` (wait all; any failure → fail + compensate all completed; needs `completion: all`). `forEach.label` (JEXL) names iterations in the console / `itemLabel`.
+- Compensations and workers must be idempotent: a cancelled step's late `COMPLETED` is compensated.
+- Cancelling a process (operator) only cancels — children included; rollback happens only when the engine cuts a child short.
+- Kafka consumers (main after 2.33.0) redeliver retryable failures with unlimited back-off
+  (`workflow.consumer.retry.*`); records are never discarded, only parked on `dead-letter` when defective.
+- 2.27: secrets from `workflow.http.secrets`, API refuses anonymous. 2.28: consoles refuse anonymous,
+  `@EnableWorkflowUi`, HTTP credentials host-bound, signed git webhooks, `SECURITY_PASSWORD`. 2.31: upgrade forms
+  engines and workers before using `escalation`. 2.32: sensitive variables need keys. 2.33: don't import
+  `CONTINUE_AS_NEW`/reusing `businessKeyPolicy` definitions until every pod runs 2.33; `TaskExecutionRequested`
+  gained `priority` (record patterns).

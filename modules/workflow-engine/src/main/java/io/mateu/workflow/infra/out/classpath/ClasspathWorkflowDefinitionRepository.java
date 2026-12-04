@@ -8,12 +8,9 @@ import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 
 /**
- * Reads workflow definitions from classpath:/workflows/ — {@code *.json}, {@code *.yaml}/{@code *.yml}
+ * Reads workflow definitions from every {@code workflows/} directory on the classpath (see
+ * {@link ClasspathDefinitionFiles}, which also says which copy wins when an id is in two of them) — {@code *.json}, {@code *.yaml}/{@code *.yml}
  * (including {@code *.workflow.yaml} and {@code *.ec.yaml}) and {@code *.ec}; see
  * {@link DefinitionFileFormat#CLASSPATH_PATTERNS}. Each file must contain a serialized
  * {@link WorkflowDefinition}.
@@ -41,8 +39,37 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
     public ClasspathWorkflowDefinitionRepository(
             io.mateu.workflow.application.services.TaskReferenceResolver taskReferenceResolver) {
+        this(taskReferenceResolver, io.mateu.workflow.crypto.VariableEncryption.DISABLED);
+    }
+
+    /** With the engine's encryption, which a definition declaring sensitive variables needs as it loads. */
+    public ClasspathWorkflowDefinitionRepository(
+            io.mateu.workflow.application.services.TaskReferenceResolver taskReferenceResolver,
+            io.mateu.workflow.crypto.VariableEncryption encryption) {
+        this(taskReferenceResolver, encryption, null);
+    }
+
+    /**
+     * With the agent catalogue too, which an AGENT step's reference is checked against as it loads (as the JPA
+     * repository checks it on import): a definition naming an agent it does not publish is refused (logged,
+     * skipped).
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    public ClasspathWorkflowDefinitionRepository(
+            io.mateu.workflow.application.services.TaskReferenceResolver taskReferenceResolver,
+            io.mateu.workflow.crypto.VariableEncryption encryption,
+            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowAgentCatalogue> agentCatalogue) {
         this.taskReferenceResolver = taskReferenceResolver;
+        this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
+        this.agentCatalogue = agentCatalogue;
         loadFromClasspath();
+    }
+
+    private final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowAgentCatalogue> agentCatalogue;
+
+    private void requirePublishedAgents(WorkflowDefinition def) {
+        io.mateu.workflow.application.services.WorkflowDefinitionValidator.requirePublishedAgents(def,
+                agentCatalogue == null ? null : agentCatalogue.getIfAvailable());
     }
 
     private static final ObjectMapper YAML_MAPPER = new YAMLMapper();
@@ -60,6 +87,9 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
         this.triggerPauses = triggerPauses;
     }
 
+    /** What a definition declaring sensitive variables needs: refused (logged, skipped) without a key. */
+    private final io.mateu.workflow.crypto.VariableEncryption encryption;
+
     /** See {@link io.mateu.workflow.application.services.DefinitionTriggerCleanup}. */
     private io.mateu.workflow.application.services.DefinitionTriggerCleanup triggerCleanup() {
         return new io.mateu.workflow.application.services.DefinitionTriggerCleanup(
@@ -68,25 +98,21 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
     }
 
     private void loadFromClasspath() {
-        var resolver = new PathMatchingResourcePatternResolver();
         try {
-            // The same files the JPA importer reads: .json, .yaml/.yml (order.workflow.yaml and
-            // order.ec.yaml among them) and .ec, whose content is sniffed for JSON or YAML.
-            var resources = new java.util.ArrayList<Resource>();
-            for (var pattern : DefinitionFileFormat.CLASSPATH_PATTERNS) {
-                resources.addAll(Arrays.asList(resolver.getResources("classpath:/workflows/" + pattern)));
-            }
-            // cron.yaml sits next to the definitions but holds schedules (ClasspathCronScheduleLoader).
-            resources.removeIf(r -> io.mateu.workflow.analysis.ScheduleRules.isCronFileName(r.getFilename()));
-            // events.yaml too: event triggers naming their workflow (ClasspathEventTriggerLoader).
-            resources.removeIf(r -> io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(r.getFilename()));
-            for (var resource : resources) {
+            // The same files the JPA importer reads, from every classpath root: .json, .yaml/.yml
+            // (order.workflow.yaml and order.ec.yaml among them) and .ec, whose content is sniffed for
+            // JSON or YAML. The same id in two roots: the first on the classpath wins.
+            var firstWins = new ClasspathDefinitionFiles.FirstWins();
+            for (var file : ClasspathDefinitionFiles.scan()) {
                 try {
-                    String filename = resource.getFilename();
-                    byte[] bytes = resource.getInputStream().readAllBytes();
+                    String filename = file.filename();
+                    byte[] bytes = file.bytes();
                     WorkflowDefinition def = DefinitionFileFormat.isYaml(filename, bytes)
                             ? YAML_MAPPER.readValue(bytes, WorkflowDefinition.class)
                             : pojoFromJson(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), WorkflowDefinition.class);
+                    if (!firstWins.claim(def.id(), file)) {
+                        continue;
+                    }
                     if (def.steps() != null) {
                         final String defId = def.id();
                         List<Step> stepsWithId = def.steps().stream()
@@ -105,14 +131,21 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
                                 .withTriggers(def.triggers())
                                 .withTags(def.tags())
                                 .withRetention(def.retention())
+                                .withSearchAttributes(def.searchAttributes())
+                                .withSensitiveVariables(def.sensitiveVariables())
+                                .withUpdates(def.updates())
+                                .withStartPolicy(def.startPolicy())
+                                .withBusinessKeyPolicy(def.businessKeyPolicy())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }
                     def = taskReferenceResolver.resolve(def);
+                    io.mateu.workflow.application.services.WorkflowDefinitionValidator.requireKeysFor(def, encryption);
+                    requirePublishedAgents(def);
                     definitions.put(def.id(), def);
-                    log.info("Loaded workflow definition '{}' from classpath:{}", def.id(), resource.getFilename());
+                    log.info("Loaded workflow definition '{}' from {}", def.id(), file.location());
                 } catch (Exception e) {
-                    log.error("Failed to load workflow definition from classpath:{}", resource.getFilename(), e);
+                    log.error("Failed to load workflow definition from {}", file.location(), e);
                 }
             }
         } catch (IOException e) {
@@ -127,6 +160,8 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
     @Override
     public String save(WorkflowDefinition def) {
+        io.mateu.workflow.application.services.WorkflowDefinitionValidator.requireKeysFor(def, encryption);
+        requirePublishedAgents(def);
         definitions.put(def.id(), def);
         triggerCleanup().definitionSaved(def);
         return def.id();

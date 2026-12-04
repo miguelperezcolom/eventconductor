@@ -1,0 +1,187 @@
+# Validating and testing definitions
+
+Two layers, both in the normal Maven build: the **Maven plugin** checks every definition statically;
+the **`workflow-test` kit** runs your definitions in JUnit 5 with the real engine in memory and a
+clock you move. Canonical: `doc/src/content/docs/guides/testing-workflows.md`,
+`reference/maven-plugin.md`.
+
+## Validate: `workflow-maven-plugin`
+
+```xml
+<plugin>
+  <groupId>io.mateu.workflow</groupId>
+  <artifactId>workflow-maven-plugin</artifactId>
+  <version>${eventconductor.version}</version>
+  <executions>
+    <execution><goals><goal>validate</goal></goals></execution>
+  </executions>
+</plugin>
+```
+
+- `mvn eventconductor:validate` on demand (prints `N definition(s) validated successfully` — not with `-q`); bound to `process-resources`, so `mvn test`/`verify` run it.
+- Reads `src/main/resources/{workflows,forms,rules,tasks}/**` (`.ec .ecform .ecrule .ectask .json .yaml .yml`),
+  plus `workflows/cron.yaml` and `workflows/events.yaml`. `forms/` is validated only — forms ship via
+  `forms.directory-import` / `forms.git-import`, never the classpath (`formsDirectory` can point elsewhere).
+- Checks: the JSON schema (unknown keys are errors — a typo like `retires` fails), roots/START rule,
+  dangling ids, cycles, JEXL parseability, loops, HTTP/LLM blocks, triggers, schedules,
+  retention, sensitive-variable rules, task contracts. Warnings (never fail): JOIN on a guarded step,
+  CHOICE without a default, message fields on HTTP_CALL/PUBLISH_EVENT outside `awaitReply`.
+- Only at engine load: TIMER `duration: 0`, blank `messageName`/`correlationExpression`, missing
+  encryption keys.
+- Properties: `eventconductor.validate.skip`, `.failOnError`, `.failOnMissing`, `.workflows|forms|rules|tasks`.
+- Before shipping a new version of a running workflow:
+  `mvn eventconductor:check-migration -Dfrom=<git ref|path|current> [-Dto=...] [-Dmapping=migration.yaml] [-Dworkflow=<id>]`
+  fails when a step a process can be waiting in has no counterpart (see [operations.md](operations.md#migration)).
+- One goal for CI: `eventconductor:verify` (bound to `verify`, after the tests) = `validate` + `check-migration`
+  (when `-Deventconductor.migration.from=<ref>`) + coverage floors (`minStepCoverage`, `minBranchCoverage`,
+  or `-Deventconductor.coverage.minSteps|minBranches`, read from `target/eventconductor-coverage/coverage.json`).
+  With `validate` also bound earlier, give the `verify` execution `<skipValidation>true</skipValidation>`.
+  CI then runs `mvn -B verify -Deventconductor.migration.from=origin/main`.
+
+Output on failure:
+```
+EventConductor definition validation found 1 problem(s):
+src/main/resources/workflows/order.ec.yaml:
+  - Step 's1' references unknown precondition step 'nope'.
+```
+
+## Test: `workflow-test`
+
+```xml
+<dependency>
+  <groupId>io.mateu.workflow</groupId>
+  <artifactId>workflow-test</artifactId>
+  <version>${eventconductor.version}</version>
+  <scope>test</scope>   <!-- brings the engine, JUnit 5, Spring test, AssertJ -->
+</dependency>
+```
+
+`@EventConductorTest` (package `io.mateu.workflow.test`) is a `@SpringBootTest` booting the engine
+embedded + memory with a test clock, schedulers driven by the kit, every task answered on the calling
+thread (nothing to await). Definitions load from `classpath:/workflows/` (`src/main/resources/workflows`
+or `src/test/resources/workflows`), plus `@EventConductorTest(definitions = {"src/test/flows"})` or
+`runtime.deploy(...)`. Inject `WorkflowTestRuntime` as a test-method parameter.
+
+### Saga with a timer
+
+For the `booking-saga` definition of [patterns.md](patterns.md#1-saga-with-a-timer-and-compensation):
+
+```java
+package com.example;
+
+import io.mateu.workflow.test.EventConductorTest;
+import io.mateu.workflow.test.WorkflowTestRuntime;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.Map;
+
+import static io.mateu.workflow.test.WorkflowAssertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
+
+@EventConductorTest
+class BookingSagaTest {
+
+    @Test
+    void capturesAfterTheCoolingOffPeriod(WorkflowTestRuntime runtime) {
+        runtime.whenTask("reserve-room").thenComplete(Map.of("roomId", "R-12"));
+        runtime.whenTask("charge-card").thenComplete(Map.of("chargeId", "ch_1"));
+        runtime.whenTask("capture-payment").thenComplete();
+
+        var booking = runtime.start("booking-saga", "B-1", Map.of("amount", 120));
+        assertThat(booking).isWaitingAt("cooling-off").hasVariable("chargeId", "ch_1");
+
+        runtime.advanceTime(Duration.ofDays(3));                  // milliseconds of wall time
+        assertThat(booking).isCompleted()
+                .hasPassedSteps("reserve", "charge", "cooling-off", "capture");
+    }
+
+    @Test
+    void compensatesWhenTheCaptureFails(WorkflowTestRuntime runtime) {
+        runtime.whenTask("reserve-room").thenComplete();
+        runtime.whenTask("charge-card").thenComplete(Map.of("chargeId", "ch_2"));
+        runtime.whenTask("capture-payment").thenFail("CARD_EXPIRED", false);   // final: no retries
+        runtime.whenTask("refund").thenComplete();
+        runtime.whenTask("release-room").thenComplete();
+
+        var booking = runtime.start("booking-saga", "B-2", Map.of("amount", 120));
+        runtime.advanceTime(Duration.ofDays(3));
+
+        assertThat(booking).isCompensated()
+                .hasPassedSteps("reserve", "charge", "refund", "release")
+                .hasNotPassedSteps("capture");
+        assertThat(runtime.invocationsOf("refund").getFirst().variable("chargeId")).isEqualTo("ch_2");
+    }
+}
+```
+
+Use a different business key per test (or `null` for a generated one): keys are unique per engine and
+the Spring context (and its processes) is shared across tests.
+
+### Mocks
+
+| Call | Matches / does |
+|---|---|
+| `whenStep("charge")` | that step id (wins over everything) |
+| `whenTask("charge-card")` | a step whose `task` is `charge-card`, else whose id or `topic` is `charge-card` (a USER_TASK / HTTP_CALL names no task: `whenTask("approve")` matches it by id) |
+| `.thenComplete()` / `.thenComplete(Map)` | completes, writing variables (non-text as JSON) |
+| `.thenFail(code)` / `.thenFail(code, retryable)` | fails; retryable spends `retries`, final fails at once |
+| `.thenTimeout()` | never answers; the step's `timeout` fires under `advanceTime` |
+| `.thenAnswer(inv -> TaskOutcome.complete(...))` | decide from `inv.variable("x")`, `inv.attempt()` |
+| chain `.thenFail("X").thenComplete()` | consecutive answers; the last repeats. Counted per stub across ALL processes and forEach iterations (not per item); calling `whenStep(id)` again APPENDS answers, it does not replace them |
+| `whenHttpCall("step").thenRespond(status, body)` / `.thenIoError()` | stubs HTTP_CALL (`body` a JSON/text `String`; unstubbed calls fail); `.lastRequest()`. No `worker-http`/`worker-embedded` or `workflow.http.connections` needed in tests — those are runtime-only |
+| `whenHttpCall("step").whenIteration(1)` / `.whenItemHas("number", "102")` / `.whenItem(pred)` / `.whenRequest(pred)` | a scoped stub with its own answers for one forEach iteration / item / request; others get the stub's own answers |
+| `whenLlmCall("step").thenAnswer(text)` | stubs LLM_CALL; the answer is validated against `responseSchema` — a refused stub fails the test (`LLM_STUB_INVALID`). `.thenInvalidAnswer(text)` = a bad model answer on purpose (`LLM_INVALID_OUTPUT`, retried) |
+| `whenAgent("step").thenOutput(json)` / `.thenReviewRequired()` / `.thenFail(code, msg)` / `.thenCancelled()` / `.thenNoReply()` | stubs AGENT (one answer per invocation; a forEach has one per item); every reference is taken as published, no catalogue is contacted; `resolveAgentReview(process, step)` reconciles a held invocation with the next answer; `.lastRequest()` |
+
+Unmocked tasks wait (or run your real `TaskHandler`s if booted: `@EventConductorTest(classes = {MyApp.class})`
+with `worker-embedded`). Answer by hand: `completeTask(process, stepId, vars)`,
+`failTask(process, stepId, code, retryable)`, `completeUserTask(process, stepId, values)` (USER_TASK
+always waits unless answered; forms-engine not needed).
+
+### Time, messages, events, updates
+
+- `advanceTime(Duration)` / `advanceTimeTo(LocalDateTime)` — stops at every TIMER, timeout (+1 ms),
+  retry backoff, repeat/loopBack delay, escalation, cron occurrence, flow-control window.
+- `sendMessage(name, correlationKey, vars)`, `publishEvent(destination, type, data)` (starts triggers,
+  resumes `onEvent` waits / `awaitReply`), `publishedEvents(process)`, `cancel(process)`.
+- `update(process, name, payload)` → `UpdateOutcome`; `updateWithStart(defId, key, vars, name, payload)`.
+- `process(businessKey)`, `processes(definitionId)` — processes the test did not start (triggers, cron, children).
+- `invocations()`, `invocationsOf(stepId)` — every dispatch, with variables, attempt and engine time `at()`.
+
+### Assertions (`WorkflowAssertions.assertThat(process)`)
+
+`isCompleted()` `isCompensated()` `isCompensationFailed()` `isFailed()` `isCancelled()` `isRunning()`
+`hasStatus(s)` · `hasPassedSteps(...)` `hasNotPassedSteps(...)` · `isWaitingAt(step)` ·
+`hasStepStatus(step, StepExecutionStatus.TIMEOUT)` · `stepExecutions(step).hasSize(n)` ·
+`hasVariable(name, value)` `hasVariables(map)` `doesNotHaveVariable(name)` · `hasReplied(json)` ·
+`hasPublishedEvent(type)` · `hasAppliedUpdates(...)` · `hasCompensated(steps...)` `hasNotCompensated(...)`
+`hasCompensatedInOrder("charge", "reserve")` (compensated step ids, newest first) `hasNoCompensations()` ·
+`hasEscalated(step[, levels])` `hasNotEscalated(step)` (USER_TASK escalation) ·
+`iterations(step)` → `hasSize(n)` `allCompleted()` `hasCompleted(...)` `hasFailed(...)` `hasOnlyFailed(...)`
+`hasNoFailures()` `hasCompensated(...)` `hasCompensatedInOrder(...)` `hasNoneCompensated()` `iteration(ref)` →
+`isCompleted()` `isFailed()` `hasOutput(name, v)` `hasItem(item)` `wasCompensated()`; an iteration ref is its index
+(`Integer`), its `forEach.label` text (`"Room 102"`) or its item. Messages name iterations `#2 "Room 900"`. On an `UpdateOutcome`: `isCompleted()`,
+`isRefusedWith(text)`, `hasResult(json)`…
+
+### Scenarios as data, coverage
+
+- A scenario file (YAML/JSON) is a test case without Java: `workflow`, `variables`, answers by `tasks` (task id /
+  topic), `steps` (step id), `http`, `llm`, `agents`; `then` actions (`advanceTime: P3D`, `sendMessage`,
+  `completeUserTask: {step, values}`, `completeTask`, `failTask`, `publishEvent`, `update`, `cancel`); `expect`
+  (`status`, `passedSteps`, `notPassedSteps`, `waitingAt`, `variables`, `missingVariables`, `publishedEvents`,
+  `reply`, `invocations: {step: n}`). Answers: `{complete: {...}}` (`${…}` from the task's variables),
+  `{fail: CODE, retryable: false}`, `{timeout: true}`; a list is in order, unless answers carry `when: <JEXL>`
+  (first match). File-level keys are defaults; `scenarios:` lists the cases.
+- Run them: `@ParameterizedTest(name = "{0}") @ScenarioSource("src/test/scenarios") void s(Scenario s,
+  WorkflowTestRuntime runtime) { runtime.run(s); }` — or `@TestFactory` returning `runtime.scenarios(dir)`.
+- Coverage is recorded by every kit test, written to `target/eventconductor-coverage/coverage.{json,txt}`:
+  steps run, and branches taken (CHOICE branches, guards, timeout routes, compensations, loop-backs).
+  `WorkflowCoverage.current().report()` in a test; `eventconductor:verify` enforces floors.
+
+### Rules of the kit
+
+- Do not run kit tests in parallel in one JVM (one engine clock per JVM); use Surefire `forkCount`.
+- Useful properties: `@EventConductorTest(properties = "workflow.retry.backoff-jitter=0.0")` for exact
+  retry moments; `workflow.cron-enabled=false`.
+- A retried step is ONE step execution with several attempts: count dispatches with `invocationsOf`.

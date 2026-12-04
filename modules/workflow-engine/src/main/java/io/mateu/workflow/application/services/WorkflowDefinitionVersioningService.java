@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import io.mateu.workflow.infra.out.persistence.WorkflowDefinitionVersionEntity;
@@ -49,7 +50,11 @@ public class WorkflowDefinitionVersioningService {
     public int reconcile(WorkflowDefinition definition) {
         String hash = contentHash(definition);
         var latest = versions.findTopByDefinitionIdOrderByVersionDesc(definition.id());
-        if (latest.isPresent() && hash.equals(latest.get().getContentHash())) {
+        if (latest.isPresent() && (hash.equals(latest.get().getContentHash())
+                // A head recorded before the hash was normalized (see contentHash) is matched by the
+                // hash of the definition as given, so upgrading does not mint a version of unchanged
+                // content either.
+                || legacyContentHash(definition).equals(latest.get().getContentHash()))) {
             return latest.get().getVersion();
         }
         int next = latest.map(v -> v.getVersion() + 1).orElse(1);
@@ -62,7 +67,7 @@ public class WorkflowDefinitionVersioningService {
                     definition.name(),
                     toJson(stamped),
                     hash,
-                    LocalDateTime.now()));
+                    EngineClock.now()));
             log.info("Recorded workflow definition '{}' version {} (content changed)", definition.id(), next);
             return next;
         } catch (DataIntegrityViolationException race) {
@@ -78,8 +83,22 @@ public class WorkflowDefinitionVersioningService {
      * the fields are written in a fixed order so the same content always hashes the same, regardless
      * of step declaration order or map iteration order — otherwise a re-import would spuriously bump.
      * Excludes {@code version} and the runtime flags by construction.
+     *
+     * <p>Normalized so the source a definition came from does not show in its hash: every step is
+     * stamped with the definition's id, as the head row stores it. The classpath import stamps the
+     * steps and the directory / Git import does not, so the same file imported from the classpath
+     * and then from Git used to hash twice and record v2 with identical content.
      */
     String contentHash(WorkflowDefinition d) {
+        return contentHash(d, true);
+    }
+
+    /** The hash as it was computed before the steps were normalized: the steps as given. */
+    String legacyContentHash(WorkflowDefinition d) {
+        return contentHash(d, false);
+    }
+
+    private String contentHash(WorkflowDefinition d, boolean normalizeSteps) {
         var canonical = new LinkedHashMap<String, Object>();
         canonical.put("name", d.name());
         canonical.put("description", d.description());
@@ -107,8 +126,38 @@ public class WorkflowDefinitionVersioningService {
         if (d.triggers() != null) {
             canonical.put("triggers", io.mateu.core.infra.JsonSerializer.toJson(d.triggers()));
         }
+        // Search attributes too: a process evaluates the attributes of the version it runs (they ride in
+        // its definition snapshot), so a version must say which ones its processes are indexed by — the
+        // definition shown as vN is then exactly what vN's processes can be searched by. Only written
+        // when present, so a definition without them hashes as before and an upgrade mints nothing.
+        if (d.searchAttributes() != null) {
+            canonical.put("searchAttributes", io.mateu.core.infra.JsonSerializer.toJson(d.searchAttributes()));
+        }
+        // Sensitive variables too: they decide how a process of this version is stored and transported
+        // (sealed or in clear), they ride in its definition snapshot, and an operator reading vN must see
+        // exactly what vN's processes protect. Turning protection on is therefore a new version — older
+        // processes keep the policy they started with. Only written when present, so a definition without
+        // them hashes as before; a step's sensitiveOutputs rides inside the serialized steps below.
+        if (d.sensitiveVariables() != null) {
+            canonical.put("sensitiveVariables", io.mateu.core.infra.JsonSerializer.toJson(d.sensitiveVariables()));
+        }
+        // Updates likewise: a process accepts the updates of the version it runs (they ride in its
+        // snapshot), so what it accepts is part of the version. Only written when present, so a
+        // definition without them hashes as before and an upgrade mints nothing.
+        if (d.updates() != null) {
+            canonical.put("updates", io.mateu.core.infra.JsonSerializer.toJson(d.updates()));
+        }
+        // Flow control and the business-key policy (2.33) decide what a start does, as the triggers do;
+        // only written when present, so a definition without them hashes as before.
+        if (d.startPolicy() != null) {
+            canonical.put("startPolicy", io.mateu.core.infra.JsonSerializer.toJson(d.startPolicy()));
+        }
+        if (d.businessKeyPolicy() != null) {
+            canonical.put("businessKeyPolicy", d.businessKeyPolicy());
+        }
         canonical.put("defaultMaxStepExecutions", d.defaultMaxStepExecutions());
         canonical.put("steps", d.steps().stream()
+                .map(step -> normalizeSteps ? step.withWorkflowDefinitionId(d.id()) : step)
                 .sorted(Comparator.comparing(Step::id, Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(io.mateu.core.infra.JsonSerializer::toJson)
                 .toList());

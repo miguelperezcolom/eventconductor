@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.out;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 
@@ -63,6 +64,20 @@ public interface WorkflowMetrics {
     default void eventDeadLettered(String source) {}
 
     /**
+     * A Kafka record (or a whole poll batch, when the listener could not say which record failed) failed
+     * with a retryable error and is being redelivered by the consumer's error handler.
+     *
+     * <p>Contention makes a steady trickle of these normal — two consumers writing one process, one of
+     * them loses and goes again. A rate that keeps climbing, or one topic that never stops, is a failure
+     * that is not clearing and is holding its partition.
+     *
+     * @param topic   the topic the record came from
+     * @param cause   the simple class name of the innermost cause
+     * @param attempt the delivery attempt that failed (1 for the first)
+     */
+    default void eventRedelivered(String topic, String cause, int attempt) {}
+
+    /**
      * How many live steps are waiting on a worker with no deadline that could ever fire.
      *
      * <p>The one gauge to alert on. Everything else here counts things happening; this counts
@@ -90,6 +105,17 @@ public interface WorkflowMetrics {
      * rows in a shared table. Alert on the maximum across replicas, never the sum.
      */
     default void stalledProcessesObserved(long count) {}
+
+    /**
+     * The processes stopped on an incident right now (status ERROR, waiting for an operator), per
+     * workflow definition id — the backlog the incidents view shows, as a figure a dashboard can graph
+     * and an alert can watch, where {@link #processErrored} only counts failures as they happen.
+     *
+     * <p>Each call is the whole picture: a definition missing from it has none (its series reads 0, it
+     * does not disappear). Cluster-wide, like the stalled figures: every pod reports the same number
+     * because they count rows in a shared table. Alert on the maximum across replicas, never the sum.
+     */
+    default void openIncidentsObserved(java.util.Map<String, Long> processesByDefinition) {}
 
     /**
      * How long a message sat in the outbox between being committed and being claimed by a relay.
@@ -164,7 +190,7 @@ public interface WorkflowMetrics {
         if (start == null) {
             return null;
         }
-        var end = process.getFinished() != null ? process.getFinished() : LocalDateTime.now();
+        var end = process.getFinished() != null ? process.getFinished() : EngineClock.now();
         return Duration.between(start, end);
     }
 
@@ -179,6 +205,21 @@ public interface WorkflowMetrics {
      * the request arriving to the answer being ready.
      */
     default void syncInvocationAnswered(String workflowDefinitionId, String outcome, Duration latency) {}
+
+    /**
+     * A start met a {@code startPolicy}: {@code outcome} is started, debounced, throttled, dropped, skipped,
+     * replaced, or released (a debounced or queued start leaving its wait).
+     */
+    default void flowControlDecision(String workflowDefinitionId, String scope, String outcome) {}
+
+    /** A task waited for a permit of its topic's rate limit ({@code deferred}), or got one later ({@code released}). */
+    default void rateLimited(String topic, String outcome) {}
+
+    /** A CONTINUE_AS_NEW ended a run and started the next one of the chain. */
+    default void processContinuedAsNew(String workflowDefinitionId) {}
+
+    /** A start took a business key over from an earlier run, as the definition's businessKeyPolicy allowed. */
+    default void businessKeyReused(String workflowDefinitionId, String policy) {}
 
     /** A synchronous invocation was refused before creating anything; {@code reason} says why. */
     default void syncInvocationRejected(String workflowDefinitionId, String reason) {}
@@ -203,9 +244,51 @@ public interface WorkflowMetrics {
     default void syncWakeup(String via) {}
 
     /**
+     * A process update reached its outcome ({@code COMPLETED}, {@code REFUSED}, {@code NOT_ACCEPTED},
+     * {@code FAILED}) on the node that owns the process.
+     */
+    default void processUpdateFinished(String workflowDefinitionId, String updateName, String status) {}
+
+    /**
      * The retention purge deleted {@code count} processes of this definition that had ended in
      * {@code status} — {@code eventconductor.processes.purged}.
      */
     default void processesPurged(String workflowDefinitionId, io.mateu.workflow.domain.aggregates.ProcessStatus status,
                                  int count) {}
+
+    /**
+     * An operator changed a live process by hand — set its variables, completed a step for it, ran it
+     * again from a step, or retried an incident group — {@code eventconductor.processes.operations},
+     * tagged with the {@code operation} ({@code set-variables}, {@code complete-step},
+     * {@code retry-from-step}, {@code retry-incident}) and the definition.
+     */
+    default void processOperation(String workflowDefinitionId, String operation) {}
+
+    /**
+     * A batch operation ended — {@code eventconductor.batch.operations{type,outcome}}: outcome
+     * {@code completed}, {@code failed} or {@code cancelled}.
+     */
+    default void batchOperationFinished(String type, String outcome) {}
+
+    /**
+     * A page of a batch operation acted on {@code count} processes with this outcome —
+     * {@code eventconductor.batch.operation.items{type,outcome}}: outcome {@code succeeded}, {@code failed}
+     * or {@code skipped}.
+     */
+    default void batchOperationItems(String type, String outcome, long count) {}
+
+    /**
+     * A human task's escalation fired — {@code eventconductor.tasks.escalations}, tagged with the
+     * {@code action} ({@code reassign}, {@code notify}, {@code escalateTo}) and the definition.
+     */
+    default void taskEscalated(String workflowDefinitionId, String action) {}
+
+    /**
+     * A step attempt's model usage was recorded in the AI usage ledger (once per ledger row, so a
+     * redelivered reply is not counted twice).
+     *
+     * @param cost null when the usage could not be priced
+     */
+    default void aiUsageRecorded(String workflowDefinitionId, String stepType, String model, Long inputTokens,
+                                 Long outputTokens, java.math.BigDecimal cost, String currency) {}
 }

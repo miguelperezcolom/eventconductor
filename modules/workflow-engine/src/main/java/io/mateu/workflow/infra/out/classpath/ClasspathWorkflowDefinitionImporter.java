@@ -7,25 +7,23 @@ import io.mateu.workflow.application.services.DefinitionFileFormat;
 import io.mateu.workflow.application.services.WorkflowDefinitionValidator;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
+import io.mateu.workflow.infra.in.startup.StartupDefinitionImport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
-import org.springframework.core.io.Resource;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.List;
 
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 
 /**
- * Imports workflow definitions from classpath:/workflows/ into the JPA repository at startup.
- * Active only when workflow.persistence=jpa. Runs before other ApplicationRunners (@Order(0)).
+ * Imports workflow definitions from every {@code workflows/} directory on the classpath (see
+ * {@link ClasspathDefinitionFiles}, which also says which copy wins when an id is in two of them) into the JPA repository at startup.
+ * Active only when workflow.persistence=jpa. A {@link StartupDefinitionImport}: done before the web server
+ * accepts requests (@Order(0): after the task-contract imports, before the directory import).
  * Definitions already present in the DB are skipped (idempotent).
  */
 @Service
@@ -33,7 +31,7 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 @RequiredArgsConstructor
 @Order(0)
 @Slf4j
-public class ClasspathWorkflowDefinitionImporter implements ApplicationRunner {
+public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImport {
 
     private static final ObjectMapper YAML_MAPPER = new YAMLMapper();
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
@@ -43,32 +41,27 @@ public class ClasspathWorkflowDefinitionImporter implements ApplicationRunner {
     final io.mateu.workflow.application.services.TaskReferenceResolver taskReferenceResolver;
 
     @Override
-    public void run(ApplicationArguments args) {
-        var resolver = new PathMatchingResourcePatternResolver();
+    public void importDefinitions() {
         try {
-            var resources = new java.util.ArrayList<Resource>();
-            // .json, .yaml/.yml (which covers order.workflow.yaml and order.ec.yaml) and .ec — the
-            // patterns don't overlap, so nothing is read twice.
-            for (var pattern : DefinitionFileFormat.CLASSPATH_PATTERNS) {
-                resources.addAll(Arrays.asList(resolver.getResources("classpath:/workflows/" + pattern)));
-            }
-            // cron.yaml sits next to the definitions but holds schedules (ClasspathCronScheduleLoader).
-            resources.removeIf(r -> io.mateu.workflow.analysis.ScheduleRules.isCronFileName(r.getFilename()));
-            // events.yaml too: event triggers naming their workflow (ClasspathEventTriggerLoader).
-            resources.removeIf(r -> io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(r.getFilename()));
-            for (var resource : resources) {
+            // Every workflows/ directory on the classpath; the same id in two of them: the first on
+            // the classpath wins (ClasspathDefinitionFiles).
+            var firstWins = new ClasspathDefinitionFiles.FirstWins();
+            for (var file : ClasspathDefinitionFiles.scan()) {
                 try {
-                    String filename = resource.getFilename();
-                    byte[] bytes = resource.getInputStream().readAllBytes();
+                    String filename = file.filename();
+                    byte[] bytes = file.bytes();
                     // .ec content may be JSON or YAML; sniff to pick the parser.
                     boolean yaml = DefinitionFileFormat.isYaml(filename, bytes);
                     // The document as written, before binding drops whatever the record has no field
                     // for — the only moment a misspelled key can still be seen. See validateSource.
                     workflowDefinitionValidator.validateSource(
-                            (yaml ? YAML_MAPPER : JSON_MAPPER).readTree(bytes), "classpath:/workflows/" + filename);
+                            (yaml ? YAML_MAPPER : JSON_MAPPER).readTree(bytes), file.location());
                     WorkflowDefinition def = yaml
                             ? YAML_MAPPER.readValue(bytes, WorkflowDefinition.class)
                             : pojoFromJson(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), WorkflowDefinition.class);
+                    if (!firstWins.claim(def.id(), file)) {
+                        continue;
+                    }
                     if (workflowDefinitionRepository.findById(def.id()).isPresent()) {
                         log.info("Workflow definition '{}' already in DB, skipping classpath import", def.id());
                         continue;
@@ -91,13 +84,18 @@ public class ClasspathWorkflowDefinitionImporter implements ApplicationRunner {
                                 .withTriggers(def.triggers())
                                 .withTags(def.tags())
                                 .withRetention(def.retention())
+                                .withSearchAttributes(def.searchAttributes())
+                                .withSensitiveVariables(def.sensitiveVariables())
+                                .withUpdates(def.updates())
+                                .withStartPolicy(def.startPolicy())
+                                .withBusinessKeyPolicy(def.businessKeyPolicy())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }
                     workflowDefinitionRepository.save(taskReferenceResolver.resolve(def));
-                    log.info("Imported workflow definition '{}' from classpath:{}", def.id(), filename);
+                    log.info("Imported workflow definition '{}' from {}", def.id(), file.location());
                 } catch (Exception e) {
-                    log.error("Failed to import workflow definition from classpath:{}", resource.getFilename(), e);
+                    log.error("Failed to import workflow definition from {}", file.location(), e);
                 }
             }
         } catch (IOException e) {

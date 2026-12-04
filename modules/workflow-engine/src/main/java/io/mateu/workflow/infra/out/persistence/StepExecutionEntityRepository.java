@@ -10,6 +10,7 @@ import java.util.List;
 
 public interface StepExecutionEntityRepository extends JpaRepository<StepExecutionEntity, String> {
     List<StepExecutionEntity> findAllByProcessIdOrderByOrder(String processId);
+    List<StepExecutionEntity> findAllByProcessIdInOrderByOrder(java.util.Collection<String> processIds);
     List<StepExecutionEntity> findAllByStatusIn(List<String> statuses);
     List<StepExecutionEntity> findAllByProcessIdAndStatusIn(String processId, List<String> statuses);
     List<StepExecutionEntity> findAllByStatusInAndDeadlineAtLessThanEqual(List<String> statuses, LocalDateTime deadline);
@@ -34,6 +35,9 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
      * type is a row written before the column existed and is counted, because the alternative is
      * silence about the steps most likely to be stuck — the ones already in flight through an
      * upgrade. Those age out as their processes finish.
+     *
+     * <p>A forEach container is left out: it owes nothing itself — its iterations, which are counted,
+     * are the work — and it has no deadline by design.
      */
     @Query("""
             select count(s) from StepExecutionEntity s
@@ -41,6 +45,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
               and s.deadlineAt is null
               and s.startedAt < :startedBefore
               and (s.stepType in :types or s.stepType is null)
+              and not (s.parentExecutionId is null and s.scopeJson is not null)
             """)
     long countStalled(@Param("statuses") List<String> statuses,
                       @Param("startedBefore") LocalDateTime startedBefore,
@@ -92,8 +97,10 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
+              and not (s.parentExecutionId is null and s.scopeJson is not null)
             """)
     List<StepExecutionAnalyticsView> findAnalyticsRows(@Param("createdFrom") LocalDateTime createdFrom,
                                                        @Param("createdTo") LocalDateTime createdTo);
@@ -112,8 +119,10 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
+              and not (s.parentExecutionId is null and s.scopeJson is not null)
             group by s.workflowDefinitionId, s.stepId, s.status
             """)
     List<StepCountView> aggregateStepCounts(@Param("createdFrom") LocalDateTime createdFrom,
@@ -130,7 +139,9 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and s.startedAt is not null and s.finishedAt is not null
+              and not (s.parentExecutionId is null and s.scopeJson is not null)
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
             group by s.workflowDefinitionId, s.stepId
@@ -154,6 +165,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             select s.workflowDefinitionId as definitionId, s.stepId as stepId, s.status as status,
                    count(s) as count, min(s.order) as firstOrder
             from StepExecutionEntity s
+            where not (s.parentExecutionId is null and s.scopeJson is not null)
             group by s.workflowDefinitionId, s.stepId, s.status
             """)
     List<StepCountView> aggregateStepCountsAllTime();
@@ -167,6 +179,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
                    ) as p95Nanos
             from StepExecutionEntity s
             where s.startedAt is not null and s.finishedAt is not null
+              and not (s.parentExecutionId is null and s.scopeJson is not null)
             group by s.workflowDefinitionId, s.stepId
             """)
     List<StepDurationView> aggregateStepDurationsAllTime();
@@ -247,4 +260,43 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
         long getCount();
     }
 
+
+    /**
+     * The failed steps (ERROR, TIMEOUT) of the failed processes (ERROR), newest failure first — the rows
+     * the incidents view groups. A join from {@code idx_process_status} into
+     * {@code idx_step_exec_process_status}; the definition filter is a flag rather than
+     * {@code (:id is null or …)}, which is not portable.
+     */
+    @Query("""
+            select s.id as stepExecutionId, s.processId as processId, coalesce(p.businessKey, p.releasedBusinessKey) as businessKey,
+                   s.workflowDefinitionId as definitionId, s.stepId as stepId, s.status as status,
+                   s.finishedAt as finishedAt
+            from StepExecutionEntity s
+            join ProcessEntity p on p.id = s.processId
+            where p.status = 'ERROR'
+              and s.status in ('ERROR', 'TIMEOUT')
+              and s.parentExecutionId is null
+              and (s.superseded is null or s.superseded = false)
+              and (:anyDefinition = true or s.workflowDefinitionId = :definitionId)
+            order by s.finishedAt desc nulls last, s.id
+            """)
+    List<FailedStepView> findFailedStepsOfFailedProcesses(@Param("anyDefinition") boolean anyDefinition,
+                                                          @Param("definitionId") String definitionId,
+                                                          org.springframework.data.domain.Pageable page);
+
+    interface FailedStepView {
+        String getStepExecutionId();
+
+        String getProcessId();
+
+        String getBusinessKey();
+
+        String getDefinitionId();
+
+        String getStepId();
+
+        String getStatus();
+
+        java.time.LocalDateTime getFinishedAt();
+    }
 }

@@ -73,15 +73,30 @@ public class RestartProcessUseCase {
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
     }
 
+    /** Whether a process in {@code status} can be restarted: ERROR or CANCELLED. Shared with the REST API. */
+    public static boolean acceptsFrom(ProcessStatus status) {
+        return status != null && RESTARTABLE.contains(status);
+    }
+
     private void doHandle(RestartProcessCommand command) {
         var process = processRepository.findById(command.processId()).orElseThrow();
-        if (!RESTARTABLE.contains(process.getStatus())) {
+        if (!acceptsFrom(process.getStatus())) {
             log.warn("Process {} cannot be restarted from status {} — ignoring",
                     process.getId(), process.getStatus());
             return;
         }
 
         var stepExecutions = stepExecutionRepository.findByProcess(process);
+        // An AGENT invocation under review, or still in flight, has an outcome only its runtime can give: a
+        // restart would orphan it and dispatch a second one beside it (see ProcessOperationRules).
+        var heldByAgent = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.agentUnderReview(stepExecutions);
+        if (heldByAgent == null) {
+            heldByAgent = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.agentInFlight(stepExecutions);
+        }
+        if (heldByAgent != null) {
+            log.warn("Process {} cannot be restarted now: {} — ignoring", process.getId(), heldByAgent);
+            return;
+        }
         // Read before resetting: the reset is what clears the startedAt this reads.
         var initialVariables = variablesTheProcessStartedWith(stepExecutions);
 
@@ -92,10 +107,20 @@ public class RestartProcessUseCase {
                 // that does not honour cancellation can still answer, the reset below also moves
                 // the step to a new dispatch, so that late answer is dropped rather than taken for
                 // the re-run's result.
-                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId()),
+                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
                         stepExecution.topic());
             }
-            stepExecution.resetForRerun();
+            if (io.mateu.workflow.domain.services.StepExecutions.isCurrent(stepExecution)) {
+                stepExecution.resetForRerun();
+            } else {
+                // A loop's earlier pass or a forEach iteration belongs to the run being thrown away:
+                // kept as history, but discarded — it is neither the step's execution any more nor a
+                // unit of work the saga would undo, and it no longer counts against a loop's cap.
+                if (!stepExecution.getStatus().isTerminal()) {
+                    stepExecution.cancelQuietly();
+                }
+                stepExecution.supersede(io.mateu.workflow.domain.aggregates.StepExecution.LOOP_DISCARDED);
+            }
             stepExecutionRepository.save(stepExecution);
         }
         workflowMetrics.retryPerformed(process.getWorkflowDefinitionId(),
@@ -122,6 +147,8 @@ public class RestartProcessUseCase {
      */
     private List<Variable> variablesTheProcessStartedWith(List<StepExecution> stepExecutions) {
         return stepExecutions.stream()
+                // Not an iteration: its frozen variables carry its item laid over the process's.
+                .filter(stepExecution -> stepExecution.getParentExecutionId() == null)
                 .filter(stepExecution -> stepExecution.getStartedAt() != null)
                 .min(Comparator.comparingLong(StepExecution::getOrder))
                 .map(StepExecution::getVariables)

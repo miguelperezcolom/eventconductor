@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.process.pause;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.ProcessRepository;
@@ -37,21 +38,28 @@ public class PauseProcessUseCase {
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
     }
 
+    /**
+     * Whether a process in {@code status} can be paused: PENDING or RUNNING. Public so a door that
+     * answers synchronously (the REST API) refuses with the same rule the use case applies.
+     */
+    public static boolean acceptsFrom(ProcessStatus status) {
+        return ProcessStatus.PENDING.equals(status) || ProcessStatus.RUNNING.equals(status);
+    }
+
     private void doHandle(PauseProcessCommand command) {
         var process = processRepository.findById(command.processId()).orElseThrow();
-        if (!ProcessStatus.PENDING.equals(process.getStatus())
-                && !ProcessStatus.RUNNING.equals(process.getStatus())) {
+        if (!acceptsFrom(process.getStatus())) {
             log.warn("Process {} cannot be paused from status {} — ignoring",
                     process.getId(), process.getStatus());
             return;
         }
 
-        var paused = process.withStatus(ProcessStatus.PAUSED).withPausedAt(LocalDateTime.now());
+        var paused = process.withStatus(ProcessStatus.PAUSED).withPausedAt(EngineClock.now());
         processRepository.save(paused);
 
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
-                LocalDateTime.now(),
+                EngineClock.now(),
                 process.getId(),
                 null,
                 MessageType.Info.name(),

@@ -56,11 +56,23 @@ modes** (embedded + memory, embedded + jpa, kafka + jpa).
 | `eventconductor.outbox.pending` | Gauge | — | Outbox messages waiting to be relayed (only with `workflow.persistence=jpa`; the in-memory mode has no outbox). Rises during a broker outage and must return to zero |
 | `eventconductor.steps.stalled` | Gauge | — | ACTION and RULE steps with **no deadline** that have been waiting on a worker longer than `workflow.stalled-step-after-ms`. The one gauge to alert on — see below |
 | `eventconductor.processes.stalled` | Gauge | — | `RUNNING` processes with no step left to run and no deadline anywhere, older than `workflow.stalled-process-after-ms` (scanned every `workflow.stalled-process-scan-interval-ms`; the ids are logged at WARN). Usually guards that leave nothing eligible after the last completed step |
-| `eventconductor.process.concurrent.writes.rejected` | Counter | — | Writes refused by optimistic locking because another writer had the process. Events are keyed by process, so outside a rebalance this stays at zero |
+| `eventconductor.incidents.open` | Gauge | `workflowDefinitionId` | Processes stopped on an incident right now (status `ERROR`), waiting for an operator — the backlog the [incidents view](/guides/operating-running-processes/#incidents) shows. Counted every `workflow.incidents.gauge-interval-ms`; a definition whose incidents were all resolved reads 0 rather than disappearing. Cluster-wide: alert on `max()` across replicas — see below |
+| `eventconductor.process.concurrent.writes.rejected` | Counter | — | Writes refused by optimistic locking because another writer had the process. Events are keyed by process, but a process's step events (`outbox`) and its workers' replies (`upstream`) arrive on different topics and so on different consumers, so a burst of replies — a parallel `forEach` — produces some. Each one is redelivered (see below) |
+| `eventconductor.events.redelivered` | Counter | `topic`, `cause` | Kafka records redelivered by the engine consumers' error handler after a retryable failure (`cause` is the innermost exception's simple class name). A steady trickle under contention is the design working; a rate that keeps climbing on one topic is a failure that is not clearing and is holding its partition — the WARN log line `has failed N times and is still being retried` names the record |
 | `eventconductor.events.dead.lettered` | Counter | `source` | Events parked on the dead-letter destination as unprocessable |
+| `eventconductor.worker.tasks.redelivered` | Counter | `topic`, `cause` | In a process that consumes tasks over Kafka (a worker, the rule runtime, the forms engine): tasks redelivered because their reply could not be published. Climbs during a broker outage and stops when it ends |
+| `eventconductor.worker.tasks.skipped` | Counter | `topic`, `cause` | Task records skipped because they could not be read. Should stay at zero |
+| `eventconductor.tasks.escalations` | Counter | `workflowDefinitionId`, `action` | Human-task escalations that fired (`reassign` \| `notify` \| `escalateTo`) — see [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-escalation/) |
 | `eventconductor.processes.purged` | Counter | `workflowDefinitionId`, `status` | Finished processes the [retention purge](/guides/workflow-definitions/#process-retention) deleted, with everything that belonged to them, by definition and the status they ended in. Each pass that deleted anything, or had to keep a due tree still in use, also logs one INFO line |
+| `eventconductor.processes.operations` | Counter | `operation`, `workflowDefinitionId` | Manual operations performed on live processes: `set-variables`, `complete-step`, `retry-from-step`, `retry-incident` (one per retried step), `migrate` ([migrations](/guides/migrating-running-processes/)). Each is also a line in the process log with who, what and why — see [Operating running processes](/guides/operating-running-processes/#audit) |
+| `eventconductor.batch.operations` | Counter | `type`, `outcome` | [Batch operations](/guides/searching-and-bulk-operations/#batch-operations) that ended, by type (`CANCEL`, `RETRY`, `RESTART`, `PAUSE`, `RESUME`) and outcome: `completed`, `failed` (the batch could not go on) or `cancelled` |
+| `eventconductor.batch.operation.items` | Counter | `type`, `outcome` | Processes batch operations acted on, by type and outcome: `succeeded`, `skipped` (not applicable, not authorized, gone) or `failed`. Its rate is the runner's throughput, bounded by `workflow.batch-operations.max-per-second` |
 | `eventconductor.events.triggers` | Gauge | `origin` (`definition`, `events_file`) | Event triggers that can start a process, by where they are declared (sampled at most once per `workflow.metrics.gauge-ttl`) |
-| `eventconductor.events.received` | Counter | `destination`, `outcome` (`STARTED`, `DELIVERED`, `ERROR`, `DUPLICATE`) | Domain events received, counted once per receiver (trigger or wait) they reached |
+| `eventconductor.events.received` | Counter | `destination`, `outcome` (`STARTED`, `DELIVERED`, `ERROR`, `DUPLICATE`, and with a `startPolicy` `DEBOUNCED`, `THROTTLED`, `DROPPED`, `SKIPPED`, `REPLACED`) | Domain events received, counted once per receiver (trigger or wait) they reached |
+| `eventconductor.flow.starts` | Counter | `workflowDefinitionId`, `scope` (`trigger`, `start`), `outcome` | Starts that met a [`startPolicy`](/guides/flow-control/): `started`, `debounced`, `throttled`, `dropped`, `skipped`, `replaced`, and `released` when a waiting start leaves its wait |
+| `eventconductor.dispatch.rate_limited` | Counter | `topic`, `outcome` (`deferred`, `released`) | Tasks that waited for a permit of their topic's [rate limit](/guides/flow-control/#worker-rate-limits), and got one |
+| `eventconductor.process.continued_as_new` | Counter | `workflowDefinitionId` | Runs a [`CONTINUE_AS_NEW`](/guides/long-running-processes/) ended, each starting the next run of its chain |
+| `eventconductor.process.business_key_reused` | Counter | `workflowDefinitionId`, `policy` | Starts that took a business key over from an earlier run, as the definition's `businessKeyPolicy` allowed |
 | `eventconductor.outbox.pickup.latency` | Timer (histogram) | — | `jpa` only: time a message waited in the outbox between commit and being claimed by a relay |
 | `eventconductor.outbox.batch.size` | Summary | — | Messages claimed in one relay batch |
 | `eventconductor.outbox.batch.deliver` | Timer (histogram) | — | Time spent sending one relay batch |
@@ -84,6 +96,22 @@ than one pod's share of the work. Alert on `max()` across replicas, not `sum()`,
 it by the replica count. It reads zero in `workflow.persistence=memory`, which keeps no such
 table — there it means "not measured", not "nothing stalled".
 
+**Watch an integration with `eventconductor.incidents.open`.** `eventconductor.process.errored` counts
+failures as they happen; this gauge says how many are still waiting for someone, so it is what a
+dashboard graphs and what an alert can hold on until the backlog is cleared — retried from the
+incidents view or with a batch operation. Like the stalled gauges it counts shared rows, so every
+pod reports the same figure: `max()` across replicas, never `sum()`.
+
+For a process that turns a domain event into a call to another system — where the data must not
+be lost — these four alerts cover the ways it goes wrong:
+
+| Alert | On | Means |
+|---|---|---|
+| Unreadable events | `eventconductor.events.dead.lettered` increases | An event could not even be read and was parked on the dead-letter destination |
+| Open incidents | `max(eventconductor.incidents.open{workflowDefinitionId="…"}) > 0` | Processes stopped with their retries exhausted — retry them once the cause is fixed |
+| Degraded destination | rate of `eventconductor.step.retries{trigger="auto"}` well above normal | The called system is failing; incidents follow when the retries run out |
+| Silent producer | rate of `eventconductor.events.received` well below normal for the destination | Nothing is arriving. No engine sees an event that was never published: only this alert does |
+
 #### Synchronous invocation
 
 | Meter | Type | Tags | Meaning |
@@ -94,9 +122,25 @@ table — there it means "not measured", not "nothing stalled".
 | `eventconductor.sync.deadline.expired` | counter | `workflowDefinitionId` | Callers whose deadline passed before the reply |
 | `eventconductor.sync.rejected` | counter | `workflowDefinitionId`, `reason` | Invocations refused before creating anything |
 | `eventconductor.sync.waiting` | gauge | — | Callers waiting on this node |
+| `eventconductor.process.updates` | counter | `workflowDefinitionId`, `update`, `status` | [Process updates](/guides/updating-running-processes/) by outcome: `COMPLETED`, `REFUSED`, `NOT_ACCEPTED`, `FAILED` (counted where the process's owner decided) |
 | `eventconductor.sync.wakeups` | counter | `via` | How replies reached waiting callers: `registration`, `local`, `notify`, `poll` — a rising `poll` share means NOTIFY is not working |
 | `eventconductor.sync.inline.steps` | summary | — | Outbox messages handled per inline drive (the fast path) |
 | `eventconductor.sync.inline.fallbacks` | counter | `reason` | Inline drives that stopped early or never started: `saturated`, `budget`, `claim_lost`, `failure` |
+
+#### Workers over HTTP
+
+| Meter | Type | Tags | Meaning |
+|---|---|---|---|
+| `eventconductor.workers.http.enqueued` | counter | `topic` | Tasks queued for HTTP workers |
+| `eventconductor.workers.http.activated` | counter | `topic` | Tasks handed to a worker (leased) |
+| `eventconductor.workers.http.redelivered` | counter | `topic` | Hand-outs after a lease expired — a worker crashed, stalled or forgot to heartbeat |
+| `eventconductor.workers.http.replies` | counter | `outcome` (`completed`, `failed`, `injected`, `stale`, `gone`, `cancelled`) | Worker replies and what became of them; `stale` and `gone` are refused late replies |
+| `eventconductor.workers.http.cancelled` | counter | `outcome` (`removed`, `flagged`, `delivered`) | Engine cancellations: dropped from the queue, flagged on a leased task, heard by its worker's heartbeat |
+| `eventconductor.workers.http.rejected` | counter | `reason` (`overloaded`) | Activations refused with 429 |
+| `eventconductor.workers.http.waiting` | gauge | — | Activations long-polling on this node |
+| `eventconductor.workers.http.queued` | gauge | `state` (`available`, `leased`) | Tasks in the queue — cluster-wide with JPA, so alert on the max across nodes, never the sum |
+
+A task waiting for an HTTP worker keeps its step `PENDING`, so `eventconductor.steps.stalled` keeps counting the ones without a timeout.
 
 #### Message routing (sharded deployments)
 
@@ -129,6 +173,15 @@ table — there it means "not measured", not "nothing stalled".
 
 Spring AI's own observations are recorded besides these: `gen_ai_client_operation_seconds_*` and `gen_ai_client_token_usage_total`, by provider and model. Prompts and answers are never logged.
 
+#### AI usage (engine)
+
+What every step spent on models — `LLM_CALL`, `AGENT` and any worker that reports `__usage` — metered by the engine once per [AI usage ledger](/guides/ai-usage-and-cost/) record (a redelivered reply is not counted twice):
+
+| Meter | Type | Tags | Meaning |
+|---|---|---|---|
+| `eventconductor.ai.tokens` (`eventconductor_ai_tokens_total`) | counter | `workflowDefinitionId`, `stepType`, `model`, `type` (`input`, `output`) | Tokens spent |
+| `eventconductor.ai.cost` (`eventconductor_ai_cost_total`) | counter | `workflowDefinitionId`, `model`, `currency` | What they cost — usage the reporter or `workflow.ai.pricing` could price |
+
 Tracing: the request's span `eventconductor.sync.invoke` carries a **link** to the process's anchored trace, and the `eventconductor.sync.reply` span in the process trace links back to the caller's — so each can be reached from the other without the process becoming a child of one request.
 
 ### Forms engine
@@ -138,7 +191,8 @@ Tracing: the request's span `eventconductor.sync.invoke` carries a **link** to t
 | `eventconductor.forms.task.created` | Counter | `formId` | User tasks created |
 | `eventconductor.forms.task.completed` | Counter | `formId` | User tasks completed |
 | `eventconductor.forms.task.cancelled` | Counter | `formId` | User tasks cancelled |
-| `eventconductor.forms.task.duration` | Timer | `formId`, `outcome` | Task duration (recorded only when the form execution carries usable timestamps) |
+| `eventconductor.forms.task.duration` | Timer | `formId`, `outcome` | Task duration, from its creation to its completion or cancellation (not recorded for tasks created before 2.31, which carry no creation time) |
+| `eventconductor.tasks.events` | Counter | `event`, `formId` | Human task lifecycle events: `created`, `assigned`, `claimed`, `released`, `completed`, `cancelled`, `escalated` |
 | `eventconductor.forms.imported` | Counter | — | Form definitions imported (e.g. from Git) |
 
 ### Rule engine (catalog)
@@ -245,7 +299,10 @@ Order fulfilment ─────────────────────
 
 The process span carries `eventconductor.process.id`, `.businessKey`, `.status` and the workflow
 id and version; each step span carries `eventconductor.step.id`, `.executionId`, `.status`,
-`.attempts`, `.type` and, for an ACTION, `.topic`.
+`.attempts`, `.type` and, for an ACTION, `.topic`. A step that used models also carries the OpenTelemetry
+GenAI attributes, summed over its attempts — `gen_ai.operation.name` (`chat`, or `invoke_agent` for an AGENT),
+`gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` — and
+`eventconductor.ai.cost` / `eventconductor.ai.currency` ([AI Usage and Cost](/guides/ai-usage-and-cost/)).
 
 **Which trace a process belongs to is derived from its id**, not stored and not propagated — the
 anchor is a hash of the process id, so every pod computes the same trace id for the same process

@@ -34,6 +34,84 @@ class SpecValidatorTest {
         assertThat(validate(SpecValidator.Kind.WORKFLOW, "/valid/workflows/booking-events.yaml")).isEmpty();
     }
 
+    private static final String USER_TASK_WORKFLOW = """
+            name: Expenses
+            steps:
+              - id: start
+                type: START
+                name: Start
+              - id: approve
+                type: USER_TASK
+                name: Approve
+                formId: approval
+                preconditionStepId: start
+            %s
+              - id: review
+                type: USER_TASK
+                name: Review
+                formId: approval
+                preconditions:
+                  - stepId: approve
+                    expression: "false"
+            """;
+
+    private List<String> userTask(String approveExtra) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW,
+                new YAMLMapper().readTree(USER_TASK_WORKFLOW.formatted(approveExtra.indent(4).stripTrailing())));
+    }
+
+    @Test
+    void aUserTasksAssignmentAndEscalationAreValidatedAsTheEngineDoes() throws Exception {
+        assertThat(userTask("""
+                assignment:
+                  assignee: "${manager}"
+                  candidateGroups: [finance]
+                  priority: 80
+                  dueDate: P3D
+                escalation:
+                  - after: PT48H
+                    to: {candidateGroups: [managers]}
+                    publishEvent:
+                      destination: notifications
+                      type: com.acme.task.escalated
+                      payload: {level: "${escalation.level}"}
+                      key: "${businessKey}"
+                  - after: P5D
+                    escalateTo: review""")).isEmpty();
+        assertThat(userTask("""
+                escalation:
+                  - after: P5D
+                    escalateTo: nowhere""")).anyMatch(v -> v.contains("unknown step 'nowhere'"));
+        assertThat(userTask("""
+                assignment:
+                  priority: 150""")).anyMatch(v -> v.contains("priority"));
+        assertThat(userTask("""
+                assignment:
+                  assignee: "${manager +}\"""")).anyMatch(v -> v.contains("assignment"));
+        assertThat(userTask("""
+                escalation:
+                  - after: P1D
+                    to: {assignee: "${boss +}"}""")).anyMatch(v -> v.contains("escalation[0].to"));
+        assertThat(userTask("""
+                escalation:
+                  - after: P1D
+                    publishEvent:
+                      destination: d
+                      type: t
+                      payloadTemplate: "${1 +}\"""")).anyMatch(v -> v.contains("publishEvent.payloadTemplate"));
+        assertThat(userTask("""
+                escalation:
+                  - after: P1D
+                    publishEvent: {destination: d, type: t}
+                forEach:
+                  items: lines""")).isEmpty();
+        assertThat(userTask("""
+                deadline:
+                  date: "${checkIn}"
+                escalation:
+                  - after: P1D""")).anyMatch(v -> v.contains("deadline"));
+    }
+
     @Test
     void eventTriggersAndOnEventAreValidated() throws Exception {
         var doc = new YAMLMapper().readTree("""
@@ -161,6 +239,133 @@ class SpecValidatorTest {
     }
 
     @Test
+    void anInlineProcessBodyIsValidatedAsAWorkflowOfItsOwn() throws Exception {
+        var valid = new YAMLMapper().readTree("""
+                id: booking
+                name: Booking
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: rooms
+                    type: PROCESS
+                    name: Book one room
+                    preconditionStepId: start
+                    forEach: { items: rooms, as: room, output: ids, outputElement: roomBookingId, onIterationFailure: continue }
+                    outputVariables: [roomBookingId]
+                    steps:
+                      - { id: start, type: START, name: Start }
+                      - { id: create, type: ACTION, name: Create, topic: create-booking, preconditionStepId: start }
+                      - { id: end, type: END, name: End, preconditionStepId: create }
+                  - { id: end, type: END, name: End, preconditionStepId: rooms }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, valid)).isEmpty();
+
+        var invalid = new YAMLMapper().readTree("""
+                id: booking
+                name: Booking
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: rooms
+                    type: PROCESS
+                    name: Book one room
+                    preconditionStepId: start
+                    forEach: { items: rooms, onIterationFailure: compensateAll, completion: any }
+                    steps:
+                      - { id: start, type: START, name: Start }
+                      - { id: orphan, type: ACTION, name: Orphan, topic: t }
+                      - { id: next, type: ACTION, name: Next, topic: t, preconditionStepId: missing }
+                  - id: both
+                    type: PROCESS
+                    name: Both
+                    preconditionStepId: rooms
+                    childWorkflowDefinitionId: other
+                    steps:
+                      - { id: start, type: START, name: Start }
+                  - { id: neither, type: PROCESS, name: Neither, preconditionStepId: both }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, invalid))
+                .anySatisfy(v -> assertThat(v).startsWith("booking.rooms: ").contains("Step 'orphan' has no preconditions"))
+                .anySatisfy(v -> assertThat(v).startsWith("booking.rooms: ").contains("unknown precondition step 'missing'"))
+                .anySatisfy(v -> assertThat(v).contains("which completion 'any' would cut short"))
+                .anySatisfy(v -> assertThat(v).contains("declares both a childWorkflowDefinitionId and inline steps"))
+                .anySatisfy(v -> assertThat(v).contains("must define a childWorkflowDefinitionId or inline steps"));
+    }
+
+    @Test
+    void loopsAndForEachAreValidatedWithTheEnginesRules() throws Exception {
+        var valid = new YAMLMapper().readTree("""
+                name: Loops
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: reserve
+                    type: ACTION
+                    name: Reserve
+                    topic: work
+                    preconditionStepId: start
+                    forEach: { items: rooms, as: room, mode: sequential, output: res, completion: "completedIterations > 1" }
+                  - id: poll
+                    type: HTTP_CALL
+                    name: Poll
+                    preconditionStepId: reserve
+                    http: { url: "https://example.com/status" }
+                    repeat: { until: "status == 'DONE'", maxIterations: 5, delay: PT10S }
+                  - id: review
+                    type: ACTION
+                    name: Review
+                    topic: work
+                    preconditionStepId: poll
+                    loopBack: { to: reserve, while: "verdict == 'REWORK'", maxIterations: 3 }
+                  - { id: end, type: END, name: End, preconditionStepId: review }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, valid)).isEmpty();
+
+        var invalid = new YAMLMapper().readTree("""
+                name: Bad loops
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: fork
+                    type: FORK
+                    name: Fork
+                    preconditionStepId: start
+                    forEach: { items: "rooms +" }
+                  - id: poll
+                    type: ACTION
+                    name: Poll
+                    topic: work
+                    preconditionStepId: fork
+                    repeat: { until: "x ==", maxIterations: 0 }
+                  - id: review
+                    type: ACTION
+                    name: Review
+                    topic: work
+                    preconditionStepId: poll
+                    loopBack: { to: end, maxIterations: 2 }
+                  - { id: end, type: END, name: End, preconditionStepId: review }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, invalid))
+                .anySatisfy(v -> assertThat(v).contains("FORK step cannot run once per item"))
+                .anySatisfy(v -> assertThat(v).contains("forEach.items"))
+                .anySatisfy(v -> assertThat(v).contains("repeat.until"))
+                .anySatisfy(v -> assertThat(v).contains("maxIterations"))
+                .anySatisfy(v -> assertThat(v).contains("not upstream"));
+
+        var awaiting = new YAMLMapper().readTree("""
+                name: Each awaits
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: ask
+                    type: HTTP_CALL
+                    name: Ask
+                    preconditionStepId: start
+                    http: { url: "https://example.com/quotes" }
+                    awaitReply: { messageName: quote, correlationExpression: businessKey }
+                    forEach: { items: suppliers }
+                  - { id: end, type: END, name: End, preconditionStepId: ask }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, awaiting))
+                .anySatisfy(v -> assertThat(v).contains("forEach together with awaitReply"));
+    }
+
+    @Test
     void aTriggerWithoutATypeFailsTheSchema() throws Exception {
         var doc = new YAMLMapper().readTree("""
                 name: No type
@@ -242,6 +447,138 @@ class SpecValidatorTest {
     }
 
     @Test
+    void searchAttributesFollowTheEnginesRules() throws Exception {
+        var mapper = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
+        var good = mapper.readTree("""
+                id: indexed
+                name: Indexed
+                searchAttributes:
+                  customerId: "${customerId}"
+                  amount: {value: "${total}", type: number}
+                  region: {value: "${address.region}"}
+                steps:
+                  - {id: start, type: START, name: Start}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+
+        var bad = mapper.readTree("""
+                id: indexed
+                name: Indexed
+                searchAttributes:
+                  amount: {value: "${total}", type: money}
+                  fixed: "always the same"
+                  Region: "${r}"
+                  region: "${r}"
+                steps:
+                  - {id: start, type: START, name: Start}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anySatisfy(v -> assertThat(v).contains("money"))
+                .anySatisfy(v -> assertThat(v).contains("fixed"))
+                .anySatisfy(v -> assertThat(v).contains("'region' is declared more than once"));
+    }
+
+    @Test
+    void sensitiveVariablesFollowTheEnginesRules() throws Exception {
+        var mapper = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
+        var good = mapper.readTree("""
+                id: payment
+                name: Payment
+                sensitiveVariables: [cardNumber, "patient.*"]
+                searchAttributes:
+                  customerId: "${customerId}"
+                steps:
+                  - {id: start, type: START, name: Start}
+                  - {id: charge, type: ACTION, name: Charge, preconditionStepId: start, outputVariables: [authCode], sensitiveOutputs: true}
+                  - id: summary
+                    type: LLM_CALL
+                    name: Summary
+                    preconditionStepId: charge
+                    llm: {connection: claude, prompt: "Summarise ${patient.history}", outputVariable: s, allowSensitiveVariables: true}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+
+        var bad = mapper.readTree("""
+                id: payment
+                name: Payment
+                sensitiveVariables: ["card number", cardNumber]
+                searchAttributes:
+                  card: "${cardNumber}"
+                steps:
+                  - {id: start, type: START, name: Start}
+                  - {id: charge, type: ACTION, name: Charge, preconditionStepId: start, sensitiveOutputs: true}
+                  - id: summary
+                    type: LLM_CALL
+                    name: Summary
+                    preconditionStepId: charge
+                    llm: {connection: claude, prompt: "Card ${cardNumber}", outputVariable: s}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anySatisfy(v -> assertThat(v).contains("'card number' is not a variable name or a glob"))
+                .anySatisfy(v -> assertThat(v).contains("declares no outputVariables"))
+                .anySatisfy(v -> assertThat(v).contains("searchAttributes.card reads the sensitive variable"))
+                .anySatisfy(v -> assertThat(v).contains("llm.allowSensitiveVariables: true"));
+
+        var keyed = mapper.readTree("""
+                id: payment
+                name: Payment
+                sensitiveVariables: [cardNumber]
+                steps:
+                  - {id: start, type: START, name: Start}
+                  - {id: paid, type: WAIT_FOR_MESSAGE, name: Paid, preconditionStepId: start, messageName: paid, correlationExpression: cardNumber}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, keyed))
+                .anySatisfy(v -> assertThat(v).contains("correlationExpression reads the sensitive variable"));
+    }
+
+    @Test
+    void anAgentStepReadingSensitiveVariablesNeedsTheOptInAsTheEngineDoes() throws Exception {
+        var mapper = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
+        var refused = mapper.readTree("""
+                id: claims
+                name: Claims
+                sensitiveVariables: ["patient.*"]
+                steps:
+                  - {id: start, type: START, name: Start}
+                  - id: assess
+                    type: AGENT
+                    name: Assess
+                    preconditionStepId: start
+                    agent:
+                      ref: claims-assessor
+                      taskPrompt: "Assess claim ${claimId}"
+                      input: {claim: "${claimId}", records: ["${patient.history}"]}
+                      outputVariable: assessment
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, refused))
+                .anySatisfy(v -> assertThat(v).contains("step 'assess'").contains("patient")
+                        .contains("agent.allowSensitiveVariables: true"));
+
+        ((com.fasterxml.jackson.databind.node.ObjectNode) refused.path("steps").get(1).path("agent"))
+                .put("allowSensitiveVariables", true);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, refused)).isEmpty();
+    }
+
+    @Test
+    void aRemovedStepTypeFailsTheBuildWithWhatToUseInstead() throws Exception {
+        var mapper = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
+        var agent = mapper.readTree("""
+                id: support
+                name: Support
+                steps:
+                  - {id: start, type: START, name: Start}
+                  - id: triage
+                    type: AGENT_CALL
+                    name: Triage
+                    preconditionStepId: start
+                    agent: {connection: claude, goal: "Help", maxSteps: 2, tools: []}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, agent)).containsExactly(
+                "Step 'triage': AGENT_CALL was removed in 2.34.0; use the AGENT step (agents from the IA catalogue)"
+                        + " — see " + io.mateu.workflow.analysis.RemovedStepTypes.AGENT_GUIDE);
+    }
+
+    @Test
     void definitionRetentionFollowsTheEnginesRules() throws Exception {
         var mapper = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper();
         for (var retention : new String[]{"P30D", "forever", "{completed: P30D, error: P180D, compensationFailed: forever}"}) {
@@ -278,6 +615,28 @@ class SpecValidatorTest {
                     """.formatted(retention));
             assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad)).as(retention).isNotEmpty();
         }
+    }
+
+    @Test
+    void agentStepsValidateExplicitConfigurationAndTemplates() throws Exception {
+        var good = json("""
+                {"name":"Synthetic assessment","steps":[
+                  {"id":"start","name":"Start","type":"START"},
+                  {"id":"assess","name":"Assess","type":"AGENT","preconditionStepId":"start",
+                   "agent":{"ref":"synthetic","outputVariable":"assessment","mcp":[],"input":{"id":"${caseId}"}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var agent = (com.fasterxml.jackson.databind.node.ObjectNode) good.path("steps").get(1).path("agent");
+        agent.put("taskPrompt", "Assess ${caseId +}");
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).anyMatch(problem -> problem.contains("agent.taskPrompt"));
+        agent.remove("taskPrompt");
+        var step = (com.fasterxml.jackson.databind.node.ObjectNode) good.path("steps").get(1);
+        step.put("retries", 1);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).anyMatch(problem -> problem.contains("retries"));
+        step.put("retries", 0);
+        agent.put("model", "forbidden-override");
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).anyMatch(problem -> problem.contains("model"));
     }
 
     @Test
@@ -699,5 +1058,58 @@ class SpecValidatorTest {
         assertThat(violations).anyMatch(v -> v.contains("until offset"));
         assertThat(violations).anyMatch(v -> v.contains("Mars/Olympus"));
         assertThat(violations).anyMatch(v -> v.contains("deadline has an unknown field 'ifPast'"));
+    }
+
+    @Test
+    void flowControlAndLongLivedProcessesAreCheckedByTheSharedRules() throws Exception {
+        var good = json("""
+                {"id": "a", "name": "A", "version": 1, "businessKeyPolicy": "allowAfterFinished",
+                 "startPolicy": {"key": "${customerId}", "throttle": {"limit": 10, "period": "PT1M", "onLimit": "drop"},
+                   "singleton": "replace"},
+                 "triggers": [{"destination": "orders", "type": "com.acme.order.updated",
+                   "startPolicy": {"key": "${data.customerId}", "debounce": "PT30S"}}],
+                 "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "call", "type": "ACTION", "name": "Call", "priority": 90, "preconditionStepId": "start"},
+                  {"id": "next", "type": "CONTINUE_AS_NEW", "name": "Next", "preconditionStepId": "call",
+                   "continueAsNew": {"version": "latest", "variables": {"month": "${month + 1}"}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+
+        var bad = json("""
+                {"id": "a", "name": "A", "version": 1, "businessKeyPolicy": "reuse",
+                 "syncInvocation": {"enabled": true},
+                 "startPolicy": {"debounce": "PT1S", "throttle": {"limit": 0, "period": "PT1M"}},
+                 "triggers": [{"destination": "orders", "type": "x", "startPolicy": {"key": "${data.id}"}}],
+                 "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "wait", "type": "TIMER", "name": "Wait", "duration": 1000, "priority": 5, "preconditionStepId": "start"},
+                  {"id": "next", "type": "CONTINUE_AS_NEW", "name": "Next", "preconditionStepId": "wait"},
+                  {"id": "after", "type": "END", "name": "After", "preconditionStepId": "next"}
+                ]}
+                """);
+        var violations = validator.validate(SpecValidator.Kind.WORKFLOW, bad);
+        assertThat(violations).anyMatch(v -> v.contains("businessKeyPolicy"));
+        assertThat(violations).anyMatch(v -> v.contains("debounce cannot apply to a definition invocable synchronously"));
+        assertThat(violations).anyMatch(v -> v.contains("limit must be a whole number"));
+        assertThat(violations).anyMatch(v -> v.contains("triggers[0].startPolicy") && v.contains("at least one of"));
+        assertThat(violations).anyMatch(v -> v.contains("priority applies to steps that dispatch a task"));
+        assertThat(violations).anyMatch(v -> v.contains("no step may follow it"));
+    }
+
+    @Test
+    void flowControlAndTriggerKeysMayNotReadSensitiveVariables() throws Exception {
+        var bad = json("""
+                {"id": "a", "name": "A", "version": 1, "sensitiveVariables": ["card*"],
+                 "startPolicy": {"key": "${cardNumber}", "singleton": "skip"},
+                 "triggers": [{"destination": "orders", "type": "x", "businessKey": "o-${data.card}",
+                   "variables": {"cardNumber": "${data.card}"}}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"},
+                   {"id": "end", "type": "END", "name": "End", "preconditionStepId": "start"}]}
+                """);
+        var violations = validator.validate(SpecValidator.Kind.WORKFLOW, bad);
+        assertThat(violations).anyMatch(v -> v.contains("startPolicy.key reads the sensitive variable(s) cardNumber"));
+        assertThat(violations).anyMatch(v -> v.contains("triggers[0].businessKey reads the event field(s)"));
     }
 }

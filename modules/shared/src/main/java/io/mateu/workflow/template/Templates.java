@@ -40,7 +40,8 @@ public final class Templates {
 
     private static final JexlEngine JEXL = new JexlBuilder()
             .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(JexlPermissions.RESTRICTED)
+            .permissions(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
+            .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(FEATURES)
             .cache(512)
             .strict(false)
@@ -126,6 +127,20 @@ public final class Templates {
             }
         }
         return problems;
+    }
+
+    /** Problems with one bare JEXL expression (not a template): it must parse. Empty when it does or is blank. */
+    public static List<String> expressionProblems(String expression, String where) {
+        if (expression == null || expression.isBlank()) {
+            return List.of();
+        }
+        try {
+            ExpressionGuard.check(expression, where);
+            JEXL.createExpression(expression);
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of(where + ": '" + expression + "' is not a valid expression (" + firstLine(e.getMessage()) + ")");
+        }
     }
 
     private static Object renderLeaf(String text, Map<String, ?> context) {

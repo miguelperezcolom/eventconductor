@@ -40,7 +40,8 @@ public class JEXLEvaluator {
     // in the UI — treat them as untrusted: RESTRICTED blocks reflection, System, Runtime, etc.
     static JexlEngine jexl = new JexlBuilder()
             .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(JexlPermissions.RESTRICTED)
+            .permissions(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
+            .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(GUARD_FEATURES)
             .cache(512)
             // Falsy, not strict: a guard reading a variable nobody set used to throw, every
@@ -79,6 +80,21 @@ public class JEXLEvaluator {
                 undefined.add(name);
             }
             return has;
+        }
+    }
+
+    /**
+     * Why {@code expression} would not parse (or is over the size and nesting limits), or null when it
+     * would — for checks at load, which must not evaluate anything.
+     */
+    public static String syntaxProblem(String expression) {
+        try {
+            ExpressionGuard.check(expression, "workflow");
+            jexl.createExpression(expression);
+            return null;
+        } catch (RuntimeException | StackOverflowError e) {
+            var message = e.getMessage();
+            return message == null ? e.getClass().getSimpleName() : message.replaceAll("\\s+", " ").trim();
         }
     }
 

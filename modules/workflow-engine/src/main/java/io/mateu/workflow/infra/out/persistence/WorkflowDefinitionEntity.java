@@ -115,4 +115,33 @@ public class WorkflowDefinitionEntity {
     @Column(columnDefinition = "TEXT")
     String retentionJson;
 
+    /**
+     * The definition's {@code searchAttributes} as the file writes them (a JSON object of name → template
+     * or {value, type}), or null when it declares none (V48). Part of the version, unlike the tags.
+     */
+    @Column(columnDefinition = "TEXT")
+    String searchAttributesJson;
+
+    /**
+     * The sensitive variables, as the file writes them (a JSON array of names or globs), or null when it
+     * declares none (V53). Part of the version.
+     */
+    @Column(columnDefinition = "TEXT")
+    String sensitiveVariablesJson;
+
+    /**
+     * The definition's {@code updates} as a JSON array, or null when it declares none (V55). Part of the
+     * version: a process accepts the updates of the version it runs.
+     */
+    @Column(columnDefinition = "TEXT")
+    String updatesJson;
+
+    /** The definition's {@code startPolicy} as JSON, or null when it declares none (V56). */
+    @Column(columnDefinition = "TEXT")
+    String startPolicyJson;
+
+    /** The definition's {@code businessKeyPolicy} as the file writes it, or null for the default (V56). */
+    @Column(length = 40)
+    String businessKeyPolicy;
+
 }

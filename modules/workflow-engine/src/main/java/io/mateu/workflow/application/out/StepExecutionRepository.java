@@ -23,6 +23,22 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
      */
     List<StepExecution> findByProcessId(String processId);
 
+    /**
+     * The step executions of several processes at once, by process id (each list in execution
+     * order; a process with none is absent). For views that show a handful of child runs together —
+     * the process graph's lanes — and must not ask once per child. The default asks once per
+     * process, which is what an in-memory store does anyway; a database store answers in one query.
+     */
+    default java.util.Map<String, List<StepExecution>> findByProcessIds(java.util.Collection<String> processIds) {
+        var result = new java.util.LinkedHashMap<String, List<StepExecution>>();
+        if (processIds == null) return result;
+        for (var id : new java.util.LinkedHashSet<>(processIds)) {
+            var executions = findByProcessId(id);
+            if (!executions.isEmpty()) result.put(id, executions);
+        }
+        return result;
+    }
+
     /** Convenience for callers that hold the aggregate and are not about to save it. */
     default List<StepExecution> findByProcess(Process process) {
         return findByProcessId(process.id());
@@ -130,6 +146,9 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
         // caller indexes these by process and only ever looks up processes already in the window.
         // The JPA store, which can join, narrows it properly.
         return findAll().stream()
+                // A forEach container is not a run of its step — its iterations are (see
+                // StepExecution#isRunOfItsStep); the JPA queries leave it out the same way.
+                .filter(StepExecution::isRunOfItsStep)
                 .map(StepExecutionAnalyticsRow::from)
                 .toList();
     }
@@ -151,6 +170,8 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
         var firstOrder = new java.util.LinkedHashMap<String, Long>();
         var durations = new java.util.LinkedHashMap<String, java.util.List<Long>>();
         for (var row : rows) {
+            // Test runs are not analytics; their steps carry the run's private definition id.
+            if (io.mateu.workflow.domain.aggregates.TestRunIds.isTestRun(row.definitionId())) continue;
             var stepKey = row.definitionId() + "\u0000" + row.stepId();
             var key = stepKey + "\u0000" + row.status();
             counts.merge(key, 1L, Long::sum);

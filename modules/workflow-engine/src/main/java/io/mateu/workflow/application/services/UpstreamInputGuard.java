@@ -103,6 +103,43 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.stepExecutionId(), "stepExecutionId");
                 InputLimits.checkIdentifier(e.processId(), "processId");
             }
+            case io.mateu.workflow.dtos.events.integration.SetProcessVariablesRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                InputLimits.checkVariables(e.set(), "a change of process variables");
+                if (e.remove() != null) {
+                    e.remove().forEach(name -> InputLimits.checkIdentifier(name, "a variable to remove"));
+                }
+                InputLimits.checkText(e.reason(), "an operation's reason");
+                InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+            }
+            case io.mateu.workflow.dtos.events.integration.CompleteStepManuallyRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                InputLimits.checkIdentifier(e.stepExecutionId(), "stepExecutionId");
+                InputLimits.checkVariables(e.outputVariables(), "a manual step completion");
+                InputLimits.checkText(e.reason(), "an operation's reason");
+                InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+            }
+            case io.mateu.workflow.dtos.events.integration.MigrateProcessRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                checkMapping(e.stepMapping(), "a migration's step mapping");
+                InputLimits.checkNamedValues(java.util.List.copyOf(e.variableMapping().entrySet()), java.util.Map.Entry::getKey,
+                        java.util.Map.Entry::getValue, "a migration's variables");
+                InputLimits.checkText(e.reason(), "an operation's reason");
+                InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+            }
+            case io.mateu.workflow.dtos.events.integration.RetryFromStepRequested e -> {
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                InputLimits.checkIdentifier(e.stepId(), "stepId");
+                InputLimits.checkText(e.reason(), "an operation's reason");
+                InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+            }
+            case io.mateu.workflow.dtos.events.integration.ProcessUpdateRequested e -> {
+                InputLimits.checkIdentifier(e.updateId(), "updateId");
+                InputLimits.checkIdentifier(e.processId(), "processId");
+                InputLimits.checkIdentifier(e.updateName(), "updateName");
+                InputLimits.checkText(e.payload(), "an update's payload");
+                InputLimits.checkIdentifier(e.requestedBy(), "requestedBy");
+            }
             case ProcessCancellationRequested e -> {
                 InputLimits.checkIdentifier(e.businessKey(), "businessKey");
                 InputLimits.checkIdentifier(e.processId(), "processId");
@@ -110,5 +147,20 @@ public final class UpstreamInputGuard {
             default -> {
             }
         }
+    }
+
+    /** A step mapping: identifiers on both sides (a blank target is allowed: no counterpart), and not too many. */
+    static void checkMapping(java.util.Map<String, String> mapping, String what) {
+        if (mapping == null) {
+            return;
+        }
+        if (mapping.size() > InputLimits.MAX_VARIABLES) {
+            throw new InputLimits.InputRejectedException(what + " has " + mapping.size() + " entries, over the limit of "
+                    + InputLimits.MAX_VARIABLES);
+        }
+        mapping.forEach((from, to) -> {
+            InputLimits.checkIdentifier(from, what);
+            InputLimits.checkIdentifier(to, what);
+        });
     }
 }

@@ -42,22 +42,45 @@ public enum StepType {
      */
     HTTP_CALL,
 
+    /** Invoke an agent published by the IA catalogue through the durable agent worker. */
+    AGENT,
     /**
      * Ask a language model ({@code llm}: a named connection, templated system prompt and prompt, an
      * optional response schema, answer → variables). The engine renders the prompts and dispatches them
      * to the built-in {@code llm-call} worker task, so timeouts, retries, compensation and cancellation
      * work as for any worker step; a provider 4xx is not retried.
      */
-    LLM_CALL;
+    LLM_CALL,
+
+    /**
+     * Ends this process — COMPLETED, outcome {@code continued} — and starts a fresh run of the same
+     * definition with the same business key and the variables its {@code continueAsNew} block carries,
+     * the two linked. Keeps the history of an entity- or subscription-style process bounded.
+     */
+    CONTINUE_AS_NEW,
+
+    /**
+     * Never accepted in a definition: the type a step reads back as when its persisted JSON names a step
+     * type that was removed ({@link io.mateu.workflow.analysis.RemovedStepTypes}) — the frozen definition
+     * or step of a process started on an older engine. Loading a definition with one fails with the
+     * removal message; an execution of one fails, final, with
+     * {@link io.mateu.workflow.analysis.RemovedStepTypes#ERROR_CODE}.
+     */
+    REMOVED;
 
     /**
      * Accepts the pre-rename alias {@code MESSAGE} (now {@code WAIT_FOR_MESSAGE}) so that the
-     * persisted stepJson of in-flight processes and old definition files keep deserializing.
+     * persisted stepJson of in-flight processes and old definition files keep deserializing, and reads a
+     * removed type (e.g. {@code AGENT_CALL}) as {@link #REMOVED}, so a process persisted with one still
+     * loads — and the definition validation, not a parse error, says what to use instead.
      */
     @JsonCreator
     public static StepType fromJson(String value) {
         if ("MESSAGE".equals(value)) {
             return WAIT_FOR_MESSAGE;
+        }
+        if (io.mateu.workflow.analysis.RemovedStepTypes.isRemoved(value)) {
+            return REMOVED;
         }
         return valueOf(value);
     }

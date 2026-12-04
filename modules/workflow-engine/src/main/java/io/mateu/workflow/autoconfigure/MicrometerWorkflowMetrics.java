@@ -2,6 +2,7 @@ package io.mateu.workflow.autoconfigure;
 
 import io.mateu.workflow.application.out.WorkflowMetrics;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.TestRunIds;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -34,9 +35,11 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     public static final String COMPENSATIONS_FAILED = "eventconductor.compensations.failed";
     public static final String CONCURRENT_WRITES_REJECTED = "eventconductor.process.concurrent.writes.rejected";
     public static final String EVENTS_DEAD_LETTERED = "eventconductor.events.dead.lettered";
+    public static final String EVENTS_REDELIVERED = "eventconductor.events.redelivered";
 
     public static final String STALLED_STEPS = "eventconductor.steps.stalled";
     public static final String STALLED_PROCESSES = "eventconductor.processes.stalled";
+    public static final String OPEN_INCIDENTS = "eventconductor.incidents.open";
     public static final String PROCESSES_RUNNING = "eventconductor.process.running";
     public static final String OUTBOX_PENDING = "eventconductor.outbox.pending";
     /** Event triggers that can fire, by {@code origin} (definition, events_file). */
@@ -54,13 +57,25 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     public static final String SYNC_RESPONSE_LATENCY = "eventconductor.sync.response.latency";
     public static final String SYNC_DEADLINE_EXPIRED = "eventconductor.sync.deadline.expired";
     public static final String SYNC_REJECTED = "eventconductor.sync.rejected";
+    public static final String PROCESS_UPDATES = "eventconductor.process.updates";
+    /** Model tokens spent by steps, by definition, step type, model and {@code type} (input / output). */
+    public static final String AI_TOKENS = "eventconductor.ai.tokens";
+    /** What those tokens cost, by definition, model and currency — only usage that could be priced. */
+    public static final String AI_COST = "eventconductor.ai.cost";
     public static final String SYNC_WAITING = "eventconductor.sync.waiting";
     public static final String SYNC_WAKEUPS = "eventconductor.sync.wakeups";
     public static final String SYNC_INLINE_STEPS = "eventconductor.sync.inline.steps";
     public static final String SYNC_INLINE_FALLBACKS = "eventconductor.sync.inline.fallbacks";
     public static final String TAG_REASON = "reason";
     public static final String PROCESSES_PURGED = "eventconductor.processes.purged";
+    public static final String PROCESS_OPERATIONS = "eventconductor.processes.operations";
+    public static final String TAG_OPERATION = "operation";
+    public static final String TASK_ESCALATIONS = "eventconductor.tasks.escalations";
+    public static final String TAG_ACTION = "action";
     public static final String TAG_STATUS = "status";
+    public static final String BATCH_OPERATIONS = "eventconductor.batch.operations";
+    public static final String BATCH_OPERATION_ITEMS = "eventconductor.batch.operation.items";
+    public static final String TAG_TYPE = "type";
 
     public static final String TAG_WORKFLOW_DEFINITION_ID = "workflowDefinitionId";
     public static final String TAG_OUTCOME = "outcome";
@@ -72,6 +87,9 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     private volatile boolean stalledGaugeRegistered;
     private final java.util.concurrent.atomic.AtomicLong stalledProcesses = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean stalledProcessGaugeRegistered;
+    private volatile io.micrometer.core.instrument.MultiGauge openIncidents;
+    /** Every definition tag ever reported, so one whose incidents were all resolved reads 0 instead of vanishing. */
+    private final java.util.Set<String> openIncidentDefinitions = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private final java.util.function.Supplier<MeterRegistry> registrySupplier;
     private volatile MeterRegistry resolvedRegistry;
@@ -104,7 +122,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         if (registry == null) return;
         Counter.builder(PROCESSES_STARTED)
                 .description("Workflow processes started")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .register(registry)
                 .increment();
     }
@@ -131,18 +149,53 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         var outcomeTag = outcome != null ? outcome.name() : UNKNOWN;
         Counter.builder(STEP_EXECUTIONS)
                 .description("Step executions finished, by outcome")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .tag(TAG_OUTCOME, outcomeTag)
                 .register(registry)
                 .increment();
         if (duration != null && !duration.isNegative()) {
             Timer.builder(STEP_DURATION)
                     .description("Step execution duration, from dispatch to final status")
-                    .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                     .tag(TAG_OUTCOME, outcomeTag)
                     .register(registry)
                     .record(duration);
         }
+    }
+
+    @Override
+    public void aiUsageRecorded(String workflowDefinitionId, String stepType, String model, Long inputTokens,
+                                Long outputTokens, java.math.BigDecimal cost, String currency) {
+        var registry = registry();
+        if (registry == null) return;
+        var modelTag = model == null || model.isBlank() ? UNKNOWN : model;
+        var stepTypeTag = stepType == null || stepType.isBlank() ? UNKNOWN : stepType;
+        if (inputTokens != null && inputTokens > 0) {
+            aiTokens(registry, workflowDefinitionId, stepTypeTag, modelTag, "input").increment(inputTokens);
+        }
+        if (outputTokens != null && outputTokens > 0) {
+            aiTokens(registry, workflowDefinitionId, stepTypeTag, modelTag, "output").increment(outputTokens);
+        }
+        if (cost != null && cost.signum() > 0) {
+            Counter.builder(AI_COST)
+                    .description("What the model usage of steps cost, in the currency tagged")
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                    .tag("model", modelTag)
+                    .tag("currency", currency == null || currency.isBlank() ? UNKNOWN : currency)
+                    .register(registry)
+                    .increment(cost.doubleValue());
+        }
+    }
+
+    private Counter aiTokens(MeterRegistry registry, String workflowDefinitionId, String stepType, String model,
+                             String type) {
+        return Counter.builder(AI_TOKENS)
+                .description("Model tokens spent by steps (LLM_CALL, AGENT and any worker that reports usage)")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .tag("stepType", stepType)
+                .tag("model", model)
+                .tag(TAG_TYPE, type)
+                .register(registry);
     }
 
     @Override
@@ -151,7 +204,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         if (registry == null) return;
         Counter.builder(STEP_RETRIES)
                 .description("Step execution retries performed")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .tag(TAG_TRIGGER, trigger != null ? trigger.name().toLowerCase() : UNKNOWN)
                 .register(registry)
                 .increment();
@@ -163,7 +216,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         if (registry == null) return;
         Counter.builder(STEP_COMPENSATIONS)
                 .description("Compensation steps triggered after retries were exhausted")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .register(registry)
                 .increment();
     }
@@ -175,7 +228,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         Counter.builder(COMPENSATIONS_FAILED)
                 .description("Saga rollbacks that could not complete: a compensation step itself failed, "
                         + "leaving the process partially rolled back (COMPENSATION_FAILED)")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .register(registry)
                 .increment();
     }
@@ -197,10 +250,58 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         if (registry == null || count <= 0) return;
         Counter.builder(PROCESSES_PURGED)
                 .description("Finished processes deleted by the retention purge, with everything that belonged to them")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .tag(TAG_STATUS, status == null ? UNKNOWN : status.name())
                 .register(registry)
                 .increment(count);
+    }
+
+    @Override
+    public void processOperation(String workflowDefinitionId, String operation) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(PROCESS_OPERATIONS)
+                .description("Manual operations an operator performed on live processes")
+                .tag(TAG_OPERATION, tagValue(operation))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void batchOperationFinished(String type, String outcome) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(BATCH_OPERATIONS)
+                .description("Batch operations that ended, by type and outcome (completed, failed, cancelled)")
+                .tag(TAG_TYPE, tagValue(type))
+                .tag(TAG_OUTCOME, tagValue(outcome))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void batchOperationItems(String type, String outcome, long count) {
+        var registry = registry();
+        if (registry == null || count <= 0) return;
+        Counter.builder(BATCH_OPERATION_ITEMS)
+                .description("Processes a batch operation acted on, by type and outcome (succeeded, failed, skipped)")
+                .tag(TAG_TYPE, tagValue(type))
+                .tag(TAG_OUTCOME, tagValue(outcome))
+                .register(registry)
+                .increment(count);
+    }
+
+    @Override
+    public void taskEscalated(String workflowDefinitionId, String action) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(TASK_ESCALATIONS)
+                .description("Human task escalations that fired")
+                .tag(TAG_ACTION, tagValue(action))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .register(registry)
+                .increment();
     }
 
     @Override
@@ -210,6 +311,18 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         Counter.builder(EVENTS_DEAD_LETTERED)
                 .description("Events parked on the dead-letter destination as unprocessable")
                 .tag("source", tagValue(source))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void eventRedelivered(String topic, String cause, int attempt) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(EVENTS_REDELIVERED)
+                .description("Kafka records redelivered by the consumer error handler after a retryable failure")
+                .tag("topic", tagValue(topic))
+                .tag("cause", tagValue(cause))
                 .register(registry)
                 .increment();
     }
@@ -314,19 +427,44 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         }
     }
 
+    /**
+     * One series per definition, rewritten on every observation. Definitions seen before and absent now
+     * are written as 0, so a resolved backlog shows as a drop to zero rather than a gap.
+     */
+    @Override
+    public synchronized void openIncidentsObserved(java.util.Map<String, Long> processesByDefinition) {
+        var registry = registry();
+        if (registry == null) return;
+        if (openIncidents == null) {
+            openIncidents = io.micrometer.core.instrument.MultiGauge.builder(OPEN_INCIDENTS)
+                    .description("Processes stopped on an incident (status ERROR), waiting for an operator")
+                    .register(registry);
+        }
+        // Test runs fold into one series, as on every other meter here.
+        var byTag = new java.util.HashMap<String, Long>();
+        processesByDefinition.forEach((definition, count) -> byTag.merge(definitionTag(definition), count, Long::sum));
+        openIncidentDefinitions.addAll(byTag.keySet());
+        var rows = openIncidentDefinitions.stream()
+                .map(tag -> io.micrometer.core.instrument.MultiGauge.Row.of(
+                        io.micrometer.core.instrument.Tags.of(TAG_WORKFLOW_DEFINITION_ID, tag),
+                        byTag.getOrDefault(tag, 0L)))
+                .toList();
+        openIncidents.register(new java.util.ArrayList<>(rows), true);
+    }
+
     private void processFinished(String counterName, String description, String outcome,
                                  String workflowDefinitionId, Duration duration) {
         var registry = registry();
         if (registry == null) return;
         Counter.builder(counterName)
                 .description(description)
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .register(registry)
                 .increment();
         if (duration != null && !duration.isNegative()) {
             Timer.builder(PROCESS_DURATION)
                     .description("Workflow process duration, from start to final status")
-                    .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                     .tag(TAG_OUTCOME, outcome)
                     .register(registry)
                     .record(duration);
@@ -335,6 +473,11 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
 
     private static String tagValue(String value) {
         return value != null && !value.isBlank() ? value : UNKNOWN;
+    }
+
+    /** Each test run has its own definition id; one shared tag keeps them from opening series per run. */
+    private static String definitionTag(String workflowDefinitionId) {
+        return TestRunIds.isTestRun(workflowDefinitionId) ? TestRunIds.METRIC_TAG : tagValue(workflowDefinitionId);
     }
 
     // ── Synchronous invocation ─────────────────────────────────────────────────────────────────
@@ -349,7 +492,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         registerSyncWaiting(registry);
         Counter.builder(SYNC_INVOCATIONS)
                 .description("Synchronous invocations that started a process")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .register(registry)
                 .increment();
     }
@@ -362,21 +505,21 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
         var outcomeTag = outcome == null ? UNKNOWN : outcome;
         Counter.builder(SYNC_ANSWERS)
                 .description("Synchronous callers answered, by outcome (DEADLINE = answered 202)")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .tag(TAG_OUTCOME, outcomeTag)
                 .register(registry)
                 .increment();
         if ("DEADLINE".equals(outcomeTag)) {
             Counter.builder(SYNC_DEADLINE_EXPIRED)
                     .description("Synchronous callers whose deadline passed before the reply (answered 202)")
-                    .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                     .register(registry)
                     .increment();
         }
         if (latency != null) {
             Timer.builder(SYNC_RESPONSE_LATENCY)
                     .description("From a synchronous request arriving to its answer being ready")
-                    .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                     .tag(TAG_OUTCOME, outcomeTag)
                     .publishPercentileHistogram()
                     .register(registry)
@@ -385,13 +528,75 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     }
 
     @Override
+    public void flowControlDecision(String workflowDefinitionId, String scope, String outcome) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder("eventconductor.flow.starts")
+                .description("Starts that met a startPolicy, by what it decided (started, debounced, throttled,"
+                        + " dropped, skipped, replaced, released)")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .tag("scope", scope == null ? UNKNOWN : scope.startsWith("trigger:") ? "trigger" : "start")
+                .tag(TAG_OUTCOME, outcome == null ? UNKNOWN : outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void rateLimited(String topic, String outcome) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder("eventconductor.dispatch.rate_limited")
+                .description("Tasks that waited for a permit of their topic's rate limit (deferred) and got one (released)")
+                .tag("topic", topic == null ? UNKNOWN : topic)
+                .tag(TAG_OUTCOME, outcome == null ? UNKNOWN : outcome)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void processContinuedAsNew(String workflowDefinitionId) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder("eventconductor.process.continued_as_new")
+                .description("Runs a CONTINUE_AS_NEW ended, each starting the next run of its chain")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void businessKeyReused(String workflowDefinitionId, String policy) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder("eventconductor.process.business_key_reused")
+                .description("Starts that took a business key over from an earlier run (businessKeyPolicy)")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .tag("policy", policy == null ? UNKNOWN : policy)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
     public void syncInvocationRejected(String workflowDefinitionId, String reason) {
         var registry = registry();
         if (registry == null) return;
         Counter.builder(SYNC_REJECTED)
                 .description("Synchronous invocations refused before creating anything, by reason")
-                .tag(TAG_WORKFLOW_DEFINITION_ID, tagValue(workflowDefinitionId))
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
                 .tag(TAG_REASON, reason == null ? UNKNOWN : reason)
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void processUpdateFinished(String workflowDefinitionId, String updateName, String status) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(PROCESS_UPDATES)
+                .description("Process updates by outcome (COMPLETED, REFUSED, NOT_ACCEPTED, FAILED)")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .tag("update", updateName == null ? UNKNOWN : updateName)
+                .tag("status", status == null ? UNKNOWN : status)
                 .register(registry)
                 .increment();
     }

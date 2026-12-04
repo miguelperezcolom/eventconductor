@@ -38,7 +38,7 @@ import java.util.NoSuchElementException;
  *
  * <pre>
  *   POST /workflow/api/events/{destination}?key=      a structured CloudEvent; 200 with what it did
- *   GET  /workflow/api/events/received?workflowId=&amp;limit=   the latest receipts, newest first
+ *   GET  /workflow/api/events/received?workflowId=&amp;flowKey=&amp;limit=   the latest receipts, newest first
  *   GET  /workflow/api/triggers?workflowId=&amp;q=          every trigger
  *   GET  /workflow/api/triggers/{workflowId}/{triggerId}
  *   POST /workflow/api/triggers/{workflowId}/{triggerId}/pause
@@ -92,9 +92,10 @@ public class EventRestController {
     @GetMapping("/events/received")
     public List<EventReceipt> received(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                        @RequestParam(value = "workflowId", required = false) String workflowId,
+                                       @RequestParam(value = "flowKey", required = false) String flowKey,
                                        @RequestParam(value = "limit", required = false, defaultValue = "100") int limit) {
         verifyApiKey(apiKey);
-        return eventTriggerService.received(limit, workflowId);
+        return eventTriggerService.received(limit, workflowId, flowKey);
     }
 
     @GetMapping("/triggers")
@@ -114,7 +115,8 @@ public class EventRestController {
 
     /** The body of a create or an edit. {@code id} and {@code workflowId} are only read on create. */
     public record TriggerBody(String id, String workflowId, String destination, String type, String filter,
-                              String businessKey, Map<String, Object> variables) {
+                              String businessKey, Map<String, Object> variables,
+                              io.mateu.workflow.domain.aggregates.StartPolicy startPolicy) {
     }
 
     @PostMapping("/triggers")
@@ -125,7 +127,8 @@ public class EventRestController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A JSON body is required.");
         }
         var created = eventTriggerService.create(new EventTriggerService.TriggerDraft(body.id(), body.workflowId(),
-                body.destination(), body.type(), body.filter(), body.businessKey(), body.variables()), callerContext());
+                body.destination(), body.type(), body.filter(), body.businessKey(), body.variables(), body.startPolicy()),
+                callerContext());
         return org.springframework.http.ResponseEntity
                 .created(java.net.URI.create("/workflow/api/triggers/" + created.workflowId() + "/" + created.triggerId()))
                 .body(created);
@@ -141,7 +144,7 @@ public class EventRestController {
         }
         return eventTriggerService.update(workflowId, triggerId, new EventTriggerService.TriggerDraft(triggerId,
                 body.workflowId() == null ? workflowId : body.workflowId(), body.destination(), body.type(), body.filter(),
-                body.businessKey(), body.variables()), callerContext());
+                body.businessKey(), body.variables(), body.startPolicy()), callerContext());
     }
 
     @org.springframework.web.bind.annotation.DeleteMapping("/triggers/{workflowId}/{triggerId}")

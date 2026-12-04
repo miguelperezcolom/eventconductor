@@ -17,7 +17,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -86,6 +85,33 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
     /** Null when dispatch is inline, which is the default. */
     private volatile ThreadPoolExecutor executor;
 
+    /** Workers over HTTP: asked first, takes the tasks of the topics served over HTTP. */
+    private org.springframework.beans.factory.ObjectProvider<HttpWorkerRouter> httpWorkers;
+
+    private io.mateu.workflow.application.services.VariableProtection protection =
+            io.mateu.workflow.application.services.VariableProtection.none();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void protection(io.mateu.workflow.application.services.VariableProtection protection) {
+        this.protection = protection;
+    }
+
+    /**
+     * Modules in this JVM that serve some tasks themselves — the forms engine's USER_TASKs — asked after
+     * the HTTP workers and before the {@link EmbeddedTaskExecutor}.
+     */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.inprocess.InProcessTaskRoute> routes;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void routes(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.inprocess.InProcessTaskRoute> routes) {
+        this.routes = routes;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void httpWorkers(org.springframework.beans.factory.ObjectProvider<HttpWorkerRouter> httpWorkers) {
+        this.httpWorkers = httpWorkers;
+    }
+
     public EmbeddedDownstreamEventPublisher(
             EmbeddedTaskExecutor embeddedTaskExecutor,
             // @Lazy because the host's worker is itself built with the use case this publisher
@@ -111,9 +137,11 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
             return;
         }
         var threadNumber = new AtomicInteger();
+        // A priority queue (2.33): a waiting task of a higher step priority is picked first, equal ones in
+        // the order they came. Unbounded by itself, so the capacity is enforced in publish().
         executor = new ThreadPoolExecutor(workerThreads, workerThreads,
                 0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(Math.max(1, queueCapacity)),
+                new java.util.concurrent.PriorityBlockingQueue<Runnable>(Math.max(1, Math.min(queueCapacity, 1024))),
                 runnable -> {
                     var thread = new Thread(runnable, "embedded-worker-" + threadNumber.incrementAndGet());
                     thread.setDaemon(true);
@@ -148,7 +176,15 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
 
     @Override
     public void publish(DomainEvent event, String topic) {
-        // topic is ignored, and that is the mode rather than an omission: embedded dispatch has
+        // An HTTP worker is out of process: what it leases is sealed. The embedded executor below is this
+        // JVM — the engine's own trust boundary — and gets the task in clear.
+        if (HttpWorkerRouter.taken(httpWorkers, event, topic, protection::sealEvent)) {
+            return;
+        }
+        if (takenByRoute(event, topic)) {
+            return;
+        }
+        // Otherwise topic is ignored, and that is the mode rather than an omission: embedded dispatch has
         // one EmbeddedTaskExecutor and no transport to route over, so every task goes to it
         // whatever its step names. Routing to several in-process pools would be a different
         // feature from naming a destination.
@@ -167,7 +203,35 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         }
         // A rejection here propagates: it is classified retryable, so the message stays in the
         // outbox and is offered again once the pool has room.
-        pool.execute(() -> executeOffTheCallingThread(request));
+        if (pool.getQueue().size() >= Math.max(1, queueCapacity)) {
+            throw new java.util.concurrent.RejectedExecutionException("Embedded worker queue is full ("
+                    + queueCapacity + " tasks waiting)");
+        }
+        pool.execute(new Prioritized(request.effectivePriority(), sequence.getAndIncrement(),
+                () -> executeOffTheCallingThread(request)));
+    }
+
+    private boolean takenByRoute(DomainEvent event, String topic) {
+        if (routes == null) {
+            return false;
+        }
+        return routes.orderedStream().anyMatch(route -> route.take(event, topic));
+    }
+
+    private final java.util.concurrent.atomic.AtomicLong sequence = new java.util.concurrent.atomic.AtomicLong();
+
+    /** A queued task: higher priority first, then first come. */
+    record Prioritized(int priority, long sequence, Runnable task) implements Runnable, Comparable<Prioritized> {
+        @Override
+        public void run() {
+            task.run();
+        }
+
+        @Override
+        public int compareTo(Prioritized other) {
+            int byPriority = Integer.compare(other.priority, priority);
+            return byPriority != 0 ? byPriority : Long.compare(sequence, other.sequence);
+        }
     }
 
     private void executeInline(TaskExecutionRequested request) {
@@ -201,7 +265,7 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
                     request.taskExecutionId(),
                     List.of(),
                     describe(failure),
-                    StepExecutionStatus.ERROR, false, request.attempt()));
+                    StepExecutionStatus.ERROR, false, request.attempt(), request.invocationId(), false, null));
         } catch (Exception reportingFailure) {
             // Best effort by construction: if this cannot be written the step keeps waiting, and
             // only its timeout will free it. Said out loud rather than swallowed.

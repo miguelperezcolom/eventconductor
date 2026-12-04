@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.in.scheduler;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.InvocationRepository;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -25,17 +26,30 @@ import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class InvocationRetention {
+public class InvocationRetention implements SchedulerPass {
 
     final InvocationRepository invocationRepository;
+
+    /**
+     * Optional (built by hand without it): process updates keep their idempotency key for the same
+     * {@code workflow.sync.retention}; this pass frees the expired ones (the records stay, with the process).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.ProcessUpdateRepository processUpdateRepository;
 
     @org.springframework.beans.factory.annotation.Value("${workflow.sync.purge-interval:PT10M}")
     Duration purgeInterval;
 
     private ScheduledExecutorService purger;
 
+    @org.springframework.beans.factory.annotation.Value("${" + BACKGROUND_PROPERTY + ":true}")
+    boolean background = true;
+
     @PostConstruct
     void start() {
+        if (!background) {
+            return;
+        }
         purger = Executors.newSingleThreadScheduledExecutor(runnable -> {
             var thread = new Thread(runnable, "sync-invocation-retention");
             thread.setDaemon(true);
@@ -52,12 +66,24 @@ public class InvocationRetention {
         }
     }
 
+    /** One pass: forgets the synchronous invocations whose retention has run out. */
+    @Override
+    public int runOnce() {
+        var now = EngineClock.now();
+        var purged = invocationRepository.purgeExpired(now);
+        if (purged > 0) {
+            log.info("Forgot {} expired synchronous invocations", purged);
+        }
+        var freed = processUpdateRepository == null ? 0 : processUpdateRepository.expireKeys(now);
+        if (freed > 0) {
+            log.info("Freed the idempotency keys of {} process updates past their retention", freed);
+        }
+        return purged + freed;
+    }
+
     void purgeQuietly() {
         try {
-            var purged = invocationRepository.purgeExpired(LocalDateTime.now());
-            if (purged > 0) {
-                log.info("Forgot {} expired synchronous invocations", purged);
-            }
+            runOnce();
         } catch (Exception e) {
             log.warn("Synchronous invocation retention pass failed, will try again: {}", e.getMessage());
         }

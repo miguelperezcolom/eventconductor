@@ -49,6 +49,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
                 - Puedes enviar mensajes externos (sendMessage) para reanudar procesos que esperan en un paso MESSAGE, correlacionando por businessKey o por la correlationExpression del paso.
                 - Puedes consultar analíticas de procesos por definición (getWorkflowAnalytics): recuentos por estado, tasas de finalización/error, throughput diario y duraciones media/p95 por proceso y por paso.
                 - Puedes localizar dónde se atascan los procesos (findBottleneck): paso más lento, pasos con instancias esperando y pasos con fallos.
+                - Puedes consultar el consumo de IA (tokens y coste) de un proceso (getProcessAiUsage) o por definición y modelo (getAiUsageSummary).
                 Estados posibles de un proceso: PENDING, RUNNING, PAUSED, COMPLETED, CANCELLED, ERROR.
                 Cada proceso tiene un ID único, un businessKey (clave de negocio) y un porcentaje de completado.
                 Los pasos (StepExecution) contienen el workerId que los ejecutó y su estado individual.
@@ -74,26 +75,136 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             String id, String name, String businessKey,
             String status, int completionPct, String created, String finished) {}
 
+    /**
+     * A process. {@code continuedFrom}/{@code continuedAs} link the runs of a CONTINUE_AS_NEW chain (same business
+     * key), {@code outcome} is {@code continued} for a run that handed over to the next (2.33).
+     */
     public record ProcessDetail(
             String id, String name, String businessKey, String status,
-            int completionPct, List<String> variables, List<StepSummary> steps) {}
+            int completionPct, List<String> variables, List<StepSummary> steps,
+            String continuedFrom, String continuedAs, String outcome) {
 
+        public ProcessDetail(String id, String name, String businessKey, String status,
+                             int completionPct, List<String> variables, List<StepSummary> steps) {
+            this(id, name, businessKey, status, completionPct, variables, steps, null, null, null);
+        }
+    }
+
+    /**
+     * One step execution. A loop runs a step again as a new execution ({@code iteration} 1, 2…, the
+     * earlier ones {@code superseded}); a forEach iteration names its container
+     * ({@code parentExecutionId}) and its position ({@code itemIndex}).
+     */
+    /**
+     * @param agentInvocationId AGENT steps: the invocation of the published agent; null for every other step
+     * @param agentHoldReason   AGENT steps held for review (status REVIEW_REQUIRED): TIMEOUT, CANCELLED or END when
+     *                          the engine held it, null when the agent runtime asked for the review
+     */
     public record StepSummary(
-            String id, String stepId, String status, String workerId, String startedAt) {}
+            String id, String stepId, String status, String workerId, String startedAt,
+            int iteration, boolean superseded, String parentExecutionId, Integer itemIndex,
+            String agentInvocationId, String agentHoldReason, String itemLabel) {
+
+        /** The shape before forEach labels: an iteration named by its index alone. */
+        public StepSummary(String id, String stepId, String status, String workerId, String startedAt,
+                           int iteration, boolean superseded, String parentExecutionId, Integer itemIndex,
+                           String agentInvocationId, String agentHoldReason) {
+            this(id, stepId, status, workerId, startedAt, iteration, superseded, parentExecutionId, itemIndex,
+                    agentInvocationId, agentHoldReason, null);
+        }
+
+        public StepSummary(String id, String stepId, String status, String workerId, String startedAt) {
+            this(id, stepId, status, workerId, startedAt, 0, false, null, null);
+        }
+
+        /** The shape before AGENT steps: no invocation. */
+        public StepSummary(String id, String stepId, String status, String workerId, String startedAt,
+                           int iteration, boolean superseded, String parentExecutionId, Integer itemIndex) {
+            this(id, stepId, status, workerId, startedAt, iteration, superseded, parentExecutionId, itemIndex, null, null);
+        }
+    }
 
     public record LogEntry(
             String timestamp, String stepExecutionId, String type, String message, String workerId) {}
 
-    @Tool(description = "List all workflow processes with their ID, name, business key, status and completion percentage")
+    /**
+     * The listing, for the filtered form of {@link #listProcesses}: field-injected and optional, so the
+     * tools keep their constructor (and a deployment without it keeps the unfiltered listing).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessListingService> processListing;
+
+    /** The most processes one filtered call returns. */
+    static final int MAX_PAGE_SIZE = 500;
+
+    /** Every process, unfiltered — what the tool answered before it took filters. */
     public List<ProcessSummary> listProcesses() {
-        log.info("Listing processes");
-        return processRepository.findAll().stream()
-                .map(p -> new ProcessSummary(
-                        p.getId(), p.getName(), p.getBusinessKey(),
-                        p.getStatus().name(), p.getCompletionPercentage(),
-                        p.getCreated() != null ? p.getCreated().toString() : null,
-                        p.getFinished() != null ? p.getFinished().toString() : null))
+        return listProcesses(null, null, null, null, null, null);
+    }
+
+    @Tool(description = "List workflow processes with their ID, name, business key, status and completion"
+            + " percentage. With no argument it lists every process. Optional filters, all ANDed: workflowDefinitionId;"
+            + " status (comma-separated: RUNNING,ERROR); tag (processes of the definitions carrying it); query —"
+            + " search-attribute conditions joined by AND, e.g. customerId = \"C-9\" AND amount > 100 (operators ="
+            + " > >= < <=; the attributes are the ones the definitions declare in searchAttributes). With a filter the"
+            + " answer is one page, newest first: page (0-based) and size (default 100, at most 500).")
+    public List<ProcessSummary> listProcesses(
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes of this definition") String workflowDefinitionId,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Comma-separated statuses") String status,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes of the definitions carrying this tag") String tag,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Search-attribute conditions: name = value AND name > value") String query,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "0-based page") Integer page,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Page size, at most 500") Integer size) {
+        var listing = processListing == null ? null : processListing.getIfAvailable();
+        var filtered = !isBlank(workflowDefinitionId) || !isBlank(status) || !isBlank(tag) || !isBlank(query);
+        if (!filtered || listing == null) {
+            log.info("Listing processes");
+            return processRepository.findAll().stream()
+                    .map(p -> new ProcessSummary(
+                            p.getId(), p.getName(), p.getBusinessKey(),
+                            p.getStatus().name(), p.getCompletionPercentage(),
+                            p.getCreated() != null ? p.getCreated().toString() : null,
+                            p.getFinished() != null ? p.getFinished().toString() : null))
+                    .toList();
+        }
+        log.info("Listing processes, definition={} status={} tag={} query={}", workflowDefinitionId, status, tag, query);
+        InputLimits.checkIdentifier(workflowDefinitionId, "workflowDefinitionId");
+        InputLimits.checkIdentifier(tag, "tag");
+        var filter = new io.mateu.workflow.application.out.ProcessListingFilter(null, false,
+                isBlank(workflowDefinitionId) ? null : workflowDefinitionId.trim(), statusesOf(status), null, null, null,
+                listing.definitionsTagged(isBlank(tag) ? null : tag.trim()),
+                io.mateu.workflow.search.SearchQuery.parse(query));
+        var pageSize = size == null || size <= 0 ? 100 : Math.min(size, MAX_PAGE_SIZE);
+        return listing.search(filter, page == null || page < 0 ? 0 : page, pageSize).content().stream()
+                .map(p -> new ProcessSummary(p.id(), p.name(), p.businessKey(), p.status().name(),
+                        p.completionPercentage(),
+                        p.created() != null ? p.created().toString() : null,
+                        p.finished() != null ? p.finished().toString() : null))
                 .toList();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    /** Comma-separated statuses; an unknown one is refused with the ones there are. */
+    private static java.util.Set<io.mateu.workflow.domain.aggregates.ProcessStatus> statusesOf(String raw) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        var statuses = java.util.EnumSet.noneOf(io.mateu.workflow.domain.aggregates.ProcessStatus.class);
+        for (var token : raw.split(",")) {
+            if (token.isBlank()) {
+                continue;
+            }
+            try {
+                statuses.add(io.mateu.workflow.domain.aggregates.ProcessStatus.valueOf(token.trim().toUpperCase(java.util.Locale.ROOT)));
+            } catch (IllegalArgumentException unknown) {
+                throw new IllegalArgumentException("Unknown status '" + token.trim() + "'; one of "
+                        + java.util.Arrays.toString(io.mateu.workflow.domain.aggregates.ProcessStatus.values()));
+            }
+        }
+        return statuses.isEmpty() ? null : statuses;
     }
 
     @Tool(description = "Get full details of a workflow process including variables and step executions")
@@ -105,22 +216,34 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
                 .map(s -> new StepSummary(
                         s.getId(), s.getStepId(), s.getStatus().name(),
                         s.getWorkerId(),
-                        s.getStartedAt() != null ? s.getStartedAt().toString() : null))
+                        s.getStartedAt() != null ? s.getStartedAt().toString() : null,
+                        s.getIteration(), s.isSuperseded(), s.getParentExecutionId(), s.getItemIndex(),
+                        s.getInvocationId(), s.getAgentHoldReason(), s.getItemLabel()))
                 .toList();
-        var vars = process.getVariables() != null
-                ? process.getVariables().stream().map(v -> v.name() + "=" + v.value()).toList()
-                : List.<String>of();
+        // A sensitive variable's value reads as the mask: revealing it is revealProcessVariable, audited.
+        var vars = io.mateu.workflow.application.services.SensitiveVariableMasking.variables(process).stream()
+                .map(v -> v.name() + "=" + v.value()).toList();
         return new ProcessDetail(
                 process.getId(), process.getName(), process.getBusinessKey(),
-                process.getStatus().name(), process.getCompletionPercentage(), vars, steps);
+                process.getStatus().name(), process.getCompletionPercentage(), vars, steps,
+                process.getContinuedFromProcessId(), process.getContinuedAsProcessId(), process.outcome());
     }
 
-    @Tool(description = "Find a workflow process by its business key")
+    @Tool(description = "Find a workflow process by its business key — the run that holds the key now (with a"
+            + " CONTINUE_AS_NEW chain or a businessKeyPolicy that reuses keys, the latest run; see listRunsOfBusinessKey)")
     public ProcessDetail findProcessByBusinessKey(String businessKey) {
         log.info("Finding process by business key " + businessKey);
         Process process = processRepository.findByBusinessKey(businessKey)
                 .orElseThrow(() -> new IllegalArgumentException("No process found for business key: " + businessKey));
         return getProcessDetails(process.getId());
+    }
+
+    @Tool(description = "Every run that has had a business key, oldest first: the runs of a CONTINUE_AS_NEW chain"
+            + " (linked by continuedFrom/continuedAs) or the runs a businessKeyPolicy let reuse the key.")
+    public List<ProcessDetail> listRunsOfBusinessKey(String businessKey) {
+        return processRepository.findAllByBusinessKey(businessKey).stream()
+                .map(run -> getProcessDetails(run.getId()))
+                .toList();
     }
 
     public record ProcessIndexEntry(
@@ -157,6 +280,40 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
                 row.started() != null ? row.started().toString() : null,
                 row.finished() != null ? row.finished().toString() : null,
                 row.shardId());
+    }
+
+    /** Optional (field-injected, so a hand-built tool object keeps compiling): the AI usage ledger. */
+    private io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAiUsageService(io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        this.aiUsageService = aiUsageService;
+    }
+
+    @Tool(description = "What a workflow process's steps spent on models (LLM_CALL, AGENT and any worker that"
+            + " reports usage): total input/output tokens and cost per currency, the breakdown per model, and one"
+            + " record per step attempt and model. Usage that could not be priced counts in the tokens only.")
+    public io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage getProcessAiUsage(String processId) {
+        processRepository.findById(processId)
+                .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
+        if (aiUsageService == null) {
+            return new io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage(processId,
+                    io.mateu.workflow.application.aiusage.AiUsageService.Totals.of(List.of()), List.of(), List.of());
+        }
+        return aiUsageService.usageOf(processId);
+    }
+
+    @Tool(description = "Model tokens and cost per workflow definition and model over the last N days"
+            + " (lastDays defaults to 30; 0 for all time). Leave workflowDefinitionId empty for every definition.")
+    public List<io.mateu.workflow.application.out.AiUsageRepository.SummaryRow> getAiUsageSummary(
+            String workflowDefinitionId, Integer lastDays) {
+        if (aiUsageService == null) {
+            return List.of();
+        }
+        int days = lastDays == null ? 30 : lastDays;
+        var from = days <= 0 ? null : io.mateu.workflow.time.EngineClock.now().minusDays(days);
+        return aiUsageService.summary(workflowDefinitionId == null || workflowDefinitionId.isBlank()
+                ? null : workflowDefinitionId, from, null);
     }
 
     @Tool(description = "Get log messages for a workflow process")

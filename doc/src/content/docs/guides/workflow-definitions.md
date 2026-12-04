@@ -3,14 +3,19 @@ title: Workflow Definitions
 description: The EventConductor workflow DSL — steps, branching, retries, and more. Supports JSON and YAML.
 ---
 
-Workflow definitions describe the steps of a business process. They can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`), are version-controlled, and are reviewable in a pull request.
+Workflow definitions describe the steps of a business process. They can be written in **JSON** or **YAML**, are version-controlled, and are reviewable in a pull request. Name them **`*.ec.yaml`** (recommended) — see [File names](#file-names).
 
-In `embedded` + `memory` mode, definitions are loaded from `classpath:/workflows/` at startup. In `jpa` persistence mode, they can also be imported from Git — either at startup, on demand via the MCP tool `importWorkflowDefinitionsFromGit`, or automatically via a **git webhook** (GitHub, GitLab, Bitbucket or generic).
+Definitions are loaded from `classpath:/workflows/` at startup, in every mode. They can also be imported from Git (with `memory` persistence into the in-memory store, so they are imported again at every start; with `jpa` into the database) — either at startup, on demand via the MCP tool `importWorkflowDefinitionsFromGit`, or automatically via a **git webhook** (GitHub, GitLab, Bitbucket or generic).
+
+`classpath:/workflows/` means the `workflows/` directory of **every** classpath root — `target/classes`, `target/test-classes`, and any jar that ships one — not only the first. When the same definition `id` is found in more than one of them, **the first on the classpath wins**, the order the JVM resolves classes in: under Maven and Gradle test output comes before main output, so in a test run `src/test/resources/workflows/order.ec.yaml` overrides a definition with the same id in `src/main/resources/workflows/`, and both beat one packaged in a dependency. A shadowed copy whose content differs is logged as a warning naming both files. (A stale file left in `target/test-classes/workflows/` still overrides by the same rule — `mvn clean` removes it.)
+
+With `jpa` persistence, a definition is versioned by its content: saving or importing it records a new version only when what it runs changed. Re-importing the same content — at every boot, or from Git after the classpath import loaded it — records nothing, whatever the source.
 
 ## IDE support
 
 Add a `$schema` reference to your JSON files to enable autocomplete and inline validation in IntelliJ, VS Code, and any other JSON Schema-aware editor:
 
+<!-- ec-example: skip -->
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json",
@@ -33,8 +38,22 @@ As a fallback, configure the schema association manually in your editor (Intelli
 
 Both formats are fully equivalent — use whichever fits your team's conventions.
 
+### File names
+
+**Name definitions `*.ec.yaml` (recommended)** — `hotel-booking.ec.yaml`, `order.ec.yaml`. It is
+plain YAML to every tool (editors, linters, diff viewers), and the suffix says what the file is: both
+[IDE plugins](/guides/ide-plugins/#file-names-ecyaml-recommended) open it in the graph editor with
+workflow-schema validation, the engine loads it from `classpath:/workflows/`, directories and Git,
+and `mvn eventconductor:validate` checks it. The compound suffix is not part of the id: a file that
+declares no `id` derives `hotel-booking` from `hotel-booking.ec.yaml`.
+
+Also accepted, and equivalent: `.ec` (JSON or YAML, sniffed from the content), `*.workflow.yaml`,
+and plain `.yaml` / `.yml` / `.json`. `order.ec`, `order.workflow.yaml`, `order.ec.yaml` and
+`order.yaml` all derive the id `order`, so renaming between them changes nothing for a definition.
+
 **JSON:**
 
+<!-- ec-example: skip -->
 ```json
 {
   "id": "my-workflow",
@@ -50,6 +69,7 @@ Both formats are fully equivalent — use whichever fits your team's conventions
 
 **YAML:**
 
+<!-- ec-example: skip -->
 ```yaml
 id: my-workflow
 name: My Workflow
@@ -69,18 +89,23 @@ steps: [...]
 | `name` | string | Human-readable name |
 | `version` | integer | **Ignored for numbering.** The engine assigns versions itself on each content change (see [Versioning](#versioning)); any value here is not authoritative and is overwritten |
 | `description` | string | Optional description |
-| `tags` | array | Optional tags, short labels for finding and grouping definitions and their processes in the console (`[billing, team:payments]`; letters, digits, `.`, `_`, `:`, `/`, `-`). Metadata: changing them mints no version. The Definitions page lists and searches them; the Processes page filters by **Tag** |
+| `tags` | array | Optional tags, short labels for finding and grouping definitions and their processes in the console (`[billing, team:payments]`; letters, digits, `.`, `_`, `:`, `/`, `-`). Metadata: changing them mints no version. The Definitions page lists and searches them; the Processes page filters by **Tag**, as does the [REST listing](/reference/processes-rest-api/#listing) (`?tag=`) |
 | `retention` | string \| object | How long a finished process is kept before the purge deletes it, counted from its end: `P30D` for every terminal status, or one per status (`{completed: P30D, error: P180D}`); `forever` keeps them. Unset: the engine defaults decide, and they are off unless configured. Metadata: changing it mints no version. See [Process retention](#process-retention) |
-| `paused` | boolean | Runtime flag — **not authored in the `.ec`**. Toggled at runtime (UI, `PauseWorkflowUseCase`/`ResumeWorkflowUseCase`, MCP). While `true`, all the definition's processes are held and new instances (cron included) are created born-`PAUSED`. Kept in the schema (default `false`) only so exported definitions round-trip |
-| `status` | string | `ACTIVE` (default), `DISABLED` or `ARCHIVED`. **Authored in the `.ec`**, and a floor: an operator can take a workflow out of service at runtime, but cannot put one into service that its own definition closes. This is how a definition lives in the repository without being live |
+| `sensitiveVariables` | string[] | Variables whose values are sensitive — names or globs (`[cardNumber, "patient.*"]`): stored and transported only encrypted (needs `workflow.encryption.keys.<id>`), masked in the console, REST and MCP and revealed only on an audited request, never a search attribute, kept out of LLM prompts unless the step opts in. Part of the version. See [Sensitive data and encryption](/guides/sensitive-data-and-encryption/) |
+| `searchAttributes` | object | Named values every process is indexed by, computed from its variables: `customerId: "${customerId}"` (a keyword) or `amount: { value: "${total}", type: number }` — types `keyword`, `text`, `number`, `date`, `bool`; at most 20. Part of the version. See [Searching and bulk operations](/guides/searching-and-bulk-operations/) |
+| `updates` | array | Named updates a running process accepts — validated writes that answer with a result: `{name, accepts (JSON Schema), acceptedWhile, validate, set, completes, reply \| replyTemplate, sensitive}`. Part of the version. See [Updating running processes](/guides/updating-running-processes/) |
+| `paused` | boolean | Runtime flag — **not authored in the definition file**. Toggled at runtime (UI, `PauseWorkflowUseCase`/`ResumeWorkflowUseCase`, MCP). While `true`, all the definition's processes are held and new instances (cron included) are created born-`PAUSED`. Kept in the schema (default `false`) only so exported definitions round-trip |
+| `status` | string | `ACTIVE` (default), `DISABLED` or `ARCHIVED`. **Authored in the definition file**, and a floor: an operator can take a workflow out of service at runtime, but cannot put one into service that its own definition closes. This is how a definition lives in the repository without being live |
 | `disabled`, `archived` | boolean | The older way of saying the same thing, still read: `disabled: true` means `status: DISABLED`, `archived: true` means `status: ARCHIVED` |
 | `limitConcurrentExecutions` | boolean | Cap concurrent running instances |
 | `maxConcurrentExecutions` | integer | Max instances (if limit enabled) |
 | `enqueueOnLimit` | boolean | Queue new instances when limit reached |
 | `cronExpression` | string | Spring cron expression (six fields, seconds first). Unless the definition is disabled or archived, the engine creates a process instance at each occurrence. `null` = no scheduled starts |
-| `triggers` | array | Event triggers, each `{id?, destination, type, filter?, businessKey?, variables?}`: the domain events (CloudEvents) that start a process of this definition — a logical destination, a type (`*` wildcards), a JEXL filter, and templates over the event for the business key and the initial variables. Each event starts at most one process per trigger. The same entries, naming their workflow, can live in an `events.yaml` next to the definitions. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |
+| `triggers` | array | Event triggers, each `{id?, destination, type, filter?, businessKey?, variables?}`: the domain events (CloudEvents) that start a process of this definition — a logical destination, a type (`*` wildcards), a JEXL filter, and templates over the event for the business key and the initial variables. Each event starts at most one process per trigger. An optional `startPolicy` (debounce, throttle, singleton per key; see [Flow control](/guides/flow-control/)) controls the trigger's starts. The same entries, naming their workflow, can live in an `events.yaml` next to the definitions. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |
+| `startPolicy` | object | Per-key flow control of this definition's starts — `{key?, debounce?, throttle?: {limit, period, onLimit?: queue\|drop}, singleton?: skip\|replace}` — applied to `POST /workflow/api/processes`, synchronous invocation, and the triggers without a policy of their own. A trigger can carry its own `startPolicy` (key over the event). See [Flow control](/guides/flow-control/) |
+| `businessKeyPolicy` | string | Whether a start may reuse a business key a run of this definition already holds: `unique` (default), `allowAfterFinished`, `allowAfterFailed`, `terminateRunning`. Applies to every start path. See [Long-running processes](/guides/long-running-processes/#businesskeypolicy) |
 | `schedules` | array | Scheduled starts, each `{id?, cron, zone?, variables?}`: an optional name (one schedule per id), a Spring cron, an optional IANA zone (default `workflow.time.zone`) and the initial process variables. Coexists with `cronExpression`; entries can also live in a `cron.yaml` next to the definitions (see [Starting a process](/guides/starting-a-process/#schedules-with-parameters)) |
-| `defaultMaxStepExecutions` | integer | Default cap on how many times each step may successfully run within one process instance; a step's own `maxSuccessfulExecutions` overrides it. `0` or `null` = unbounded |
+| `defaultMaxStepExecutions` | integer | Default cap on how many times each step may successfully run within one process instance; a step's own `maxSuccessfulExecutions` overrides it. Enforced when a `repeat` or `loopBack` would run a step again (see [Loops and Multi-Instance](/guides/loops-and-multi-instance/#caps)). `0` or `null` = no cap of its own |
 | `maxSteps` | integer | Cap on the total number of step executions one process instance may ever hold, runtime injections included (see [Dynamic Workflows](/guides/dynamic-workflows/)). `0` or `null` falls back to the engine-wide `workflow.dynamic.max-steps-per-process` default; any positive value overrides it for this definition's processes |
 | `layout` | object | Where each step's node sits on the diagram, keyed by step id: `{x, y}` in whole pixels. Written by the graph editor as you drag, not by hand. Absent means the graph is laid out automatically (see [Diagram layout](#diagram-layout)) |
 
@@ -90,11 +115,15 @@ A workflow's graph is laid out automatically unless somebody has arranged it. Dr
 graph editor — VS Code or IntelliJ — and the arrangement is written into the file under `layout`:
 
 ```yaml
+id: payment
+name: Payment
 steps:
   - id: start
     type: START
+    name: Start
   - id: charge
     type: ACTION
+    name: Charge
     preconditionStepId: start
 
 layout:
@@ -126,7 +155,7 @@ coordinate, not a broken workflow.
 
 ### Runtime state
 
-Definitions are **authored as `.ec` files** (edited with the [IDE plugins](/guides/ide-plugins/))
+Definitions are **authored as files** — `*.ec.yaml` recommended (edited with the [IDE plugins](/guides/ide-plugins/))
 and imported — they are never edited in the management UI. The UI toggles runtime state:
 
 | Action | Effect |
@@ -143,7 +172,7 @@ accepts new instances — they are born paused — while a disabled one accepts 
 be both.
 
 **The file and the runtime are two answers to the same question, and the stricter one wins.** The
-engine keeps them apart: what the `.ec` declares in `status`, and what an operator has done. A
+engine keeps them apart: what the definition file declares in `status`, and what an operator has done. A
 re-import replaces the declaration and leaves the runtime state alone, so it no longer puts back
 into service anything that had been disabled; and **Enable** is refused — and not offered — for a
 workflow whose own definition says `DISABLED` or `ARCHIVED`. Change that in the file and import it
@@ -228,7 +257,7 @@ immutable version: an incrementing number (starting at **1**), a **creation time
 frozen JSON snapshot. Re-importing an unchanged definition, or a runtime toggle (pause/disable/
 archive), records **nothing** — only a real content change bumps the version.
 
-Because numbering is engine-owned, the `version` field authored in the `.ec` is **ignored** for
+Because numbering is engine-owned, the `version` field authored in the definition file is **ignored** for
 numbering (and overwritten on the head record). Every process instance already captures the version
 it was created with, so the engine can attribute each running or finished process to the exact
 version it ran.
@@ -255,7 +284,7 @@ workflow:
 
 or, in the standalone app, `WORKFLOW_DEFINITIONS_DIRS=/definitions/workflows` (comma-separated).
 
-Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.ec` files, and every file
+Each directory is scanned recursively for `.ec.yaml` / `.yaml` / `.yml` / `.json` / `.ec` files, and every file
 that has both `name` and `steps` is imported. A directory that is not there is reported as an
 error rather than passed over in silence — the failure this saves you from is a typo in a mount
 path, an engine that starts clean, and an empty definition list for no stated reason.
@@ -266,7 +295,7 @@ they are for a repository, and tracked separately per directory.
 ### A file that declares no `id`
 
 `id` is optional, and a file that leaves it out is given one **derived from its path** relative to
-the scan root: `sagas/onboarding.ec` becomes `sagas.onboarding`, with the separators as dots because
+the scan root: `sagas/onboarding.ec.yaml` becomes `sagas.onboarding`, with the separators as dots because
 an id travels in URLs and in event payloads, where a slash is a separator.
 
 The point of deriving it rather than generating one is that it is the same next time. Until 2.2.2 it
@@ -301,7 +330,7 @@ can be configured at once.
 
 ## Importing from Git
 
-When `workflow.persistence=jpa`, EventConductor can clone one or more Git repositories at startup and import every `.json` / `.yaml` / `.yml` / `.ec` file that contains a valid workflow definition (i.e. has both `name` and `steps` fields).
+EventConductor can clone one or more Git repositories at startup (any `workflow.persistence`: with `memory` the imported definitions live in the heap and are imported again on every start; with `jpa` they are stored, versioned and pruned across restarts) and import every `.json` / `.yaml` / `.yml` / `.ec` file that contains a valid workflow definition (i.e. has both `name` and `steps` fields).
 
 ### Configuration
 
@@ -413,7 +442,10 @@ archiving.
 | `retries` | integer | `0` | Auto-retry attempts on ERROR or TIMEOUT |
 | `compensable` | boolean | `false` | Trigger compensation step on failure |
 | `compensationStepId` | string | — | Step to run as compensation (required when `compensable: true`) |
-| `maxSuccessfulExecutions` | integer | `0` | Cap on successful runs of this step per process instance; `0` inherits the workflow's `defaultMaxStepExecutions` |
+| `maxSuccessfulExecutions` | integer | `0` | Cap on successful runs of this step per process instance, enforced when a loop would run it again; `0` inherits the workflow's `defaultMaxStepExecutions` |
+| `forEach` | object | — | Run the step once per item of a list — `{items, as?, indexAs?, mode?, maxConcurrency?, output?, outputElement?, completion?}` (ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE). See [Loops and Multi-Instance](/guides/loops-and-multi-instance/) |
+| `repeat` | object | — | Run the step again until a condition holds — `{until, maxIterations, delay?}` |
+| `loopBack` | object | — | An explicit back-edge: run the steps from `to` to here again while `while` holds — `{to, while?, maxIterations, delay?}`. Ordinary precondition cycles stay an error |
 | `joinType` | enum | `AND` | JOIN only: `AND` (default) is a synchronizing join that waits for **all** incoming branches; `XOR` is an exclusive join that proceeds on **any one**. Null/absent = `AND` |
 
 See [Step Types](/reference/step-types/) for the semantics of each type.
@@ -454,11 +486,12 @@ Beyond the JSON schema, the engine checks these invariants when a definition is 
 - **Reachability (roots rule)** — a step with no preconditions never starts by itself, so it must be something that another mechanism starts: a `START`, a `WAIT_FOR_MESSAGE` that begins a flow, or a step named as some other step's `compensationStepId` (started by the rollback pipeline). Anything else with no preconditions is rejected — nothing would ever start it. Conversely, a `START` step must have **no** preconditions.
 - **At most one START** — a workflow has a single entry point (or enters via `WAIT_FOR_MESSAGE`); more than one `START` is rejected. Multiple `END` steps are fine — a flow may finish through several distinct outcomes.
 - **Precondition cycles** — the precondition graph must be acyclic (A waits for B waits for … waits for A would deadlock). Steps may declare several preconditions, so the check is a DFS over the multi-edge graph.
+- **Loops and multi-instance** — a loop is declared, never drawn as a cycle: `forEach`, `repeat` and `loopBack` are checked by the shared `LoopRules` (the step types that may carry them, `loopBack.to` upstream of its step, no REPLY or END inside a loop's section, loops nested or apart, required `maxIterations`) and their JEXL must parse. See [Loops and Multi-Instance](/guides/loops-and-multi-instance/#rules).
 - **TIMER required fields** — a `TIMER` step must define a positive `duration` or a non-blank `untilVariable`.
 - **Message required fields** — a `WAIT_FOR_MESSAGE` or `SEND_MESSAGE` step must define a non-blank `messageName` **and** a non-blank `correlationExpression`.
 - **PROCESS required fields** — a `PROCESS` step must define a `childWorkflowDefinitionId`, and it must differ from the workflow's own id (direct self-recursion is rejected).
 
-The [Maven plugin](/reference/maven-plugin/) mirrors the structural checks (duplicate/dangling/self references, the roots rule, START-without-preconditions, multi-edge cycle detection, the PROCESS child id) at build time; the TIMER/message value checks are only verified at engine load.
+The [Maven plugin](/reference/maven-plugin/) mirrors the structural checks (duplicate/dangling/self references, the roots rule, START-without-preconditions, multi-edge cycle detection, the PROCESS child id, the loop and multi-instance rules) at build time; the TIMER/message value checks are only verified at engine load.
 
 :::tip[Gateway-model guidance (warnings, not errors)]
 The engine also logs non-fatal **warnings** nudging you toward the gateway model: a normal step

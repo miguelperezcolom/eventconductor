@@ -4,8 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
-import com.networknt.schema.SchemaRegistry;
-import com.networknt.schema.SpecificationVersion;
+import io.mateu.workflow.analysis.DefinitionSchemas;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +13,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
@@ -32,6 +32,9 @@ public class WorkflowDefinitionValidator {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private Schema schema;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.mateu.workflow.application.out.WorkflowAgentCatalogue agentCatalogue;
+
     @PostConstruct
     void init() throws IOException {
         schema();
@@ -49,7 +52,7 @@ public class WorkflowDefinitionValidator {
     private synchronized Schema schema() throws IOException {
         if (schema == null) {
             try (var stream = new ClassPathResource(SCHEMA_RESOURCE).getInputStream()) {
-                schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_7).getSchema(stream);
+                schema = DefinitionSchemas.registry().getSchema(stream);
                 log.debug("Loaded workflow definition JSON schema from classpath:{}", SCHEMA_RESOURCE);
             }
         }
@@ -77,6 +80,18 @@ public class WorkflowDefinitionValidator {
         if (document == null) {
             return;
         }
+        // A removed step type would only read as "not in the enum" to the schema: say what replaced it.
+        var steps = document.get("steps");
+        if (steps != null && steps.isArray()) {
+            for (var step : steps) {
+                var type = step.path("type").asText(null);
+                var removed = io.mateu.workflow.analysis.RemovedStepTypes.violation(step.path("id").asText("?"), type);
+                if (removed.isPresent()) {
+                    throw new WorkflowDefinitionValidationException(
+                            "Workflow definition file '" + source + "' is invalid:\n" + removed.get());
+                }
+            }
+        }
         try {
             var violations = schema().validate(document.toString(), InputFormat.JSON);
             if (!violations.isEmpty()) {
@@ -94,8 +109,52 @@ public class WorkflowDefinitionValidator {
         }
     }
 
+    /**
+     * The encryption the engine runs with — what a definition declaring sensitive variables needs. Absent
+     * (a validator built by hand) means none is configured.
+     */
+    private io.mateu.workflow.crypto.VariableEncryption encryption = io.mateu.workflow.crypto.VariableEncryption.DISABLED;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void encryption(io.mateu.workflow.crypto.VariableEncryption encryption) {
+        this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
+    }
+
+    /**
+     * Every AGENT step names an agent the catalogue publishes, with capabilities it allows — checked wherever a
+     * definition is stored (the JPA repository through {@link #validate}, the classpath repository of memory
+     * mode as it loads and saves). No catalogue configured and an AGENT step: refused.
+     */
+    public static void requirePublishedAgents(WorkflowDefinition definition,
+                                              io.mateu.workflow.application.out.WorkflowAgentCatalogue agentCatalogue) {
+        if (definition.steps() != null) allSteps(definition.steps()).stream()
+                .filter(step -> step != null && step.type() == io.mateu.workflow.domain.aggregates.StepType.AGENT)
+                .forEach(step -> {
+                    if (agentCatalogue == null) throw new WorkflowDefinitionValidationException("Workflow agent catalogue is not configured");
+                    try { agentCatalogue.validate(step.agent()); }
+                    catch (RuntimeException failure) { throw new WorkflowDefinitionValidationException(
+                            "Invalid AGENT step '" + step.id() + "': " + failure.getMessage(), failure); }
+                });
+    }
+
+    /** {@code steps} and, depth first, the steps of every PROCESS step's inline body among them. */
+    static List<io.mateu.workflow.domain.aggregates.Step> allSteps(List<io.mateu.workflow.domain.aggregates.Step> steps) {
+        var all = new java.util.ArrayList<io.mateu.workflow.domain.aggregates.Step>();
+        if (steps != null) {
+            for (var step : steps) {
+                all.add(step);
+                if (step != null) {
+                    all.addAll(allSteps(step.steps()));
+                }
+            }
+        }
+        return all;
+    }
+
     public void validate(WorkflowDefinition definition) {
         definition.checkInvariants();
+        requireKeysFor(definition, encryption);
+        requirePublishedAgents(definition, agentCatalogue);
         // Non-fatal guidance toward the FORK/JOIN gateway model (compensation-aware).
         definition.topologyWarnings().forEach(w ->
                 log.warn("Workflow definition '{}': {}", definition.name(), w));
@@ -119,6 +178,22 @@ public class WorkflowDefinitionValidator {
         } catch (Exception e) {
             throw new WorkflowDefinitionValidationException(
                     "Could not validate workflow definition: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * A definition that declares sensitive variables is refused by an engine with no encryption key: it would
+     * store and transport them in clear, which is exactly what declaring them is meant to prevent. Checked at
+     * every door a definition comes in through — the classpath and directory imports at startup, the git
+     * import, the REST API and the console.
+     */
+    public static void requireKeysFor(WorkflowDefinition definition, io.mateu.workflow.crypto.VariableEncryption encryption) {
+        if (definition.declaresSensitiveVariables() && (encryption == null || !encryption.enabled())) {
+            throw new WorkflowDefinitionValidationException("Workflow definition '" + definition.name()
+                    + "' declares sensitive variables " + definition.sensitiveVariablePatterns()
+                    + " but no encryption key is configured: set workflow.encryption.keys.<id> (base64 of 32 bytes,"
+                    + " e.g. openssl rand -base64 32) and, with several keys, workflow.encryption.active-key —"
+                    + " or provide a VariableCodec / EncryptionKeySource bean.");
         }
     }
 

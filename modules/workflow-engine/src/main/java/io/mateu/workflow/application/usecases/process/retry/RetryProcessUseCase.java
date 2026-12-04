@@ -61,9 +61,14 @@ public class RetryProcessUseCase {
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
     }
 
+    /** Whether a process in {@code status} can be retried: ERROR or CANCELLED. Shared with the REST API. */
+    public static boolean acceptsFrom(ProcessStatus status) {
+        return status != null && RESUMABLE.contains(status);
+    }
+
     private void doHandle(RetryProcessCommand command) {
         var process = processRepository.findById(command.processId()).orElseThrow();
-        if (!RESUMABLE.contains(process.getStatus())) {
+        if (!acceptsFrom(process.getStatus())) {
             log.warn("Process {} cannot be retried from status {} — ignoring",
                     process.getId(), process.getStatus());
             return;
@@ -72,7 +77,11 @@ public class RetryProcessUseCase {
         var revivable = ProcessStatus.CANCELLED.equals(process.getStatus())
                 ? FAILED_OR_CANCELLED : FAILED;
 
-        var stepExecutions = stepExecutionRepository.findByProcess(process);
+        // The current execution of each step: a failed forEach is retried through its container, which
+        // re-runs the failed iterations itself; a loop's earlier passes are history.
+        var stepExecutions = io.mateu.workflow.domain.services.StepExecutions.current(
+                stepExecutionRepository.findByProcess(process));
+        if (stepExecutionRepository.findByProcess(process).stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
         boolean changed = false;
         for (var stepExecution : stepExecutions) {
             if (revivable.contains(stepExecution.getStatus())) {

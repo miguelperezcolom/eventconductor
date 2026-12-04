@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.process.resume;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.ProcessRepository;
@@ -51,9 +52,18 @@ public class ResumeProcessUseCase {
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
     }
 
+    /** Whether a process in {@code status} can be resumed: PAUSED only. Shared with the REST API. */
+    public static boolean acceptsFrom(ProcessStatus status) {
+        return ProcessStatus.PAUSED.equals(status);
+    }
+
     private void doHandle(ResumeProcessCommand command) {
         var process = processRepository.findById(command.processId()).orElseThrow();
-        if (!ProcessStatus.PAUSED.equals(process.getStatus())) {
+        if (stepExecutionRepository.findByProcess(process).stream().anyMatch(step ->
+                step.getStatus() == io.mateu.workflow.domain.aggregates.StepExecutionStatus.REVIEW_REQUIRED)) {
+            throw new IllegalStateException("Reconcile the agent invocation before resuming");
+        }
+        if (!acceptsFrom(process.getStatus())) {
             log.warn("Process {} cannot be resumed from status {} — ignoring",
                     process.getId(), process.getStatus());
             return;
@@ -61,7 +71,7 @@ public class ResumeProcessUseCase {
 
         var pauseDuration = process.getPausedAt() == null
                 ? Duration.ZERO
-                : Duration.between(process.getPausedAt(), LocalDateTime.now());
+                : Duration.between(process.getPausedAt(), EngineClock.now());
 
         // Shift the in-flight step clocks BEFORE the process becomes RUNNING again, so a
         // concurrent scheduler scan cannot fire a timer/timeout in between with the stale
@@ -78,7 +88,7 @@ public class ResumeProcessUseCase {
 
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
-                LocalDateTime.now(),
+                EngineClock.now(),
                 process.getId(),
                 null,
                 MessageType.Info.name(),

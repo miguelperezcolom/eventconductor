@@ -84,7 +84,29 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 .withSchedules(schedulesFromJson(entity.getSchedulesJson()))
                 .withTriggers(triggersFromJson(entity.getTriggersJson()))
                 .withTags(tagsFromJson(entity.getTagsJson()))
-                .withRetention(retentionFromJson(entity.getRetentionJson()));
+                .withRetention(retentionFromJson(entity.getRetentionJson()))
+                .withSearchAttributes(searchAttributesFromJson(entity.getSearchAttributesJson()))
+                .withSensitiveVariables(sensitiveVariablesFromJson(entity.getSensitiveVariablesJson()))
+                .withUpdates(updatesFromJson(entity.getUpdatesJson()))
+                .withStartPolicy(startPolicyFromJson(entity.getStartPolicyJson()))
+                .withBusinessKeyPolicy(entity.getBusinessKeyPolicy());
+    }
+
+    /** The stored sensitive variables, or null when the definition declares none (read leniently, like the tags). */
+    private static List<String> sensitiveVariablesFromJson(String json) {
+        return tagsFromJson(json);
+    }
+
+    /** The stored start policy, or null when the definition declares none (read leniently). */
+    private static io.mateu.workflow.domain.aggregates.StartPolicy startPolicyFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.readValue(json, io.mateu.workflow.domain.aggregates.StartPolicy.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** The stored process-level lock, or null when the definition declares none (read leniently). */
@@ -158,6 +180,54 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
         }
     }
 
+    /** The stored search attributes as the file wrote them, or null when there are none (read leniently). */
+    @SuppressWarnings("unchecked")
+    static java.util.Map<String, Object> searchAttributesFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.readValue(json, java.util.LinkedHashMap.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String searchAttributesToJson(java.util.Map<String, Object> searchAttributes) {
+        if (searchAttributes == null) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.writeValueAsString(searchAttributes);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not serialise the search attributes " + searchAttributes, e);
+        }
+    }
+
+    /** The stored updates, or null when there are none (read leniently, like the triggers). */
+    static List<io.mateu.workflow.domain.aggregates.UpdateDefinition> updatesFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.readValue(json,
+                    new TypeReference<List<io.mateu.workflow.domain.aggregates.UpdateDefinition>>() {});
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String updatesToJson(List<io.mateu.workflow.domain.aggregates.UpdateDefinition> updates) {
+        if (updates == null) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.writeValueAsString(updates);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not serialise the updates " + updates, e);
+        }
+    }
+
     static String retentionToJson(io.mateu.workflow.domain.aggregates.ProcessRetention retention) {
         if (retention == null) {
             return null;
@@ -224,7 +294,12 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 workflowDefinition.schedules() == null ? null : toJson(workflowDefinition.schedules()),
                 workflowDefinition.triggers() == null ? null : toJson(workflowDefinition.triggers()),
                 workflowDefinition.tags() == null ? null : toJson(workflowDefinition.tags()),
-                retentionToJson(workflowDefinition.retention())
+                retentionToJson(workflowDefinition.retention()),
+                searchAttributesToJson(workflowDefinition.searchAttributes()),
+                workflowDefinition.sensitiveVariables() == null ? null : toJson(workflowDefinition.sensitiveVariables()),
+                updatesToJson(workflowDefinition.updates()),
+                workflowDefinition.startPolicy() == null ? null : toJson(workflowDefinition.startPolicy()),
+                workflowDefinition.businessKeyPolicy()
         ));
         triggerCleanup().definitionSaved(workflowDefinition);
         return workflowDefinition.id();

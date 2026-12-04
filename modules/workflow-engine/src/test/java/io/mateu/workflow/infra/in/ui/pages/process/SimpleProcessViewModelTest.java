@@ -172,6 +172,20 @@ class SimpleProcessViewModelTest {
     }
 
     @Test
+    void theDiagramShowsAStepsSensitiveVariablesMasked() {
+        var se = mock(StepExecution.class);
+        when(se.getStatus()).thenReturn(StepExecutionStatus.COMPLETED);
+        when(se.getVariables()).thenReturn(java.util.List.of(
+                new io.mateu.workflow.domain.aggregates.Variable("cardNumber", "4111111111111111"),
+                new io.mateu.workflow.domain.aggregates.Variable("amount", "120")));
+
+        var entry = SimpleProcessViewModel.overlayEntry(se, null,
+                io.mateu.workflow.crypto.SensitiveNames.of(java.util.List.of("cardNumber")));
+
+        assertThat(entry.get("variables").toString()).doesNotContain("4111111111111111").contains("••••").contains("120");
+    }
+
+    @Test
     void aListedStepNotYetDispatchedReadsAsNextOrPendingNeverCreated() {
         var view = view(null);
         var ahead = se("charge", StepExecutionStatus.CREATED);
@@ -473,11 +487,196 @@ class SimpleProcessViewModelTest {
         assertThat(view.isHidden("invocation", null)).isFalse();
     }
 
+    // --- updates: the Updates tab --------------------------------------------------------------
+
+    @Test
+    void theUpdatesTabListsTheProcessesUpdatesAndHidesWhenThereAreNone() {
+        var updates = new io.mateu.workflow.infra.out.memory.InMemoryProcessUpdateRepository();
+        var at = java.time.LocalDateTime.of(2026, 10, 19, 9, 0);
+        updates.insert(new io.mateu.workflow.application.updates.ProcessUpdate("u-1", "p-1", "wd", "changeAddress", "u-1",
+                null, "{\"card\":\"****\"}", io.mateu.workflow.application.updates.ProcessUpdate.Status.COMPLETED,
+                "{\"ok\":true,\"pin\":\"1234\"}", null, "ana", true, at, at, null));
+        updates.insert(new io.mateu.workflow.application.updates.ProcessUpdate("u-2", "p-1", "wd", "changeAddress", "u-2",
+                null, null, io.mateu.workflow.application.updates.ProcessUpdate.Status.NOT_ACCEPTED, null, "finished",
+                null, false, at.plusMinutes(1), at.plusMinutes(1), null));
+
+        var entries = SimpleProcessViewModel.updateEntries("p-1", updates,
+                io.mateu.workflow.crypto.SensitiveNames.of(List.of("pin")));
+
+        assertThat(entries).hasSize(2);
+        assertThat(entries.get(0).status()).isEqualTo("Completed (with start)");
+        assertThat(entries.get(0).caller()).isEqualTo("ana");
+        assertThat(entries.get(0).payload()).isEqualTo("{\"card\":\"****\"}");
+        assertThat(entries.get(0).result()).isEqualTo("{\"ok\":true,\"pin\":\"••••\"}");
+        assertThat(entries.get(1).status()).isEqualTo("Not accepted");
+        assertThat(entries.get(1).caller()).isEqualTo("anonymous");
+        assertThat(entries.get(1).result()).isEqualTo("finished");
+        assertThat(SimpleProcessViewModel.updateEntries("p-1", null, io.mateu.workflow.crypto.SensitiveNames.NONE)).isEmpty();
+
+        var view = new SimpleProcessViewModel(null, null, null, null, null, null, null, null, null, null);
+        assertThat(view.isHidden("updates", null)).isTrue();
+        view.updates = entries;
+        assertThat(view.isHidden("updates", null)).isFalse();
+    }
+
+    @Test
+    void theAiUsageTabListsTheTotalThenEachRecordAndHidesWithoutUsage() {
+        var ledger = new io.mateu.workflow.infra.out.memory.InMemoryAiUsageRepository();
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(java.util.Map.of("ledger", ledger));
+        var service = new io.mateu.workflow.application.aiusage.AiUsageService(
+                beans.getBeanProvider(io.mateu.workflow.application.out.AiUsageRepository.class),
+                beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowMetrics.class),
+                beans.getBeanProvider(io.mateu.workflow.infra.config.AiPricingProperties.class));
+        assertThat(SimpleProcessViewModel.aiUsageEntries("p-1", service)).isEmpty();
+        assertThat(SimpleProcessViewModel.aiUsageEntries("p-1", null)).isEmpty();
+        ledger.saveIfAbsent(new io.mateu.workflow.domain.aggregates.AiUsageRecord("se:0:0", "p-1", "d", "se", "triage",
+                "LLM_CALL", 0, "COMPLETED", "anthropic", "claude", 10L, 5L, 15L, null,
+                new java.math.BigDecimal("0.25"), "USD", "REPORTED", java.time.LocalDateTime.now()));
+
+        var entries = SimpleProcessViewModel.aiUsageEntries("p-1", service);
+        assertThat(entries).hasSize(2);
+        assertThat(entries.get(0).step()).isEqualTo("Total");
+        assertThat(entries.get(0).cost()).isEqualTo("0.25 USD");
+        assertThat(entries.get(1).model()).isEqualTo("claude");
+
+        var view = new SimpleProcessViewModel(null, null, null, null, null, null, null, null, null, null);
+        assertThat(view.isHidden("aiUsage", null)).isTrue();
+        view.aiUsage = entries;
+        assertThat(view.isHidden("aiUsage", null)).isFalse();
+    }
+
     @Test
     void aProcessNobodyInvokedSynchronouslyHasNoBadge() {
         var view = new SimpleProcessViewModel(null, null, null, null, null, null, null, null, null, null);
         view.loadReply(io.mateu.workflow.domain.aggregates.Process.builder().id("p-2").variables(java.util.List.of()).build());
         assertThat(view.isHidden("invocation", null)).isTrue();
         assertThat(view.isHidden("replyOutcome", null)).isTrue();
+    }
+
+    // --- opening a child run from the graph ------------------------------------------------------
+
+    private static io.mateu.uidl.interfaces.HttpRequest graphEvent(Object detail) {
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        var parameters = new java.util.HashMap<String, Object>();
+        parameters.put("event", detail);
+        when(request.runActionRq()).thenReturn(io.mateu.dtos.RunActionRqDto.builder().parameters(parameters).build());
+        return request;
+    }
+
+    @Test
+    void theGraphWiresItsOpenProcessEventToTheOpenProcessAction() {
+        var defs = mock(WorkflowDefinitionRepository.class);
+        when(defs.findById("wd-1")).thenReturn(Optional.of(emptyDefinition()));
+        var process = mock(Process.class);
+        when(process.getWorkflowDefinitionId()).thenReturn("wd-1");
+
+        var element = view(defs).buildDiagram(process, List.of(se("start", StepExecutionStatus.COMPLETED)), List.of());
+
+        assertThat(element.on()).containsEntry("ec-open-process", "openProcess");
+    }
+
+    @Test
+    void openProcessNavigatesToTheChildTheGraphNamed() {
+        var processes = new io.mateu.workflow.infra.out.memory.InMemoryProcessRepositoryForTests();
+        processes.put(Process.builder().id("child 1").variables(new java.util.ArrayList<>()).build());
+        var view = new SimpleProcessViewModel(null, processes, null, null, null, null, null, null, null, null);
+
+        var result = view.openProcess(graphEvent(java.util.Map.of("processId", "child 1")));
+
+        assertThat(result).isEqualTo(java.net.URI.create("../processes/child%201"));
+    }
+
+    @Test
+    void openProcessStaysPutForAnUnknownOrMissingChild() {
+        var processes = new io.mateu.workflow.infra.out.memory.InMemoryProcessRepositoryForTests();
+        var view = new SimpleProcessViewModel(null, processes, null, null, null, null, null, null, null, null);
+
+        assertThat(view.openProcess(graphEvent(java.util.Map.of("processId", "nope"))))
+                .isInstanceOf(io.mateu.uidl.data.State.class);
+        assertThat(view.openProcess(graphEvent("not an object"))).isInstanceOf(io.mateu.uidl.data.State.class);
+        assertThat(SimpleProcessViewModel.openedProcessId(null)).isNull();
+    }
+
+    private static io.mateu.workflow.domain.aggregates.LogMessage error(String id, String stepExecutionId, String message,
+                                                                        java.time.LocalDateTime at) {
+        return io.mateu.workflow.domain.aggregates.LogMessage.builder().id(id).stepExecutionId(stepExecutionId)
+                .messageType("Error").message(message).timestamp(at).build();
+    }
+
+    private StepExecution named(String id, String stepId, StepExecutionStatus status) {
+        var se = se(stepId, status);
+        when(se.id()).thenReturn(id);
+        return se;
+    }
+
+    /** The reason a forEach iteration failed is in its child run's log: the parent's Errors tab lists it too. */
+    @Test
+    void theErrorsTabCarriesTheFailedChildRunsReason() {
+        var processes = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        var steps = mock(io.mateu.workflow.application.out.StepExecutionRepository.class);
+        var logs = mock(io.mateu.workflow.application.out.LogMessageRepository.class);
+        var view = new SimpleProcessViewModel(null, processes, steps, null, logs, null, null, null, null, null);
+        var t0 = java.time.LocalDateTime.of(2026, 11, 14, 8, 0);
+
+        var iteration = named("se-900", "rooms", StepExecutionStatus.ERROR);
+        when(iteration.isIteration()).thenReturn(true);
+        when(iteration.getItemLabel()).thenReturn("Room 900");
+        var child = mock(Process.class);
+        when(child.id()).thenReturn("child-1");
+        when(processes.findChildIdsByParentStepExecutionIds(java.util.Set.of("se-900")))
+                .thenReturn(java.util.Map.of("se-900", "child-1"));
+        when(processes.findById("child-1")).thenReturn(Optional.of(child));
+        var childStep = named("c-1", "create-room-booking", StepExecutionStatus.ERROR);
+        when(steps.findByProcess(child)).thenReturn(List.of(childStep));
+        when(logs.findByProcessId("child-1")).thenReturn(List.of(
+                error("l-2", "c-1", "SOLD_OUT: Room 900 (penthouse) is sold out", t0)));
+
+        var rows = view.errorRows("parent", List.of(
+                error("l-1", "se-900", "1 of 2 iterations of step rooms failed", t0.plusSeconds(1))), List.of(iteration));
+
+        assertThat(rows).extracting(io.mateu.workflow.infra.in.ui.pages.process.childcruds.Error::step)
+                .containsExactly("rooms · Room 900", "rooms · Room 900 › create-room-booking");
+        assertThat(rows.get(1).message()).contains("sold out");
+        assertThat(rows).allSatisfy(row -> assertThat(row.processId()).isEqualTo("parent"));
+    }
+
+    /** The toolbar is part of the component: a refresh whose actions differ re-renders the view, not just its state. */
+    @Test
+    void aRefreshRedrawsTheViewWhenTheActionsOnOfferChange() {
+        var view = view(null);
+        view.status = new io.mateu.uidl.data.Status(io.mateu.uidl.data.StatusType.WARNING, "Running");
+        view.processStatus = io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING;
+        var running = view.toolbarSignature();
+        assertThat(running).contains("cancelProcess", "completeStep").doesNotContain("resumeProcess");
+
+        view.status = new io.mateu.uidl.data.Status(io.mateu.uidl.data.StatusType.SUCCESS, "Completed");
+        view.processStatus = io.mateu.workflow.domain.aggregates.ProcessStatus.COMPLETED;
+        view.toolbar = view.toolbarSignature();
+
+        assertThat(view.toolbar).isEqualTo("|");
+        assertThat(SimpleProcessViewModel.toolbarChanged(running, view)).isTrue();
+        assertThat(SimpleProcessViewModel.toolbarChanged("|", view)).isFalse();
+        assertThat(SimpleProcessViewModel.toolbarChanged(running, "not a view")).isFalse();
+    }
+
+    /**
+     * The set of tabs is part of the component too: the first manual operation on a running process
+     * brings in the Operations tab, and a State refresh would leave the tab bar without it.
+     */
+    @Test
+    void aRefreshRedrawsTheViewWhenATabAppears() {
+        var view = view(null);
+        view.status = new io.mateu.uidl.data.Status(io.mateu.uidl.data.StatusType.WARNING, "Running");
+        view.processStatus = io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING;
+        view.operations = List.of();
+        var before = view.toolbarSignature();
+        assertThat(before).doesNotContain("operations");
+
+        view.operations = List.of(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.Message(
+                "p-1", "l-1", java.time.LocalDateTime.now(), "Step approve completed by hand by ops: ok"));
+        view.toolbar = view.toolbarSignature();
+
+        assertThat(view.toolbar).endsWith("|operations");
+        assertThat(SimpleProcessViewModel.toolbarChanged(before, view)).isTrue();
     }
 }

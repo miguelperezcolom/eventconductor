@@ -15,8 +15,22 @@ import org.springframework.context.annotation.Bean;
 public class E2eConfig {
 
     @Bean
-    public TestWorker testWorker(UpdateStepExecutionUseCase updateStepExecution) {
-        return new TestWorker(updateStepExecution);
+    public TestWorker testWorker(UpdateStepExecutionUseCase updateStepExecution,
+                                 org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.out.events.PublishedEventDelivery> delivery) {
+        // Lazily: the engine's delivery reaches the engine's doors, which reach this worker.
+        return new TestWorker(updateStepExecution, (event, trace) -> delivery.getObject().deliver(event));
+    }
+
+    /**
+     * The published agents AGENT steps are validated against at import — never a real catalogue in a test.
+     * {@code claims-assessor} may use the {@code crm} MCP server and nothing else.
+     */
+    @Bean
+    public io.mateu.workflow.application.out.WorkflowAgentCatalogue workflowAgentCatalogue() {
+        var agents = java.util.List.of(new io.mateu.workflow.application.out.WorkflowAgentCatalogue.Agent(
+                "claims-assessor", "Claims assessor", "Assesses an insurance claim", java.util.List.of("crm"),
+                java.util.List.of(), java.util.List.of(), java.util.Map.of("type", "object"), "rev-1"));
+        return () -> agents;
     }
 
     @Bean

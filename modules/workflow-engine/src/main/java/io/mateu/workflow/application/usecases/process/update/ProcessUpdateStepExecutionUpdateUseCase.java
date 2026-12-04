@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.usecases.process.update;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
@@ -51,7 +52,11 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
         apply(process, executions);
     }
 
-    private void apply(Process process, List<StepExecution> executions) {
+    private void apply(Process process, List<StepExecution> allExecutions) {
+        // The current execution of each step: a loop's earlier passes are history and a forEach's
+        // iterations answer to their container — counting them would skew both the percentage and
+        // the status (a pass that was re-run is not a failure; a container decides for its items).
+        var executions = io.mateu.workflow.domain.services.StepExecutions.current(allExecutions);
         var previousStatus = process.getStatus();
         // One pass over the steps for everything the status derives from: how many completed,
         // whether any is still live, whether any has finally failed.
@@ -59,6 +64,12 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
         boolean anyLive = false;
         boolean anyFailed = false;
         for (StepExecution execution : executions) {
+            if (execution.isCleanupCompensation() && !execution.getStatus().keepsTheProcessInFlight()) {
+                // A cleanup of an abandoned branch (see StepExecution#markCleanup) runs beside the flow:
+                // while it runs it keeps the process in flight like any step, but how it ended — done,
+                // or failed and left as an incident — says nothing about the process.
+                continue;
+            }
             switch (execution.getStatus()) {
                 case COMPLETED -> completed++;
                 // AWAITING_RETRY is a step waiting out its backoff before running again: the process
@@ -66,7 +77,7 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
                 // a lone retrying step would read as a completed process.
                 // WAITING_ON_LOCK is a step queued behind a lock holder: it will run once the lock
                 // frees, so it keeps the process in flight just the same.
-                case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK -> anyLive = true;
+                case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK, REVIEW_REQUIRED -> anyLive = true;
                 // A step in a final failure state (retries already exhausted — a step with retries
                 // left is parked in AWAITING_RETRY, counted as live above) means the process failed.
                 case ERROR -> anyFailed = true;
@@ -123,12 +134,12 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
                 || status.equals(ProcessStatus.COMPLETED)
                 || status.equals(ProcessStatus.CANCELLED)
                 || status.equals(ProcessStatus.ERROR))) {
-            process = process.withStarted(LocalDateTime.now());
+            process = process.withStarted(EngineClock.now());
         }
         if (process.getFinished() == null && (status.equals(ProcessStatus.COMPLETED)
                 || status.equals(ProcessStatus.CANCELLED)
                 || status.equals(ProcessStatus.ERROR))) {
-            process = process.withFinished(LocalDateTime.now());
+            process = process.withFinished(EngineClock.now());
         }
         repository.save(process);
 

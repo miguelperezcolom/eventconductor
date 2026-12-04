@@ -1,11 +1,11 @@
 package io.mateu.workflow.application.usecases.stepexecution.start;
 
+import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.DownstreamEventPublisher;
 import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
-import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +25,10 @@ public class StartStepExecutionUseCase {
     final io.mateu.workflow.application.services.ProcessTrace processTrace;
     private final DownstreamEventPublisher downstreamEventPublisher;
 
+    /** Per-topic worker rate limits; optional, so hand-built instances (tests) dispatch unlimited. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.ratelimit.DispatchRateLimiter> rateLimiter;
+
     public void handle(StartStepExecutionCommand command) {
         // The step execution is read here, before the span, only to learn which process this
         // dispatch belongs to: the span is anchored to that process's trace so it lands in the same
@@ -41,7 +45,31 @@ public class StartStepExecutionUseCase {
                 () -> dispatch(command, stepExecution));
     }
 
+    /**
+     * Dispatches a task its topic's rate limit held back, now that a permit is its own (the
+     * {@code RateLimitedDispatchPass} took it). A step that is no longer PENDING — cancelled, timed out,
+     * completed by an operator while it waited — is not dispatched.
+     */
+    public void dispatchHeldBack(String stepExecutionId) {
+        var stepExecution = stepExecutionRepository.findById(stepExecutionId).orElse(null);
+        if (stepExecution == null) {
+            return;
+        }
+        workflowTracing.continuing(
+                processTrace.contextFor(stepExecution.getProcessId()),
+                "eventconductor.dispatch-step",
+                java.util.Map.of("eventconductor.process.id", String.valueOf(stepExecution.getProcessId()),
+                        "eventconductor.step.executionId", stepExecutionId,
+                        "eventconductor.step.id", String.valueOf(stepExecution.getStepId()),
+                        "eventconductor.workflow.id", String.valueOf(stepExecution.getWorkflowDefinitionId())),
+                () -> dispatch(new StartStepExecutionCommand(stepExecutionId), stepExecution, true));
+    }
+
     private void dispatch(StartStepExecutionCommand command, StepExecution stepExecution) {
+        dispatch(command, stepExecution, false);
+    }
+
+    private void dispatch(StartStepExecutionCommand command, StepExecution stepExecution, boolean permitTaken) {
         // Idempotency: only dispatch if the step is still waiting (PENDING).
         // A duplicate event arriving after the worker has already responded
         // (status RUNNING / COMPLETED / ERROR / …) is silently ignored.
@@ -49,6 +77,17 @@ public class StartStepExecutionUseCase {
             log.warn("Step execution {} is already in status {}, ignoring duplicate TaskExecutionRequested",
                     command.stepExecutionId(), stepExecution.getStatus());
             return;
+        }
+        // A rate-limited topic: no permit, no dispatch. The step stays PENDING, its timeout clock not running
+        // (it starts below, at dispatch), until the RateLimitedDispatchPass hands it a permit.
+        var limiter = rateLimiter == null ? null : rateLimiter.getIfAvailable();
+        if (!permitTaken && limiter != null && limiter.limits(stepExecution.topic())) {
+            var declared = pojoFromJson(stepExecution.getStepJson(), Step.class);
+            if (!limiter.admitOrDefer(stepExecution.id(), stepExecution.getProcessId(), stepExecution.topic(),
+                    declared.effectivePriority())) {
+                stepExecutionRepository.save(stepExecution.deferredByRateLimit());
+                return;
+            }
         }
         // The step's clock starts here, not where the step was marked started.
         //
@@ -69,29 +108,12 @@ public class StartStepExecutionUseCase {
         // The engine already holds this principle elsewhere: pausing a process shifts startedAt by
         // the pause duration, precisely so that time a step could not be running does not count
         // against it. Queue time is the same thing, and was the case left out.
-        stepExecution = stepExecution.withStartedAt(java.time.LocalDateTime.now());
+        stepExecution = stepExecution.withStartedAt(EngineClock.now());
         stepExecutionRepository.save(stepExecution);
 
-        var taskId = "";
+        // The built-in task's id, or an ACTION's pinned task contract — the same one start() dispatched.
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
-        if (StepType.USER_TASK.equals(step.type())) {
-            taskId = "complete-form";
-        }
-        if (StepType.RULE.equals(step.type())) {
-            taskId = "evaluate-rule";
-        }
-        if (StepType.HTTP_CALL.equals(step.type())) {
-            taskId = io.mateu.workflow.domain.services.HttpRequestRenderer.TASK_ID;
-        }
-        if (StepType.LLM_CALL.equals(step.type())) {
-            taskId = io.mateu.workflow.domain.services.LlmRequestRenderer.TASK_ID;
-        }
-        // An ACTION that references a task contract dispatches its pinned `<id>@<version>` as the
-        // taskId, so a worker resolves its handler by contract rather than by stepId. Pinned at
-        // import; empty for an ACTION with no contract, unchanged from before task contracts.
-        if (StepType.ACTION.equals(step.type()) && step.task() != null && !step.task().isBlank()) {
-            taskId = step.task();
-        }
+        var taskId = io.mateu.workflow.domain.services.BuiltInTasks.taskIdOf(step);
         downstreamEventPublisher.publish(new TaskExecutionRequested(
                 stepExecution.id(),
                 stepExecution.getProcessId(),
@@ -101,7 +123,9 @@ public class StartStepExecutionUseCase {
                 stepExecution.getVariables().stream()
                         .map(variable -> new Variable(variable.name(), variable.value()))
                         .toList(),
-                stepExecution.getDispatchCount()
+                stepExecution.getDispatchCount(),
+                step.priority(),
+                stepExecution.getInvocationId()
         // StepExecution.topic(), not the step's own field: it knows the default topics of the built-in
         // tasks (http-calls, llm-calls), the same ones cancellation is sent to. With step.topic() an
         // HTTP_CALL without a topic went to `downstream`, where no http worker listens.

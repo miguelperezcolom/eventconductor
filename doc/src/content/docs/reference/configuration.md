@@ -8,10 +8,13 @@ description: Complete reference for all EventConductor configuration properties.
 | Property | Values | Default | Description |
 |---|---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` | Event dispatch mode |
+| `workflow.test-runs.enabled` | boolean | `false` | Enable manual IDE test runs from embedded definitions at `POST /workflow/api/test-runs`. Calls real workers; use a test environment. Does not publish definitions or register triggers/schedules. Each run executes under a private definition id (`vscode-<id>-<runId>`), so it never mixes with a published definition's instances, analytics or migrations. Normal REST and flow authorization still apply |
+| `workflow.test-runs.required-roles` | list | `${workflow.security.operations.required-roles}` | Roles a caller must hold to start a test run, enforced even when flow authorization is off. With no role configured here or in the fallback, every test run is refused with 403. An engine that authenticates only with `X-Api-Key` has no caller and therefore no roles, so it refuses every test run: configure an identity provider (for example JWT) whose callers carry the role. Metrics tag every test run with the single `workflowDefinitionId` value `vscode-test-run`, so runs never open series of their own |
 | `workflow.persistence` | `jpa` \| `memory` | `memory` | Workflow state persistence mode |
 | `workflow.projection.enabled` | `true` \| `false` | `false` | Turn on the [process-index read model](/guides/process-index/): emit `ProcessStatusChanged` from `ProcessRepository.save` and run the projector that maintains the `process_index` table. Off = no prior-status read, no event, no projector bean; the write path is unchanged |
 | `workflow.projection.mode` | `embedded` \| `remote` | `embedded` | Where the read model is maintained. `embedded`: in-process, in the engine's own database — unchanged. `remote`: the outbox relay diverts `ProcessStatusChanged` to the shared `process-index` topic, the in-process projector is not created, and a [standalone projector](/guides/process-index/#running-a-standalone-projector) maintains one fleet-wide index in a read database |
 | `workflow.projection.datasource.url` / `.username` / `.password` / `.pool-size` | | — / — / — / `4` | The read database, in `remote` mode. Opened **read-only**: there the projector is the index's only writer |
+| `forms.tasks.admin-roles` | role names | `task-admin` | The roles that make a caller a **task admin**: they see, claim and reassign every human task whoever it names (the form's `requiredRoles`/`requiredScopes` still apply). A caller's groups are their roles — the same `workflow.security.claims.roles` the engine reads (add an identity provider's `groups` claim there). See [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-escalation/) |
 | `forms.persistence` | `jpa` \| `memory` | `memory` | Forms state persistence mode. Read only by the forms engine — `workflow.persistence` does not cover it, so an app that embeds both engines has to set both. The standalone forms app overrides the default to `jpa` (`FORMS_PERSISTENCE`) |
 | `workflow.time.zone` | IANA zone | JVM zone | The zone in which a date without one is read — an `untilVariable` holding `2026-08-01`, a moment (`until` / `deadline`) that names no `zone` |
 | `workflow.timeout-scan-interval-ms` | ms | `10000` | How often the scheduler looks for expired step timeouts and due `TIMER` steps. The lookup is an indexed query on the step's materialised deadline, so its cost tracks the work that is due — normally none — and not how many steps are waiting; lowering it tightens firing latency without a scan penalty |
@@ -20,6 +23,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.retry.backoff-max-ms` | ms | `60000` | Upper bound on the backoff delay, however many attempts have failed |
 | `workflow.retry.backoff-jitter` | double (0–1) | `0.2` | Randomises each delay by ±this fraction, so a fleet of steps that failed together (a downstream outage) do not all retry on the same tick. `0.0` disables jitter |
 | `workflow.cron-scan-interval-ms` | ms | `10000` | How often the scheduler checks the schedules (`cronExpression`, `schedules`, `cron.yaml`) of ACTIVE definitions |
+| `workflow.schedulers.background` | boolean | `true` | Whether the engine's schedulers (deadline scan, cron starts, retention purges, lock-lease reaper, stalled reports, analytics rollup) run their own background loops. `false` leaves them to be driven pass by pass — what the [workflow test kit](/guides/testing-workflows/) does to skip time; not for production |
 | `workflow.cron-enabled` | `true` \| `false` | `true` | Master switch for cron-scheduled process starts |
 | `workflow.outbox-poll-interval-ms` | ms | `500` | How long a relay waits before looking again **when nothing woke it**. A pod raises a signal after committing an outbox row of its own, so this is the fallback for rows written by other pods — a crashed pod's undelivered work, mostly — and no longer the latency every step pays. Before the signal it set per-transition latency directly: 500 ms here meant ~500 ms per transition |
 | `workflow.outbox.relay-enabled` | `true` \| `false` | `true` | Enables the outbox relay (set to `false` to disable event relaying entirely) |
@@ -32,10 +36,14 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.outbox.purge-interval` | ISO-8601 duration | `PT1M` | How often a purge pass runs |
 | `workflow.outbox.purge-max-batches-per-pass` | int | `20` | Batches one pass may delete. Caps how much a pod that has been down while the table grew can do in one go, so catching up happens over several passes instead of one sweep competing with the engine |
 | `workflow.metrics.gauge-ttl` | duration | `PT30S` | How long the two counting gauges (`eventconductor.process.running`, `eventconductor.outbox.pending`) may reuse their last value. Both answer with a `count(*)` against the engine's own database, and counting running processes walks one index entry per running process — the very number being reported — so without this the cost of observing the system grows with the system, once per pod per scrape. `PT0S` restores a query on every scrape |
-| `workflow.message-api.api-key` | string | — | API key required in the `X-Api-Key` header of the engine's REST API (`/workflow/api/**`: messages, events, triggers, schedules, sync invocations). See [HTTP security](#http-security) for what happens when it is blank |
+| `workflow.message-api.api-key` | string | — | API key required in the `X-Api-Key` header of the engine's REST API (`/workflow/api/**`: processes, messages, events, triggers, schedules, sync invocations). See [HTTP security](#http-security) for what happens when it is blank |
 | `workflow.message-api.allow-anonymous` | boolean | `false` | Accept requests without credentials when no `api-key` is set and no Spring Security filter chain protects the application — for the REST API (since 2.27.0), for the admin UI, MCP and rule-read endpoints (since 2.28.0; see [HTTP security](#http-security)), and for unsigned git-import webhooks with no `webhook-secret` (since 2.28.0). Turn it on only for an isolated or development deployment |
 | `workflow.rest.max-body-bytes` | bytes | `16777216` (16 MiB) | Request bodies larger than this are cut off unread on `/workflow/api/*` and the git webhooks (`/workflow/webhooks/*`, `/forms/webhooks/*`, `/rules/webhooks/*` — also in the standalone forms and rules apps). Far above the engine's own input limits on purpose: those answer with a message naming the field; this only stops a body too large to read |
-| `workflow.security.flow-authorization.enabled` | boolean | `false` | Enforce definitions' `requiredScopes` / `requiredRoles` against the caller (fail closed: a caller nobody identified holds nothing). Also checked when someone creates or edits a schedule or event trigger, or runs a schedule now |
+| `workflow.security.flow-authorization.enabled` | boolean | `false` | Enforce definitions' `requiredScopes` / `requiredRoles` against the caller (fail closed: a caller nobody identified holds nothing). Also checked when someone creates or edits a schedule or event trigger, or runs a schedule now, and — on the [processes REST API](/reference/processes-rest-api/#security) — when a caller reads or commands one of the definition's processes |
+| `workflow.security.operations.required-roles` | csv | — | Roles a caller must all hold for the [manual operations](/guides/operating-running-processes/#authorization) (set variables, complete a step, retry from a step, retry an incident) at every door, whether or not flow authorization is on. Empty: they are gated like the other commands |
+| `workflow.incidents.scan-limit` | int | `10000` | [Incidents](/guides/operating-running-processes/#incidents): how many failed steps the grouping reads (most recent first). A group retry is a batch operation — paced by `workflow.batch-operations.*` (`workflow.incidents.retry.max-steps` and `.sync-limit` are no longer read) |
+| `workflow.incidents.gauge-interval-ms` | ms | `60000` | How often the processes stopped on an incident are counted for the `eventconductor.incidents.open` gauge (one grouped count per pass); `0` turns it off |
+| `workflow.api.openapi.enabled` | boolean | `false` | With springdoc on the classpath, serve the OpenAPI description of `/workflow/api/**` as the `eventconductor` group (`/v3/api-docs/eventconductor`). See [Processes REST API — OpenAPI](/reference/processes-rest-api/#openapi) |
 | `workflow.security.trust-forwarded-token` | boolean | `false` | Read the caller's identity from a bearer token this application did **not** verify. Only behind something that did (a gateway, a mesh) — on its own it believes whatever the caller typed. The application's own Spring Security authentication is always preferred. It also decides who is signed in on the forms task pages (claim, release, complete) |
 | `workflow.security.claims.subject` / `.scopes` / `.roles` | csv | `preferred_username,sub` / `scope,scp` / `realm_access.roles,roles` | The token claims a forwarded token's caller id, scopes and roles are read from (first match wins; dotted names reach into nested objects) |
 | `workflow.stalled-step-after-ms` / `workflow.stalled-step-scan-interval-ms` | ms | `900000` / `60000` | How long a live ACTION/RULE step with no deadline may wait before `eventconductor.steps.stalled` counts it, and how often that is checked |
@@ -50,6 +58,8 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.embedded.worker-queue-capacity` | int | `1000` | How many tasks may wait for a worker thread. A full queue rejects, and the rejection is retryable: the outbox holds the message and offers it again |
 | `workflow.embedded.worker-shutdown-grace-ms` | ms | `10000` | How long shutdown waits for in-flight workers before abandoning them |
 | `workflow.dynamic.max-steps-per-process` | int | `500` | Runaway guard for [dynamic workflows](/guides/dynamic-workflows/): the most step executions any one process may ever hold, runtime injections included. An injection that would push a process past this cap is rejected and its `DYNAMIC` step fails. A definition's own `maxSteps` overrides this when it declares one (`> 0`); this is the fallback for every definition that does not |
+| `workflow.foreach.max-items` | int | `1000` | Runaway guard for [forEach](/guides/loops-and-multi-instance/#foreach--once-per-item): the longest list one forEach step may run over. A longer one fails the step when it starts |
+| `workflow.loops.max-iterations` | int | `1000` | Runaway guard for [repeat and loopBack](/guides/loops-and-multi-instance/#caps): the most runs any loop may make, whatever its `maxIterations` says. Going past it fails the step |
 | `rules.persistence` | `jpa` \| `memory` | `memory` | Rule catalog persistence mode |
 | `rules.source` | `local` \| `classpath` \| `rest` \| `grpc` | `local` | Where the rule runtime reads rules from |
 | `rules.catalog.url` | URL | — | Catalog base URL for `rules.source=rest` |
@@ -89,7 +99,7 @@ never coming.
 
 ## Git import (`workflow.git-import.*`)
 
-Clones Git repositories at startup and imports workflow definition files (`.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's first-class extension — its content may be JSON or YAML (detected automatically). Only available when `workflow.persistence=jpa`.
+Clones Git repositories at startup and imports workflow definition files (`*.ec.yaml` recommended; also `.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's own extension — its content may be JSON or YAML (detected automatically). Works with either `workflow.persistence`: with `memory` the definitions are held in the heap and imported again at every start; with `jpa` they are stored (with version history), and what each source imported is remembered across restarts so a definition removed from the repository is archived.
 
 | Property | Default | Description |
 |---|---|---|
@@ -207,6 +217,12 @@ public class MyApplication {
 ```
 
 `@FormsEmbeddedApplication` is provided by the `forms-engine` module and follows the same pattern as `@WorkflowEmbeddedApplication`.
+
+**Forms engine next to an embedded workflow engine.** Add `forms-engine` to a `@WorkflowEmbeddedApplication` and the two talk in process — no broker: the forms engine takes every `USER_TASK` that names a `formId` (plus its escalations and cancellations) before the application's `EmbeddedTaskExecutor`, puts it in the task inbox, and a submitted form completes the step on the engine directly. Task events (`HumanTaskChanged`) are published as Spring application events (`@EventListener void on(HumanTaskChanged changed)`) instead of on the `humanTasks` binding. Forms are loaded with `forms.directory-import.directories[]` or `forms.git-import.*`, not from the classpath.
+
+| Property | Default | Description |
+|---|---|---|
+| `forms.embedded.serve-user-tasks` | `true` | `false` leaves USER_TASKs to the application's `EmbeddedTaskExecutor`, as without forms-engine. The workflow-test kit (`@EventConductorTest`) sets it, so `completeUserTask` keeps answering them. |
 
 For `workflow.mode=kafka`, use `@SpringBootApplication` as normal — both engines integrate as regular Spring Boot auto-configurations.
 
@@ -331,6 +347,20 @@ A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/s
 
 Only relevant to definitions that declare locks; one that uses none pays nothing. See [Step types — LOCK / UNLOCK](/reference/step-types/#lock).
 
+### Sensitive variables (`workflow.encryption.*`)
+
+Keys for the variables a definition declares in `sensitiveVariables`; see [Sensitive data and encryption](/guides/sensitive-data-and-encryption/). Read by the engine, the forms engine and any worker that must open sealed values — give them all the same keys.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `workflow.encryption.keys.<id>` | base64 string | — (off) | An AES-256 key: the base64 of 32 bytes (`openssl rand -base64 32`). Several for rotation — every configured key opens what it sealed. Without any, a definition declaring `sensitiveVariables` is refused, and an engine whose store holds one does not start |
+| `workflow.encryption.active-key` | string | the only key | The key new values are sealed with; required when several are configured |
+| `workflow.security.sensitive.reveal-roles` | list | — (nobody) | Roles that may reveal a sensitive variable's value (REST, MCP, console); every reveal is audited in the process log |
+| `eventconductor.worker.encryption.enabled` | boolean | `true` | In a worker with keys: open sealed inputs before binding, re-seal the outputs named like them |
+| `eventconductor.worker.encryption.sensitive-variables` | list | — | In a worker: output names (or globs) to seal even when no input of that name came sealed |
+
+A `VariableCodec` bean replaces AES-GCM (a KMS or Vault transit call per value); an `EncryptionKeySource` bean supplies the keys from elsewhere (Vault, unwrapped KMS data keys).
+
 ### Process retention
 
 `workflow.processes.*`: how long finished processes are kept when their definition does not say, and
@@ -345,6 +375,22 @@ how the purge job runs. A definition's own `retention` wins over these; see
 | `workflow.processes.purge.interval` | `PT10M` | How often it looks for processes past their retention. One pod at a time (`jpa`: an advisory lock). |
 | `workflow.processes.purge.batch-size` | `100` | Process trees read per query. Each tree is deleted in its own transaction. |
 | `workflow.processes.purge.max-per-pass` | `10000` | Processes one pass may delete — a backlog (retention just switched on over years of history) is worked off over several passes. |
+
+### Batch operations (`workflow.batch-operations.*`)
+
+The runner that walks [batch operations](/guides/searching-and-bulk-operations/#batch-operations). One node at a
+time works batches (`jpa`: an advisory lock); every node can create and cancel them.
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.batch-operations.enabled` | `true` | Run the runner on this node. Off: batches are still created and cancelled, and wait as `CREATED`. With `workflow.schedulers.background=false` its loop does not start either, and the [test kit](/guides/testing-workflows/) drives it (it is a scheduler pass). |
+| `workflow.batch-operations.poll-interval` | `PT1S` | Pause between two pages — and how soon a new batch is picked up. |
+| `workflow.batch-operations.page-size` | `100` | Processes read and acted on per page; the cursor and counters are saved after each page, so a restart repeats at most one page. |
+| `workflow.batch-operations.max-per-second` | `50` | Throttle: processes acted on per second. `0` or less: as fast as the commands go. |
+| `workflow.batch-operations.list-limit` | `200` | How many batches the console, REST and MCP list, newest first. |
+
+Search attributes need no configuration: they are declared per definition (`searchAttributes`) and stored by the
+migrations (V48 `process_search_attribute`, V49 `batch_operation`).
 
 ### Synchronous invocation (`workflow.sync.*`)
 
@@ -367,6 +413,40 @@ Only relevant to definitions that declare `syncInvocation`; see [Synchronous Inv
 | `workflow.sync.inline.sweep-interval-ms` | `5000` | How often lapsed inline claims are handed back. |
 | `workflow.sync.notify.enabled` | `true` | PostgreSQL `LISTEN/NOTIFY` wake-up across nodes (needs a direct connection, not PgBouncer in transaction mode). |
 
+### Workers over HTTP (`workflow.workers.http.*`)
+
+Serve the tasks of some topics to workers in any language that long-poll `/workflow/api/workers`. See [Workers over HTTP](/guides/http-workers/) and the [HTTP worker API](/reference/http-worker-api/).
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.workers.http.enabled` | `false` | Turns the transport (queue, endpoints, routing) on. |
+| `workflow.workers.http.topics` | `[]` | Step topics served over HTTP (`downstream` for steps that name none). `*` = every topic except the built-in tasks' (USER_TASK, RULE, HTTP_CALL, LLM_CALL, PUBLISH_EVENT), which naming their topic still routes. Other topics keep going to the embedded or Kafka workers. |
+| `workflow.workers.http.api-keys.<name>` | — | Worker credentials sent as `X-Api-Key`; they open the worker API only. The engine's `workflow.message-api.api-key` (or Spring Security, or allow-anonymous) is accepted too. |
+| `workflow.workers.http.max-wait` | `PT30S` | The longest an activation may long-poll. |
+| `workflow.workers.http.default-lease` | `PT60S` | The lease of an activation (or heartbeat) that asks for none. |
+| `workflow.workers.http.max-lease` | `PT30M` | The longest lease or heartbeat extension. |
+| `workflow.workers.http.max-tasks` | `100` | The most tasks one activation gets. |
+| `workflow.workers.http.max-waiting` | `200` | Activations waiting per node; past it, 429. |
+| `workflow.workers.http.poll-interval` | `PT1S` | How often waiting activations look at the queue when nothing woke them (tasks queued on another node, expired leases). A task queued on the same node wakes them at once. |
+| `workflow.workers.http.maintenance-interval` | `PT30S` | How often cancelled and orphaned tasks are purged, the queue gauges refreshed and waiting workers woken for expired leases (a scheduler pass: with `workflow.schedulers.background=false` only the test kit runs it). |
+| `workflow.workers.http.orphan-retention` | `P7D` | A queued task older than this, in engine (business) time, is purged (its step moved on without a cancellation). Leases are wall-clock time: skipping time in a test does not expire them. |
+
+With `workflow.persistence=jpa` the queue is the `http_task` table (migration `V50`), shared by every node; in memory mode it is in the heap.
+
+### Flow control and worker rate limits (`workflow.flow-control.*`, `workflow.workers.rate-limits.*`)
+
+See [Flow control](/guides/flow-control/).
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.flow-control.release-interval` | `PT1S` | How often due debounces and queued (throttled) starts are released (a scheduler pass). |
+| `workflow.flow-control.creation-grace` | `PT5M` | How long a singleton counts a start whose process is not visible yet (created asynchronously) as running. |
+| `workflow.workers.rate-limits.<topic>.permits` | — | Tasks of the topic dispatched per period (Kafka, HTTP queue and embedded alike); over it they wait `PENDING`. |
+| `workflow.workers.rate-limits.<topic>.period` | `PT1S` | The fixed window the permits are counted in. |
+| `workflow.workers.rate-limit-interval` | `PT0.2S` | How often waiting tasks are dispatched as permits free up (priority first, then one per process in turn). |
+
+With `workflow.persistence=jpa` the state is in `flow_control_key`, `flow_control_pending`, `rate_limit_window` and `deferred_dispatch` (migration `V56`), shared by every pod.
+
 ### Domain events (`workflow.events.*`)
 
 | Property | Default | Description |
@@ -375,6 +455,8 @@ Only relevant to definitions that declare `syncInvocation`; see [Synchronous Inv
 | `workflow.events.destinations.<name>.format` | `binary` | `binary` / `structured` CloudEvents, or `plain`; a step may override. |
 | `workflow.events.max-payload-bytes` | `262144` | Largest event payload; larger fails the step. |
 | `workflow.events.loopback` | `true` | Embedded mode: a `PUBLISH_EVENT` of this engine is also received by its own event triggers and `onEvent` waits. |
+| `workflow.events.worker.enabled` | `true` | In whatever runs `worker-events` (the orchestrator, `worker-embedded`): register the built-in `publish-event@1` task that sends a `PUBLISH_EVENT`'s event — to the destination's topic in kafka mode (from the `destinations` above), to the `ExternalEventPublisher` and the loopback in embedded mode. |
+| `workflow.events.worker.topic` | `event-publications` | The Kafka topic the built-in worker serves — where the engine dispatches the tasks of `PUBLISH_EVENT` steps that name no `topic`. |
 | `workflow.events.consumer.enabled` | `true` | Kafka mode, with `inbound-events-kafka` on the classpath: consume the topics of the destinations event triggers and `onEvent` waits name. |
 | `workflow.events.consumer.group` | `eventconductor-inbound-events` | Their consumer group — one per deployment, so each event is used by one pod. |
 | `workflow.events.consumer.bootstrap-servers` | — | Brokers; empty means `spring.cloud.stream.kafka.binder.brokers`, else `spring.kafka.bootstrap-servers`. |
@@ -398,6 +480,7 @@ Read by the `webhook-gateway` module (`webhook-gateway-standalone-app`, or any a
 |---|---|---|
 | `workflow.webhooks.enabled` | `true` | `false` leaves the endpoints unmapped. |
 | `workflow.webhooks.path` | `/webhooks` | The path the endpoints hang from: `POST <path>/<endpoint>`. |
+| `workflow.webhooks.max-body-bytes` | `26214400` (25 MB) | The largest webhook body accepted; a larger one is refused with `413` before it is read whole (declared length or chunked). |
 | `workflow.webhooks.transport` | `kafka` | `kafka`: binary CloudEvents on the destination's topic (`workflow.events.destinations.<name>.topic`); `rest`: the engine's `POST /workflow/api/events/{destination}`. |
 | `workflow.webhooks.engine.url` | — | The engine's base URL, for the `rest` transport (e.g. `http://orchestrator:8080`). |
 | `workflow.webhooks.engine.api-key` | — | Its `X-Api-Key`, when the message API requires one. |
@@ -420,6 +503,8 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 
 ### HTTP calls (`workflow.http.*`, in whatever runs `worker-http`)
 
+In kafka mode that is the orchestrator itself (`orchestrator-standalone-app` runs the built-in workers), or the optional `http-worker-standalone-app`; in embedded mode, the application with `worker-http` (or `builtin-workers`).
+
 | Property | Default | Description |
 |---|---|---|
 | `workflow.http.enabled` | `true` | Register the built-in `http-call@1` task. |
@@ -441,6 +526,8 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 
+In kafka mode that is the orchestrator itself, or the optional `llm-worker-standalone-app`; in embedded mode, the application with `worker-llm` (or `builtin-workers`).
+
 | Property | Default | Description |
 |---|---|---|
 | `workflow.llm.enabled` | `true` | Register the built-in `llm-call@1` task. |
@@ -448,11 +535,27 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 | `workflow.llm.connections.<name>.provider` | `anthropic` | `anthropic` or `openai` (OpenAI and any OpenAI-compatible endpoint). Needs `spring-ai-anthropic` / `spring-ai-openai` on the classpath. |
 | `workflow.llm.connections.<name>.model` | — | The model steps use unless they name another (e.g. `claude-sonnet-5-5`). |
 | `workflow.llm.connections.<name>.api-key` | — | Required. Configuration only — from an env var, a K8s secret, Vault; never in a definition. |
-| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. |
+| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. For `openai` the API root **with** `/v1` (`http://vllm:8000/v1`; a bare host gets `/v1` added); for `anthropic` the host **without** it (`https://api.anthropic.com`; a trailing `/v1` is dropped). See [LLM Calls](/guides/llm-calls/#base-url-and-v1). |
 | `workflow.llm.connections.<name>.temperature` | *(unset)* | Default temperature; unset sends none (current Claude models accept only the default). |
 | `workflow.llm.connections.<name>.max-tokens` | `4096` | Default most output tokens. |
 | `workflow.llm.connections.<name>.timeout` | `PT60S` | One call's limit; a longer one fails the step as `LLM_IO` (retried). |
 | `workflow.llm.connections.<name>.structured-output` | `prompt` | How a `responseSchema` is enforced: `prompt` (in the system prompt, then validated) or `native` (also the provider's structured output). |
+
+### Agents (`workflow.agents.*`, in the engine)
+
+The IA catalogue that [`AGENT` steps](/guides/workflow-agents/) are validated against when a definition is imported.
+Read with OAuth2 client credentials; without a catalogue configured, a definition with an `AGENT` step is refused.
+
+| Property | Environment variable | Default | Description |
+|---|---|---|---|
+| `workflow.agents.catalogue-url` | `WORKFLOW_AGENTS_CATALOGUE_URL` | *(unset: no catalogue)* | The published catalogue's endpoint (a JSON list of agents). Setting it enables the catalogue. |
+| `workflow.agents.token-uri` | `WORKFLOW_AGENTS_TOKEN_URI` | — | The token endpoint the client credentials are exchanged at. |
+| `workflow.agents.client-id` | `WORKFLOW_AGENTS_CLIENT_ID` | `workflow-agent-executor` | The engine's service-account client id. |
+| `workflow.agents.client-secret` | `WORKFLOW_AGENTS_CLIENT_SECRET` | — | Its secret. Configuration only — from an env var, a K8s secret, Vault; never in a definition. |
+
+The engine dispatches `run-agent@1` on the `agent-calls` topic; the agent runtime serves it and replies on
+`upstream`. HTTP workers with `workflow.workers.http.topics=*` leave `agent-calls` to the runtime. The test kit
+replaces the catalogue with one that accepts every reference, so tests never contact it.
 
 ## Kafka (when `workflow.mode=kafka`)
 
@@ -545,6 +648,22 @@ spring.cloud.stream.bindings.downstream.destination=downstream
 spring.cloud.stream.bindings.deadLetter.destination=dead-letter
 ```
 
+### Consumer redelivery (`workflow.consumer.retry.*`)
+
+A Kafka consumer that fails with a **retryable** error — an optimistic-lock conflict or a deadlock between two consumers writing the same process, the database or the broker being away — has the record redelivered with exponential back-off, **without limit**, until it succeeds. It is never discarded and its offset is not committed until it has been processed, or deliberately parked on the `dead-letter` topic. Only a failure that will fail the same way forever (a defective event, a record that cannot be converted) is parked. Batches are retried from the failed record: the records before it are committed, so a conflict on one process does not redo the whole poll.
+
+The engine names this error handler on every one of its consumer bindings (`consumeOutbox-in-0`, `consumeUpstream-in-0`, `consumeMessages-in-0`) itself, with `spring.cloud.stream.kafka.bindings.<binding>.consumer.common-error-handler-bean-name=eventconductorEngineErrorHandler` and `spring.cloud.stream.bindings.<binding>.consumer.max-attempts=1` (so the binder's own in-memory retry, which ends in a discard, is not in front of it). Both are lowest-precedence defaults: an application that names its own handler still wins.
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.consumer.retry.initial-interval` | `100ms` | First pause before a failed record is redelivered |
+| `workflow.consumer.retry.multiplier` | `2.0` | Growth of the pause from one attempt to the next |
+| `workflow.consumer.retry.max-interval` | `10s` | Longest pause; an outage is retried at this rate for as long as it lasts |
+| `workflow.consumer.retry.max-attempts` | `0` | `0` = no limit. A positive value bounds the deliveries of one record, after which it is parked on `dead-letter` (never discarded) — for operators who prefer a dead letter to a partition stalled behind a failure that will not clear |
+| `workflow.consumer.retry.warn-after` | `10` | A record still failing after this many attempts is logged at WARN, and again every this many attempts |
+
+Each redelivery is counted in `eventconductor.events.redelivered` (tags `topic`, `cause`) — see [Observability](/reference/observability/). The same behaviour, with the same properties under `eventconductor.worker.consumer.retry.*`, applies to every consumer that answers tasks — `consumeWorkerEvent-in-0` (`worker-kafka`, the standalone, HTTP and LLM workers), `consumeWorkerEventForRuleRuntime-in-0` (rule runtime) and `consumeWorkerEventForFormsEngine-in-0` (forms engine), whose handler `eventconductorWorkerErrorHandler` comes from the `shared` module: a task whose reply the broker refused is redelivered rather than committed unanswered, counted in `eventconductor.worker.tasks.redelivered`. The projector's consumer uses `projector.consumer.retry.*`. The inbound domain-event consumer keeps its own fixed back-off (`workflow.events.consumer.retry-backoff`), also unlimited.
+
 ### Startup resilience (broker down at startup)
 
 The standalone apps set the following so an unreachable broker at startup fails fast and consumers bind as soon as the broker comes up, instead of blocking the context for ~2 minutes:
@@ -633,7 +752,7 @@ the dedicated [Observability](/reference/observability/) page.
 
 ## HTTP security
 
-**The engine's REST API** (`/workflow/api/**`: messages, events, triggers, schedules, sync invocations) lets a request in when:
+**The engine's REST API** (`/workflow/api/**`: [processes](/reference/processes-rest-api/), messages, events, triggers, schedules, sync invocations) lets a request in when:
 
 1. `workflow.message-api.api-key` is set and the `X-Api-Key` header matches it; or
 2. no key is set and a Spring Security filter chain protects the application (the request has passed the application's own authentication — the standalone apps below); or
@@ -660,6 +779,7 @@ Mounted either way, they sit behind the access rule above: the check is made on 
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflow.ui.enabled` | boolean | `true` | Mount the admin UI. `false` drops every console bean the EventConductor modules contribute (`io.mateu.workflow.infra.in.ui`: the workflow, workflow-admin, rules and forms consoles and the task-project zips) before it is created, so those routes answer `404` — also when `@EnableWorkflowUi` mounted them. An application whose own Mateu UI mounts `WorkflowMenu` must drop that too |
+| `workflow.ui.locale` | string | `en` | The language the console is drawn in, a BCP 47 tag. The engine's pages are written in English; this makes Mateu's own words on them (the *New* button, the search box, confirmations, toasts) match, instead of following the browser's `Accept-Language`. `auto` follows the browser, as before 2.41. An application that declares its own Mateu `Translator` keeps deciding the language (and translating) |
 
 The MCP server is the application's (the `spring-ai-starter-mcp-server-webmvc` starter and the `ToolCallbackProvider` it registers), so it is switched off with Spring AI's own `spring.ai.mcp.server.enabled=false`.
 
@@ -667,7 +787,7 @@ The standalone apps protect their HTTP endpoints (UI, REST, actuator) with basic
 
 | Property | Env variable | Default | Description |
 |---|---|---|---|
-| `eventconductor.security.enabled` | `SECURITY_ENABLED` | `true` | Master switch for HTTP security |
+| `eventconductor.security.enabled` | `SECURITY_ENABLED` | `true` | Master switch for HTTP security. `false` permits every request, the startup log warns that the consoles are open: only for an isolated deployment or behind a gateway that authenticates |
 | `eventconductor.security.user` | `SECURITY_USER` | `admin` | Username |
 | `eventconductor.security.password` | `SECURITY_PASSWORD` | *(blank)* | Password. If left blank, a random password is generated at startup and — since 2.28.0 — **not** shown, so nobody can log in: set it |
 
@@ -695,7 +815,9 @@ The standalone images are fully configured via environment variables. All variab
 | `KAFKA_BROKERS` | `localhost:9092` | `spring.cloud.stream.kafka.binder.brokers` |
 | `KAFKA_CONCURRENCY` | `3` | Consumer threads per pod on each consumer binding |
 | `KAFKA_MIN_PARTITIONS` | `6` | `spring.cloud.stream.kafka.binder.min-partition-count` |
-| `DEFAULT_STEP_TIMEOUT_MS` | `0` (off) | `workflow.default-step-timeout-ms` — fallback deadline for ACTION and RULE steps that declare none |
+| `BUILTIN_WORKER_TOPICS` | `http-calls,llm-calls,event-publications` | The topics the orchestrator's built-in workers (HTTP_CALL, LLM_CALL, PUBLISH_EVENT) consume, binding `consumeWorkerEvent`, group `orchestrator-builtin-workers`. Take a topic out when a standalone worker serves it, and turn the built-in one off (`WORKFLOW_HTTP_ENABLED` / `WORKFLOW_LLM_ENABLED` / `WORKFLOW_EVENTS_WORKER_ENABLED=false`) — two groups on one topic run every task twice |
+| `BUILTIN_WORKERS_START_OFFSET` | `earliest` | Where that group starts on a topic it has not consumed yet. Set `latest` for the rollout that moves a topic from a standalone worker onto the orchestrator, or the retained tasks are run again |
+| `DEFAULT_STEP_TIMEOUT_MS` | `0` (off) | `workflow.default-step-timeout-ms` — fallback deadline for ACTION, RULE, HTTP_CALL, LLM_CALL and PUBLISH_EVENT steps that declare none |
 | `STALLED_STEP_AFTER_MS` | `900000` | `workflow.stalled-step-after-ms` — how long a live step with no deadline may wait before `eventconductor.steps.stalled` counts it |
 | `SECURITY_ENABLED` | `true` | `eventconductor.security.enabled` |
 | `SECURITY_USER` | `admin` | `eventconductor.security.user` |

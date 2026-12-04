@@ -33,9 +33,17 @@ import java.util.Map;
                 StepStatusDailyRepository.class, StepDurationDailyRepository.class,
                 AnalyticsProjectionStateRepository.class, AnalyticsSourceRepository.class,
                 LiveOverlayRepository.class, CountedProcessRepository.class,
-                CountedStepRepository.class,
+                CountedStepRepository.class, StepExecutionEntityRepository.class,
                 // Not analytics: the process listing's queries, on the same migrated schemas.
-                ProcessEntityRepository.class, ImportedDefinitionSourceEntityRepository.class}))
+                ProcessEntityRepository.class, ImportedDefinitionSourceEntityRepository.class,
+                // The incidents query.
+                StepExecutionEntityRepository.class, LogMessageEntityRepository.class,
+                // Search attributes and batch operations (2.30), on the same migrated schemas.
+                ProcessSearchAttributeEntityRepository.class, BatchOperationEntityRepository.class,
+                // Process updates (2.33).
+                ProcessUpdateEntityRepository.class,
+                // The AI usage ledger.
+                AiUsageRecordEntityRepository.class}))
 class AnalyticsJpaTestContext {
 
     static AnnotationConfigApplicationContext open(DataSource dataSource) {
