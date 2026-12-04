@@ -1,0 +1,27 @@
+# worker-sql end to end (AUTOMATION-STUDIO-COVERAGE-PLAN P1): an ordinary ACTION step runs a SQL job configured
+# on the worker side; its row count drives a CHOICE, and a failed verification fails the step without retries.
+id: sql-segment
+name: Build a customer segment with SQL
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: segment
+    type: ACTION
+    name: Build the segment
+    task: sql-build-segment@1
+    topic: sql-jobs
+    retries: 2
+    preconditionStepId: start
+  - id: big
+    type: ACTION
+    name: Big segment
+    topic: big
+    preconditionStepId: segment
+    preconditionExpression: "vipCount >= 2"
+  - id: small
+    type: ACTION
+    name: Small segment
+    topic: small
+    preconditionStepId: segment
+    preconditionExpression: "vipCount < 2"
