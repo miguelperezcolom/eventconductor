@@ -1,0 +1,43 @@
+id: triage-budget
+name: Triage, reviewing expensive answers
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: triage
+    type: LLM_CALL
+    name: Triage the complaint
+    preconditionStepId: start
+    llm:
+      connection: claude
+      prompt: "Classify this complaint: ${complaint}"
+      outputVariable: category
+      output:
+        triageTokens: "usage.totalTokens"
+  - id: expensive
+    type: CHOICE
+    name: Expensive?
+    preconditionStepId: triage
+  - id: review
+    type: USER_TASK
+    name: Review an expensive triage
+    formId: triage-review
+    preconditions:
+      - stepId: expensive
+        expression: "triageTokens > 4000"
+  - id: accept
+    type: ACTION
+    name: Accept the triage
+    topic: triage-accepted
+    preconditions:
+      - stepId: expensive
+  - id: done
+    type: JOIN
+    name: Done
+    joinType: XOR
+    preconditionStepIds: [ review, accept ]
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: done

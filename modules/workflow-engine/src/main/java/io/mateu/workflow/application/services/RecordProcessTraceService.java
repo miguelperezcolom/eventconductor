@@ -48,6 +48,14 @@ public class RecordProcessTraceService {
     final WorkflowTracing workflowTracing;
     final ProcessTrace processTrace;
 
+    /** Optional: the AI usage ledger, whose rows become the GenAI attributes of the step spans. */
+    io.mateu.workflow.application.out.AiUsageRepository aiUsageRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAiUsageRepository(io.mateu.workflow.application.out.AiUsageRepository aiUsageRepository) {
+        this.aiUsageRepository = aiUsageRepository;
+    }
+
     public void processReachedTerminalStatus(Process process) {
         if (process == null || process.getId() == null) {
             return;
@@ -92,15 +100,62 @@ public class RecordProcessTraceService {
             return;
         }
 
+        var usage = usageByStepExecution(process.getId());
         stepExecutionRepository.findByProcess(process).stream()
                 // Ordered by when each one started, so the waterfall reads top to bottom in the
                 // order the work happened rather than in whatever order the store returned.
                 .sorted(java.util.Comparator.comparing(StepExecution::getStartedAt,
                         java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
-                .forEach(execution -> recordStep(execution, processSpan));
+                .forEach(execution -> recordStep(execution, processSpan,
+                        usage.getOrDefault(execution.id(), java.util.List.of())));
     }
 
-    private void recordStep(StepExecution execution, String processSpan) {
+    private java.util.Map<String, java.util.List<io.mateu.workflow.domain.aggregates.AiUsageRecord>> usageByStepExecution(
+            String processId) {
+        if (aiUsageRepository == null) {
+            return java.util.Map.of();
+        }
+        try {
+            return aiUsageRepository.findByProcessId(processId).stream()
+                    .filter(record -> record.stepExecutionId() != null)
+                    .collect(java.util.stream.Collectors.groupingBy(
+                            io.mateu.workflow.domain.aggregates.AiUsageRecord::stepExecutionId));
+        } catch (RuntimeException e) {
+            log.debug("Could not read the AI usage of process {}", processId, e);
+            return java.util.Map.of();
+        }
+    }
+
+    /**
+     * The OpenTelemetry GenAI semantic-convention attributes of a step that used models, summed over its
+     * attempts: {@code gen_ai.operation.name} ({@code invoke_agent} for an AGENT, {@code chat} otherwise),
+     * {@code gen_ai.provider.name} and {@code gen_ai.request.model} (when one), the token counts, and the cost
+     * under {@code eventconductor.ai.*} (the conventions define none).
+     */
+    static void addGenAiTags(java.util.Map<String, String> tags, String stepType,
+                             java.util.List<io.mateu.workflow.domain.aggregates.AiUsageRecord> usage) {
+        if (usage == null || usage.isEmpty()) {
+            return;
+        }
+        tags.put("gen_ai.operation.name", "AGENT".equals(stepType) ? "invoke_agent" : "chat");
+        var providers = usage.stream().map(io.mateu.workflow.domain.aggregates.AiUsageRecord::provider)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!providers.isEmpty()) tags.put("gen_ai.provider.name", String.join(",", providers));
+        var models = usage.stream().map(io.mateu.workflow.domain.aggregates.AiUsageRecord::model)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (!models.isEmpty()) tags.put("gen_ai.request.model", String.join(",", models));
+        var totals = io.mateu.workflow.application.aiusage.AiUsageService.Totals.of(usage);
+        tags.put("gen_ai.usage.input_tokens", String.valueOf(totals.inputTokens()));
+        tags.put("gen_ai.usage.output_tokens", String.valueOf(totals.outputTokens()));
+        if (totals.cost().size() == 1) {
+            var cost = totals.cost().entrySet().iterator().next();
+            tags.put("eventconductor.ai.cost", cost.getValue().toPlainString());
+            tags.put("eventconductor.ai.currency", cost.getKey());
+        }
+    }
+
+    private void recordStep(StepExecution execution, String processSpan,
+                            java.util.List<io.mateu.workflow.domain.aggregates.AiUsageRecord> usage) {
         // A step that never started has nothing to draw: it was cancelled while the process wound
         // up, or its branch was never taken. Emitting a zero-width span for each would fill the
         // waterfall with the steps that did not run and bury the ones that did.
@@ -126,6 +181,7 @@ public class RecordProcessTraceService {
             }
         }
 
+        addGenAiTags(tags, step == null ? null : String.valueOf(step.type()), usage);
         workflowTracing.recordSpan(processSpan, nameOf(execution, step),
                 instant(execution.getStartedAt()), instant(finishedAt), tags);
     }

@@ -23,11 +23,49 @@ tags:
 - description: "Failures waiting for an operator, grouped by definition, step and\
     \ error family."
   name: Incidents
+- description: "Tokens and cost of LLM_CALL, AGENT and any step whose worker reports\
+    \ model usage."
+  name: AI usage
 - description: "Start, read, list and operate processes."
   name: Processes
 - description: "Cancel, retry, restart, pause or resume every process a filter matches."
   name: Batch operations
 paths:
+  /workflow/api/ai-usage/summary:
+    get:
+      description: "Of the usage recorded in [from, to) — both optional, ISO local\
+        \ date-times — for one definition or all of them."
+      operationId: getAiUsageSummary
+      parameters:
+      - in: query
+        name: workflowDefinitionId
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: to
+        required: false
+        schema:
+          type: string
+          format: date-time
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SummaryRow"
+          description: "One row per definition, model and currency."
+      summary: Tokens and cost per definition and model
+      tags:
+      - AI usage
   /workflow/api/batch-operations:
     get:
       description: The most recent first.
@@ -788,6 +826,40 @@ paths:
       summary: Get a process
       tags:
       - Processes
+  /workflow/api/processes/{id}/ai-usage:
+    get:
+      description: "Totals, the breakdown per model and every record (one per step\
+        \ attempt and model). Costs are per currency; usage that could not be priced\
+        \ counts in the tokens only."
+      operationId: getProcessAiUsage
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessAiUsage"
+          description: The process's AI usage (empty when it used none).
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: The caller may not read the process.
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: No such process.
+      summary: What the process's steps spent on models
+      tags:
+      - AI usage
   /workflow/api/processes/{id}/cancel:
     post:
       description: Its live steps are cancelled and the workers told. Not for a COMPLETED
@@ -2309,6 +2381,51 @@ components:
           description: "True while the invocation is held for review (the step is\
             \ REVIEW_REQUIRED and the process PAUSED): only the runtime's correlated\
             \ reconciliation releases it."
+    AiUsageRecord:
+      type: object
+      properties:
+        attempt:
+          type: integer
+          format: int32
+        cachedInputTokens:
+          type: integer
+          format: int64
+        cost:
+          type: number
+        costSource:
+          type: string
+        currency:
+          type: string
+        id:
+          type: string
+        inputTokens:
+          type: integer
+          format: int64
+        model:
+          type: string
+        outcome:
+          type: string
+        outputTokens:
+          type: integer
+          format: int64
+        processId:
+          type: string
+        provider:
+          type: string
+        recordedAt:
+          type: string
+          format: date-time
+        stepExecutionId:
+          type: string
+        stepId:
+          type: string
+        stepType:
+          type: string
+        totalTokens:
+          type: integer
+          format: int64
+        workflowDefinitionId:
+          type: string
     BatchOperationFilter:
       type: object
       properties:
@@ -2909,6 +3026,13 @@ components:
         targetStepId:
           type: string
           description: The step it becomes; absent when it has no counterpart.
+    ModelUsage:
+      type: object
+      properties:
+        model:
+          type: string
+        totals:
+          $ref: "#/components/schemas/Totals"
     OperationReason:
       type: object
       description: The reason a manual operation is performed.
@@ -3001,6 +3125,21 @@ components:
           type: object
           additionalProperties:
             type: string
+    ProcessAiUsage:
+      type: object
+      properties:
+        byModel:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelUsage"
+        processId:
+          type: string
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiUsageRecord"
+        totals:
+          $ref: "#/components/schemas/Totals"
     ProcessPage:
       type: object
       description: "One page of the listing, newest first."
@@ -3371,6 +3510,29 @@ components:
         workerId:
           type: string
           description: "Worker that ran it, when one did."
+    SummaryRow:
+      type: object
+      properties:
+        calls:
+          type: integer
+          format: int64
+        cost:
+          type: number
+        currency:
+          type: string
+        inputTokens:
+          type: integer
+          format: int64
+        model:
+          type: string
+        outputTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
+        workflowDefinitionId:
+          type: string
     TestRunRequest:
       type: object
       properties:
@@ -3391,6 +3553,28 @@ components:
           type: string
         period:
           type: string
+    Totals:
+      type: object
+      properties:
+        cachedInputTokens:
+          type: integer
+          format: int64
+        calls:
+          type: integer
+          format: int64
+        cost:
+          type: object
+          additionalProperties:
+            type: number
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        totalTokens:
+          type: integer
+          format: int64
     TriggerBody:
       type: object
       properties:

@@ -131,7 +131,13 @@ public final class TaskDispatcher {
         try {
             output = invoke(registration, input, contextFor(task, traceContext));
         } catch (TaskFailure failure) {
-            sink.failed(task, List.of(), failure.reason());
+            List<Variable> reported;
+            try {
+                reported = failure.reported().isEmpty() ? List.of() : binding.toVariables(failure.reported());
+            } catch (VariableBinding.BindingException e) {
+                reported = List.of();
+            }
+            sink.failed(task, reported, failure.reason());
             return;
         } catch (ReplyNotAcceptedException redelivery) {
             throw redelivery;
