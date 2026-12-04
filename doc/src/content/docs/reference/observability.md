@@ -173,6 +173,15 @@ A task waiting for an HTTP worker keeps its step `PENDING`, so `eventconductor.s
 
 Spring AI's own observations are recorded besides these: `gen_ai_client_operation_seconds_*` and `gen_ai_client_token_usage_total`, by provider and model. Prompts and answers are never logged.
 
+#### AI usage (engine)
+
+What every step spent on models — `LLM_CALL`, `AGENT` and any worker that reports `__usage` — metered by the engine once per [AI usage ledger](/guides/ai-usage-and-cost/) record (a redelivered reply is not counted twice):
+
+| Meter | Type | Tags | Meaning |
+|---|---|---|---|
+| `eventconductor.ai.tokens` (`eventconductor_ai_tokens_total`) | counter | `workflowDefinitionId`, `stepType`, `model`, `type` (`input`, `output`) | Tokens spent |
+| `eventconductor.ai.cost` (`eventconductor_ai_cost_total`) | counter | `workflowDefinitionId`, `model`, `currency` | What they cost — usage the reporter or `workflow.ai.pricing` could price |
+
 Tracing: the request's span `eventconductor.sync.invoke` carries a **link** to the process's anchored trace, and the `eventconductor.sync.reply` span in the process trace links back to the caller's — so each can be reached from the other without the process becoming a child of one request.
 
 ### Forms engine
@@ -290,7 +299,10 @@ Order fulfilment ─────────────────────
 
 The process span carries `eventconductor.process.id`, `.businessKey`, `.status` and the workflow
 id and version; each step span carries `eventconductor.step.id`, `.executionId`, `.status`,
-`.attempts`, `.type` and, for an ACTION, `.topic`.
+`.attempts`, `.type` and, for an ACTION, `.topic`. A step that used models also carries the OpenTelemetry
+GenAI attributes, summed over its attempts — `gen_ai.operation.name` (`chat`, or `invoke_agent` for an AGENT),
+`gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` — and
+`eventconductor.ai.cost` / `eventconductor.ai.currency` ([AI Usage and Cost](/guides/ai-usage-and-cost/)).
 
 **Which trace a process belongs to is derived from its id**, not stored and not propagated — the
 anchor is a hash of the process id, so every pod computes the same trace id for the same process

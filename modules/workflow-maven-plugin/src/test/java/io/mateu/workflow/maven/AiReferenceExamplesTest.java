@@ -239,6 +239,7 @@ class AiReferenceExamplesTest {
             "doc/src/content/docs/guides/http-calls.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
+            "doc/src/content/docs/guides/ai-usage-and-cost.md",
             "doc/src/content/docs/guides/workers.md",
             "doc/src/content/docs/guides/updating-running-processes.md",
             "doc/src/content/docs/guides/workflow-definitions.md",

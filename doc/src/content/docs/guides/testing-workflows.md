@@ -8,6 +8,11 @@ one of them deserves a test. The `workflow-test` module runs **your** definition
 test — the real engine, in memory, with no server, broker or database — and gives the test three
 things a running deployment cannot:
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/TfpHiK6Q1_0" title="EventConductor · 12. Testing workflows" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 12 of <em>EventConductor in N minutes</em> (2:45) · English, with English and Spanish subtitles</p>
+</div>
+
 - **A clock you move.** `advanceTime(Duration.ofDays(3))` jumps from one due moment to the next —
   every TIMER, step timeout, retry backoff and cron occurrence on the way fires at its own moment —
   and returns in milliseconds. It is the same idea as Temporal's time-skipping test environment.
@@ -517,10 +522,10 @@ Every `@EventConductorTest` test records what its processes did. After each one,
 EventConductor workflow coverage — 35 test(s), 11 definition(s)
 
 definition                       steps              branches           edges
-hotel-booking                    21/21 (100.0%)     10/13 (76.9%)      24/27 (88.9%)
+hotel-booking                    20/20 (100.0%)     10/13 (76.9%)      23/26 (88.5%)
 rooms-booking-all-or-none        3/4 (75.0%)        1/1 (100.0%)       2/3 (66.7%)
 …
-TOTAL                            76/77 (98.7%)      23/28 (82.1%)      70/76 (92.1%)
+TOTAL                            74/75 (98.7%)      23/28 (82.1%)      68/74 (91.9%)
 
 Not covered:
   rooms-booking-all-or-none

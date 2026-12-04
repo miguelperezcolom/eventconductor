@@ -552,6 +552,14 @@ public final class WorkflowTestRuntime {
         return waiting;
     }
 
+    /**
+     * What the process's steps spent on models, as the engine's AI usage ledger recorded it — totals, per model,
+     * and one record per step attempt and model ({@link LlmStub#withUsage} sets what a stubbed call reports).
+     */
+    public io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage aiUsage(TestProcess process) {
+        return context.getBean(io.mateu.workflow.application.aiusage.AiUsageService.class).usageOf(process.id());
+    }
+
     /** Every task dispatch the kit intercepted during this test, in order. */
     public List<TaskInvocation> invocations() {
         return executor.invocations();

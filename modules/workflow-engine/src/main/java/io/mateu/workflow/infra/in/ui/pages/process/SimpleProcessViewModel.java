@@ -111,6 +111,20 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Hidden
     io.mateu.workflow.application.out.ProcessUpdateRepository processUpdateRepository;
 
+    /** Field-injected and optional: the AI usage ledger, for the AI usage tab. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Hidden
+    io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
+    /**
+     * The crud this view is the record page of: a refresh that redraws the page whole asks it for the page
+     * ({@link Processes#viewPage}), so the redraw is the fresh render. A provider, and field-injected: the
+     * crud holds this view's adapter, and whoever builds this by hand need not know.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Hidden
+    org.springframework.beans.factory.ObjectProvider<Processes> processesPage;
+
 
     String id;
 
@@ -151,10 +165,12 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     String returnTo;
 
     /**
-     * Which toolbar actions this render offers, as one string. Plumbing for {@link #refresh}: the toolbar
-     * is part of the component, not of its state, so a refresh answered with a {@code State} kept the
-     * buttons of the render before — "Complete step" and "Cancel process" still offered on a process
-     * that had just completed. When this changes, the refresh answers with the whole view instead.
+     * Which toolbar actions and which conditional tabs and fields this render shows, as one string.
+     * Plumbing for {@link #refresh}: the toolbar and the set of tabs are part of the component, not of
+     * its state, so a refresh answered with a {@code State} kept the shape of the render before —
+     * "Complete step" and "Cancel process" still offered on a process that had just completed, and no
+     * Operations tab after the first manual operation until a reload. When this changes, the refresh
+     * answers with the whole view instead.
      */
     @Hidden
     String toolbar;
@@ -163,6 +179,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     static final List<String> TOOLBAR_ACTIONS = List.of("cancelProcess", "pauseProcess", "resumeProcess",
             "retryProcess", "restartProcess", "setVariables", "revealVariable", "completeStep", "retryFromStep",
             "migrate");
+
+    /**
+     * The members {@link #isHidden} shows or hides by what the process has — a tab ({@code operations},
+     * {@code updates}, the Reply tab through {@code replyOutcome}) or a header field. Each can appear
+     * mid-run, so each is part of {@link #toolbar}.
+     */
+    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs",
+            "replyOutcome", "updates", "operations", "aiUsage");
 
     // Explicit tab names: since mateu 379440d83 consecutive @Tab annotations with the SAME
     // value (and bare @Tab means value "") are merged into one tab, which stacked these four
@@ -200,6 +224,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Tab("Updates")
     @Label("")
     List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.UpdateEntry> updates;
+
+    /**
+     * What the process's steps spent on models — tokens and cost per step attempt and model, the process total
+     * first. Hidden for a process that used none.
+     */
+    @Tab("AI usage")
+    @Label("")
+    List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry> aiUsage;
 
     @Tab
     @Label("")
@@ -310,6 +342,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         loadReply(process);
         this.updates = updateEntries(id, processUpdateRepository,
                 io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process));
+        this.aiUsage = aiUsageEntries(id, aiUsageService);
         this.returnTo = httpRequest.getParameterValue("returnTo");
         this.toolbar = toolbarSignature();
 
@@ -392,6 +425,36 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                     .forEach(into::add);
             childErrors(rootId, where, childSteps, depth + 1, into);
         });
+    }
+
+    /** The AI usage tab: the process total, then one line per record, oldest first; empty without usage. */
+    static List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry> aiUsageEntries(
+            String processId, io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        if (aiUsageService == null) {
+            return List.of();
+        }
+        var usage = aiUsageService.usageOf(processId);
+        if (usage.records().isEmpty()) {
+            return List.of();
+        }
+        var rows = new java.util.ArrayList<io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry>();
+        var totals = usage.totals();
+        rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(processId, "total", null,
+                "Total", null, null, totals.calls() + " calls", null, totals.inputTokens(), totals.outputTokens(),
+                totals.totalTokens(), costText(totals.cost())));
+        usage.records().forEach(record -> rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(
+                processId, record.id(), record.recordedAt(), record.stepId(), record.stepType(), record.attempt(),
+                record.outcome(), record.model(), record.inputTokens(), record.outputTokens(), record.totalTokens(),
+                record.cost() == null ? null : record.cost().toPlainString() + " " + record.currency())));
+        return rows;
+    }
+
+    private static String costText(java.util.Map<String, java.math.BigDecimal> cost) {
+        if (cost == null || cost.isEmpty()) {
+            return null;
+        }
+        return String.join(" + ", cost.entrySet().stream()
+                .map(e -> e.getValue().stripTrailingZeros().toPlainString() + " " + e.getKey()).toList());
     }
 
     /**
@@ -806,24 +869,37 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 return uri;
             }
             if (toolbarChanged(shown, loaded)) {
-                // The view itself, not its state: the toolbar is part of the component, and a State
-                // would leave the buttons of the previous render on screen.
-                return loaded;
+                // The page itself, not its state: the toolbar is part of the component, and a State
+                // would leave the buttons of the previous render on screen. Drawn by the crud, as the
+                // route draws it — the bare view model would replace the page with a form of its own,
+                // no back arrow and its buttons on the other side.
+                var page = redrawnPage(loaded, httpRequest);
+                return page != null ? page : loaded;
             }
             return new State(loaded);
         }
         return new State(this);
     }
 
-    /** Whether the actions on offer differ from the ones the page shows ({@code shown}, from its state). */
+    /** The process page around {@code loaded}, as the crud's view route draws it; null when it cannot be. */
+    Object redrawnPage(Object loaded, HttpRequest httpRequest) {
+        var crud = processesPage == null ? null : processesPage.getIfAvailable();
+        return crud == null ? null : crud.viewPage(loaded, httpRequest);
+    }
+
+    /** Whether the actions on offer or the tabs shown differ from the page's ({@code shown}, from its state). */
     static boolean toolbarChanged(Object shown, Object loaded) {
         return loaded instanceof SimpleProcessViewModel model && model.toolbar != null
                 && !model.toolbar.equals(shown);
     }
 
-    /** The toolbar actions this render offers, comma-separated (see {@link #toolbar}). */
+    /**
+     * The toolbar actions this render offers, comma-separated, then — after a {@code |} — the conditional
+     * tabs and fields it shows (see {@link #toolbar}).
+     */
     String toolbarSignature() {
-        return String.join(",", TOOLBAR_ACTIONS.stream().filter(action -> !isHidden(action, null)).toList());
+        return String.join(",", TOOLBAR_ACTIONS.stream().filter(action -> !isHidden(action, null)).toList())
+                + "|" + String.join(",", CONDITIONAL_MEMBERS.stream().filter(member -> !isHidden(member, null)).toList());
     }
 
 
@@ -895,6 +971,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         }
         if ("updates".equals(memberName)) {
             return updates == null || updates.isEmpty();
+        }
+        if ("aiUsage".equals(memberName)) {
+            return aiUsage == null || aiUsage.isEmpty();
         }
         if ("operations".equals(memberName)) {
             return operations == null || operations.isEmpty();

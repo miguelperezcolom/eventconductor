@@ -300,4 +300,38 @@ class LlmCallHandlerTest {
                 .contains(org.assertj.core.groups.Tuple.tuple("category", "billing"),
                         org.assertj.core.groups.Tuple.tuple("urgency", "2"));
     }
+
+    @Test
+    void everyCallReportsItsUsageForTheEnginesLedger() throws Exception {
+        var result = call("""
+                {"connection": "claude", "prompt": "Say hello", "outputVariable": "greeting"}
+                """);
+
+        @SuppressWarnings("unchecked")
+        var reported = (List<Map<String, Object>>) result.get("__usage");
+        assertThat(reported).singleElement().satisfies(entry -> assertThat(entry)
+                .containsEntry("provider", "anthropic").containsEntry("model", "claude-sonnet-5-5")
+                .containsEntry("inputTokens", 120).containsEntry("outputTokens", 30).containsEntry("totalTokens", 150));
+    }
+
+    @Test
+    void aRefusedAnswerStillReportsWhatItCostThroughTheDispatcher() {
+        answer = prompt -> response("{\"category\": \"weather\"}", "end_turn");
+        TaskRegistration<?, ?> registration = new LlmWorkerAutoConfiguration().llmCallTaskRegistration(handler, properties);
+        var failedWith = new ArrayList<List<Variable>>();
+        var sink = new TaskReplySink() {
+            public void running(TaskExecutionRequested task) { }
+            public void completed(TaskExecutionRequested task, List<Variable> variables) { }
+            public void failed(TaskExecutionRequested task, List<Variable> variables, String reason) { failedWith.add(variables); }
+        };
+        var dispatcher = new TaskDispatcher(new TaskRegistry(List.of(registration)), sink, Cancellations.NONE, JSON, true);
+        dispatcher.dispatch(new TaskExecutionRequested("se-9", "p", "complaints", "triage", "llm-call@1", List.of(
+                new Variable("__llm", "{\"connection\":\"claude\",\"prompt\":\"x\",\"responseSchema\":" + SCHEMA + "}"))));
+
+        assertThat(failedWith).singleElement().satisfies(variables -> assertThat(variables)
+                .singleElement().satisfies(variable -> {
+                    assertThat(variable.name()).isEqualTo("__usage");
+                    assertThat(variable.value()).contains("\"inputTokens\":120").contains("\"model\":\"claude-sonnet-5-5\"");
+                }));
+    }
 }
