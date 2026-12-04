@@ -5,6 +5,11 @@ description: Event triggers start a workflow when a domain event arrives — dec
 
 [`PUBLISH_EVENT`](/guides/publishing-events/) lets a process speak to other systems. This is the other direction: a definition can **listen** to the domain events of other systems — or of its own.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/SHAphxkMJCU" title="EventConductor · 9. Events in, events out" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 9 of <em>EventConductor in N minutes</em> (2:52) · English, with English and Spanish subtitles</p>
+</div>
+
 - An **event trigger** starts a process when an event arrives — like a [schedule](/guides/starting-a-process/#schedules-with-parameters), but on an event instead of a clock. It is declared in the definition, or in an [`events.yaml`](#eventsyaml-triggers-outside-the-definition) next to the definitions, as a schedule can live in `cron.yaml`.
 - A **`WAIT_FOR_MESSAGE` with `onEvent`** waits until an event for *this* process arrives.
 
@@ -104,7 +109,7 @@ Templates and filters run in the same sandbox as every other expression in a def
   messageName: payment-captured          # still required: the message the event becomes
   correlationExpression: bookingId       # over the process, as for any wait
   deadline: { date: "${checkinDate}", offset: -P1D }
-  onTimeoutStepId: cancel-booking
+  onTimeoutStepId: front-desk-review    # unpaid at the deadline: a person decides, never an automatic cancel
   onEvent:
     destination: payments
     type: com.acme.payment.captured
@@ -174,7 +179,7 @@ The answer says what the event did: `receipts` (each `STARTED` with its business
 ## Operating triggers
 
 - **Workflow → Event triggers** lists every trigger — workflow, destination and its topic, type, filter, business key, variables, source (`Definition`, the `events.yaml` it comes from, or `UI/API`), status — pauses or resumes the selected ones, and creates new ones; each trigger has its own page with its `events.yaml` entry. **Workflow → Received events** shows the latest receipts: what each event started, delivered, or why it could not be used. A definition's detail page has a **Triggers** tab.
-- REST: `GET /workflow/api/triggers[?workflowId=]`, `GET /workflow/api/triggers/{workflowId}/{triggerId}`, `POST /workflow/api/triggers`, `PUT`/`DELETE …/{workflowId}/{triggerId}`, `GET …/yaml`, `POST …/pause`, `POST …/resume`, `GET /workflow/api/events/received[?workflowId=&limit=]`. Same access rule as the rest of `/workflow/api/**` ([HTTP security](/reference/configuration/#http-security)).
+- REST: `GET /workflow/api/triggers[?workflowId=]`, `GET /workflow/api/triggers/{workflowId}/{triggerId}`, `POST /workflow/api/triggers`, `PUT`/`DELETE …/{workflowId}/{triggerId}`, `GET …/yaml`, `POST …/pause`, `POST …/resume`, `GET /workflow/api/events/received[?workflowId=&flowKey=&limit=]`. Same access rule as the rest of `/workflow/api/**` ([HTTP security](/reference/configuration/#http-security)).
 - MCP: `listEventTriggers`, `createEventTrigger`, `updateEventTrigger`, `deleteEventTrigger`, `exportEventTriggerYaml`, `pauseEventTrigger`, `resumeEventTrigger`, `listReceivedEvents`, `publishInboundEvent`.
 - Metrics: `eventconductor.events.received{destination, outcome}` (`STARTED`, `DELIVERED`, `ERROR`, `DUPLICATE`), and the gauge `eventconductor.events.triggers{origin}` (`definition`, `events_file`, `api`): how many triggers can fire — a drop after an import means an entry was skipped, removed or taken over.
 - The graph shows a ⚡ on the START node of a triggered workflow, and `⚡ <type> ← <destination>` above a wait fed by an event.

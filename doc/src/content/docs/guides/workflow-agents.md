@@ -5,7 +5,7 @@ description: Invoke a published IA catalogue agent with explicit input and durab
 
 An `AGENT` step invokes an agent already published from the IA catalogue's Git repository. The
 catalogue owns its system prompt, model, allowed MCP/RAG/peer references and JSON output schema.
-The workflow chooses the task and explicit input. Credentials never belong in a `.ec` file.
+The workflow chooses the task and explicit input. Credentials never belong in a definition file.
 
 ```yaml
 - id: assess-case
@@ -60,6 +60,11 @@ while held or on invalid JSON.
 The updated engine and durable IA worker must be deployed together. Agent replies echo
 `invocationId`, monotonically increasing `stateSequence`, and `reviewResolved: true` only when
 reconciliation resumes a held invocation. Ordinary worker messages preserve their legacy shape.
+
+A runtime reports what an invocation spent on models in the reserved `__usage` variable, next to the output
+variable (and on failure and review replies too): one entry per model with the tokens used since its previous
+reply, and the `cost` when it knows the price. The engine records it in its AI usage ledger and never writes it to
+the process — see [AI Usage and Cost](/guides/ai-usage-and-cost/).
 
 ## Sensitive variables
 

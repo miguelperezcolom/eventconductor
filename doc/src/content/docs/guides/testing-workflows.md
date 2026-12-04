@@ -8,6 +8,11 @@ one of them deserves a test. The `workflow-test` module runs **your** definition
 test — the real engine, in memory, with no server, broker or database — and gives the test three
 things a running deployment cannot:
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/TfpHiK6Q1_0" title="EventConductor · 12. Testing workflows" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 12 of <em>EventConductor in N minutes</em> (2:45) · English, with English and Spanish subtitles</p>
+</div>
+
 - **A clock you move.** `advanceTime(Duration.ofDays(3))` jumps from one due moment to the next —
   every TIMER, step timeout, retry backoff and cron occurrence on the way fires at its own moment —
   and returns in milliseconds. It is the same idea as Temporal's time-skipping test environment.
@@ -59,7 +64,9 @@ compensable:
 ```
 
 Put it where the engine always looks, `src/test/resources/workflows/booking-saga.json` (or in
-`src/main/resources/workflows/` if it ships with your application). The test:
+`src/main/resources/workflows/` if it ships with your application). Both directories are read; if
+the same definition id is in both, the test one wins (test output is first on the classpath — see
+[Workflow definitions](/guides/workflow-definitions/)). The test:
 
 ```java
 import io.mateu.workflow.test.EventConductorTest;
@@ -104,7 +111,7 @@ class BookingSagaTest {
         runtime.advanceTime(Duration.ofDays(3));
 
         assertThat(booking).isCompensated()
-                .hasPassedSteps("reserve", "charge", "refund", "release")
+                .hasCompensatedInOrder("charge", "reserve")      // the newest step is undone first
                 .hasNotPassedSteps("capture");
         assertThat(runtime.invocationsOf("refund").getFirst().variable("chargeId")).isEqualTo("ch_2");
     }
@@ -127,7 +134,8 @@ persistence**, with:
 - **every task answered on the calling thread.** A call returns once the engine has done all it can
   at the current time, so there is nothing to `await`.
 
-Definitions load from `classpath:/workflows/` as in any embedded application. Add others from files
+Definitions load from `classpath:/workflows/` as in any embedded application — `src/main/resources/workflows/`
+and `src/test/resources/workflows/` both, the test copy winning when an id is in both. Add others from files
 or directories with `@EventConductorTest(definitions = {"src/test/flows", "classpath:extra/order.json"})`,
 or at run time with `runtime.deploy(...)`.
 
@@ -187,7 +195,7 @@ has permits again.
 | Mock | Matches |
 |---|---|
 | `whenStep("charge")` | the step with that id — wins over everything else |
-| `whenTask("charge-card")` | a step whose `task` is `charge-card` (any version), or — for a step with no `task` — whose id is `charge-card`, or whose `topic` is `charge-card` |
+| `whenTask("charge-card")` | a step whose `task` is `charge-card` (any version), or — for a step with no `task` — whose id is `charge-card`, or whose `topic` is `charge-card`. A `USER_TASK`, `HTTP_CALL` or other built-in step names no task of its own either, so `whenTask("approve")` matches the `USER_TASK` `approve` (`whenTask("complete-form")` matches every `USER_TASK`) |
 
 Each mock is a list of answers, consumed in order; the last one repeats:
 
@@ -203,6 +211,18 @@ one (see below); otherwise it waits, like a step whose worker has not answered y
 hand with `completeTask(process, stepId, variables)` or `failTask(process, stepId, code, retryable)`.
 A `USER_TASK` always waits unless mocked; complete it with
 `completeUserTask(process, stepId, submittedValues)`.
+
+Two things that differ from Mockito:
+
+- **Stubbing the same step or task again adds answers; it does not replace them.** `whenStep("charge")`
+  returns the same stub each time, so a helper's `thenComplete()` followed by a test's own
+  `thenFail(…)` answers the first dispatch with the helper's answer and the following ones with the
+  test's. Give each test the answers it needs, or decide in one `thenAnswer(…)`.
+- **The answers are counted per stub, across every process and every forEach iteration of the test.**
+  `whenStep("reserve").thenFail("BUSY").thenComplete()` over three rooms fails the *first dispatch* —
+  whichever room it is for — not each room's first attempt. To answer per item, decide from what the
+  task was sent: `thenAnswer(task -> "102".equals(task.variable("room")) ? … : …)`; an `HTTP_CALL` has
+  [per-iteration stubs](#http-and-llm-calls).
 
 `invocations()` and `invocationsOf(stepId)` list every dispatch the test saw — process, step, task
 id, topic, attempt, the variables it was sent and the engine time it happened.
@@ -226,9 +246,42 @@ assertThat(payments.lastRequest()).containsEntry("method", "POST");
 
 The request is rendered by the engine exactly as in production, and the stubbed response goes
 through the step's own `successStatus`, `retryOn` and `output` mapping — a `404` fails the step for
-good, a `503` or `thenIoError()` is retried. `whenLlmCall("triage").thenAnswer("{\"category\":\"noise\"}")`
-does the same for a model: `outputVariable`, `usageVariable` and `output` expressions over `text`,
-`json`, `usage` and `model` are applied (the `responseSchema` itself is not validated).
+good, a `503` or `thenIoError()` is retried.
+
+**One iteration, item or request apart.** A forEach `HTTP_CALL` makes one call per item; a *scoped*
+stub answers some of them differently, with answers of its own (consumed and repeated on their own,
+so each scope can have its own retries). The first scope that matches a call answers it; any other
+call gets the stub's own answers:
+
+```java
+var hotel = runtime.whenHttpCall("book").thenRespond(201, "{\"id\":\"H-1\"}");  // every room…
+hotel.whenIteration(1).thenRespond(409, "sold out");                             // …but the second
+hotel.whenItemHas("number", "900").thenRespond(503, "busy").thenRespond(201, "{\"id\":\"H-9\"}");
+hotel.whenRequest(request -> String.valueOf(request.get("body")).contains("VIP")).thenRespond(201, "{\"id\":\"V\"}");
+```
+
+`whenIteration(index)` (0-based) and `whenItem(predicate)` / `whenItemHas(field, value)` read the
+iteration from the step's own `forEach`; for an `HTTP_CALL` inside an inline `PROCESS` body, match the
+rendered request with `whenRequest(…)`. Each scope records its own `requests()`; the stub's
+`requests()` has every call.
+
+`whenLlmCall("triage").thenAnswer("{\"category\":\"noise\"}")` does the same for a model:
+`outputVariable`, `usageVariable` and `output` expressions over `text`, `json`, `usage` and `model` are
+applied. **The answer is validated against the step's `responseSchema`**, as the built-in task
+validates a real model's: an answer the schema refuses is a mistake in the test, so the step fails
+(`LLM_STUB_INVALID`, not retried) and **the test fails**, with what the schema says —
+
+```text
+The test's stubs answered what their steps cannot take:
+  LLM_CALL step 'triage': the stubbed answer does not match the step's responseSchema —
+  /category: does not have a value in the enumeration ["noise", "cleaning", "other"]; : required
+  property 'urgent' not found. Fix the stub, or stub it with thenInvalidAnswer(…) to test an
+  invalid model answer. Answer: {"category": "party"}
+```
+
+— and a failed process assertion lists it under *Stub problems*. To test what the step does with a
+model that answers badly, say so: `thenInvalidAnswer(text)` fails the call with `LLM_INVALID_OUTPUT`
+and the schema's errors, retryably, as in production (`runtime.stubProblems()` stays empty).
 
 ### Agents
 
@@ -310,9 +363,189 @@ the process from the engine when it runs, and a failure prints its steps and var
 | `hasReplied()` / `hasReplied(json)` / `hasReplyOutcome(outcome)` | A `REPLY` step answered (compared as JSON), or the engine answered for the process |
 | `hasPublishedEvent(type)` | A `PUBLISH_EVENT` step published an event of that type |
 | `hasAppliedUpdates("a", "b")` | The process applied exactly these [updates](#updates), in this order |
+| `hasCompensated("charge", "reserve")` / `hasNotCompensated(...)` | The saga undid each step — the compensation it declares ran and completed — or none of them |
+| `hasCompensatedInOrder("charge", "reserve")` / `hasNoCompensations()` | The saga undid exactly these steps, in this order (the newest first), or ran no compensation at all |
+| `hasEscalated("approve")` / `hasEscalated("approve", 2)` / `hasNotEscalated("approve")` | A `USER_TASK`'s `escalation` fired — at least one level, exactly *n* levels, or none yet |
+| `iterations("rooms")` | The [iterations of a forEach](#foreach-iterations), item by item |
+
+A failure message lists the process's steps, a forEach's iterations under their step named by index
+and label (or item), and its variables:
+
+```text
+Expected process 7c311a8e-… (rooms-booking-safe, businessKey FAIL-1) to be COMPLETED but it is COMPENSATED.
+Steps:
+  start                    COMPLETED
+  register-booking         COMPLETED
+  rooms                    ERROR
+    #0 "Room 101"          COMPLETED
+    #1 "Room 102"          COMPLETED
+    #2 "Room 900"          ERROR
+  notify-guest             CANCELLED
+  done                     CANCELLED
+  cancel-room-booking      COMPLETED
+    #0 room={"number":"102","type":"double"} COMPLETED
+    #1 room={"number":"101","type":"double"} COMPLETED
+Variables: {…}
+```
+
+The compensation assertions name the **compensated** steps, not their compensations, and read the
+order from the order the compensations' tasks were dispatched; a failure shows every compensation
+that ran:
+
+```text
+Expected process … to have compensated [reserve, charge], in this order, but it compensated [charge, reserve].
+Compensations, in the order they ran:
+  refund                   undoing charge               COMPLETED
+  release                  undoing reserve              COMPLETED
+```
+
+### forEach iterations
+
+`assertThat(process).iterations("rooms")` asserts on each item of a forEach. Name an iteration by
+its 0-based **index** (`1`), its **label** — what the forEach's `label` made of its item
+(`"Room 102"`) — or its **item** itself (`"2"`, `Map.of("number", "102")`, compared as JSON):
+
+```java
+assertThat(booking).iterations("rooms")
+        .hasSize(3)
+        .hasOnlyFailed("Room 900")                      // that one failed, no other did
+        .hasCompensated("Room 101", "Room 102");        // and the rollback undid the others
+
+assertThat(booking).iterations("rooms").iteration("Room 101")
+        .isCompleted().hasOutput("roomBookingId", "RB-101").wasCompensated();
+```
+
+| Assertion | Passes when |
+|---|---|
+| `hasSize(n)` | The forEach ran *n* iterations |
+| `allCompleted()` / `hasCompleted(...)` | Every iteration completed, or each of these did |
+| `hasFailed(...)` / `hasOnlyFailed(...)` / `hasNoFailures()` | Each of these failed (`ERROR` or `TIMEOUT`); these failed and no other; none failed |
+| `hasCompensated(...)` / `hasCompensatedInOrder(...)` / `hasNoneCompensated()` | The saga undid exactly these iterations (in any order, or in this one — newest first), or none |
+| `iteration(ref)` | One iteration: `hasStatus(s)`, `isCompleted()`, `isFailed()`, `isCancelled()`, `hasOutput(name, value)`, `hasItem(item)`, `wasCompensated()`, `wasNotCompensated()` |
+
+Failure messages name iterations the same way — `#2 "Room 900"`, or `#1 room=2` without a label —
+and list every iteration with its status, what it reported and whether it was undone:
+
+```text
+Expected only [#0 "Room 101"] of step 'book' of process … to have failed, but [#2 "Room 103"] failed:
+  #0 "Room 101"                COMPLETED (compensated) {bookingId=H-1}
+  #1 "Room 102"                COMPLETED (compensated) {bookingId=H-1}
+  #2 "Room 103"                ERROR
+```
 
 A retried step is one step execution with several attempts, so `stepExecutions("charge")` has one
 element after two retries; count dispatches with `runtime.invocationsOf("charge")`.
+
+## Scenarios as data
+
+A test case can be a file instead of a method: what to start, how its tasks, HTTP calls, model calls and agents answer, what happens next and how it must end. Someone who does not write Java can then add a case — and review one — as easily as a definition.
+
+<!-- ec-example: skip -->
+```yaml
+# src/test/scenarios/booking.yaml
+workflow: booking-saga                 # shared by every scenario of the file
+tasks:
+  reserve-room: { complete: { reservationId: R-1 } }
+  refund: { complete: {} }
+  release-room: { complete: {} }
+
+scenarios:
+  - name: the payment is captured after the cooling-off period
+    variables: { amount: 120 }
+    tasks:
+      charge-card: { complete: { chargeId: ch_1 } }
+      capture-payment: { complete: {} }
+    then:
+      - advanceTime: P3D
+    expect:
+      status: COMPLETED
+      passedSteps: [reserve, charge, capture]
+      variables: { chargeId: ch_1 }
+
+  - name: a declined card releases the room
+    variables: { amount: 120 }
+    tasks:
+      charge-card: { fail: CARD_DECLINED, retryable: false }
+    expect:
+      status: COMPENSATED
+      passedSteps: [release]
+      notPassedSteps: [capture]
+```
+
+Run every scenario of a directory as a test of its own — each with fresh mocks — from a parameterized test:
+
+```java
+@EventConductorTest
+class BookingScenariosTest {
+
+    @ParameterizedTest(name = "{0}")
+    @ScenarioSource("src/test/scenarios")          // files or directories; classpath: works too
+    void scenario(Scenario scenario, WorkflowTestRuntime runtime) {
+        runtime.run(scenario);                     // returns the TestProcess, for more assertions
+    }
+}
+```
+
+or from a `@TestFactory`, `return runtime.scenarios("src/test/scenarios");`. A file is an object with `scenarios` (its other keys are defaults its scenarios share), a list of scenarios, or one scenario; YAML or JSON. Maps a scenario shares with its file (`variables`, `tasks`, `steps`, `http` …) are merged one level deep: the scenario adds entries and overrides them by key.
+
+| Key | What it says |
+|---|---|
+| `name` | How the test is called (default: `scenario <n>`) |
+| `workflow` | The definition to start (required) |
+| `businessKey` | The process's business key (default: generated) |
+| `variables` | The start variables; non-text values are stored as JSON |
+| `tasks` / `steps` | Task answers by task id or topic (`whenTask`) / by step id (`whenStep`) |
+| `http` / `llm` / `agents` | `HTTP_CALL` / `LLM_CALL` / `AGENT` answers, by step id |
+| `then` | What happens after the start, in order |
+| `expect` | How it must end |
+
+**Answers.** One answer, or a list. A list is given in order — the *n*-th dispatch gets the *n*-th answer and the last one repeats, as with `thenComplete(…).thenFail(…)` — unless an answer has a `when`: then each dispatch gets the first answer whose `when` (JEXL, over the variables the task was sent; JSON values as structure) holds, and an answer without one is the fallback.
+
+| Kind | Answers |
+|---|---|
+| task / step | `{complete: {var: value}}` (`${…}` in a value is filled in from the task's variables) · `{fail: CODE, retryable: false}` (`retryable` defaults to true) · `{timeout: true}` (never answers) |
+| `http` | `{status: 201, body: {…} or "text", headers: {…}}` (`status` defaults to 200) · `{ioError: true}` |
+| `llm` | `{answer: "text" or {…}}` (an object is answered as JSON) · `{fail: CODE, retryable: false}` |
+| `agents` | `{output: … }` · `{fail: CODE, message: …}` · `{reviewRequired: true}` · `{cancelled: true}` |
+
+**`then`** — each item one action: `advanceTime: P3D` · `sendMessage: {name, correlationKey, variables}` (the correlation key defaults to the business key) · `completeTask: {step, variables}` · `failTask: {step, code, retryable}` · `completeUserTask: {step, values}` · `publishEvent: {destination, type, data}` · `update: {name, payload}` · `cancel: true` · `runUntilIdle: true`.
+
+**`expect`** — `status` (a `ProcessStatus`: `COMPLETED`, `COMPENSATED`, `ERROR`, `RUNNING` …) · `passedSteps` · `notPassedSteps` · `waitingAt` · `variables` (compared as `hasVariable` compares) · `missingVariables` · `publishedEvents` (CloudEvents types) · `reply` (JSON) · `invocations: {step: count}` (dispatches of the step in this process).
+
+A key the format does not know is a mistake, reported with the scenario's name and file — as is an expectation that does not hold, which fails the test like the assertion it stands for.
+
+## Workflow coverage
+
+Every `@EventConductorTest` test records what its processes did. After each one, `target/eventconductor-coverage/` holds the coverage of the run so far, for **every definition the engine knows** — one no test starts shows as 0%:
+
+```text
+EventConductor workflow coverage — 35 test(s), 11 definition(s)
+
+definition                       steps              branches           edges
+hotel-booking                    20/20 (100.0%)     10/13 (76.9%)      23/26 (88.5%)
+rooms-booking-all-or-none        3/4 (75.0%)        1/1 (100.0%)       2/3 (66.7%)
+…
+TOTAL                            74/75 (98.7%)      23/28 (82.1%)      68/74 (91.9%)
+
+Not covered:
+  rooms-booking-all-or-none
+    step done
+    sequence rooms → done
+```
+
+| Counted | Covered when, in one process … |
+|---|---|
+| a step | it ran (started, whatever it ended in) |
+| a `choice` branch — a link out of a CHOICE | the CHOICE completed and the step ran |
+| a `guard` — a link with a condition | its source completed and the step ran |
+| a `timeout` route (`onTimeoutStepId`) | the step and its timeout target ran |
+| a `compensation` | the step completed and its compensation ran |
+| a `loopBack` | the step completed and its target ran more than once |
+| a `sequence` — any other link | its source completed and the step ran |
+
+*Branches* are every route but the plain `sequence` links (which follow from the steps); *edges* are all of them. Inline `PROCESS` bodies are definitions of their own (`hotel-booking.rooms`). `coverage.txt` is for reading; `coverage.json` is what [`eventconductor:verify`](/reference/maven-plugin/#everything-at-once-the-verify-goal) reads to fail the build under a floor (`minStepCoverage`, `minBranchCoverage`). In a test, `WorkflowCoverage.current().report()` returns the same numbers.
+
+System properties (Surefire's `systemPropertyVariables`): `eventconductor.coverage.enabled=false` turns it off, `eventconductor.coverage.directory` writes elsewhere. The report covers one JVM: with several Surefire forks, each overwrites it.
 
 ## Running your real task handlers
 

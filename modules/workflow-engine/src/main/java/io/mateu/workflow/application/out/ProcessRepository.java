@@ -14,6 +14,47 @@ import java.util.Optional;
 
 public interface ProcessRepository extends CrudStore<Process> {
 
+    record ChildrenPage(List<Process> content, int page, int size, long totalElements) {}
+
+    /**
+     * Direct descendants only; iteration/retry identity remains on parentStepExecutionId.
+     *
+     * <p>{@code parentStepIds} are the parent's own step executions (already narrowed to {@code stepId}
+     * by the caller), so they scope the page to {@code parentProcessId}. This in-memory default scans
+     * {@code findAll()}, which suits memory mode only; the JPA store answers with an indexed join.
+     */
+    default ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
+        var children = findAll().stream().filter(process -> parentStepIds.contains(process.getParentStepExecutionId()))
+                .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(Process::getId)).toList();
+        int start = (int) Math.min((long) page * size, children.size());
+        return new ChildrenPage(children.subList(start, Math.min(start + size, children.size())), page, size, children.size());
+    }
+
+
+    /**
+     * Which process each of these step executions started, as {@code parentStepExecutionId → child
+     * process id} — what the process graph needs to open a PROCESS step's child run (one per
+     * iteration for a forEach over PROCESS). Step executions that started nothing are absent; if one
+     * started several runs, the latest created wins.
+     *
+     * <p>This default scans {@code findAll()}, which suits memory mode only; the JPA store answers
+     * from the {@code parentStepExecutionId} index.
+     */
+    default java.util.Map<String, String> findChildIdsByParentStepExecutionIds(java.util.Collection<String> parentStepExecutionIds) {
+        var result = new java.util.HashMap<String, String>();
+        if (parentStepExecutionIds == null || parentStepExecutionIds.isEmpty()) {
+            return result;
+        }
+        var wanted = new java.util.HashSet<>(parentStepExecutionIds);
+        findAll().stream()
+                .filter(process -> process.getParentStepExecutionId() != null && wanted.contains(process.getParentStepExecutionId()))
+                .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(Process::getId))
+                .forEach(process -> result.put(process.getParentStepExecutionId(), process.getId()));
+        return result;
+    }
+
     /**
      * The process that holds this business key now — the only one, unless the definition's
      * {@code businessKeyPolicy} or a CONTINUE_AS_NEW let later runs take the key over, in which case it is
@@ -66,6 +107,20 @@ public interface ProcessRepository extends CrudStore<Process> {
     }
 
     /**
+     * How many processes are in this status, per workflow definition id; definitions with none are
+     * absent. The JPA store answers it with one grouped count over {@code idx_process_status}.
+     */
+    default java.util.Map<String, Long> countByDefinitionWithStatus(ProcessStatus status) {
+        var counts = new java.util.TreeMap<String, Long>();
+        for (var process : findAll()) {
+            if (status.equals(process.getStatus())) {
+                counts.merge(String.valueOf(process.getWorkflowDefinitionId()), 1L, Long::sum);
+            }
+        }
+        return counts;
+    }
+
+    /**
      * One page of the process listing, newest first. Filtering, ordering and paging all belong to
      * the store: a listing that pages in memory has to load every process first, and the write-side
      * process row carries the workflow definition JSON with it.
@@ -91,6 +146,7 @@ public interface ProcessRepository extends CrudStore<Process> {
      */
     default List<ProcessAnalyticsRow> findAnalyticsRows(LocalDateTime createdFrom, LocalDateTime createdTo) {
         return findAll().stream()
+                .filter(process -> !process.isTestRun())
                 .filter(process -> withinWindow(process.getCreated(), createdFrom, createdTo))
                 .map(ProcessAnalyticsRow::from)
                 .toList();
@@ -237,6 +293,7 @@ public interface ProcessRepository extends CrudStore<Process> {
                 ? null : filter.normalisedBusinessKey().toLowerCase();
         var attributes = filter.normalisedSearchAttributes();
         return process -> (!filter.onlyErrors() || ProcessStatus.ERROR.equals(process.getStatus()))
+                && (!filter.topLevelOnly() || process.getParentStepExecutionId() == null)
                 && (filter.status() == null || filter.status().isEmpty() || filter.status().contains(process.getStatus()))
                 && (filter.workflowDefinitionId() == null
                         || filter.workflowDefinitionId().equals(process.getWorkflowDefinitionId()))

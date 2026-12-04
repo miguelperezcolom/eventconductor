@@ -1,0 +1,17 @@
+id: ai-usage
+name: A step whose worker reports model usage
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: think
+    type: ACTION
+    name: Think with a model
+    topic: think
+    preconditionStepId: start
+    retries: 1
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: think

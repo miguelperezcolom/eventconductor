@@ -1,7 +1,7 @@
 # Patterns — copy, paste, adapt
 
 Every example is a complete, valid definition (checked by `AiReferenceExamplesTest`). Put each in
-`src/main/resources/workflows/<id>.workflow.yaml`, run `mvn eventconductor:validate`, then test it
+`src/main/resources/workflows/<id>.ec.yaml`, run `mvn eventconductor:validate`, then test it
 ([testing.md](testing.md)). Field reference: [workflow-definitions.md](workflow-definitions.md).
 
 ## 1. Saga with a timer and compensation
@@ -172,9 +172,32 @@ steps:
     preconditionStepId: confirm
 ```
 
-Needs `io.mateu.workflow:worker-http` (embedded) or the `http-worker-standalone-app` (kafka, topic
-`http-calls`), plus `workflow.http.connections.payments.base-url` — see [security.md](security.md)
-for auth profiles, `${secret:NAME}` and host binding. Every retry sends the same `Idempotency-Key`.
+Needs `io.mateu.workflow:worker-http` or `builtin-workers` (embedded); in kafka mode the orchestrator serves
+topic `http-calls` itself (the `http-worker-standalone-app` is optional), plus
+`workflow.http.connections.payments.base-url` — see [security.md](security.md) for auth profiles, `${secret:NAME}` and host binding. Every retry sends the same `Idempotency-Key`.
+
+**No duplicates in the target.** The automatic `Idempotency-Key` is the step execution id: it covers
+the step's retries, not a retry-from-step, a restart or the same request as a new process. Put a
+business key under the same header name and it replaces the automatic one:
+
+```yaml
+  - id: create
+    type: HTTP_CALL
+    name: Create the room booking
+    preconditionStepId: start
+    retries: 3
+    http:
+      connection: hotel
+      method: POST
+      path: /bookings
+      headers: { Idempotency-Key: "${businessKey}-${room.number}" }
+      body: { externalRef: "${businessKey}-${room.number}", room: "${room.number}" }
+      output: { roomBookingId: "body.id" }
+```
+
+No key support in the target: `GET` by the external reference with `successStatus: [200, 404]`, then a
+`CHOICE` (racy only under concurrent attempts). The compensation cancels by the business key and
+accepts `404` (`successStatus: [200, 204, 404]`). Guide: guides/http-calls.
 
 ## 4. Started by a domain event, publishing one back
 
@@ -372,6 +395,38 @@ steps:
 Each iteration is its own task (own retries/timeout); the worker sees `room` and `index`. Iteration
 outputs are NOT merged into the process — read `reservations`. Limit: `workflow.foreach.max-items` (1000).
 
+One failed room fails the step at once (`onIterationFailure: failFast`, the default). `continue` lets
+the others finish and completes the step, with `output` elements `{status: COMPLETED, value}` /
+`{status: FAILED, error}`; `compensateAll` lets them finish and then, if any failed, fails the step
+and compensates every completed one (it needs `completion: all`). `label: "'Hab. ' + room.number"` names
+each iteration in the console and as `itemLabel`. An iteration cancelled under `failFast` whose work
+completes anyway is compensated too.
+
+### 6b. Several steps per item: forEach over an inline PROCESS (dynamic fork)
+
+```yaml
+  - id: rooms
+    type: PROCESS
+    name: Book one room
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: cancelRoom
+    outputVariables: [roomBookingId]       # what each branch hands back
+    forEach: { items: rooms, as: room, output: roomBookings, outputElement: roomBookingId, onIterationFailure: compensateAll }
+    steps:                                 # the branch, in line — instead of childWorkflowDefinitionId
+      - { id: start, type: START, name: Start }
+      - { id: create, type: ACTION, name: Create, topic: create-booking, preconditionStepId: start }
+      - { id: confirm, type: ACTION, name: Confirm, topic: confirm-booking, preconditionStepId: create }
+      - { id: end, type: END, name: End, preconditionStepId: confirm }
+```
+
+One child process per room, of definition `<workflow>.rooms` (versioned with the parent, not
+startable on its own). Branch variables never touch the parent until `outputVariables`/`output`.
+Inside the body `${room.number}` works (the item is read as structure) and `${businessKey}` is the
+parent's business key, so `Idempotency-Key: "${businessKey}-${room.number}"` in a body HTTP_CALL is
+one stable key per room.
+In the console, double-click the step to see one lane per room with the body's steps and their states.
+
 ## 7. Poll until done (repeat)
 
 ```yaml
@@ -403,7 +458,8 @@ steps:
 
 ## 8. Ask a model (LLM_CALL)
 
-One model call: needs `worker-llm` + a Spring AI provider; the key lives in `workflow.llm.connections.<name>`.
+One model call: embedded, needs `worker-llm` (or `builtin-workers`) + a Spring AI provider; kafka, the orchestrator
+serves `llm-calls` (the `llm-worker-standalone-app` is optional); the key lives in `workflow.llm.connections.<name>`.
 
 ```yaml
 - id: classify

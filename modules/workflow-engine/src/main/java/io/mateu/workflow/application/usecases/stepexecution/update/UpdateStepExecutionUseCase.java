@@ -48,6 +48,17 @@ public class UpdateStepExecutionUseCase {
     final WorkflowMetrics workflowMetrics;
     final AutoRetryService autoRetryService;
 
+    /**
+     * Optional (field-injected, so a hand-built use case keeps compiling): the AI usage ledger a reply's
+     * {@code __usage} goes to. Without it the usage is still taken off the reply — it is never a process variable.
+     */
+    io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
+    @Autowired(required = false)
+    public void setAiUsageService(io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        this.aiUsageService = aiUsageService;
+    }
+
     public void handle(UpdateStepExecutionCommand command) {
         var processId = repository.findById(command.stepId())
                 .orElseThrow(() -> new UnknownStepExecutionException(command.stepId()))
@@ -63,6 +74,56 @@ public class UpdateStepExecutionUseCase {
         ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doUpdate(command));
     }
 
+    /**
+     * A COMPLETED report for a run the engine had cancelled after starting it, of a step that declares
+     * a compensation: work that happened and must be undone, not a stale answer. Two runs qualify:
+     *
+     * <ul>
+     *   <li>a <b>forEach iteration</b> — its forEach failed fast, or stopped because the process
+     *       failed, while the iteration's work was under way;</li>
+     *   <li>an <b>ordinary step</b> the flow cancelled while it ran: a sibling branch failed and the
+     *       rollback, once done, cancelled what was still in flight; another branch reached END; or
+     *       an XOR join with {@code compensateLosers} went on with another branch. Not when an operator
+     *       cancelled the process — a cancellation is not a rollback, it compensates nothing.</li>
+     * </ul>
+     *
+     * <p>The run is kept as a completed one; the saga's rollback (a failed process) or the cleanup of
+     * abandoned branches (one that did not fail) then compensates it. Only the attempt that was
+     * running when it was cancelled counts, and a run something has since replaced (superseded — a
+     * retry of the forEach, a loop going round, a retry from an earlier step, a restart, a migration)
+     * is left out: its work runs again under the new execution.
+     */
+    static boolean isLateCompletionOfACancelledRun(io.mateu.workflow.domain.aggregates.StepExecution execution,
+                                                   UpdateStepExecutionCommand command,
+                                                   io.mateu.workflow.domain.aggregates.ProcessStatus processStatus) {
+        if (command.status() != StepExecutionStatus.COMPLETED
+                || execution.getStatus() != StepExecutionStatus.CANCELLED
+                || execution.isSuperseded()
+                || execution.getStartedAt() == null
+                || execution.getInvocationId() != null
+                || (command.attempt() != null && command.attempt() != execution.getDispatchCount())) {
+            return false;
+        }
+        if (!execution.isIteration() && (execution.isContainer() || processStatus == null
+                || processStatus == io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED)) {
+            return false;
+        }
+        try {
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            return step.compensable() && step.compensationStepId() != null && !step.compensationStepId().isBlank();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private io.mateu.workflow.domain.aggregates.ProcessStatus processStatusOf(
+            io.mateu.workflow.domain.aggregates.StepExecution execution) {
+        return processRepository.findById(execution.getProcessId())
+                .map(io.mateu.workflow.domain.aggregates.Process::getStatus)
+                .orElse(null);
+    }
+
     private void doUpdate(UpdateStepExecutionCommand command) {
         var stepExecutionId = command.stepId();
         var execution = repository.findById(command.stepId())
@@ -71,6 +132,20 @@ public class UpdateStepExecutionUseCase {
                 && !java.util.Objects.equals(execution.getInvocationId(), command.invocationId())) {
             log.warn("Ignoring stale or uncorrelated agent update for {}", execution.id());
             return;
+        }
+        // Model usage the reply reports (__usage) is accounted for and taken off the reply here, before any of
+        // the checks below may drop it: a late or stale answer still spent what it spent, and it must never
+        // reach the process as a variable (nor count against an agent's "exactly its outputVariable").
+        var usage = io.mateu.workflow.application.aiusage.AiUsageService.split(command.variables());
+        if (!usage.usage().isEmpty()) {
+            if (aiUsageService != null) {
+                aiUsageService.record(execution,
+                        command.attempt() != null ? command.attempt() : execution.getDispatchCount(),
+                        command.status() == null ? null : command.status().name(), usage.usage());
+            }
+            command = new UpdateStepExecutionCommand(command.stepId(), usage.variables(), command.log(),
+                    command.status(), command.nonRetryable(), command.attempt(), command.invocationId(),
+                    command.reviewResolved(), command.stateSequence());
         }
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED && execution.getInvocationId() == null) return;
         if (execution.getInvocationId() != null && command.stateSequence() != null
@@ -82,6 +157,19 @@ public class UpdateStepExecutionUseCase {
                 && "TIMEOUT".equals(execution.getAgentHoldReason())) {
             command = new UpdateStepExecutionCommand(command.stepId(), java.util.List.of(), command.log(),
                     StepExecutionStatus.TIMEOUT, true, command.attempt(), command.invocationId(), true, command.stateSequence());
+        }
+        if (execution.getStatus() == StepExecutionStatus.CANCELLED
+                && command.status() == StepExecutionStatus.COMPLETED
+                && isLateCompletionOfACancelledRun(execution, command, processStatusOf(execution))) {
+            // The engine cancelled this run (its forEach failed fast; the rollback, once done, cancelled
+            // what was still in flight; another branch reached END; an XOR join abandoned its branch)
+            // while the work was already under way, and the work won the race. The unit exists in the system it was done in:
+            // dropping this report — as for any late answer below — would leave it there with nobody
+            // to undo it. Keep it as a completed run instead; the saga's rollback picks it up (see
+            // CompensationService).
+            execution.completeAfterCancellation(command.variables());
+            repository.save(execution);
+            return;
         }
         if (TERMINAL_STATUSES.contains(execution.getStatus())) {
             // Late report from a worker whose task already reached a final state
@@ -137,6 +225,15 @@ public class UpdateStepExecutionUseCase {
             // A forEach iteration never writes the process: parallel iterations would race on the same
             // variables. What it reports stays on it, for its container's output to collect.
             execution.recordOutput(resultVariables);
+        } else if (resultVariables != null && !resultVariables.isEmpty()
+                && io.mateu.workflow.domain.services.AbandonedBranchService.isOnALosingBranch(execution.getStepId(),
+                        repository.findByProcessId(execution.getProcessId()))) {
+            // Its branch already lost an XOR join with compensateLosers — another branch reached the
+            // join first. What it reports is not the outcome the flow goes on with, so it must not
+            // overwrite the winner's variables: it stays on this run, where its compensation reads it.
+            execution.recordOutput(resultVariables);
+            execution.logInfo("Step " + execution.getStepId() + " reported after its branch lost an XOR join "
+                    + "(compensateLosers): its variables are kept on this run, not written to the process.");
         } else {
             process.updateVariables(resultVariables);
         }

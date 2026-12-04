@@ -73,6 +73,31 @@ public class ProcessDBRepository implements ProcessRepository {
                 .map(this::map);
     }
 
+    @Override
+    public ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
+        var found = processEntityRepository.findDirectChildren(parentProcessId, stepId, PageRequest.of(page, size));
+        return new ChildrenPage(found.getContent().stream().map(this::map).toList(), page, size, found.getTotalElements());
+    }
+
+    @Override
+    public java.util.Map<String, String> findChildIdsByParentStepExecutionIds(java.util.Collection<String> parentStepExecutionIds) {
+        var result = new java.util.HashMap<String, String>();
+        if (parentStepExecutionIds == null || parentStepExecutionIds.isEmpty()) {
+            return result;
+        }
+        // Chunked: a forEach over PROCESS has one parent execution per item, and some databases cap
+        // the length of an IN list (Oracle at 1000).
+        var ids = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(parentStepExecutionIds));
+        for (int from = 0; from < ids.size(); from += CHILD_LINK_CHUNK) {
+            for (var link : processEntityRepository.findChildLinks(ids.subList(from, Math.min(from + CHILD_LINK_CHUNK, ids.size())))) {
+                result.put(link.getParentStepExecutionId(), link.getId());
+            }
+        }
+        return result;
+    }
+
+    private static final int CHILD_LINK_CHUNK = 500;
+
     private Process map(ProcessEntity entity) {
         var process = new Process(
                 entity.getId(),
@@ -94,7 +119,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getContinuedFromProcessId(),
                 entity.getContinuedAsProcessId(),
                 entity.getBusinessKey() == null && entity.getReleasedBusinessKey() != null,
-                entity.getInitiatingActor()
+                entity.getInitiatingActor(), entity.isTestRun(), entity.getTestRunRequestDigest(),
+                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables()
         );
         // Registered, so its step executions and events find the process's policy without loading it again.
         protection().policies().of(process);
@@ -178,7 +204,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 process.getContinuedFromProcessId(),
                 process.getContinuedAsProcessId(),
                 released ? businessKey : null,
-                process.getInitiatingActor()
+                process.getInitiatingActor(), process.isTestRun(), process.getTestRunRequestDigest(),
+                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables()
         ));
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
@@ -278,6 +305,15 @@ public class ProcessDBRepository implements ProcessRepository {
         return processEntityRepository.countByStatus(status.name());
     }
 
+    @Override
+    public java.util.Map<String, Long> countByDefinitionWithStatus(ProcessStatus status) {
+        var counts = new java.util.TreeMap<String, Long>();
+        for (var row : processEntityRepository.countGroupedByDefinitionWithStatus(status.name())) {
+            counts.put(String.valueOf(row.getKey()), row.getCount());
+        }
+        return counts;
+    }
+
     /**
      * Six {@code GROUP BY}s instead of every process in the window.
      *
@@ -345,7 +381,9 @@ public class ProcessDBRepository implements ProcessRepository {
     @Override
     public ProcessSummaryPage searchSummaries(
             io.mateu.workflow.application.out.ProcessListingFilter filter, int page, int size) {
-        if (filter.normalisedSearchAttributes() != null) {
+        // The fixed query has a slot per field it was written with; attribute conditions and the
+        // top-level toggle are answered by the query built per filter, with the same conditions.
+        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly()) {
             return searchWithAttributes(filter, page, size);
         }
         var searchText = filter.normalisedSearchText();

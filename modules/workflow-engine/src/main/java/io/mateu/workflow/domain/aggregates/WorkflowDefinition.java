@@ -749,6 +749,14 @@ public record WorkflowDefinition(
         return identified;
     }
 
+    /** Returns a copy under another id, its steps included — a test run's private id, for one. */
+    public WorkflowDefinition withId(String newId) {
+        return new WorkflowDefinition(newId, name, version, description, limitConcurrentExecutions,
+                maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
+                steps == null ? null : steps.stream().map(step -> step.withWorkflowDefinitionId(newId)).toList(),
+                paused, declaredStatus(), runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+    }
+
     /** Returns a copy carrying the given (engine-assigned) version number. */
     public WorkflowDefinition withVersion(int newVersion) {
         return new WorkflowDefinition(id, name, newVersion, description, limitConcurrentExecutions,
@@ -878,6 +886,22 @@ public record WorkflowDefinition(
      * in its prompt without {@code llm.allowSensitiveVariables: true}, and no AGENT may put one in its
      * taskPrompt or input without {@code agent.allowSensitiveVariables: true}.
      */
+    /** {@code compensateLosers} only on an XOR join, {@code compensateAbandoned} and {@code compensate} only on an END. */
+    private void checkBranchCleanup() {
+        if (steps == null) return;
+        var violations = new java.util.ArrayList<String>();
+        for (var step : steps) {
+            if (step == null) continue;
+            violations.addAll(io.mateu.workflow.analysis.BranchCleanupRules.stepViolations(
+                    step.type() == null ? null : step.type().name(),
+                    step.joinType() == null ? null : step.joinType().name(),
+                    step.compensateLosers(), step.compensateAbandoned(), step.compensate(), "step '" + step.id() + "'"));
+        }
+        if (!violations.isEmpty()) {
+            throw new IllegalStateException(String.join(" ", violations));
+        }
+    }
+
     private void checkSensitiveVariables() {
         var violations = new java.util.ArrayList<>(
                 io.mateu.workflow.analysis.SensitiveVariableRules.violations(sensitiveVariables, "sensitiveVariables"));
@@ -1094,6 +1118,7 @@ public record WorkflowDefinition(
         checkSearchAttributes();
         checkUpdates();
         checkSensitiveVariables();
+        checkBranchCleanup();
         if (steps == null) return;
         // Reachability below is judged against these: a compensation is declared on the step it
         // undoes and started by the rollback pipeline, so it needs no way in of its own.
@@ -1132,14 +1157,27 @@ public record WorkflowDefinition(
                                 + " would ever start it.");
             }
             if (StepType.PROCESS.equals(step.type())) {
-                if (step.childWorkflowDefinitionId() == null || step.childWorkflowDefinitionId().isBlank()) {
+                boolean named = step.childWorkflowDefinitionId() != null && !step.childWorkflowDefinitionId().isBlank();
+                boolean inline = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.hasInlineBody(step);
+                if (named && inline) {
                     throw new IllegalStateException(
-                            "Process step '" + step.id() + "' must define a childWorkflowDefinitionId.");
+                            "Process step '" + step.id() + "' declares both a childWorkflowDefinitionId and inline"
+                                    + " steps; it must declare one.");
                 }
-                if (step.childWorkflowDefinitionId().equals(id)) {
+                if (!named && !inline) {
+                    throw new IllegalStateException(
+                            "Process step '" + step.id() + "' must define a childWorkflowDefinitionId or inline steps.");
+                }
+                if (named && step.childWorkflowDefinitionId().equals(id)) {
                     throw new IllegalStateException(
                             "Process step '" + step.id() + "' cannot start this workflow itself as its child.");
                 }
+                if (inline) {
+                    checkInlineBody(step);
+                }
+            } else if (io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.hasInlineBody(step)) {
+                throw new IllegalStateException("Step '" + step.id() + "' declares inline steps, which only a"
+                        + " PROCESS step has.");
             }
             if (StepType.TIMER.equals(step.type())) {
                 int sources = (step.duration() > 0 ? 1 : 0)
@@ -1376,6 +1414,22 @@ public record WorkflowDefinition(
         };
     }
 
+    /**
+     * A PROCESS step's inline body is a workflow of its own, held to every rule a definition is — its
+     * problems reported with where they are, {@code <workflow>.<step>: …}, nested bodies compounding.
+     */
+    private void checkInlineBody(Step step) {
+        var body = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.of(this, step);
+        try {
+            body.checkInvariants();
+        } catch (IllegalStateException e) {
+            var message = e.getMessage() == null ? "" : e.getMessage();
+            // A nested body already says where it is; only the outermost location is added.
+            throw new IllegalStateException(message.startsWith(body.id() + ".") || message.startsWith(body.id() + ":")
+                    ? message : body.id() + ": " + message, e);
+        }
+    }
+
     /** A moment that breaks its rules — or whose templates do not parse — is a definition error. */
     static void requireValidMoment(Moment moment, String where, boolean allowIfPast) {
         var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.MomentRules.problems(moment.asMap(), where, allowIfPast));
@@ -1447,6 +1501,7 @@ public record WorkflowDefinition(
             var where = "Step '" + step.id() + "'";
             if (step.forEach() != null) {
                 problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(step.forEach().items(), where + " forEach.items"));
+                problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(step.forEach().label(), where + " forEach.label"));
                 problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(step.forEach().outputElement(), where + " forEach.outputElement"));
                 problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(step.forEach().completionCondition(), where + " forEach.completion"));
             }
@@ -1471,10 +1526,22 @@ public record WorkflowDefinition(
         return targets;
     }
 
+    /** Each step with an on-timeout branch, to that branch's step id. */
+    private java.util.Map<String, String> timeoutRoutes() {
+        var routes = new java.util.HashMap<String, String>();
+        for (var step : steps) {
+            if (step.id() != null && step.onTimeoutStepId() != null && !step.onTimeoutStepId().isBlank()) {
+                routes.put(step.id(), step.onTimeoutStepId());
+            }
+        }
+        return routes;
+    }
+
     /**
      * Non-fatal style guidance toward the FORK/JOIN gateway model: a normal step should have a
      * single incoming and a single outgoing flow, using FORK to split and JOIN to merge. These are
-     * WARNINGS, not errors — edges into a compensation step are excluded from the counts (a
+     * WARNINGS, not errors — edges into a compensation step, and the edge from a step to its own
+     * {@code onTimeoutStepId} branch, are excluded from the counts (a
      * compensation needs no incoming edge at all now, but definitions written before that anchored
      * it to some step with a permanently false guard, and that anchor was never real flow) — and
      * conditional splits (several guarded successors) stay allowed. Returns one message per node
@@ -1483,11 +1550,15 @@ public record WorkflowDefinition(
     public List<String> topologyWarnings() {
         if (steps == null || steps.isEmpty()) return List.of();
         var compensationTargets = compensationTargets();
-        // Real outgoing edges per node, excluding the anchor edges into compensation steps.
+        var timeoutRoutes = timeoutRoutes();
+        // Real outgoing edges per node, excluding the anchor edges into compensation steps and the
+        // edge from a step to its own on-timeout branch: that one is the route the engine takes when
+        // the step runs out of time (onTimeoutStepId), not a second flow out of it.
         var realOut = new java.util.LinkedHashMap<String, Integer>();
         for (var step : steps) {
             for (var pre : step.preconditionIds()) {
                 if (compensationTargets.contains(step.id())) continue; // anchor edge — not real flow
+                if (step.id() != null && step.id().equals(timeoutRoutes.get(pre))) continue; // timeout route
                 realOut.merge(pre, 1, Integer::sum);
             }
         }

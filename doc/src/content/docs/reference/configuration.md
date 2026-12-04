@@ -8,6 +8,8 @@ description: Complete reference for all EventConductor configuration properties.
 | Property | Values | Default | Description |
 |---|---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` | Event dispatch mode |
+| `workflow.test-runs.enabled` | boolean | `false` | Enable manual IDE test runs from embedded definitions at `POST /workflow/api/test-runs`. Calls real workers; use a test environment. Does not publish definitions or register triggers/schedules. Each run executes under a private definition id (`vscode-<id>-<runId>`), so it never mixes with a published definition's instances, analytics or migrations. Normal REST and flow authorization still apply |
+| `workflow.test-runs.required-roles` | list | `${workflow.security.operations.required-roles}` | Roles a caller must hold to start a test run, enforced even when flow authorization is off. With no role configured here or in the fallback, every test run is refused with 403. An engine that authenticates only with `X-Api-Key` has no caller and therefore no roles, so it refuses every test run: configure an identity provider (for example JWT) whose callers carry the role. Metrics tag every test run with the single `workflowDefinitionId` value `vscode-test-run`, so runs never open series of their own |
 | `workflow.persistence` | `jpa` \| `memory` | `memory` | Workflow state persistence mode |
 | `workflow.projection.enabled` | `true` \| `false` | `false` | Turn on the [process-index read model](/guides/process-index/): emit `ProcessStatusChanged` from `ProcessRepository.save` and run the projector that maintains the `process_index` table. Off = no prior-status read, no event, no projector bean; the write path is unchanged |
 | `workflow.projection.mode` | `embedded` \| `remote` | `embedded` | Where the read model is maintained. `embedded`: in-process, in the engine's own database — unchanged. `remote`: the outbox relay diverts `ProcessStatusChanged` to the shared `process-index` topic, the in-process projector is not created, and a [standalone projector](/guides/process-index/#running-a-standalone-projector) maintains one fleet-wide index in a read database |
@@ -40,6 +42,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.security.flow-authorization.enabled` | boolean | `false` | Enforce definitions' `requiredScopes` / `requiredRoles` against the caller (fail closed: a caller nobody identified holds nothing). Also checked when someone creates or edits a schedule or event trigger, or runs a schedule now, and — on the [processes REST API](/reference/processes-rest-api/#security) — when a caller reads or commands one of the definition's processes |
 | `workflow.security.operations.required-roles` | csv | — | Roles a caller must all hold for the [manual operations](/guides/operating-running-processes/#authorization) (set variables, complete a step, retry from a step, retry an incident) at every door, whether or not flow authorization is on. Empty: they are gated like the other commands |
 | `workflow.incidents.scan-limit` | int | `10000` | [Incidents](/guides/operating-running-processes/#incidents): how many failed steps the grouping reads (most recent first). A group retry is a batch operation — paced by `workflow.batch-operations.*` (`workflow.incidents.retry.max-steps` and `.sync-limit` are no longer read) |
+| `workflow.incidents.gauge-interval-ms` | ms | `60000` | How often the processes stopped on an incident are counted for the `eventconductor.incidents.open` gauge (one grouped count per pass); `0` turns it off |
 | `workflow.api.openapi.enabled` | boolean | `false` | With springdoc on the classpath, serve the OpenAPI description of `/workflow/api/**` as the `eventconductor` group (`/v3/api-docs/eventconductor`). See [Processes REST API — OpenAPI](/reference/processes-rest-api/#openapi) |
 | `workflow.security.trust-forwarded-token` | boolean | `false` | Read the caller's identity from a bearer token this application did **not** verify. Only behind something that did (a gateway, a mesh) — on its own it believes whatever the caller typed. The application's own Spring Security authentication is always preferred. It also decides who is signed in on the forms task pages (claim, release, complete) |
 | `workflow.security.claims.subject` / `.scopes` / `.roles` | csv | `preferred_username,sub` / `scope,scp` / `realm_access.roles,roles` | The token claims a forwarded token's caller id, scopes and roles are read from (first match wins; dotted names reach into nested objects) |
@@ -96,7 +99,7 @@ never coming.
 
 ## Git import (`workflow.git-import.*`)
 
-Clones Git repositories at startup and imports workflow definition files (`.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's first-class extension — its content may be JSON or YAML (detected automatically). Works with either `workflow.persistence`: with `memory` the definitions are held in the heap and imported again at every start; with `jpa` they are stored (with version history), and what each source imported is remembered across restarts so a definition removed from the repository is archived.
+Clones Git repositories at startup and imports workflow definition files (`*.ec.yaml` recommended; also `.ec`, `.json`, `.yaml`, `.yml`). `.ec` is EventConductor's own extension — its content may be JSON or YAML (detected automatically). Works with either `workflow.persistence`: with `memory` the definitions are held in the heap and imported again at every start; with `jpa` they are stored (with version history), and what each source imported is remembered across restarts so a definition removed from the repository is archived.
 
 | Property | Default | Description |
 |---|---|---|
@@ -214,6 +217,12 @@ public class MyApplication {
 ```
 
 `@FormsEmbeddedApplication` is provided by the `forms-engine` module and follows the same pattern as `@WorkflowEmbeddedApplication`.
+
+**Forms engine next to an embedded workflow engine.** Add `forms-engine` to a `@WorkflowEmbeddedApplication` and the two talk in process — no broker: the forms engine takes every `USER_TASK` that names a `formId` (plus its escalations and cancellations) before the application's `EmbeddedTaskExecutor`, puts it in the task inbox, and a submitted form completes the step on the engine directly. Task events (`HumanTaskChanged`) are published as Spring application events (`@EventListener void on(HumanTaskChanged changed)`) instead of on the `humanTasks` binding. Forms are loaded with `forms.directory-import.directories[]` or `forms.git-import.*`, not from the classpath.
+
+| Property | Default | Description |
+|---|---|---|
+| `forms.embedded.serve-user-tasks` | `true` | `false` leaves USER_TASKs to the application's `EmbeddedTaskExecutor`, as without forms-engine. The workflow-test kit (`@EventConductorTest`) sets it, so `completeUserTask` keeps answering them. |
 
 For `workflow.mode=kafka`, use `@SpringBootApplication` as normal — both engines integrate as regular Spring Boot auto-configurations.
 
@@ -411,7 +420,7 @@ Serve the tasks of some topics to workers in any language that long-poll `/workf
 | Property | Default | Description |
 |---|---|---|
 | `workflow.workers.http.enabled` | `false` | Turns the transport (queue, endpoints, routing) on. |
-| `workflow.workers.http.topics` | `[]` | Step topics served over HTTP (`downstream` for steps that name none). `*` = every topic except the built-in tasks' (USER_TASK, RULE, HTTP_CALL, LLM_CALL), which naming their topic still routes. Other topics keep going to the embedded or Kafka workers. |
+| `workflow.workers.http.topics` | `[]` | Step topics served over HTTP (`downstream` for steps that name none). `*` = every topic except the built-in tasks' (USER_TASK, RULE, HTTP_CALL, LLM_CALL, PUBLISH_EVENT), which naming their topic still routes. Other topics keep going to the embedded or Kafka workers. |
 | `workflow.workers.http.api-keys.<name>` | — | Worker credentials sent as `X-Api-Key`; they open the worker API only. The engine's `workflow.message-api.api-key` (or Spring Security, or allow-anonymous) is accepted too. |
 | `workflow.workers.http.max-wait` | `PT30S` | The longest an activation may long-poll. |
 | `workflow.workers.http.default-lease` | `PT60S` | The lease of an activation (or heartbeat) that asks for none. |
@@ -446,6 +455,8 @@ With `workflow.persistence=jpa` the state is in `flow_control_key`, `flow_contro
 | `workflow.events.destinations.<name>.format` | `binary` | `binary` / `structured` CloudEvents, or `plain`; a step may override. |
 | `workflow.events.max-payload-bytes` | `262144` | Largest event payload; larger fails the step. |
 | `workflow.events.loopback` | `true` | Embedded mode: a `PUBLISH_EVENT` of this engine is also received by its own event triggers and `onEvent` waits. |
+| `workflow.events.worker.enabled` | `true` | In whatever runs `worker-events` (the orchestrator, `worker-embedded`): register the built-in `publish-event@1` task that sends a `PUBLISH_EVENT`'s event — to the destination's topic in kafka mode (from the `destinations` above), to the `ExternalEventPublisher` and the loopback in embedded mode. |
+| `workflow.events.worker.topic` | `event-publications` | The Kafka topic the built-in worker serves — where the engine dispatches the tasks of `PUBLISH_EVENT` steps that name no `topic`. |
 | `workflow.events.consumer.enabled` | `true` | Kafka mode, with `inbound-events-kafka` on the classpath: consume the topics of the destinations event triggers and `onEvent` waits name. |
 | `workflow.events.consumer.group` | `eventconductor-inbound-events` | Their consumer group — one per deployment, so each event is used by one pod. |
 | `workflow.events.consumer.bootstrap-servers` | — | Brokers; empty means `spring.cloud.stream.kafka.binder.brokers`, else `spring.kafka.bootstrap-servers`. |
@@ -492,6 +503,8 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 
 ### HTTP calls (`workflow.http.*`, in whatever runs `worker-http`)
 
+In kafka mode that is the orchestrator itself (`orchestrator-standalone-app` runs the built-in workers), or the optional `http-worker-standalone-app`; in embedded mode, the application with `worker-http` (or `builtin-workers`).
+
 | Property | Default | Description |
 |---|---|---|
 | `workflow.http.enabled` | `true` | Register the built-in `http-call@1` task. |
@@ -513,6 +526,8 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 
+In kafka mode that is the orchestrator itself, or the optional `llm-worker-standalone-app`; in embedded mode, the application with `worker-llm` (or `builtin-workers`).
+
 | Property | Default | Description |
 |---|---|---|
 | `workflow.llm.enabled` | `true` | Register the built-in `llm-call@1` task. |
@@ -520,7 +535,7 @@ The gateway reads the destinations' topics from the same `workflow.events.destin
 | `workflow.llm.connections.<name>.provider` | `anthropic` | `anthropic` or `openai` (OpenAI and any OpenAI-compatible endpoint). Needs `spring-ai-anthropic` / `spring-ai-openai` on the classpath. |
 | `workflow.llm.connections.<name>.model` | — | The model steps use unless they name another (e.g. `claude-sonnet-5-5`). |
 | `workflow.llm.connections.<name>.api-key` | — | Required. Configuration only — from an env var, a K8s secret, Vault; never in a definition. |
-| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. |
+| `workflow.llm.connections.<name>.base-url` | the provider's | A gateway, a proxy or a self-hosted OpenAI-compatible server. For `openai` the API root **with** `/v1` (`http://vllm:8000/v1`; a bare host gets `/v1` added); for `anthropic` the host **without** it (`https://api.anthropic.com`; a trailing `/v1` is dropped). See [LLM Calls](/guides/llm-calls/#base-url-and-v1). |
 | `workflow.llm.connections.<name>.temperature` | *(unset)* | Default temperature; unset sends none (current Claude models accept only the default). |
 | `workflow.llm.connections.<name>.max-tokens` | `4096` | Default most output tokens. |
 | `workflow.llm.connections.<name>.timeout` | `PT60S` | One call's limit; a longer one fails the step as `LLM_IO` (retried). |
@@ -764,6 +779,7 @@ Mounted either way, they sit behind the access rule above: the check is made on 
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflow.ui.enabled` | boolean | `true` | Mount the admin UI. `false` drops every console bean the EventConductor modules contribute (`io.mateu.workflow.infra.in.ui`: the workflow, workflow-admin, rules and forms consoles and the task-project zips) before it is created, so those routes answer `404` — also when `@EnableWorkflowUi` mounted them. An application whose own Mateu UI mounts `WorkflowMenu` must drop that too |
+| `workflow.ui.locale` | string | `en` | The language the console is drawn in, a BCP 47 tag. The engine's pages are written in English; this makes Mateu's own words on them (the *New* button, the search box, confirmations, toasts) match, instead of following the browser's `Accept-Language`. `auto` follows the browser, as before 2.41. An application that declares its own Mateu `Translator` keeps deciding the language (and translating) |
 
 The MCP server is the application's (the `spring-ai-starter-mcp-server-webmvc` starter and the `ToolCallbackProvider` it registers), so it is switched off with Spring AI's own `spring.ai.mcp.server.enabled=false`.
 
@@ -771,7 +787,7 @@ The standalone apps protect their HTTP endpoints (UI, REST, actuator) with basic
 
 | Property | Env variable | Default | Description |
 |---|---|---|---|
-| `eventconductor.security.enabled` | `SECURITY_ENABLED` | `true` | Master switch for HTTP security |
+| `eventconductor.security.enabled` | `SECURITY_ENABLED` | `true` | Master switch for HTTP security. `false` permits every request, the startup log warns that the consoles are open: only for an isolated deployment or behind a gateway that authenticates |
 | `eventconductor.security.user` | `SECURITY_USER` | `admin` | Username |
 | `eventconductor.security.password` | `SECURITY_PASSWORD` | *(blank)* | Password. If left blank, a random password is generated at startup and — since 2.28.0 — **not** shown, so nobody can log in: set it |
 
@@ -799,7 +815,9 @@ The standalone images are fully configured via environment variables. All variab
 | `KAFKA_BROKERS` | `localhost:9092` | `spring.cloud.stream.kafka.binder.brokers` |
 | `KAFKA_CONCURRENCY` | `3` | Consumer threads per pod on each consumer binding |
 | `KAFKA_MIN_PARTITIONS` | `6` | `spring.cloud.stream.kafka.binder.min-partition-count` |
-| `DEFAULT_STEP_TIMEOUT_MS` | `0` (off) | `workflow.default-step-timeout-ms` — fallback deadline for ACTION and RULE steps that declare none |
+| `BUILTIN_WORKER_TOPICS` | `http-calls,llm-calls,event-publications` | The topics the orchestrator's built-in workers (HTTP_CALL, LLM_CALL, PUBLISH_EVENT) consume, binding `consumeWorkerEvent`, group `orchestrator-builtin-workers`. Take a topic out when a standalone worker serves it, and turn the built-in one off (`WORKFLOW_HTTP_ENABLED` / `WORKFLOW_LLM_ENABLED` / `WORKFLOW_EVENTS_WORKER_ENABLED=false`) — two groups on one topic run every task twice |
+| `BUILTIN_WORKERS_START_OFFSET` | `earliest` | Where that group starts on a topic it has not consumed yet. Set `latest` for the rollout that moves a topic from a standalone worker onto the orchestrator, or the retained tasks are run again |
+| `DEFAULT_STEP_TIMEOUT_MS` | `0` (off) | `workflow.default-step-timeout-ms` — fallback deadline for ACTION, RULE, HTTP_CALL, LLM_CALL and PUBLISH_EVENT steps that declare none |
 | `STALLED_STEP_AFTER_MS` | `900000` | `workflow.stalled-step-after-ms` — how long a live step with no deadline may wait before `eventconductor.steps.stalled` counts it |
 | `SECURITY_ENABLED` | `true` | `eventconductor.security.enabled` |
 | `SECURITY_USER` | `admin` | `eventconductor.security.user` |

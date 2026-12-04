@@ -19,7 +19,7 @@ Package `io.mateu.workflow.application.usecases.process.*` — each `handle(comm
 
 | Use case | Command | Effect |
 |---|---|---|
-| `cancel.CancelProcessUseCase` | `CancelProcessCommand(processId)` | steps and process → `CANCELLED`; children cascade |
+| `cancel.CancelProcessUseCase` | `CancelProcessCommand(processId)` | steps and process → `CANCELLED`; children cascade (cancelled, never rolled back) |
 | `retry.RetryProcessUseCase` | `RetryProcessCommand(processId)` | rerun the failed steps of an `ERROR`/`CANCELLED` process |
 | `restart.RestartProcessUseCase` | `RestartProcessCommand(processId)` | rerun from the top with the original variables |
 | `pause.PauseProcessUseCase` / `resume.ResumeProcessUseCase` | `PauseProcessCommand` / `ResumeProcessCommand` | hold the frontier; in-flight work still lands; clocks freeze |
@@ -75,5 +75,5 @@ Selected fields — `Process`: `id`, `workflowDefinitionId`, `workflowDefinition
 `upstream` (in: `ProcessCreationRequested`, `TaskStatusChanged`, `MessageReceived` as
 `{"type":"message-received","messageName":"…","correlationKey":"…","variables":[{"name":"k","value":"v"}]}`,
 operations commands), `downstream` (out: `TaskExecutionRequested`, cancellations; or the step's
-`topic`), `outbox` (internal), `http-calls`, `llm-calls`, `agent-calls` (AGENT → IA runtime), `dead-letter`, `human-tasks`. Canonical:
+`topic`), `outbox` (internal), `http-calls`, `llm-calls`, `event-publications` (PUBLISH_EVENT; these three served by the orchestrator's built-in workers), `agent-calls` (AGENT → IA runtime), `dead-letter`, `human-tasks`. Canonical:
 `doc/src/content/docs/reference/kafka-topics.md`.

@@ -10,6 +10,7 @@ import java.util.List;
 
 public interface StepExecutionEntityRepository extends JpaRepository<StepExecutionEntity, String> {
     List<StepExecutionEntity> findAllByProcessIdOrderByOrder(String processId);
+    List<StepExecutionEntity> findAllByProcessIdInOrderByOrder(java.util.Collection<String> processIds);
     List<StepExecutionEntity> findAllByStatusIn(List<String> statuses);
     List<StepExecutionEntity> findAllByProcessIdAndStatusIn(String processId, List<String> statuses);
     List<StepExecutionEntity> findAllByStatusInAndDeadlineAtLessThanEqual(List<String> statuses, LocalDateTime deadline);
@@ -96,6 +97,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
               and not (s.parentExecutionId is null and s.scopeJson is not null)
@@ -117,6 +119,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
               and not (s.parentExecutionId is null and s.scopeJson is not null)
@@ -136,6 +139,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             join ProcessEntity p on p.id = s.processId
             where p.created is not null
+              and p.testRun = false
               and s.startedAt is not null and s.finishedAt is not null
               and not (s.parentExecutionId is null and s.scopeJson is not null)
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)

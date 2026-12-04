@@ -1,6 +1,6 @@
 package io.mateu.workflow.infra.in.ui.pages;
 
-import io.mateu.core.infra.JwtExtractor;
+import io.mateu.workflow.infra.in.ui.security.SignedInUser;
 import io.mateu.core.infra.declarative.orchestrators.crud.Crud;
 import io.mateu.uidl.annotations.Toolbar;
 import io.mateu.uidl.annotations.Trigger;
@@ -22,8 +22,11 @@ import java.util.List;
 
 import static io.mateu.uidl.Humanizer.toUpperCaseFirst;
 
-record TaskRow(String id, String name, String form, int priority, String due, Status overdue,
-               String assignedTo, String offeredTo, Status status, ColumnAction run) {}
+// The row's action comes FIRST. Mateu lays a listing's columns out in the row's field order, and
+// a listing has no way to freeze one: last, "Run" sat past the right edge of a 1920px-wide page,
+// behind the grid's horizontal scroll — the one thing a person comes to the inbox to do.
+record TaskRow(ColumnAction run, String id, String name, String form, int priority, String due, Status overdue,
+               String assignedTo, String offeredTo, Status status) {}
 
 @Service
 @Slf4j
@@ -59,7 +62,7 @@ public class Tasks extends Crud<TaskRow, TaskRow, TaskRow, TaskFilters, TaskRow,
     public ListingData<TaskRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         var pageable = searchRequest.pageable();
         var filters = searchRequest.filters() instanceof TaskFilters f ? f : null;
-        var caller = taskCallers.forUser(JwtExtractor.getUsername(httpRequest).orElse(null));
+        var caller = taskCallers.forUser(SignedInUser.name(httpRequest).orElse(null));
         var query = new TaskQuery(
                 filters == null || filters.scope() == null ? TaskQuery.Scope.ALL : filters.scope().scope(),
                 null,
@@ -76,6 +79,10 @@ public class Tasks extends Crud<TaskRow, TaskRow, TaskRow, TaskFilters, TaskRow,
         var now = TaskInboxOrder.nowUtc();
         var content = page.items().stream()
                 .map(task -> new TaskRow(
+                        ColumnAction.builder()
+                                .methodNameInCrud("run")
+                                .label("Run")
+                                .build(),
                         task.id(),
                         task.businessKey() != null ? task.businessKey() : task.processId(),
                         task.formId(),
@@ -83,14 +90,10 @@ public class Tasks extends Crud<TaskRow, TaskRow, TaskRow, TaskFilters, TaskRow,
                         task.dueDate() == null ? "" : DUE.format(task.dueDate()) + " UTC",
                         task.isOverdue(now) ? new Status(StatusType.DANGER, "Overdue")
                                 : task.escalations() > 0 ? new Status(StatusType.WARNING, "Escalated")
-                                : new Status(StatusType.NONE, ""),
+                                : null,
                         task.userId(),
                         offeredTo(task),
-                        mapStatus(task.status().name()),
-                        ColumnAction.builder()
-                                .methodNameInCrud("run")
-                                .label("Run")
-                                .build()
+                        mapStatus(task.status().name())
                 ))
                 .toList();
         return ListingData.<TaskRow>builder()
@@ -181,7 +184,7 @@ public class Tasks extends Crud<TaskRow, TaskRow, TaskRow, TaskFilters, TaskRow,
         if (selectedRows.isEmpty()) {
             return;
         }
-        var caller = taskCallers.forUser(JwtExtractor.getUsername(httpRequest).orElseThrow());
+        var caller = taskCallers.forUser(SignedInUser.name(httpRequest).orElseThrow());
         var claimed = 0;
         for (var row : selectedRows) {
             try {

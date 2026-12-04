@@ -425,7 +425,8 @@ variables, and the parent step waits `PENDING` until the child reaches a termina
 ```
 
 **Required fields:** `childWorkflowDefinitionId` — must be different from the workflow's own
-id (direct self-recursion is rejected at load).
+id (direct self-recursion is rejected at load) — **or** an inline body under `steps:` (below); a
+step declares exactly one of the two.
 
 **Optional fields:** `outputVariables` — an array of child-process variable names copied back
 into the parent when the child completes. Empty or absent means **none**: child state is never
@@ -450,9 +451,85 @@ Semantics:
   **re-attaches** to it and does not start a second one.
 
 Cancellation propagates from parent to child: when the parent `PROCESS` step ends `CANCELLED`,
-`ERROR` or `TIMEOUT` (retries exhausted), a still-running child process is cancelled too — and
+`ERROR` or `TIMEOUT` (retries exhausted), a still-running child process is stopped too — and
 the cascade continues to grandchildren. While retries remain, the child is left running: a
 retried `PROCESS` step re-attaches to the same child through the deterministic business key.
+
+How it stops depends on why: when the parent is **undoing work** — it is rolling back, its
+`forEach` failed fast, or an `XOR` join's `compensateLosers` / an `END`'s `compensateAbandoned`
+abandoned the branch — the child is **rolled back** (its completed compensable steps compensated, it
+ends `COMPENSATED`), and the parent's rollback waits for it. Otherwise — an operator's cancel among
+them — it is cancelled, undoing nothing. A child that already **completed** is undone by the parent
+step's `compensationStepId` instead, never both. See
+[A child process cut short](/guides/retries-timeouts-compensation/#a-child-process-cut-short).
+
+### Inline body {#inline-body}
+
+Instead of naming a child workflow, a PROCESS step can write it **in line**: `steps:` holds the
+child's steps, with the same syntax as a definition's.
+
+```yaml
+- id: rooms
+  type: PROCESS
+  name: Book one room
+  preconditionStepId: start
+  outputVariables: [roomBookingId]
+  forEach: { items: rooms, as: room, output: roomBookings, outputElement: roomBookingId }
+  steps:
+    - { id: start, type: START, name: Start }
+    - { id: create, type: ACTION, name: Create, topic: create-booking, preconditionStepId: start }
+    - { id: end, type: END, name: End, preconditionStepId: create }
+```
+
+It runs exactly as a named child does — every rule above applies, and with a `forEach` each item
+starts a child of its own (a dynamic fork; see
+[Loops and Multi-Instance](/guides/loops-and-multi-instance/#a-dynamic-fork-foreach-over-an-inline-process)).
+What differs is where the child's definition comes from:
+
+- **Its id is `<workflow id>.<step id>`** — `booking.rooms`. Child processes show it as their
+  workflow; a body inside a body composes: `booking.rooms.extras`.
+- **It is part of the parent's version.** The body is in the parent's steps, so it changes, is
+  versioned and is migrated with the parent; its children carry the parent's version number. A
+  running child keeps the body it started with.
+- **It cannot be started on its own.** It is not a definition in the repository — not listed, not
+  startable over REST, MCP, the console, an event or a cron. Only its PROCESS step starts it.
+- **It inherits** the parent's `sensitiveVariables`, `requiredScopes`/`requiredRoles` and tags,
+  since its children hold the parent's variables.
+- **It is validated as a workflow of its own** — at load and by `eventconductor:validate` — and
+  its problems say where they are: `booking.rooms: Step 'confirm' has no preconditions …`.
+- Steps inside it that wait for a message or an event (`WAIT_FOR_MESSAGE`, `onEvent`, `awaitReply`)
+  are routed as any other's.
+- **`${businessKey}` inside it is the parent's.** The body is part of the parent's definition, so its
+  templates and guards read `businessKey` as they would next to it: the business key of the process
+  that owns the body (for a body inside a body, the outermost one's). The child keeps its own key,
+  `parent:<stepExecutionId>`, as `process.businessKey`, in the console and for everything else. A
+  child named by `childWorkflowDefinitionId` reads its own key, as always.
+
+Under a `forEach`, every child — inline or named — also receives the item and its index as variables
+(`as`, `indexAs`), and its templates and guards read the item as structure, as an iteration of any
+other step does: `${room.number}` works in the body's `HTTP_CALL`s, in its compensations and in its
+guards. So the example in [Not creating duplicates](/guides/http-calls/#not-creating-duplicates-in-the-target-system)
+works unchanged inside an inline body:
+
+```yaml
+- id: rooms
+  type: PROCESS
+  name: Book every room
+  preconditionStepId: start
+  forEach: { items: rooms, as: room }
+  steps:
+    - { id: start, type: START, name: Start }
+    - id: create
+      type: HTTP_CALL
+      name: Create the room booking
+      preconditionStepId: start
+      http:
+        connection: hotel
+        method: POST
+        path: /bookings
+        headers: { Idempotency-Key: "${businessKey}-${room.number}" }   # BOOKING-1-101, BOOKING-1-102 …
+    - { id: end, type: END, name: End, preconditionStepId: create }
+```
 
 ---
 
@@ -522,6 +599,31 @@ everything after it while the process still completes successfully. The
 [Maven plugin](/reference/maven-plugin/) emits a build-time warning when a JOIN waits directly
 on a guarded step.
 :::
+
+**`compensateLosers`** (`XOR` only, default `false`). By default an `XOR` join leaves the other
+branches running: they finish on their own, and what they did stands. With `compensateLosers: true`
+the join **abandons** them the moment it goes on: their steps still waiting or running are cancelled,
+and every [compensable](/guides/retries-timeouts-compensation/#branches-the-flow-abandons) step of
+theirs that completed is compensated, newest first, as a *cleanup* beside the flow — the process
+carries on down the winning branch. `compensateLosers` on any other step is a validation error.
+
+There is **exactly one winner**: the incoming branch whose link step **completed first** (earliest
+completion time; at the same instant, the one listed first in `preconditionStepIds`). Every other
+branch is a loser — also one that had completed too by the time the join was evaluated, which is what
+routinely happens when both answer quickly (on the embedded engine's default single worker thread, it
+always does). A losing branch is what leads into the join only through a losing link; a step that also
+feeds some other part of the flow is not part of it.
+
+**A loser's outputs are discarded.** Once a branch has reached the join first, what a step of a losing
+branch reports (worker variables, an `HTTP_CALL`'s `output`, a message payload) is **not** written to
+the process: it is kept on that step's own run, where its compensation reads it (the booking id to
+cancel), and the winner's variables stand. What a losing branch wrote *before* the winner reached the
+join — while the race was still open — is not rolled back from the variables; give the branches'
+outputs the same names only where the winner's value is the one the flow should keep.
+
+```yaml
+- { id: first, type: JOIN, name: First answer, joinType: XOR, compensateLosers: true, preconditionStepIds: [fast, quote] }
+```
 
 :::note[Only `AND` and `XOR` — no *n-of-m* join]
 The merge is a two-valued choice: wait for **all** branches (`AND`) or the **first** one (`XOR`).
@@ -598,6 +700,12 @@ fire**; the process then completes implicitly, cancelling the join and everythin
 same mechanism as [*JOIN on a guarded branch*](#join) above). An `XOR` join proceeds on the one
 branch that did run.
 
+A branch can be the join itself: an `XOR` join (or an `END`) may name the `CHOICE` directly — usually
+as its unguarded default — beside its other ways in. That link counts only when the `CHOICE` picks the
+join; when it picks another branch, the join still goes on through its other links (for example
+`preconditionStepIds: [notify-guest, guest-decision]`: everything booked, *or* the guest's default
+answer, *keep*). No step in between is needed.
+
 :::caution[No default branch]
 If every guard is false at runtime and there is **no** unguarded default, a `CHOICE` takes **no**
 branch at all — a valid but easily-unintended dead end. The engine's topology validation and the
@@ -621,6 +729,49 @@ Marks the workflow as complete. The process transitions to `COMPLETED`.
 ```
 
 An `END` step is recommended, but not enforced: the engine also completes a process **implicitly** when no runnable steps remain — no step is active, and every remaining step is blocked by a precondition that does not hold. On completion (explicit or implicit), any step still waiting is transitioned to `CANCELLED`. Declaring an explicit `END` makes the intended terminal point visible and lets you end the process early while other steps are still eligible.
+
+A step the `END` cancelled while its work was under way may still complete — the worker had already
+booked. That work is always compensated when its step declares a compensation (see
+[Branches the flow abandons](/guides/retries-timeouts-compensation/#branches-the-flow-abandons)).
+With **`compensateAbandoned: true`** (default `false`, `END` only) the `END` also compensates what the
+branches it cut short had completed *in time*: every compensable step that is not on the way to this
+`END` and has a step after it that the `END` cancelled. The process is `COMPLETED` either way; the
+compensations run after it as a cleanup.
+
+```yaml
+- { id: done, type: END, name: Done, compensateAbandoned: true, preconditionStepId: quick }
+```
+
+### An END that rolls back: `compensate` {#compensate}
+
+With **`compensate: true`** (default `false`, `END` only) reaching the `END` **rolls the process back
+on purpose**. It is for a business decision to undo — the guest cancelled — where nothing failed:
+
+- what is still waiting or in flight is cancelled, as any `END` cancels it (a running child `PROCESS`
+  is rolled back, not just cancelled);
+- every compensable step that **completed** is compensated, newest first, exactly as in a
+  [saga rollback](/guides/retries-timeouts-compensation/#compensation-saga-pattern) — a forEach's
+  completed iterations once each, its failed ones not at all; work that completes after it was
+  cancelled is undone too;
+- the process ends **`COMPENSATED`** (`COMPENSATION_FAILED` if a compensation fails), also when there
+  was nothing to undo. It is not counted as a failed process; the reason is on the process
+  (`rollbackReason`) and in the `END`'s log.
+
+In a child process, the parent's `PROCESS` step fails when the child ends `COMPENSATED` — the child did
+not do its job — and the parent's own saga takes it from there. `compensate` cannot be combined with
+`compensateAbandoned`: it already undoes every branch. The graph draws it with BPMN's compensation
+marker (⏪).
+
+```yaml
+- id: cancelled-by-guest
+  type: END
+  name: Cancelled by the guest
+  compensate: true
+  preconditions:
+    - { stepId: guest-decision, expression: "decision == 'cancel'" }
+```
+
+See [Compensation on a business decision](/guides/retries-timeouts-compensation/#compensation-on-a-business-decision).
 
 ---
 
@@ -728,7 +879,7 @@ Publish a domain event from the process's state, without a worker. See [Publishi
 
 **Required:** `event.destination` (a logical name mapped to a topic by `workflow.events.destinations`), `event.type`. **Optional:** `event.key` (template; default the business key, else the process id), one of `event.payload` (structured template) / `event.payloadTemplate` (text) / `event.payloadVariables`, `event.format` (`binary` default, `structured`, `plain`).
 
-Written to the outbox with the step's completion — published if and only if the step completed; at-least-once, `id` = the step execution id. An unknown destination, a template that does not render or an oversized payload fails the step.
+The engine renders and checks the event when the step starts — an unknown destination, a template that does not render or an oversized payload fails the step at once — and dispatches it to the built-in `publish-event@1` task (`worker-events`; the event travels in task variable `__event`), whose request rides the outbox with the step's state. The task sends the event to its destination and completes the step: embedded, it runs in the engine's pod; in kafka mode it is on topic `event-publications`, served by the orchestrator itself (a step's `topic` overrides). At-least-once, `id` = the step execution id, stable across redeliveries; the step completes after the event was sent. Timeouts (`workflow.default-step-timeout-ms` too), retries and incidents work as for `ACTION`; the task fails with `EVENT_DESTINATION` (the destination has no topic in the worker's configuration — final), `EVENT_IO` (the broker refused it — retried) or `EVENT_REQUEST` (a malformed task — final).
 
 **Waiting for the answer: `awaitReply`.** With an `awaitReply` block the step is a request that waits for its reply — asynchronous request/response in one step, with no reply lost however fast it comes back:
 
@@ -752,7 +903,7 @@ Written to the outbox with the step's completion — published if and only if th
       variables: { price: "${data.price}" }
 ```
 
-`awaitReply` takes the fields of a [`WAIT_FOR_MESSAGE`](#wait_for_message) — `messageName` and `correlationExpression` (both required) and an optional `onEvent` — with the same meaning. Written on the step itself, outside `awaitReply`, `messageName` and `correlationExpression` are ignored (as they always were) and the import and the Maven plugin warn about them. The wait is armed in the transaction that writes the event to the outbox, so the event cannot leave before the step is waiting for its answer. The step stays `PENDING` after publishing and completes when the reply is correlated, its variables merged into the process. `timeout`, `deadline`, `retries` and `onTimeoutStepId` bound the whole exchange; a retry publishes the request again — as a new event, `id` = `<step execution id>-<attempt>` — and waits again. See [Asynchronous Request/Response](/guides/request-response/#b-ec-asks-and-waits).
+`awaitReply` takes the fields of a [`WAIT_FOR_MESSAGE`](#wait_for_message) — `messageName` and `correlationExpression` (both required) and an optional `onEvent` — with the same meaning. Written on the step itself, outside `awaitReply`, `messageName` and `correlationExpression` are ignored (as they always were) and the import and the Maven plugin warn about them. The wait is armed in the transaction that dispatches the task, so the event cannot leave before the step is waiting for its answer. The step stays `PENDING` after publishing (the worker's report leaves it waiting, as for an `HTTP_CALL`) and completes when the reply is correlated, its variables merged into the process. `timeout`, `deadline`, `retries` and `onTimeoutStepId` bound the whole exchange; a retry publishes the request again — as a new event, `id` = `<step execution id>-<attempt>` — and waits again. See [Asynchronous Request/Response](/guides/request-response/#b-ec-asks-and-waits).
 
 ---
 
@@ -768,7 +919,7 @@ Call an HTTP endpoint and map the response into variables, without writing a wor
 
 **Required:** `http` with exactly one of `connection` (+ optional `path`) and `url`. **Optional:** `method` (default `GET`), `query`, `headers`, `body` / `bodyTemplate`, `successStatus` (default 2xx), `output` (variable ← JEXL over `{status, headers, body}`), `auth` (a profile name, or inline with `${secret:NAME}` credentials only), `retryOn` (default `[5xx, io]` — a 4xx is not retried).
 
-Rendered by the engine and executed by the built-in `http-call@1` task (`worker-http`): embedded in the engine's pod, or on topic `http-calls` in kafka mode. Timeouts, retries, compensation and cancellation work as for `ACTION`.
+Rendered by the engine and executed by the built-in `http-call@1` task (`worker-http`): embedded in the engine's pod, or on topic `http-calls` in kafka mode — served by the orchestrator itself, or by the optional `http-worker-standalone-app`. Timeouts, retries, compensation and cancellation work as for `ACTION`.
 
 **Waiting for a callback: `awaitReply`.** When the HTTP response only acknowledges the request and the answer comes later — a webhook, a callback, an event — give the step an `awaitReply` (the fields of a [`WAIT_FOR_MESSAGE`](#wait_for_message), as on [`PUBLISH_EVENT`](#publish_event)):
 
@@ -808,7 +959,7 @@ Ask a language model a question built from the process's data and map its answer
 
 **Required:** `llm` with `connection` (a `workflow.llm.connections.<name>`), `prompt` (text template), and one of `output` / `outputVariable`. **Optional:** `model` (overrides the connection's), `system` (text template), `temperature` (0–2, sent only when set), `maxTokens`, `responseSchema` (JSON Schema — the answer is parsed and validated; an invalid one fails with `LLM_INVALID_OUTPUT`, retried), `output` (variable ← JEXL over `{text, json, usage, model, finishReason}`), `outputVariable` (the text, or the JSON document), `usageVariable` (`{model, inputTokens, outputTokens, totalTokens}`), `allowSensitiveVariables` (`true` to let `system`/`prompt` read the definition's [sensitive variables](/guides/sensitive-data-and-encryption/) — without it a prompt naming one is refused at load, and they are left out of the prompt's context). No key or `${secret:…}` in the block: keys are the connection's configuration.
 
-Rendered by the engine and executed by the built-in `llm-call@1` task (`worker-llm`, on Spring AI: Anthropic and OpenAI-compatible providers): embedded in the engine's pod, or on topic `llm-calls` in kafka mode. Timeouts, retries, compensation and cancellation work as for `ACTION`; a provider 4xx (bad request, bad key) is final, 429/5xx/timeouts are retried.
+Rendered by the engine and executed by the built-in `llm-call@1` task (`worker-llm`, on Spring AI: Anthropic and OpenAI-compatible providers): embedded in the engine's pod, or on topic `llm-calls` in kafka mode — served by the orchestrator itself, or by the optional `llm-worker-standalone-app`. Timeouts, retries, compensation and cancellation work as for `ACTION`; a provider 4xx (bad request, bad key) is final, 429/5xx/timeouts are retried.
 
 ---
 
@@ -896,6 +1047,7 @@ parent step waiting until the last run of the chain ends.
 | `preconditionExpression` | string | — | JEXL expression; step skipped if evaluates to `false` |
 | `parallel` | boolean | `false` | **Deprecated and ignored** — every eligible step runs concurrently; kept only so old files keep deserializing |
 | `outputVariables` | string[] | — | PROCESS: child variables copied back into the parent on completion; empty/absent = none. Any step: the names `sensitiveOutputs` marks sensitive |
+| `steps` | step[] | — | PROCESS: the child workflow in line, instead of `childWorkflowDefinitionId` (exactly one of the two). See [Inline body](#inline-body) |
 | `sensitiveOutputs` | boolean | — | `true`: this step's `outputVariables` are [sensitive](/guides/sensitive-data-and-encryption/) — encrypted at rest and in transit, masked in the console, REST and MCP. Requires `outputVariables`. Part of the version |
 | `timeout` | integer (ms) | `0` | Max execution time; `0` = no timeout |
 | `retries` | integer | `0` | Auto-retry attempts on ERROR or TIMEOUT |
@@ -906,7 +1058,7 @@ parent step waiting until the last run of the chain ends.
 | `awaitReply` | object | — | HTTP_CALL and PUBLISH_EVENT only: `{messageName, correlationExpression, onEvent?}` — the reply the step waits for after sending its request, armed in the same transaction that sends it. See [PUBLISH_EVENT](#publish_event) and [HTTP_CALL](#http_call) |
 | `onEvent` | object | — | WAIT_FOR_MESSAGE only: `{destination, type, correlationKey?, filter?, variables?}` — a domain event that becomes the step's message. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |
 | `maxSuccessfulExecutions` | integer | `0` | Cap on how many times this step may successfully run within one process instance (backstop against runaway loops). `0` inherits the workflow-level `defaultMaxStepExecutions`; both `0` = only the loop's own `maxIterations` and `workflow.loops.max-iterations` bound it. Enforced when a `repeat` or `loopBack` would run the step again: the step fails instead |
-| `forEach` | object | — | ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE: run the step once per item — `{items, as?, indexAs?, mode?, maxConcurrency?, output?, outputElement?, completion?}`. See [Loops and Multi-Instance](/guides/loops-and-multi-instance/#foreach--once-per-item) |
+| `forEach` | object | — | ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE: run the step once per item — `{items, as?, indexAs?, mode?, maxConcurrency?, output?, outputElement?, completion?, onIterationFailure?, label?}`. See [Loops and Multi-Instance](/guides/loops-and-multi-instance/#foreach--once-per-item) |
 | `repeat` | object | — | Same types: run the step again until a condition holds — `{until, maxIterations, delay?}`. See [repeat](/guides/loops-and-multi-instance/#repeat--one-step-until-a-condition) |
 | `priority` | integer | `50` | ACTION, HTTP_CALL, LLM_CALL, RULE: 0–100, higher first. Honoured by the HTTP worker queue, the embedded worker pool and the rate-limit queue; a Kafka topic keeps its own order. See [Flow control](/guides/flow-control/#task-priority) |
 | `loopBack` | object | — | Any step but START/END/REPLY: when it completes and `while` holds, run every step from `to` to here again — `{to, while?, maxIterations, delay?}`. See [loopBack](/guides/loops-and-multi-instance/#loopback--run-a-section-again) |

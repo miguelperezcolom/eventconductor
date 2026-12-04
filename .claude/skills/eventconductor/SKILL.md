@@ -18,7 +18,7 @@ features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `pri
 ## Workflow for a newcomer
 
 1. **Scaffold** the project → `eventconductor-scaffold` skill (pom, main class, properties).
-2. **Write the definition** in `src/main/resources/workflows/<id>.workflow.yaml` → [patterns.md](reference/patterns.md) (copy-paste examples), [workflow-definitions.md](reference/workflow-definitions.md) (every field).
+2. **Write the definition** in `src/main/resources/workflows/<id>.ec.yaml` → [patterns.md](reference/patterns.md) (copy-paste examples), [workflow-definitions.md](reference/workflow-definitions.md) (every field).
 3. **Validate** → `mvn eventconductor:validate` (also runs in `mvn verify`).
 4. **Test** with `workflow-test` (`@EventConductorTest`, mocks, `advanceTime`) → [testing.md](reference/testing.md).
 5. **Implement workers** → [workers.md](reference/workers.md).
@@ -32,14 +32,18 @@ features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `pri
 | You want | Use |
 |---|---|
 | automated work in your code | `ACTION` (+ a worker; `topic` routes it, `task` names a contract) |
-| call a REST API without a worker | `HTTP_CALL` (`http: {connection, path, …}`; needs `worker-http`) |
-| classify / extract / summarize with a model | `LLM_CALL` (`llm: {connection, prompt, …}`; needs `worker-llm`) |
+| call a REST API without a worker | `HTTP_CALL` (`http: {connection, path, …}`; embedded: needs `worker-http` or `builtin-workers`; kafka: the orchestrator serves it) |
+| classify / extract / summarize with a model | `LLM_CALL` (`llm: {connection, prompt, …}`; embedded: needs `worker-llm` or `builtin-workers` + a Spring AI provider; kafka: the orchestrator serves it) |
 | run a governed agent (tools, RAG, peers) published in the IA catalogue | `AGENT` (`agent: {ref, taskPrompt?, input?, outputVariable}`; the IA runtime serves `agent-calls`) |
 | human approval / data entry | `USER_TASK` (`formId`, `assignment`, `escalation`; forms-engine) |
 | pick ONE branch by data | `CHOICE` + guarded `preconditions` links, converge with `JOIN joinType: XOR` |
 | run branches in parallel, then wait for all | `FORK` … `JOIN` (`preconditionStepIds` = branch ends) |
 | run only when a condition holds | `preconditions: [{stepId, expression, onFalse}]` or `preconditionExpression` |
 | undo completed work on failure (saga) | `compensable: true` + `compensationStepId` (compensation step has no preconditions) |
+| undo what was done because of a business decision (the guest cancelled) | `END` with `compensate: true` on that branch: completed compensable steps undone newest first → `COMPENSATED` |
+| undo what losing / abandoned branches did | `compensateLosers: true` on an XOR `JOIN`; `compensateAbandoned: true` on `END` |
+| undo a sub-process the engine cut short | automatic: a running child `PROCESS` stopped by a rollback, a `failFast` forEach or those opt-ins rolls itself back; a completed child is undone by the parent's `compensationStepId` |
+| no duplicates in the target system | `HTTP_CALL` header `Idempotency-Key: "${businessKey}-…"` (replaces the automatic one), or `GET` lookup + `CHOICE` |
 | wait a duration / until a date | `TIMER` (`duration`, `untilVariable`, or `until: {date, offset, at, zone}`) |
 | finish by a date or route elsewhere | `deadline` / `timeout` + `onTimeoutStepId` |
 | wait for a callback / external signal | `WAIT_FOR_MESSAGE` (`messageName` + `correlationExpression`; `onEvent` for a domain event) |
@@ -50,6 +54,7 @@ features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `pri
 | caller waits for the answer over HTTP | `syncInvocation.enabled` + a `REPLY` step |
 | change a running process with validation and an answer | definition `updates` (+ update-with-start) |
 | same step once per list item | `forEach` (parallel/sequential, `output`) |
+| several steps once per list item (dynamic fork) | `PROCESS` with `forEach` + inline `steps:`; `forEach.onIterationFailure` (failFast/continue/compensateAll) |
 | poll until a condition | `repeat: {until, maxIterations, delay}` |
 | redo a section (rework loop) | `loopBack: {to, while, maxIterations}` — never a precondition cycle |
 | reusable sub-process | `PROCESS` (`childWorkflowDefinitionId`, `outputVariables`) |

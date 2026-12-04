@@ -5,6 +5,11 @@ description: The HTTP_CALL step — call a REST endpoint and map its response in
 
 `HTTP_CALL` calls an HTTP endpoint and maps the response into process variables — the step you would otherwise write a worker for.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/n3cMXX2Sn2s" title="EventConductor · 5. Calling the outside world" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 5 of <em>EventConductor in N minutes</em> (3:01) · English, with English and Spanish subtitles</p>
+</div>
+
 ```yaml
 - id: charge
   type: HTTP_CALL
@@ -43,8 +48,8 @@ Or with an absolute URL:
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:
 
-- **embedded mode**: add `io.mateu.workflow:worker-http` and `io.mateu.workflow:worker-embedded` (which runs the built-in task in-process) to the application; the call runs in the engine's pod (and on the synchronous fast path). Don't declare your own `EmbeddedTaskExecutor` bean then — it replaces `worker-embedded`'s and would receive the HTTP tasks too; write your workers as [task handlers](/guides/workers/).
-- **kafka mode**: the task goes to topic **`http-calls`** (a step's `topic` overrides), served by **`http-worker-standalone-app`** (image `http-worker-standalone-app`) or any worker with `worker-http` on its classpath — so HTTP egress scales and is network-policed apart from the engine.
+- **embedded mode**: add `io.mateu.workflow:builtin-workers` — one dependency for every built-in step (`worker-embedded`, `worker-http`, `worker-llm`, `worker-events`) — or just `io.mateu.workflow:worker-http` and `io.mateu.workflow:worker-embedded` (which runs the built-in task in-process) to the application; the call runs in the engine's pod (and on the synchronous fast path). Don't declare your own `EmbeddedTaskExecutor` bean then — it replaces `worker-embedded`'s and would receive the HTTP tasks too; write your workers as [task handlers](/guides/workers/).
+- **kafka mode**: the task goes to topic **`http-calls`** (a step's `topic` overrides), served by the **orchestrator itself** (`orchestrator-standalone-app` runs the built-in workers, configured with the same `workflow.http.*` properties) — no worker to deploy. Optionally, **`http-worker-standalone-app`** (image `http-worker-standalone-app`) or any worker with `worker-http` on its classpath serves it instead — so HTTP egress and its secrets scale and are network-policed apart from the engine; then take `http-calls` out of the orchestrator's `BUILTIN_WORKER_TOPICS` and set `workflow.http.enabled=false` there (the Helm chart does both when `httpWorker.enabled`). Never let both serve the topic: two consumer groups run every call twice.
 
 ## Responses, failures and retries
 
@@ -52,6 +57,130 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.
 - Every retry of a step sends the same **`Idempotency-Key`** (the step execution id), so a server that honours it applies a retried charge once. A connection can rename the header or turn it off (`idempotency-header: none`).
+
+## Not creating duplicates in the target system
+
+Delivery is **at least once**: a step can reach the target more than once — a retry after a
+timeout, a worker that dies after the call but before reporting, a broker redelivery. And a
+response from an attempt the engine has already given up on is dropped, so the target may have
+created the resource without the process knowing. Whether that ends in a duplicate is up to the
+target; the step's job is to give it what it needs to recognise a repeat. Two patterns, both plain
+`HTTP_CALL`s — no worker code.
+
+### Pattern 1 — an idempotency key
+
+If the target honours an idempotency key (or a unique external reference), send one. The engine
+already sends the step execution id as `Idempotency-Key` on every call, the same on each retry of
+the step. That covers retries, but not a step that runs again as a new execution (a retry from an
+earlier step, a restarted process) or the same business request arriving as a second process. For
+those, derive the key from the business data instead — a header with the **same name** replaces the
+automatic one (the match is exact, case included):
+
+```yaml
+- id: create
+  name: Create the room booking
+  type: HTTP_CALL
+  retries: 3
+  http:
+    connection: hotel
+    method: POST
+    path: /bookings
+    headers:
+      Idempotency-Key: "${businessKey}-${room.number}"   # replaces the step-execution-id key
+    body:
+      externalRef: "${businessKey}-${room.number}"       # also stored, for lookups and cancellation
+      room: "${room.number}"
+    output:
+      roomBookingId: "body.id"
+```
+
+| Key | Step retries | Retry-from-step / restart | Same request as a new process |
+|---|---|---|---|
+| automatic (step execution id) | ✅ | ❌ new execution, new key | ❌ |
+| business key (e.g. `businessKey` + room) | ✅ | ✅ | ✅ |
+
+The business key only works if its parts are stable and unique: the process's `businessKey` set to
+the source booking's id, and a per-item field that cannot repeat within it (a line id is safer
+than a room number if one booking can hold the same room twice). To stop the same request from
+starting a second process in the first place, start it through a
+[synchronous invocation](/guides/synchronous-invocation/), whose `Idempotency-Key` joins the
+existing process instead.
+
+### Pattern 2 — look up before creating
+
+If the target has no idempotency key but can be searched by an external reference, look first and
+create only when nothing is there. `successStatus` makes a 404 an answer rather than a failure, and
+a [`CHOICE`](/reference/step-types/#choice) takes the branch:
+
+```yaml
+- id: lookup
+  name: Look up the room booking
+  type: HTTP_CALL
+  http:
+    connection: hotel
+    method: GET
+    path: "/bookings/by-ref/${businessKey}-${room.number}"
+    successStatus: [200, 404]
+    output:
+      found: "status == 200 ? 'true' : 'false'"
+      roomBookingId: "status == 200 ? body.id : ''"
+
+- id: exists
+  name: Already booked?
+  type: CHOICE
+  preconditionStepId: lookup
+
+- id: create                      # not there yet → create it
+  name: Create the room booking
+  type: HTTP_CALL
+  preconditions: [ { stepId: exists, expression: "found == 'false'" } ]
+  http:
+    connection: hotel
+    method: POST
+    path: /bookings
+    body: { externalRef: "${businessKey}-${room.number}", room: "${room.number}" }
+    output:
+      roomBookingId: "body.id"
+
+- id: confirm                     # already there, or just created
+  name: Confirm the room booking
+  type: ACTION
+  topic: confirm-booking
+  preconditions:
+    - { stepId: exists, expression: "found == 'true'" }
+    - { stepId: create }
+  joinType: XOR
+```
+
+There is a window: two attempts running *at the same time* can both see "not found" and both
+create. Sequential retries — the normal case — do not open it. When the target supports both
+patterns, prefer the key: one call, no window.
+
+### Compensation must be idempotent too
+
+The undo step is retried and redelivered like any other, and it may run for a creation whose
+response the process never saw. So, for a `cancelRoom` compensation:
+
+- cancelling twice succeeds;
+- cancelling something that does not exist succeeds (the create may never have arrived) — list
+  `404` in its `successStatus`;
+- it addresses the resource by the **business key** (`externalRef`), not only by the id the
+  create returned — that id is missing when the create's response was lost.
+
+```yaml
+- id: cancelRoom
+  name: Cancel the room booking
+  type: HTTP_CALL
+  http:
+    connection: hotel
+    method: DELETE
+    path: "/bookings/by-ref/${businessKey}-${room.number}"
+    successStatus: [200, 204, 404]
+```
+
+With a [`forEach`](/guides/loops-and-multi-instance/) over the rooms, each iteration renders its own
+`room`, so every room gets its own key; the compensation runs once per completed iteration and sees
+that iteration's `room` and everything it reported.
 
 ## Waiting for a callback
 

@@ -79,7 +79,9 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 entity.getParentExecutionId(),
                 entity.getItemIndex(),
                 protection().openBlob(entity.getScopeJson()),
-                protection().openBlob(entity.getOutputJson())
+                protection().openBlob(entity.getOutputJson()),
+                // A label is made from the item, which may be sensitive: sealed like the scope.
+                protection().openBlob(entity.getItemLabel())
         );
     }
 
@@ -120,6 +122,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         entity.setItemIndex(stepExecution.getItemIndex());
         entity.setScopeJson(protection().sealBlob(stepExecution.getScopeJson(), sensitive));
         entity.setOutputJson(protection().sealBlob(stepExecution.getOutputJson(), sensitive));
+        entity.setItemLabel(protection().sealBlob(stepExecution.getItemLabel(), sensitive));
         stepExecutionEntityRepository.save(entity);
 
         // Captured here, at the one moment the event and the context that produced it are both
@@ -159,6 +162,23 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         return stepExecutionEntityRepository.findAllByProcessIdOrderByOrder(processId).stream()
                 .map(this::map).toList();
     }
+
+    @Override
+    public java.util.Map<String, List<StepExecution>> findByProcessIds(java.util.Collection<String> processIds) {
+        var result = new java.util.LinkedHashMap<String, List<StepExecution>>();
+        if (processIds == null || processIds.isEmpty()) return result;
+        // Chunked, like the child-link lookup: some databases cap the length of an IN list.
+        var ids = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(processIds));
+        for (int from = 0; from < ids.size(); from += PROCESS_ID_CHUNK) {
+            for (var entity : stepExecutionEntityRepository.findAllByProcessIdInOrderByOrder(
+                    ids.subList(from, Math.min(from + PROCESS_ID_CHUNK, ids.size())))) {
+                result.computeIfAbsent(entity.getProcessId(), k -> new java.util.ArrayList<>()).add(map(entity));
+            }
+        }
+        return result;
+    }
+
+    private static final int PROCESS_ID_CHUNK = 500;
 
     @Override
     public List<StepExecution> findPendingOrRunning() {
