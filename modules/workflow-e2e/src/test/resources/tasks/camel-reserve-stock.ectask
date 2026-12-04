@@ -1,0 +1,5 @@
+id: camel-reserve-stock
+version: 1
+group: integration
+topic: camel
+description: Reserve stock (request-reply)

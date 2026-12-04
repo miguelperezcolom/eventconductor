@@ -1,0 +1,5 @@
+id: camel-release-stock
+version: 1
+group: integration
+topic: camel
+description: Release a reservation

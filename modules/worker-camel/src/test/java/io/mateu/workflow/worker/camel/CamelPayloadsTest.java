@@ -13,10 +13,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CamelPayloadsTest {
 
     @Test
-    void textIsAlwaysSentAsItIs() {
+    void textIsSentAsItIsUnlessItIsJsonForXmlOrCsv() {
         for (var format : Format.values()) {
             assertThat(CamelPayloads.write("<a/>", format, null)).isEqualTo("<a/>");
         }
+        assertThat(CamelPayloads.write("[{\"id\":1}]", Format.JSON, null)).isEqualTo("[{\"id\":1}]");
+        assertThat(CamelPayloads.write("[{\"id\":1}]", Format.CSV, null)).isEqualTo("id\n1\n");
+        assertThat(CamelPayloads.write("{\"id\":1}", Format.XML, "o")).isEqualTo("<o><id>1</id></o>");
+        assertThat(CamelPayloads.write("[not json", Format.CSV, null)).isEqualTo("[not json");
     }
 
     @Test

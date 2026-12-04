@@ -1,0 +1,29 @@
+# The "Integration over Apache Camel" guide's full example (CAMEL-HOP-COVERAGE-PLAN P5): a saga across
+# partners reached through Camel endpoints. Reserving stock is compensable; when the invoice cannot be
+# delivered, the engine releases the reservation and the process ends COMPENSATED.
+id: camel-order-saga
+name: Order across partners over Camel
+steps:
+  - id: start
+    type: START
+    name: Order received
+  - id: reserve
+    type: ACTION
+    name: Reserve stock at the warehouse
+    task: camel-reserve-stock@1
+    compensable: true
+    compensationStepId: release
+    preconditionStepId: start
+  - id: invoice
+    type: ACTION
+    name: Deliver the invoice to the partner
+    task: camel-deliver-invoice@1
+    preconditionStepId: reserve
+  - id: end
+    type: END
+    name: Order placed
+    preconditionStepId: invoice
+  - id: release
+    type: ACTION
+    name: Release the stock
+    task: camel-release-stock@1

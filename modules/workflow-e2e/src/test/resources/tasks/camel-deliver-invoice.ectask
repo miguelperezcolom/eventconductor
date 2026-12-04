@@ -1,0 +1,5 @@
+id: camel-deliver-invoice
+version: 1
+group: integration
+topic: camel
+description: Deliver the invoice
