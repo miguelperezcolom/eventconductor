@@ -150,6 +150,8 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
                 json = JSON.readValue(document, Object.class);
                 text = document;
             } catch (TaskFailure invalidOutput) {
+                // The answer was refused, but it was paid for: the engine's AI usage ledger counts it.
+                invalidOutput.reporting(Map.of(USAGE_VARIABLE, List.of(usageReport(connection.getProvider(), answer))));
                 metrics.call(call, LlmCallMetrics.INVALID_OUTPUT, elapsed);
                 log.info("LLM_CALL {} on {}: invalid output in {} ms, {} in / {} out tokens (step {})", answer.model(),
                         connectionName, elapsed / 1_000_000, answer.inputTokens(), answer.outputTokens(), call.step());
@@ -159,7 +161,28 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
         metrics.call(call, LlmCallMetrics.SUCCESS, elapsed);
         log.info("LLM_CALL {} on {}: {} ms, {} in / {} out tokens, finish {} (step {})", answer.model(), connectionName,
                 elapsed / 1_000_000, answer.inputTokens(), answer.outputTokens(), answer.finishReason(), call.step());
-        return outputs(request, text, json, answer);
+        var outputs = outputs(request, text, json, answer);
+        outputs.put(USAGE_VARIABLE, List.of(usageReport(connection.getProvider(), answer)));
+        return outputs;
+    }
+
+    /**
+     * The reserved reply variable the engine's AI usage ledger reads: what this attempt spent, one entry per
+     * model. Taken off the reply by the engine — it never becomes a process variable.
+     */
+    public static final String USAGE_VARIABLE = "__usage";
+
+    /** This call's entry for {@value #USAGE_VARIABLE}: provider, model and token counts (the engine prices them). */
+    static Map<String, Object> usageReport(String provider, Answer answer) {
+        var usage = new LinkedHashMap<String, Object>();
+        usage.put("provider", provider);
+        usage.put("model", answer.model());
+        usage.put("inputTokens", answer.inputTokens());
+        usage.put("outputTokens", answer.outputTokens());
+        usage.put("totalTokens", answer.totalTokens() != null ? answer.totalTokens()
+                : answer.inputTokens() == null || answer.outputTokens() == null ? null
+                : answer.inputTokens() + answer.outputTokens());
+        return usage;
     }
 
     /** The system prompt, with — for structured output — the schema and the instruction to answer with it alone. */
@@ -287,7 +310,7 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
                 + (truncated ? " (the answer was cut at maxTokens — raise it)" : ""), true);
     }
 
-    private Map<String, Object> outputs(JsonNode request, String text, Object json, Answer answer) {
+    private LinkedHashMap<String, Object> outputs(JsonNode request, String text, Object json, Answer answer) {
         var result = new LinkedHashMap<String, Object>();
         var usage = new LinkedHashMap<String, Object>();
         usage.put("model", answer.model());

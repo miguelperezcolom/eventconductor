@@ -8,7 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Spring Boot 4.2 and Spring Cloud 2026.0.** The engine, the standalone apps and the generated task modules move from Spring Boot 4.1.2 / Spring Cloud 2025.1.4 to 4.2.0 / 2026.0.0. The two go together: Spring Cloud Stream 2026.0's Kafka binder needs a class that only Boot 4.2 has. Boot 4.2 removes `org.springframework.boot.env.EnvironmentPostProcessor`, so the engine's environment post-processors (and their `META-INF/spring.factories` keys) now implement `org.springframework.boot.EnvironmentPostProcessor`, available since Boot 4.0 — an application that registers its own post-processor under the old key must move it too. The standalone apps drop their Jackson 3.1.7 override: Boot 4.2's BOM already brings 3.1.8.
+
+## [2.43.0] - 2026-12-03
+
+### Added
+- **AI usage and cost accounting.** Every step that calls a model — `LLM_CALL`, `AGENT`, or any worker that reports the reserved `__usage` reply variable (with a completion or a failure) — is recorded in an AI usage ledger: one record per step attempt and model, with input/output/cached tokens and the cost, stated by the reporter or priced from the new `workflow.ai.pricing` table (per million tokens, longest model prefix wins). Failed attempts and late replies count; a redelivered reply does not. `__usage` never becomes a process variable. Exposed as an *AI usage* tab on the process page, `GET /workflow/api/processes/{id}/ai-usage` and `GET /workflow/api/ai-usage/summary`, the MCP tools `getProcessAiUsage` / `getAiUsageSummary`, the Micrometer counters `eventconductor.ai.tokens` / `eventconductor.ai.cost`, and OpenTelemetry `gen_ai.*` attributes on the step spans. `llm-call@1` always reports its usage; `TaskFailure.reporting(...)` reports variables with a failure; the test kit gets `LlmStub.withUsage(...)` and `WorkflowTestRuntime.aiUsage(...)`. New table `ai_usage_record` (Flyway `V63`, purged with its process). See [AI Usage and Cost](doc/src/content/docs/guides/ai-usage-and-cost.md); the design and the next phases (evaluation, RAG ingestion, MLOps templates) are in [design/ai-features.md](design/ai-features.md).
+
+### Changed
+- **Mateu 3.0.13.** The consoles, the standalone orchestrator, the examples, the testbench and the demo services move on to Mateu 3.0.13, the latest 3.0.x patch release.
 - **Mateu 3.0.0 (GA).** The consoles, the standalone orchestrator, the examples, the testbench and the demo services move from Mateu 3.0-beta.67 to the 3.0.0 release. The demo shell stays on 3.0-beta.51 (it still signs in through `@KeycloakSecured`).
+
+### Fixed
+- **`SECURITY_ENABLED=false` no longer starts up saying the application is protected.** The standalone apps' filter chain permits every request under that setting, but it counted as protection, so the startup line read "Protected by the application's Spring Security", at INFO. It is now a warning that says the consoles, and the REST API when no api key is set, are open. Who gets in does not change.
 
 ## [2.42.1] - 2026-11-15
 

@@ -58,6 +58,10 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     public static final String SYNC_DEADLINE_EXPIRED = "eventconductor.sync.deadline.expired";
     public static final String SYNC_REJECTED = "eventconductor.sync.rejected";
     public static final String PROCESS_UPDATES = "eventconductor.process.updates";
+    /** Model tokens spent by steps, by definition, step type, model and {@code type} (input / output). */
+    public static final String AI_TOKENS = "eventconductor.ai.tokens";
+    /** What those tokens cost, by definition, model and currency — only usage that could be priced. */
+    public static final String AI_COST = "eventconductor.ai.cost";
     public static final String SYNC_WAITING = "eventconductor.sync.waiting";
     public static final String SYNC_WAKEUPS = "eventconductor.sync.wakeups";
     public static final String SYNC_INLINE_STEPS = "eventconductor.sync.inline.steps";
@@ -157,6 +161,41 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
                     .register(registry)
                     .record(duration);
         }
+    }
+
+    @Override
+    public void aiUsageRecorded(String workflowDefinitionId, String stepType, String model, Long inputTokens,
+                                Long outputTokens, java.math.BigDecimal cost, String currency) {
+        var registry = registry();
+        if (registry == null) return;
+        var modelTag = model == null || model.isBlank() ? UNKNOWN : model;
+        var stepTypeTag = stepType == null || stepType.isBlank() ? UNKNOWN : stepType;
+        if (inputTokens != null && inputTokens > 0) {
+            aiTokens(registry, workflowDefinitionId, stepTypeTag, modelTag, "input").increment(inputTokens);
+        }
+        if (outputTokens != null && outputTokens > 0) {
+            aiTokens(registry, workflowDefinitionId, stepTypeTag, modelTag, "output").increment(outputTokens);
+        }
+        if (cost != null && cost.signum() > 0) {
+            Counter.builder(AI_COST)
+                    .description("What the model usage of steps cost, in the currency tagged")
+                    .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                    .tag("model", modelTag)
+                    .tag("currency", currency == null || currency.isBlank() ? UNKNOWN : currency)
+                    .register(registry)
+                    .increment(cost.doubleValue());
+        }
+    }
+
+    private Counter aiTokens(MeterRegistry registry, String workflowDefinitionId, String stepType, String model,
+                             String type) {
+        return Counter.builder(AI_TOKENS)
+                .description("Model tokens spent by steps (LLM_CALL, AGENT and any worker that reports usage)")
+                .tag(TAG_WORKFLOW_DEFINITION_ID, definitionTag(workflowDefinitionId))
+                .tag("stepType", stepType)
+                .tag("model", model)
+                .tag(TAG_TYPE, type)
+                .register(registry);
     }
 
     @Override

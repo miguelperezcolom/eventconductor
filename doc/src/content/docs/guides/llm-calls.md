@@ -167,3 +167,5 @@ Spring AI records its own observations for every call — `gen_ai_client_operati
 So "tokens per workflow per day" is `sum by (workflow, type) (increase(eventconductor_llm_tokens_total[1d]))`, and the share of answers that missed their schema is `sum(rate(eventconductor_llm_call_seconds_count{outcome="invalid_output"}[5m])) / sum(rate(eventconductor_llm_call_seconds_count[5m]))`.
 
 The token usage of a single run is in `usageVariable` when the step asks for it, and shows in the process view like any variable.
+
+Every call is also recorded in the engine's **AI usage ledger** — failed attempts and retries included, priced from `workflow.ai.pricing` — and shows on the process page's *AI usage* tab, over REST/MCP and as `eventconductor.ai.tokens` / `eventconductor.ai.cost`: see [AI Usage and Cost](/guides/ai-usage-and-cost/).

@@ -105,6 +105,7 @@ export default defineConfig({
 						{ label: 'HTTP Calls', slug: 'guides/http-calls' },
 						{ label: 'LLM Calls', slug: 'guides/llm-calls' },
 						{ label: 'Agents in Workflows', slug: 'guides/workflow-agents' },
+						{ label: 'AI Usage and Cost', slug: 'guides/ai-usage-and-cost' },
 						{ label: 'Publishing Domain Events', slug: 'guides/publishing-events' },
 						{ label: 'Starting on and Waiting for Domain Events', slug: 'guides/domain-event-triggers' },
 						{ label: 'Starting a Workflow from a Webhook', slug: 'guides/webhooks' },

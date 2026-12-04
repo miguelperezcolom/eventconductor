@@ -19,7 +19,7 @@
              (42.8%). Raise it when the module improves; never lower it. -->
         <jacoco.line.minimum>0.95</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <grpc.version>1.85.1</grpc.version>
+        <grpc.version>1.86.0</grpc.version>
     </properties>
 
     <dependencyManagement>
@@ -192,6 +192,10 @@
                 <version>3.16.0</version>
                 <configuration>
                     <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </path>
                         <path>
                             <groupId>io.mateu</groupId>
                             <artifactId>mateu-annotation-processor-mvc</artifactId>
