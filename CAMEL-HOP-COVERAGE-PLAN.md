@@ -110,6 +110,8 @@ workflow:
 
 - The message is acknowledged only after `receive` returns (synchronous processor): a failure leaves
   it to Camel's consumer (JMS redelivery, file not moved).
+- Default id: Camel's message id, but for the file components (file/ftp/sftp) — whose message id is
+  random per poll — `<name>:<length>:<modified>`, as `trigger-files` does (found while testing P2).
 - Runs where the engine runs (like `trigger-files`). In a multi-pod deployment a polling consumer
   (file/SFTP/IMAP) runs in every pod; receipts drop the duplicates. A single-active lease is §7.
 
@@ -119,7 +121,7 @@ workflow:
 - [x] **P1 — `worker-camel` outbound**: endpoints → tasks, in-only / in-out, body/headers templates,
       RouteBuilder beans, failure mapping; unit tests on `direct:`/`seda:`/`mock:`; e2e through the
       engine (`workflow-e2e`).
-- [ ] **P2 — `trigger-camel`**: routes → `InboundEventService`, id/type/destination, ack after
+- [x] **P2 — `trigger-camel`**: routes → `InboundEventService`, id/type/destination, ack after
       receive; tests with `seda:` and `file:`; e2e: a message starts a process.
 - [ ] **P3 — formats**: `json | xml | csv | text` in both modules (Jackson XML / commons-csv),
       startup check.

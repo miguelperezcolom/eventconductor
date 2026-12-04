@@ -7,7 +7,8 @@ description: Any Apache Camel endpoint — SFTP, JMS, AMQP, MQTT, SOAP, IMAP and
 product. What neither gives you is a *durable process* around the messages: state that survives a
 restart, retries per step, compensation, human tasks, versioning of running instances. EventConductor
 is that process, and with the opt-in **`worker-camel`** module every Camel endpoint becomes a task an
-ordinary `ACTION` step runs. Camel runs inside the worker; the engine does not change.
+ordinary `ACTION` step runs; with **`trigger-camel`** every Camel consumer can start or feed a process.
+Camel runs inside these modules; the engine does not change.
 
 ## What maps to what
 
@@ -22,6 +23,7 @@ Most of Camel's enterprise integration patterns are already steps:
 | Dead letter channel, redelivery | step `retries`, incidents |
 | HTTP, Kafka, webhooks | `HTTP_CALL`, triggers, `webhook-gateway` |
 | **Any other endpoint** (SFTP, JMS, AMQP, MQTT, SOAP, …) | **`worker-camel`: `camel-<name>@1` tasks** |
+| **Any consumer** (`from(uri)`) starting or feeding a flow | **`trigger-camel`: Camel triggers** |
 
 ## Endpoints as tasks
 
@@ -92,6 +94,58 @@ backoff apply, then it becomes an incident.
 a malformed URI, `result` without `in-out` or a bad name fail the application's startup, not the first
 process. Without endpoints the module starts no Camel at all; `workflow.camel.enabled=false` leaves it
 out.
+
+## Camel consumers as starting sources
+
+With the opt-in **`trigger-camel`** module, each trigger under `workflow.camel.triggers` is a Camel route
+`from(uri)` whose messages are handed to the engine as domain events — the same ingest Kafka, REST, MCP
+and file drops use. Definitions react with their ordinary `triggers:` block: start a process, or feed a
+running one waiting on `WAIT_FOR_MESSAGE`.
+
+```yaml
+workflow:
+  camel:
+    triggers:
+      partner-orders:
+        from: "jms:queue:orders?transacted=true"
+        destination: partner-orders     # what the definitions' triggers listen on
+        type: partner.order.received    # default eventconductor.camel.message
+        id-header: orderRef             # the event id; default below
+        key-header: customerId          # optional
+        format: json                    # json (default) | text
+```
+
+```yaml
+triggers:
+  - id: partner-order
+    destination: partner-orders
+    type: partner.order.received
+    filter: "data.body.amount > 0"
+    businessKey: "order-${data.body.orderId}"
+    variables:
+      orderId: "${data.body.orderId}"
+      channel: "${data.headers.channel}"
+```
+
+The event's `data` is `{ trigger, body, headers }`: the body parsed when it is a JSON object or array
+(text otherwise, or always with `format: text`), and the message's text, number and boolean headers.
+
+**Exactly once.** The event's source is `camel://<name>` and its id the `id-header`'s value; without
+one, Camel's message id (a JMS message id) — except for the file components (`file`, `ftp`, `sftp`),
+whose message id changes on every poll: there the id is `<name>:<length>:<modified>`, so the same file
+seen again is a duplicate and a replaced one is new. The engine's receipts drop duplicates.
+
+**Nothing is acknowledged before the engine has it.** The route hands the message over synchronously; if
+the engine refuses or is unreachable, the exception goes back to Camel's consumer: a transacted or
+client-acknowledged JMS message is redelivered, a file stays in place (or goes to `moveFailed`). With
+JMS, use `transacted=true` or `acknowledgementModeName=CLIENT_ACKNOWLEDGE` — the default auto-acknowledge
+would lose a message the engine could not take.
+
+**Where it runs.** Where the engine runs, like file drops. In a deployment with several engine pods a
+polling consumer (`file`, `sftp`, `imap`) runs in each of them; the receipts drop the duplicates, and a
+claiming option of the component (`move`, `preMove`, an idempotent repository) keeps pods from reading
+the same file twice. Startup fails on a consumer whose component is missing. Without triggers nothing is
+started; `workflow.schedulers.background=false` adds the routes without starting them.
 
 ## Where it runs
 
