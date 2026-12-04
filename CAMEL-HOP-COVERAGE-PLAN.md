@@ -11,7 +11,9 @@
 
 Progress is tracked by the checkboxes in §5. To pick the work up:
 
-1. `git fetch && git checkout feat/camel-coverage` (or the branch of the first unchecked phase, §5).
+1. `git fetch && git checkout <branch>` — branches: `feat/camel-coverage` (P0+P1), then one per phase,
+   each stacked on the previous: `feat/camel-triggers` (P2), `feat/camel-formats` (P3), `feat/camel-rate` (P4),
+   `feat/camel-docs` (P5). The first unchecked box in §5 is where to go on.
 2. `JAVA_HOME` = JDK 21. Build: `mvn -B -ntp install -DskipTests -Djacoco.skip=true -pl modules/<module> -am`;
    test: `mvn -B -ntp verify -pl modules/<module>`.
 3. Each phase is done when: module tests green, its e2e (if any) green, CHANGELOG *Unreleased* line,
@@ -113,8 +115,8 @@ workflow:
 
 ## 5. Phases (one PR each, stacked on `feat/camel-coverage`)
 
-- [ ] **P0 — this plan** (`feat/camel-coverage`).
-- [ ] **P1 — `worker-camel` outbound**: endpoints → tasks, in-only / in-out, body/headers templates,
+- [x] **P0 — this plan** (`feat/camel-coverage`).
+- [x] **P1 — `worker-camel` outbound**: endpoints → tasks, in-only / in-out, body/headers templates,
       RouteBuilder beans, failure mapping; unit tests on `direct:`/`seda:`/`mock:`; e2e through the
       engine (`workflow-e2e`).
 - [ ] **P2 — `trigger-camel`**: routes → `InboundEventService`, id/type/destination, ack after

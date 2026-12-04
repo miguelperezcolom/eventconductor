@@ -1,0 +1,88 @@
+package io.mateu.workflow.worker.camel;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Apache Camel endpoints served as tasks. Each entry of {@code endpoints} becomes task
+ * {@code camel-<name>@1}. The URI is fixed here, in the worker's configuration — never in a definition —
+ * so secrets come from Spring placeholders ({@code ${SFTP_PASSWORD}}) and a process can never choose
+ * where a message goes. Headers are templates whose {@code ${var}} placeholders take process variables.
+ *
+ * <pre>
+ *   workflow:
+ *     camel:
+ *       endpoints:
+ *         partner-upload:
+ *           uri: "sftp://files.partner.com/inbox?username=acme&amp;password=${PARTNER_SFTP_PASSWORD}"
+ *           body: invoiceCsv
+ *           format: text
+ *           headers: { CamelFileName: "invoice-${invoiceId}.csv" }
+ *         price-check:
+ *           uri: "jms:queue:prices"
+ *           exchange: in-out
+ *           result: price
+ * </pre>
+ */
+@ConfigurationProperties(prefix = "workflow.camel")
+public class CamelWorkerProperties {
+
+    /** False leaves every Camel task out. */
+    private boolean enabled = true;
+
+    /** The topic the tasks are served on. */
+    private String topic = "camel";
+
+    private Map<String, Endpoint> endpoints = new LinkedHashMap<>();
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public String getTopic() { return topic; }
+    public void setTopic(String topic) { this.topic = topic; }
+    public Map<String, Endpoint> getEndpoints() { return endpoints; }
+    public void setEndpoints(Map<String, Endpoint> endpoints) { this.endpoints = endpoints; }
+
+    /** Fire and forget, or wait for the reply. */
+    public enum Exchange { IN_ONLY, IN_OUT }
+
+    /** How the body is written and the reply read. */
+    public enum Format {
+        /** Body: the variable as JSON (a string variable is sent as is); reply: parsed when it is JSON. */
+        JSON,
+        /** Body and reply as plain text. */
+        TEXT
+    }
+
+    public static class Endpoint {
+        /** The Camel endpoint URI. Its component must be on the classpath. */
+        private String uri;
+        private Exchange exchange = Exchange.IN_ONLY;
+        /** The process variable sent as the body; absent → every variable of the task, as a JSON object. */
+        private String body;
+        private Format format = Format.JSON;
+        /** Message headers, templates over process variables. */
+        private Map<String, String> headers = new LinkedHashMap<>();
+        /** For {@code in-out}: the variable the reply body lands in. */
+        private String result;
+        /** How long a send (and, for {@code in-out}, its reply) may take before the attempt fails, retryable. */
+        private Duration timeout = Duration.ofSeconds(30);
+
+        public String getUri() { return uri; }
+        public void setUri(String uri) { this.uri = uri; }
+        public Exchange getExchange() { return exchange; }
+        public void setExchange(Exchange exchange) { this.exchange = exchange; }
+        public String getBody() { return body; }
+        public void setBody(String body) { this.body = body; }
+        public Format getFormat() { return format; }
+        public void setFormat(Format format) { this.format = format; }
+        public Map<String, String> getHeaders() { return headers; }
+        public void setHeaders(Map<String, String> headers) { this.headers = headers; }
+        public String getResult() { return result; }
+        public void setResult(String result) { this.result = result; }
+        public Duration getTimeout() { return timeout; }
+        public void setTimeout(Duration timeout) { this.timeout = timeout; }
+    }
+}
