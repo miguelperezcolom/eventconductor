@@ -1,0 +1,21 @@
+# A Camel message starts a process (CAMEL-HOP-COVERAGE-PLAN P2): trigger-camel hands every message of the
+# partner-orders route to the engine as a domain event; the definition reacts with an ordinary trigger.
+id: camel-partner-order
+name: Partner order over Camel
+triggers:
+  - id: partner-order
+    destination: partner-orders
+    type: partner.order.received
+    filter: "data.body.amount > 0"
+    businessKey: "camel-order-${data.body.orderId}"
+    variables:
+      orderId: "${data.body.orderId}"
+      channel: "${data.headers.channel}"
+steps:
+  - id: start
+    type: START
+    name: A partner order arrived
+  - id: end
+    type: END
+    name: Accepted
+    preconditionStepId: start

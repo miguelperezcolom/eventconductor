@@ -64,6 +64,7 @@
       <module>modules/worker-files</module>
       <module>modules/worker-mail</module>
       <module>modules/worker-camel</module>
+      <module>modules/trigger-camel</module>
       <module>modules/worker-events</module>
       <module>modules/builtin-workers</module>
         <module>modules/webhook-gateway</module>
