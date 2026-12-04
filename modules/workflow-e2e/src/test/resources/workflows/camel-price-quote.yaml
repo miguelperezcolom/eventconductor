@@ -1,0 +1,24 @@
+# The "Coming from Apache Camel" guide's example, end to end (CAMEL-HOP-COVERAGE-PLAN P1): a request-reply
+# to a Camel route prices the order, then a fire-and-forget message records it. Both are tasks of the
+# opt-in worker-camel module; the definition is plain EventConductor.
+id: camel-price-quote
+name: Price quote over Camel
+steps:
+  - id: start
+    type: START
+    name: Quote requested
+  - id: quote
+    type: ACTION
+    name: Ask the pricing route
+    task: camel-price-check@1
+    retries: 1
+    preconditionStepId: start
+  - id: audit
+    type: ACTION
+    name: Record the quote
+    task: camel-quote-audit@1
+    preconditionStepId: quote
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: audit

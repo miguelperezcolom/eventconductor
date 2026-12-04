@@ -1,0 +1,7 @@
+id: camel-quote-audit
+version: 1
+group: integration
+topic: camel
+description: Fire-and-forget record of a quote
+input:
+  sku: { type: string, required: true }

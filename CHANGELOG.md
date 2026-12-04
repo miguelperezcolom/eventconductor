@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Apache Camel endpoints as tasks (`worker-camel`).** A new opt-in module: each endpoint under `workflow.camel.endpoints.<name>` (a Camel URI, `in-only` or `in-out`, the body variable, header templates, the result variable, a timeout) is served as task `camel-<name>@1`, so an ordinary `ACTION` step talks SFTP, JMS, AMQP, MQTT, SOAP or any of Camel's components — added by the application — or runs a route of its own (`RouteBuilder` beans, `direct:`). The URI lives in the worker's configuration, never in a definition. A missing variable fails the step at once; what the endpoint throws, or a reply later than the timeout, is retryable. Camel 4.22 (LTS) runs inside the worker on plain camel-core, with no Camel Spring Boot dependency, and starts only when endpoints are configured. The engine does not change. See [Integration over Apache Camel](doc/src/content/docs/guides/camel-integration.md); the plan is [CAMEL-HOP-COVERAGE-PLAN.md](CAMEL-HOP-COVERAGE-PLAN.md).
+
 ## [2.44.0] - 2026-12-04
 
 ### Added

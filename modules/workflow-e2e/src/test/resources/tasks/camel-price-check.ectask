@@ -1,0 +1,10 @@
+id: camel-price-check
+version: 1
+group: integration
+topic: camel
+description: Request-reply to the pricing route
+input:
+  sku: { type: string, required: true }
+  quantity: { type: string, required: true }
+output:
+  price: { type: object }

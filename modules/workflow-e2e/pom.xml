@@ -117,6 +117,18 @@
             <version>1.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-camel</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel</groupId>
+            <artifactId>camel-mock</artifactId>
+            <version>4.22.3</version>
+            <scope>test</scope>
+        </dependency>
         <!-- The built-in llm-call task, driven through the engine against a stub model. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

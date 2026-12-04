@@ -1,0 +1,108 @@
+---
+title: Integration over Apache Camel (coming from Camel or MuleSoft)
+description: Any Apache Camel endpoint — SFTP, JMS, AMQP, MQTT, SOAP, IMAP and 300 more — as a task of an EventConductor process, with retries, branching and compensation on top.
+---
+
+**Apache Camel** connects to almost anything; **MuleSoft** (Salesforce's iPaaS) does the same as a
+product. What neither gives you is a *durable process* around the messages: state that survives a
+restart, retries per step, compensation, human tasks, versioning of running instances. EventConductor
+is that process, and with the opt-in **`worker-camel`** module every Camel endpoint becomes a task an
+ordinary `ACTION` step runs. Camel runs inside the worker; the engine does not change.
+
+## What maps to what
+
+Most of Camel's enterprise integration patterns are already steps:
+
+| Camel / MuleSoft | EventConductor |
+|---|---|
+| Content-based router, choice | `CHOICE`, `preconditionExpression` |
+| Splitter / aggregator, scatter-gather | `forEach`, `FORK` / `JOIN` |
+| Request-reply, correlation | `WAIT_FOR_MESSAGE`, `REPLY` |
+| Idempotent consumer | inbound event receipts |
+| Dead letter channel, redelivery | step `retries`, incidents |
+| HTTP, Kafka, webhooks | `HTTP_CALL`, triggers, `webhook-gateway` |
+| **Any other endpoint** (SFTP, JMS, AMQP, MQTT, SOAP, …) | **`worker-camel`: `camel-<name>@1` tasks** |
+
+## Endpoints as tasks
+
+Add the module and the Camel components you need (Camel's own artifacts, version from the
+`camel-bom` matching the module — 4.22.x):
+
+```xml
+<dependency>
+  <groupId>io.mateu.workflow</groupId>
+  <artifactId>worker-camel</artifactId>
+</dependency>
+<dependency>
+  <groupId>org.apache.camel</groupId>
+  <artifactId>camel-sftp</artifactId>
+</dependency>
+```
+
+Each endpoint under `workflow.camel.endpoints` is served as task **`camel-<name>@1`** on topic `camel`:
+
+```yaml
+workflow:
+  camel:
+    endpoints:
+      partner-upload:
+        uri: "sftp://files.partner.com/inbox?username=acme&password=${PARTNER_SFTP_PASSWORD}"
+        body: invoiceCsv                 # the variable sent as the body
+        format: text
+        headers:
+          CamelFileName: "invoice-${invoiceId}.csv"
+      price-check:
+        uri: "direct:pricing"            # a route of your own (a RouteBuilder bean)
+        exchange: in-out                 # wait for the reply
+        headers: { sku: "${sku}", quantity: "${quantity}" }
+        result: price                    # the reply lands in this variable
+        timeout: 10s
+```
+
+```yaml
+- id: quote
+  type: ACTION
+  task: camel-price-check@1
+  topic: camel
+  retries: 3
+```
+
+| Key | Meaning |
+|---|---|
+| `uri` | The Camel endpoint. Fixed in configuration — a process never chooses where a message goes, and secrets come from placeholders, never from a definition. |
+| `exchange` | `in-only` (default): send and go on. `in-out`: wait for the reply. |
+| `body` | The variable sent as the body. Absent: every variable of the task, as a JSON object. |
+| `format` | `json` (default): a non-text body is written as JSON, a JSON reply is parsed. `text`: both as plain text. |
+| `headers` | Message headers; `${var}` takes a process variable. |
+| `result` | With `in-out`: the variable the reply body lands in. |
+| `timeout` | How long the send (and the reply) may take; default `30s`. |
+
+The step's outputs are `camelMessageId` and, with `in-out`, the `result` variable.
+
+**Your own routes.** Every `RouteBuilder` bean of the application is added to the worker's Camel, so
+`uri: direct:pricing` runs a route you wrote — enrichment, a SOAP call with its marshalling, a
+multi-endpoint flow. If the application already has a `CamelContext` bean, that one is used.
+
+**Failures.** A missing variable or a body that cannot be written fails the step at once, without
+spending its retries. Whatever the endpoint throws — connection refused, a broker down, an exception in
+your route — and a reply that does not arrive within `timeout` is retryable: the step's `retries` and
+backoff apply, then it becomes an incident.
+
+**Startup checks.** An endpoint whose component is not on the classpath (`sftp:` without `camel-sftp`),
+a malformed URI, `result` without `in-out` or a bad name fail the application's startup, not the first
+process. Without endpoints the module starts no Camel at all; `workflow.camel.enabled=false` leaves it
+out.
+
+## Where it runs
+
+Like any worker: in the engine's pod (embedded mode, `worker-embedded`) or in a worker deployment
+listening on the `camel` topic (`worker-kafka`) — where the network access to partners usually is.
+
+## What stays out
+
+- **Row-by-row pipelines.** Each step is persisted; a message per row of a million-row file is the wrong
+  shape. Move the file (`camel-…` or [`worker-files`](/guides/batch-data-automation/)) and process it
+  in bulk.
+- **Message routing at thousands per second** with no business state: that is Camel's or Kafka's job
+  on their own. Use EventConductor for the business transaction around it.
+- **API management** (portal, policies, monetisation): a different product.
