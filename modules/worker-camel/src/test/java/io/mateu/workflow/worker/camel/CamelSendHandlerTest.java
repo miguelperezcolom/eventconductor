@@ -196,6 +196,9 @@ class CamelSendHandlerTest {
         var noTimeout = endpoint("mock:out");
         noTimeout.setTimeout(Duration.ZERO);
         assertThatThrownBy(() -> handler(noTimeout)).hasMessageContaining("timeout");
+        var badRate = endpoint("mock:out");
+        badRate.setRate("lots");
+        assertThatThrownBy(() -> handler(badRate)).hasMessageContaining(".rate");
     }
 
     @Test
@@ -238,6 +241,32 @@ class CamelSendHandlerTest {
                     assertThat(f.code()).isEqualTo("BAD_REPLY");
                     assertThat(f.retryable()).isFalse();
                 });
+    }
+
+    @Test
+    void aRateLimitedEndpointMakesExcessSendsWaitOrFailRetryable() throws Exception {
+        var mock = camel.getEndpoint("mock:out", MockEndpoint.class);
+        var endpoint = endpoint("mock:out");
+        endpoint.setRate("10/s");
+        var handler = handler(endpoint);
+
+        long start = System.nanoTime();
+        for (int i = 0; i < 3; i++) {
+            handler.handle(Map.of(), null);
+        }
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(Duration.ofMillis(190));
+        assertThat(mock.getReceivedCounter()).isEqualTo(3);
+
+        var slow = endpoint("mock:out");
+        slow.setRate("1/m");
+        slow.setTimeout(Duration.ofMillis(100));
+        var limited = handler(slow);
+        limited.handle(Map.of(), null);
+        assertThatThrownBy(() -> limited.handle(Map.of(), null))
+                .isInstanceOf(IllegalStateException.class)
+                .isNotInstanceOf(TaskFailure.class)
+                .hasMessageContaining("rate limit");
+        assertThat(mock.getReceivedCounter()).isEqualTo(4);
     }
 
     @Test

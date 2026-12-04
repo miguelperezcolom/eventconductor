@@ -29,6 +29,7 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
     private final Endpoint endpoint;
     private final ProducerTemplate producer;
     private final org.apache.camel.Endpoint target;
+    private final RateLimit rate;
 
     public CamelSendHandler(String name, Endpoint endpoint, org.apache.camel.CamelContext camel, ProducerTemplate producer) {
         this.name = name;
@@ -44,6 +45,7 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
         if (endpoint.getTimeout() == null || endpoint.getTimeout().isNegative() || endpoint.getTimeout().isZero()) {
             throw new IllegalArgumentException(owner + ".timeout must be positive");
         }
+        this.rate = RateLimit.parse(endpoint.getRate(), owner);
         try {
             // Resolves the component and parses the URI now: a typo or a missing component fails the startup.
             this.target = camel.getEndpoint(endpoint.getUri());
@@ -63,6 +65,10 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
         var headers = new LinkedHashMap<String, Object>();
         endpoint.getHeaders().forEach((header, template) -> headers.put(header, render(template, values)));
 
+        if (rate != null && !rate.acquire(endpoint.getTimeout())) {
+            throw new IllegalStateException("camel endpoint '" + name + "' is at its rate limit (" + endpoint.getRate()
+                    + "): no slot within " + endpoint.getTimeout());
+        }
         var pattern = endpoint.getExchange() == Exchange.IN_OUT ? ExchangePattern.InOut : ExchangePattern.InOnly;
         var future = producer.asyncSend(target, exchange -> {
             exchange.setPattern(pattern);
