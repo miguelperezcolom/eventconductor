@@ -1,6 +1,6 @@
 # Plan: covering Salesforce Automation Studio use cases — from the outside of the core
 
-> Status: **IN PROGRESS (2026-12-01)**. Owner's constraints: **nothing may break** and **the core stays
+> Status: **IMPLEMENTED (2026-12-01)** — P0–P5 in PRs #710–#714 (stacked). Owner's constraints: **nothing may break** and **the core stays
 > untouched** — `workflow-engine`, `shared`, the definition schema and the step types do not change.
 > Everything here is a new, opt-in module that plugs into extension points that already exist; with the
 > module off the classpath the system is byte-for-byte what it was. One PR per phase.
@@ -204,7 +204,8 @@ changes; the full build stays green.
 - [x] **P4 — `worker-mail`.** Module `modules/worker-mail`: one task per template (`mail-<name>@1`),
   Spring Boot's `JavaMailSender`, `allowed-domains`, header-injection guard, HTML values escaped,
   attachments from `worker-files` locations; an SMTP outage is retryable, a rejection is not.
-- [ ] **P5 — Docs + example app.**
+- [x] **P5 — Docs + example.** Guide `doc/.../guides/batch-data-automation.md`; its example runs as
+  `AutomationStudioChainE2eTest` (file drop → import → archive → SQL → branch → extract → email).
 - [ ] *Later, own modules:* SFTP / S3 `FileLocation` adapters.
 
 ## 6. Out of scope (would need the core)

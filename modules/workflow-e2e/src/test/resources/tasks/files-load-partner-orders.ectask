@@ -1,0 +1,9 @@
+id: files-load-partner-orders
+version: 1
+group: automation
+topic: file-jobs
+description: Import a partner orders CSV into partner_orders (overwrite)
+input:
+  fileName: { type: string, required: true }
+output:
+  loaded: { type: integer }

@@ -1,0 +1,7 @@
+id: files-archive-partner-orders
+version: 1
+group: automation
+topic: file-jobs
+description: Move a partner file from the inbox to the archive
+input:
+  fileName: { type: string, required: true }
