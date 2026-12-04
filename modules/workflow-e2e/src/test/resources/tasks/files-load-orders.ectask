@@ -1,0 +1,18 @@
+# A worker-files import job (workflow.files.jobs.load-orders): task files-<job>@1 on topic file-jobs.
+id: files-load-orders
+version: 1
+group: files
+topic: file-jobs
+description: Import a partner's orders CSV into staging_orders
+input:
+  fileName:
+    type: string
+    required: true
+output:
+  loaded:
+    type: integer
+errors:
+  - code: BAD_ROWS
+    description: Too many rows could not be read; nothing was imported
+  - code: FILE_NOT_FOUND
+    description: The file is not in the inbox

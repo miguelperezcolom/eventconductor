@@ -173,7 +173,9 @@ changes; the full build stays green.
 - [x] **P0 — This plan.**
 - [x] **P1 — `worker-sql`** (SQL Query + Verification). Module `modules/worker-sql`; unit tests on H2,
   `SqlJobE2eTest` in `workflow-e2e` (row count drives a branch; a failed verification is final).
-- [ ] **P2 — `worker-files`** (import CSV, extract CSV, transfer) on local storage.
+- [x] **P2 — `worker-files`** (import CSV, extract CSV, transfer) on local storage. Module
+  `modules/worker-files`, reusing worker-sql's datasources (`NamedDataSources`) and typed parameters
+  (`SqlParameter`); `FileJobE2eTest` (import then archive; bad rows are final, nothing imported).
 - [ ] **P3 — `trigger-files`** (File Drop).
 - [ ] **P4 — `worker-mail`.**
 - [ ] **P5 — Docs + example app.**

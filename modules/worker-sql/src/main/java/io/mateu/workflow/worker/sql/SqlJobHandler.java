@@ -11,10 +11,6 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,12 +31,12 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
     /** A {@code ;} that ends a line ends a statement. */
     private static final Pattern STATEMENT_END = Pattern.compile(";[ \\t]*(\\r?\\n|$)");
     /** A table name: identifiers, optionally schema-qualified. Never a fragment of SQL. */
-    static final Pattern TABLE = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
+    public static final Pattern TABLE = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?");
 
     private final String name;
     private final Job job;
     private final List<String> statements;
-    private final List<Parameter> parameters;
+    private final List<SqlParameter> parameters;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate named;
     private final TransactionTemplate transactions;
@@ -59,7 +55,7 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
             throw new IllegalArgumentException("workflow.sql.jobs." + name + ".target.table must be a table name, was '"
                     + job.getTarget().getTable() + "'");
         }
-        this.parameters = job.getParameters().stream().map(spec -> Parameter.parse(name, spec)).toList();
+        this.parameters = SqlParameter.parseAll("workflow.sql.jobs." + name, job.getParameters());
         this.jdbc = jdbc;
         this.named = new NamedParameterJdbcTemplate(jdbc);
         this.transactions = transactions;
@@ -146,19 +142,11 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
     }
 
     private MapSqlParameterSource bind(Map<String, Object> variables) {
-        var source = new MapSqlParameterSource();
-        for (var parameter : parameters) {
-            if (!variables.containsKey(parameter.name())) {
-                throw new TaskFailure("MISSING_PARAMETER", "the process has no variable '" + parameter.name()
-                        + "' for parameter :" + parameter.name(), false);
-            }
-            source.addValue(parameter.name(), parameter.convert(variables.get(parameter.name())));
-        }
-        return source;
+        return SqlParameter.bind(parameters, variables);
     }
 
     /** A JDBC value as something the worker's JSON writes plainly. */
-    static Object plain(Object value) {
+    public static Object plain(Object value) {
         if (value instanceof java.sql.Timestamp timestamp) return timestamp.toLocalDateTime().toString();
         if (value instanceof java.sql.Date date) return date.toLocalDate().toString();
         if (value instanceof java.sql.Time time) return time.toLocalTime().toString();
@@ -168,7 +156,8 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
         return value;
     }
 
-    static List<String> split(String sql) {
+    /** The statements of a script: a {@code ;} that ends a line ends one. */
+    public static List<String> split(String sql) {
         var statements = new ArrayList<String>();
         if (sql == null) {
             return statements;
@@ -179,49 +168,5 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
             }
         }
         return statements;
-    }
-
-    /** A parameter and the type its variable is converted to before binding. */
-    record Parameter(String name, String type) {
-
-        private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
-
-        static Parameter parse(String job, String spec) {
-            var colon = spec.indexOf(':');
-            var name = (colon < 0 ? spec : spec.substring(0, colon)).trim();
-            var type = colon < 0 ? "string" : spec.substring(colon + 1).trim().toLowerCase(Locale.ROOT);
-            if (!NAME.matcher(name).matches()) {
-                throw new IllegalArgumentException("workflow.sql.jobs." + job + ": '" + spec + "' is not a parameter name");
-            }
-            if (!List.of("string", "integer", "number", "boolean", "date", "timestamp").contains(type)) {
-                throw new IllegalArgumentException("workflow.sql.jobs." + job + ": parameter " + name + " has type '" + type
-                        + "'; use string, integer, number, boolean, date or timestamp");
-            }
-            return new Parameter(name, type);
-        }
-
-        Object convert(Object value) {
-            if (value == null) {
-                return null;
-            }
-            var text = String.valueOf(value).trim();
-            try {
-                return switch (type) {
-                    case "integer" -> Long.valueOf(text);
-                    case "number" -> new BigDecimal(text);
-                    case "boolean" -> {
-                        if (!text.equalsIgnoreCase("true") && !text.equalsIgnoreCase("false")) {
-                            throw new IllegalArgumentException();
-                        }
-                        yield Boolean.valueOf(text);
-                    }
-                    case "date" -> LocalDate.parse(text);
-                    case "timestamp" -> OffsetDateTime.parse(text);
-                    default -> String.valueOf(value);
-                };
-            } catch (IllegalArgumentException | DateTimeParseException e) {
-                throw new TaskFailure("BAD_PARAMETER", "variable '" + name + "' is not a " + type + ": '" + text + "'", false);
-            }
-        }
     }
 }

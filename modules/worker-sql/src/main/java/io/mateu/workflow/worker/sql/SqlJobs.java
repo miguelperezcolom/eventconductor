@@ -4,7 +4,6 @@ import io.mateu.workflow.worker.api.TaskRegistration;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
@@ -33,8 +32,7 @@ public class SqlJobs {
     public SqlJobs(SqlWorkerProperties properties, Supplier<DataSource> applicationDataSource,
                    ResourceLoader resources, SqlJobMetrics metrics) {
         this.properties = properties;
-        var dataSources = new LinkedHashMap<String, DataSource>();
-        properties.getDatasources().forEach((name, config) -> dataSources.put(name, dataSource(name, config)));
+        var dataSources = new NamedDataSources(properties.getDatasources(), applicationDataSource);
         var templates = new LinkedHashMap<String, JdbcTemplate>();
         var transactions = new LinkedHashMap<String, TransactionTemplate>();
         properties.getJobs().forEach((name, job) -> {
@@ -43,17 +41,7 @@ public class SqlJobs {
                         + ": a job name is lower case letters, digits and '-' (it becomes task sql-" + name + "@1)");
             }
             var dsName = job.getDatasource() == null ? SqlWorkerProperties.DEFAULT_DATASOURCE : job.getDatasource();
-            var dataSource = dataSources.computeIfAbsent(dsName, missing -> {
-                if (!SqlWorkerProperties.DEFAULT_DATASOURCE.equals(missing)) {
-                    return null;
-                }
-                return applicationDataSource == null ? null : applicationDataSource.get();
-            });
-            if (dataSource == null) {
-                throw new IllegalArgumentException("workflow.sql.jobs." + name + " uses datasource '" + dsName
-                        + "', which is not configured under workflow.sql.datasources"
-                        + (SqlWorkerProperties.DEFAULT_DATASOURCE.equals(dsName) ? " and the application has no DataSource" : ""));
-            }
+            var dataSource = dataSources.get(dsName, "workflow.sql.jobs." + name);
             var jdbc = templates.computeIfAbsent(dsName, n -> new JdbcTemplate(dataSource));
             var tx = transactions.computeIfAbsent(dsName,
                     n -> new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
@@ -99,16 +87,5 @@ public class SqlJobs {
         } catch (IOException e) {
             throw new IllegalArgumentException("workflow.sql.jobs." + name + ".file: cannot read " + job.getFile(), e);
         }
-    }
-
-    private static DataSource dataSource(String name, SqlWorkerProperties.Datasource config) {
-        if (config.getUrl() == null || config.getUrl().isBlank()) {
-            throw new IllegalArgumentException("workflow.sql.datasources." + name + ".url is required");
-        }
-        var dataSource = new DriverManagerDataSource(config.getUrl(), config.getUsername(), config.getPassword());
-        if (config.getDriverClassName() != null && !config.getDriverClassName().isBlank()) {
-            dataSource.setDriverClassName(config.getDriverClassName());
-        }
-        return dataSource;
     }
 }
