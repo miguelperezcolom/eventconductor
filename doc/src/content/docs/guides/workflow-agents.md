@@ -61,6 +61,11 @@ The updated engine and durable IA worker must be deployed together. Agent replie
 `invocationId`, monotonically increasing `stateSequence`, and `reviewResolved: true` only when
 reconciliation resumes a held invocation. Ordinary worker messages preserve their legacy shape.
 
+A runtime reports what an invocation spent on models in the reserved `__usage` variable, next to the output
+variable (and on failure and review replies too): one entry per model with the tokens used since its previous
+reply, and the `cost` when it knows the price. The engine records it in its AI usage ledger and never writes it to
+the process — see [AI Usage and Cost](/guides/ai-usage-and-cost/).
+
 ## Sensitive variables
 
 What the agent receives leaves the engine for its runtime and, through it, a model and its tools. In a definition

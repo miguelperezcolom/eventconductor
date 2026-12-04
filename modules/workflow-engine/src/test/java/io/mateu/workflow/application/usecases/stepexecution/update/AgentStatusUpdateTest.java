@@ -78,6 +78,25 @@ class AgentStatusUpdateTest {
                 && status.status() == io.mateu.workflow.dtos.events.integration.TaskStatus.TIMEOUT && status.nonRetryable());
     }
 
+    @Test void anAgentReportsItsUsageNextToItsOutputVariableAndTheLedgerGetsIt() {
+        var ledger = mock(io.mateu.workflow.application.aiusage.AiUsageService.class);
+        useCase.setAiUsageService(ledger);
+        useCase.handle(new UpdateStepExecutionCommand("s", List.of(new Variable("assessment", "{\"ok\":true}"),
+                new Variable("__usage", "[{\"model\":\"m\",\"inputTokens\":5,\"cost\":0.01}]")), "",
+                StepExecutionStatus.COMPLETED, false, "i", false, 1L));
+        assertThat(execution.get().getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(process.get().getVariables()).extracting(Variable::name).containsExactlyInAnyOrder("original", "assessment");
+        verify(ledger).record(any(), eq(0), eq("COMPLETED"), argThat(usage -> usage.size() == 1));
+    }
+
+    @Test void anOldInvocationsUsageIsNotRecorded() {
+        var ledger = mock(io.mateu.workflow.application.aiusage.AiUsageService.class);
+        useCase.setAiUsageService(ledger);
+        useCase.handle(new UpdateStepExecutionCommand("s", List.of(new Variable("__usage", "{\"inputTokens\":5}")), "",
+                StepExecutionStatus.COMPLETED, false, "old", false, 100L));
+        verifyNoInteractions(ledger);
+    }
+
     @Test void anOldInvocationCannotWriteBusinessVariables() {
         useCase.handle(new UpdateStepExecutionCommand("s", List.of(new Variable("assessment", "{}")), "",
                 StepExecutionStatus.COMPLETED, false, "old", false, 100L));

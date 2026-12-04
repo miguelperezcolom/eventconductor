@@ -34,6 +34,7 @@ The process tools have REST twins on the same application services — start, re
 | `getProcessDetails` | Full process detail: variables + all step executions |
 | `findProcessByBusinessKey` | Look up a process by its business key |
 | `getProcessLogs` | Audit trail and log messages for a process |
+| `getProcessAiUsage` / `getAiUsageSummary` | What a process's steps spent on models (tokens, cost, per model, per attempt); tokens and cost per definition and model over the last N days ([guide](/guides/ai-usage-and-cost/)) |
 | `listInFlightProcesses` | Processes in flight (`PENDING`, `RUNNING`, `PAUSED`) from the process-index read model — one indexed read; empty when `workflow.projection.enabled` is off |
 | `countProcessesByStatus` | Process counts by status across the fleet, from the process-index read model; empty when the projection is off |
 | `retryProcess` | Pick a stopped process up where it stopped: the failed (or cancelled) steps run again, the ones that succeeded are left alone. `ERROR` or `CANCELLED` only |

@@ -49,6 +49,9 @@ class WorkflowMcpToolSurfaceTest {
             // getAgentTranscript was removed in 2.34.0 with the step it read (a breaking change, in the CHANGELOG).
             // Added with CONTINUE_AS_NEW and businessKeyPolicy (MINOR).
             "listRunsOfBusinessKey",
+            // Added with the AI usage ledger (MINOR).
+            "getProcessAiUsage",
+            "getAiUsageSummary",
     };
 
     private static String[] toolNamesOf(Class<?> type) {

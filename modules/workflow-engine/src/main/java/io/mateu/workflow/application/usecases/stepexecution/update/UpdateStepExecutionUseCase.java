@@ -48,6 +48,17 @@ public class UpdateStepExecutionUseCase {
     final WorkflowMetrics workflowMetrics;
     final AutoRetryService autoRetryService;
 
+    /**
+     * Optional (field-injected, so a hand-built use case keeps compiling): the AI usage ledger a reply's
+     * {@code __usage} goes to. Without it the usage is still taken off the reply — it is never a process variable.
+     */
+    io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
+    @Autowired(required = false)
+    public void setAiUsageService(io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        this.aiUsageService = aiUsageService;
+    }
+
     public void handle(UpdateStepExecutionCommand command) {
         var processId = repository.findById(command.stepId())
                 .orElseThrow(() -> new UnknownStepExecutionException(command.stepId()))
@@ -121,6 +132,20 @@ public class UpdateStepExecutionUseCase {
                 && !java.util.Objects.equals(execution.getInvocationId(), command.invocationId())) {
             log.warn("Ignoring stale or uncorrelated agent update for {}", execution.id());
             return;
+        }
+        // Model usage the reply reports (__usage) is accounted for and taken off the reply here, before any of
+        // the checks below may drop it: a late or stale answer still spent what it spent, and it must never
+        // reach the process as a variable (nor count against an agent's "exactly its outputVariable").
+        var usage = io.mateu.workflow.application.aiusage.AiUsageService.split(command.variables());
+        if (!usage.usage().isEmpty()) {
+            if (aiUsageService != null) {
+                aiUsageService.record(execution,
+                        command.attempt() != null ? command.attempt() : execution.getDispatchCount(),
+                        command.status() == null ? null : command.status().name(), usage.usage());
+            }
+            command = new UpdateStepExecutionCommand(command.stepId(), usage.variables(), command.log(),
+                    command.status(), command.nonRetryable(), command.attempt(), command.invocationId(),
+                    command.reviewResolved(), command.stateSequence());
         }
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED && execution.getInvocationId() == null) return;
         if (execution.getInvocationId() != null && command.stateSequence() != null
