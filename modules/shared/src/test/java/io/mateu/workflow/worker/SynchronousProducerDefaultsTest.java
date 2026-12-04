@@ -74,7 +74,7 @@ class SynchronousProducerDefaultsTest {
             try (var in = url.openStream()) {
                 factories.load(in);
             }
-            var registered = factories.getProperty("org.springframework.boot.env.EnvironmentPostProcessor");
+            var registered = factories.getProperty("org.springframework.boot.EnvironmentPostProcessor");
             if (registered != null) {
                 registrations.add(registered);
             }
