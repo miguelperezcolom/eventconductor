@@ -38,6 +38,10 @@ public class TestWorker implements EmbeddedTaskExecutor {
         void fail();
         /** Fail with a reason — e.g. one marked final with {@code FailureMarkers.NON_RETRYABLE}. */
         void fail(String reason);
+        /** Fail reporting variables with the failure — e.g. the {@code __usage} a failed model call still spent. */
+        default void fail(List<Variable> variables, String reason) {
+            fail(reason);
+        }
     }
 
     private final UpdateStepExecutionUseCase updateStepExecution;
@@ -162,8 +166,13 @@ public class TestWorker implements EmbeddedTaskExecutor {
 
             @Override
             public void fail(String reason) {
+                fail(List.of(), reason);
+            }
+
+            @Override
+            public void fail(List<Variable> variables, String reason) {
                 updateStepExecution.handle(new UpdateStepExecutionCommand(
-                        request.taskExecutionId(), List.of(), reason, StepExecutionStatus.ERROR, false, request.attempt(),
+                        request.taskExecutionId(), variables, reason, StepExecutionStatus.ERROR, false, request.attempt(),
                         request.invocationId(), false, null));
             }
         };

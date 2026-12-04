@@ -50,6 +50,14 @@ public class InMemoryProcessPurgeRepository implements ProcessPurgeRepository {
         this.updates = updates;
     }
 
+    /** Optional too: the AI usage ledger rows of a purged process go with it. */
+    io.mateu.workflow.application.out.AiUsageRepository aiUsage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAiUsage(io.mateu.workflow.application.out.AiUsageRepository aiUsage) {
+        this.aiUsage = aiUsage;
+    }
+
     @Override
     public Set<String> knownWorkflowDefinitionIds() {
         var ids = new LinkedHashSet<String>();
@@ -113,6 +121,9 @@ public class InMemoryProcessPurgeRepository implements ProcessPurgeRepository {
         invocations.deleteByProcessIds(ids);
         if (updates != null) {
             updates.deleteByProcessIds(ids);
+        }
+        if (aiUsage != null) {
+            aiUsage.deleteByProcessIds(ids);
         }
         processes.deleteAllById(ids);
         return true;

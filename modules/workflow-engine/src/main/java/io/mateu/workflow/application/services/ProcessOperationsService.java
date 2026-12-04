@@ -350,6 +350,19 @@ public class ProcessOperationsService {
         return listing.definitionsTagged(tag);
     }
 
+    /**
+     * Whether the caller may read the processes of this definition — for a report over many definitions,
+     * which leaves out what the caller could not read one by one. Always true without flow authorization.
+     */
+    public boolean mayRead(String definitionId, AuthorizationContext caller) {
+        try {
+            authorize(definitionId, caller, "read workflow '" + definitionId + "'");
+            return true;
+        } catch (FlowAuthorizationDeniedException denied) {
+            return false;
+        }
+    }
+
     /** The process's step executions, in the order they were created. */
     public List<StepExecution> steps(String processId, AuthorizationContext caller) {
         var process = get(processId, caller);

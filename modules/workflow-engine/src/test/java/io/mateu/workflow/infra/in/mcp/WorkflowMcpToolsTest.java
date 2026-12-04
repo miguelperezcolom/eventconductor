@@ -100,7 +100,7 @@ class WorkflowMcpToolsTest {
                 .map(java.lang.reflect.Method::getName).toList();
         assertThat(Arrays.stream(callbacks).map(c -> c.getToolDefinition().name()))
                 .containsExactlyInAnyOrderElementsOf(declared)
-                .hasSize(17);
+                .hasSize(19);
         assertThat(tools.getSystemContext()).contains("retryProcess", "restartProcess", "sendMessage", "findBottleneck");
     }
 
