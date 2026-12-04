@@ -3,7 +3,7 @@ package io.mateu.workflow.worker.camel;
 import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.camel.CamelWorkerProperties.Endpoint;
 import io.mateu.workflow.worker.camel.CamelWorkerProperties.Exchange;
-import io.mateu.workflow.worker.camel.CamelWorkerProperties.Format;
+import io.mateu.workflow.worker.camel.CamelPayloads.Format;
 import org.apache.camel.CamelContext;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.builder.RouteBuilder;
@@ -40,6 +40,8 @@ class CamelSendHandlerTest {
                 from("direct:plain").setBody(constant("{not json"));
                 from("direct:boom").throwException(new IllegalStateException("partner down"));
                 from("direct:slow").delay(2000).setBody(constant("late"));
+                from("direct:xml").setBody(constant("<price><total>50.0</total><currency>EUR</currency></price>"));
+                from("direct:garbage").setBody(constant("<<<"));
             }
         });
         camel.start();
@@ -194,6 +196,48 @@ class CamelSendHandlerTest {
         var noTimeout = endpoint("mock:out");
         noTimeout.setTimeout(Duration.ZERO);
         assertThatThrownBy(() -> handler(noTimeout)).hasMessageContaining("timeout");
+    }
+
+    @Test
+    void xmlAndCsvBodiesAndAnXmlReply() throws Exception {
+        var mock = camel.getEndpoint("mock:out", MockEndpoint.class);
+        var xml = endpoint("mock:out");
+        xml.setBody("order");
+        xml.setFormat(Format.XML);
+        xml.setXmlRoot("order");
+        handler(xml).handle(Map.of("order", Map.of("id", "P-1")), null);
+        var csv = endpoint("mock:out");
+        csv.setBody("rows");
+        csv.setFormat(Format.CSV);
+        handler(csv).handle(Map.of("rows", List.of(Map.of("id", 1), Map.of("id", 2))), null);
+        assertThat(mock.getExchanges()).extracting(e -> e.getIn().getBody(String.class))
+                .containsExactly("<order><id>P-1</id></order>", "id\n1\n2\n");
+
+        var reply = endpoint("direct:xml");
+        reply.setExchange(Exchange.IN_OUT);
+        reply.setFormat(Format.XML);
+        reply.setResult("price");
+        assertThat(handler(reply).handle(Map.of(), null))
+                .containsEntry("price", Map.of("total", "50.0", "currency", "EUR"));
+    }
+
+    @Test
+    void aBodyThatDoesNotFitItsFormatOrAnUnreadableReplyIsNotRetryable() {
+        var csv = endpoint("mock:out");
+        csv.setBody("rows");
+        csv.setFormat(Format.CSV);
+        assertThatThrownBy(() -> handler(csv).handle(Map.of("rows", 42), null))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("BAD_BODY"));
+
+        var reply = endpoint("direct:garbage");
+        reply.setExchange(Exchange.IN_OUT);
+        reply.setFormat(Format.XML);
+        reply.setResult("r");
+        assertThatThrownBy(() -> handler(reply).handle(Map.of(), null))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("BAD_REPLY");
+                    assertThat(f.retryable()).isFalse();
+                });
     }
 
     @Test

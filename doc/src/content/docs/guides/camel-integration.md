@@ -74,7 +74,8 @@ workflow:
 | `uri` | The Camel endpoint. Fixed in configuration — a process never chooses where a message goes, and secrets come from placeholders, never from a definition. |
 | `exchange` | `in-only` (default): send and go on. `in-out`: wait for the reply. |
 | `body` | The variable sent as the body. Absent: every variable of the task, as a JSON object. |
-| `format` | `json` (default): a non-text body is written as JSON, a JSON reply is parsed. `text`: both as plain text. |
+| `format` | How the body is written and the reply read — see [Payload formats](#payload-formats). Default `json`. |
+| `xml-root` | With `format: xml`: the root element of the document sent; default `message`. |
 | `headers` | Message headers; `${var}` takes a process variable. |
 | `result` | With `in-out`: the variable the reply body lands in. |
 | `timeout` | How long the send (and the reply) may take; default `30s`. |
@@ -112,7 +113,7 @@ workflow:
         type: partner.order.received    # default eventconductor.camel.message
         id-header: orderRef             # the event id; default below
         key-header: customerId          # optional
-        format: json                    # json (default) | text
+        format: json                    # json (default) | text | xml | csv
 ```
 
 ```yaml
@@ -127,8 +128,9 @@ triggers:
       channel: "${data.headers.channel}"
 ```
 
-The event's `data` is `{ trigger, body, headers }`: the body parsed when it is a JSON object or array
-(text otherwise, or always with `format: text`), and the message's text, number and boolean headers.
+The event's `data` is `{ trigger, body, headers }`: the body read in the trigger's `format` (see below), and
+the message's text, number and boolean headers. A body that does not read in its format is refused, like
+any other failure: it is left to the consumer (`moveFailed`, the broker's dead-letter queue).
 
 **Exactly once.** The event's source is `camel://<name>` and its id the `id-header`'s value; without
 one, Camel's message id (a JMS message id) — except for the file components (`file`, `ftp`, `sftp`),
@@ -146,6 +148,42 @@ polling consumer (`file`, `sftp`, `imap`) runs in each of them; the receipts dro
 claiming option of the component (`move`, `preMove`, an idempotent repository) keeps pods from reading
 the same file twice. Startup fails on a consumer whose component is missing. Without triggers nothing is
 started; `workflow.schedulers.background=false` adds the routes without starting them.
+
+## Payload formats
+
+Endpoints (`format`, for the body sent and the reply) and triggers (`format`, for the body received)
+share four formats. A variable that already holds text is always sent as it is.
+
+| `format` | Sending a variable | Reading a body |
+|---|---|---|
+| `json` (default) | objects and arrays as JSON | a JSON object or array is parsed; anything else stays text |
+| `text` | as text | as text |
+| `xml` | an object as a document with root `xml-root` | a document into an object; repeated elements become a list; values are text |
+| `csv` | a list of objects (or one object) as CSV with a header row | a CSV with a header row into a list of objects; values are text |
+
+```yaml
+workflow:
+  camel:
+    endpoints:
+      partner-orders-file:
+        uri: "sftp://files.partner.com/out?username=acme&password=${PARTNER_SFTP_PASSWORD}"
+        body: bigOrders                  # [{id: 1, customer: Smith}, ...]
+        format: csv
+        headers: { CamelFileName: "orders-${day}.csv" }
+      legacy-price:
+        uri: "direct:legacy-soap"
+        exchange: in-out
+        body: request
+        format: xml
+        xml-root: priceRequest
+        result: price
+```
+
+XML is read with DTDs and external entities off: a partner's document cannot make the worker read
+files or call URLs (XXE). A body that cannot be written in its format, or a reply that cannot be read,
+fails the step without retrying (`BAD_BODY`, `BAD_REPLY`) — it is a configuration or partner problem a
+retry does not fix. Mappings beyond this (renaming fields, EDI, fixed-width) belong in a route of your
+own: Camel's data formats inside a `direct:` route the endpoint calls.
 
 ## Where it runs
 

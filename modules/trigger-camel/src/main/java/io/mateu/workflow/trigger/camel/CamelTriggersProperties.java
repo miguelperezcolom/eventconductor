@@ -1,5 +1,6 @@
 package io.mateu.workflow.trigger.camel;
 
+import io.mateu.workflow.worker.camel.CamelPayloads;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.LinkedHashMap;
@@ -39,14 +40,6 @@ public class CamelTriggersProperties {
     public Map<String, Trigger> getTriggers() { return triggers; }
     public void setTriggers(Map<String, Trigger> triggers) { this.triggers = triggers; }
 
-    /** How the message body becomes the event's {@code data.body}. */
-    public enum Format {
-        /** Parsed when it is a JSON object or array; as text otherwise. */
-        JSON,
-        /** Always as text. */
-        TEXT
-    }
-
     public static class Trigger {
         /** The Camel consumer URI. Its component must be on the classpath. */
         private String from;
@@ -62,7 +55,11 @@ public class CamelTriggersProperties {
         private String idHeader;
         /** Optional header whose value is the event's key. */
         private String keyHeader;
-        private Format format = Format.JSON;
+        /**
+         * How the body becomes {@code data.body}: {@code json} (default — parsed when it is a JSON object or
+         * array), {@code text}, {@code xml} (an object) or {@code csv} (a list of objects, header row first).
+         */
+        private CamelPayloads.Format format = CamelPayloads.Format.JSON;
 
         public String getFrom() { return from; }
         public void setFrom(String from) { this.from = from; }
@@ -74,7 +71,7 @@ public class CamelTriggersProperties {
         public void setIdHeader(String idHeader) { this.idHeader = idHeader; }
         public String getKeyHeader() { return keyHeader; }
         public void setKeyHeader(String keyHeader) { this.keyHeader = keyHeader; }
-        public Format getFormat() { return format; }
-        public void setFormat(Format format) { this.format = format; }
+        public CamelPayloads.Format getFormat() { return format; }
+        public void setFormat(CamelPayloads.Format format) { this.format = format; }
     }
 }

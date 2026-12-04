@@ -2,7 +2,7 @@ package io.mateu.workflow.trigger.camel;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
-import io.mateu.workflow.trigger.camel.CamelTriggersProperties.Format;
+import io.mateu.workflow.worker.camel.CamelPayloads.Format;
 import io.mateu.workflow.trigger.camel.CamelTriggersProperties.Trigger;
 import org.apache.camel.CamelContext;
 import org.apache.camel.ServiceStatus;
@@ -114,6 +114,29 @@ class CamelTriggerRoutesTest {
         assertThat(received.get(0).id()).startsWith("orders.json:8:");
         assertThat(new ObjectMapper().readValue(received.get(0).data(), Map.class)).containsEntry("body", Map.of("n", 2));
         await().atMost(Duration.ofSeconds(5)).until(() -> Files.exists(inbox.resolve(".camel/orders.json")));
+    }
+
+    @Test
+    void xmlAndCsvBodiesBecomeObjects() throws Exception {
+        var xml = trigger("seda:xml");
+        xml.setFormat(Format.XML);
+        var csv = trigger("seda:csv");
+        csv.setFormat(Format.CSV);
+        start(Map.of("xml", xml, "csv", csv));
+
+        camel.createProducerTemplate().sendBody("seda:xml", "<order><id>P-1</id><amount>10</amount></order>");
+        camel.createProducerTemplate().sendBody("seda:csv", "id,amount\n1,10\n2,20\n");
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> received.size() == 2);
+        var bodies = received.stream().map(event -> {
+            try {
+                return new ObjectMapper().readValue(event.data(), Map.class).get("body");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }).toList();
+        assertThat(bodies).containsExactlyInAnyOrder(Map.of("id", "P-1", "amount", "10"),
+                List.of(Map.of("id", "1", "amount", "10"), Map.of("id", "2", "amount", "20")));
     }
 
     @Test

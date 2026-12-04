@@ -51,6 +51,17 @@
             <groupId>org.apache.camel</groupId>
             <artifactId>camel-core-engine</artifactId>
         </dependency>
+        <!-- Payload formats (XML, CSV). Jackson 2, on the version the root pom pins jackson-databind to. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-xml</artifactId>
+            <version>2.23.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-csv</artifactId>
+            <version>2.23.0</version>
+        </dependency>
         <!-- simple / constant / header: the expression languages every RouteBuilder uses. -->
         <dependency>
             <groupId>org.apache.camel</groupId>

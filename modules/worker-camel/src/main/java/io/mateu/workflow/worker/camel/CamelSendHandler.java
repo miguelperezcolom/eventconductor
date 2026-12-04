@@ -1,13 +1,10 @@
 package io.mateu.workflow.worker.camel;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.worker.api.TaskContext;
 import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.api.TaskHandler;
 import io.mateu.workflow.worker.camel.CamelWorkerProperties.Endpoint;
 import io.mateu.workflow.worker.camel.CamelWorkerProperties.Exchange;
-import io.mateu.workflow.worker.camel.CamelWorkerProperties.Format;
 import org.apache.camel.ExchangePattern;
 import org.apache.camel.ProducerTemplate;
 
@@ -27,7 +24,6 @@ import java.util.regex.Pattern;
 public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<String, Object>> {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final String name;
     private final Endpoint endpoint;
@@ -93,7 +89,7 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
             output.put("camelMessageId", messageId);
         }
         if (endpoint.getResult() != null) {
-            output.put(endpoint.getResult(), reply(done.getMessage().getBody()));
+            output.put(endpoint.getResult(), reply(done.getMessage()));
         }
         return output;
     }
@@ -108,41 +104,27 @@ public class CamelSendHandler implements TaskHandler<Map<String, Object>, Map<St
                 throw new TaskFailure("MISSING_PARAMETER", "the process has no variable '" + endpoint.getBody() + "'", false);
             }
         }
-        if (value instanceof String text) {
-            return text;
-        }
-        if (endpoint.getFormat() == Format.TEXT) {
-            return String.valueOf(value);
-        }
         try {
-            return JSON.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
-            throw new TaskFailure("BAD_BODY", "could not write the body as JSON: " + e.getOriginalMessage(), false);
+            return CamelPayloads.write(value, endpoint.getFormat(), endpoint.getXmlRoot());
+        } catch (IllegalArgumentException e) {
+            throw new TaskFailure("BAD_BODY", e.getMessage(), false);
         }
     }
 
-    private Object reply(Object body) {
+    private Object reply(org.apache.camel.Message message) {
+        var body = message.getBody();
         if (body == null) {
             return null;
         }
-        var text = body instanceof byte[] bytes ? new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
-                : body instanceof String s ? s : null;
-        if (endpoint.getFormat() == Format.TEXT) {
-            return text != null ? text : String.valueOf(body);
+        if (!(body instanceof String) && !(body instanceof byte[]) && endpoint.getFormat() == CamelPayloads.Format.JSON
+                && (body instanceof Map || body instanceof Iterable || body instanceof Number || body instanceof Boolean)) {
+            return body; // already a value (a direct: route of the application)
         }
-        if (text == null) {
-            return body instanceof Map || body instanceof Iterable || body instanceof Number || body instanceof Boolean
-                    ? body : String.valueOf(body);
+        try {
+            return CamelPayloads.read(message.getBody(String.class), endpoint.getFormat());
+        } catch (IllegalArgumentException e) {
+            throw new TaskFailure("BAD_REPLY", "camel endpoint '" + name + "': " + e.getMessage(), false);
         }
-        var trimmed = text.strip();
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            try {
-                return JSON.readValue(trimmed, Object.class);
-            } catch (JsonProcessingException notJson) {
-                return text;
-            }
-        }
-        return text;
     }
 
     /** {@code ${var}} → the variable's value; a missing variable is non-retryable. */
