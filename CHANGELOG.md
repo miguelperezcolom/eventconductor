@@ -12,8 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Apache Camel consumers as starting sources (`trigger-camel`).** A new opt-in module: each trigger under `workflow.camel.triggers.<name>` is a Camel route `from(uri)` whose messages reach the engine as domain events (destination, type, `data.body` parsed when JSON, `data.headers`), so definitions start or feed processes from JMS, AMQP, MQTT, SFTP, IMAP… with their ordinary `triggers:`. Exactly-once per message through the engine's receipts: the id is a configured header, Camel's message id, or — for the file components, whose message id changes per poll — name, length and modification time. The hand-over is synchronous, so a message the engine could not take is not acknowledged. Uses the application's (or worker-camel's) `CamelContext`, otherwise its own; nothing starts without triggers. The engine does not change.
 - **XML and CSV payloads for Camel endpoints and triggers.** `format: xml | csv` (besides `json` and `text`): an endpoint writes the body variable as an XML document (root `xml-root`) or as CSV with a header row and reads the reply the same way; a trigger reads an XML or CSV body into `data.body`. XML is parsed with DTDs and external entities off (no XXE). A body that does not fit its format, or an unreadable reply, fails the step without retrying (`BAD_BODY`, `BAD_REPLY`).
 
+## [2.44.0] - 2026-12-04
+
+### Added
+- **Batch data automation (coming from Salesforce Automation Studio).** Four new opt-in modules turn Automation Studio's activities into tasks an ordinary `ACTION` step runs, configured on the worker side by name (no SQL, path or host in a definition): **`worker-sql`** — SQL Query and Verification as `sql-<job>@1` (named datasources, parameters bound from process variables, target table overwrite/append, row-count output and `verify` bounds); **`worker-files`** — Import, Data Extract and File Transfer as `files-<job>@1` over named file locations; **`trigger-files`** — File Drop: a file settling in a watched directory starts a process (exactly once per file through the engine's receipts, optional claim by move); **`worker-mail`** — Send Email as `mail-<template>@1` over SMTP, with templates, allowed recipient domains and attachments from a file location. The engine does not change. See [Batch Data Automation](doc/src/content/docs/guides/batch-data-automation.md) and `AUTOMATION-STUDIO-COVERAGE-PLAN.md`.
+
 ### Changed
 - **Spring Boot 4.2 and Spring Cloud 2026.0.** The engine, the standalone apps and the generated task modules move from Spring Boot 4.1.2 / Spring Cloud 2025.1.4 to 4.2.0 / 2026.0.0. The two go together: Spring Cloud Stream 2026.0's Kafka binder needs a class that only Boot 4.2 has. Boot 4.2 removes `org.springframework.boot.env.EnvironmentPostProcessor`, so the engine's environment post-processors (and their `META-INF/spring.factories` keys) now implement `org.springframework.boot.EnvironmentPostProcessor`, available since Boot 4.0 — an application that registers its own post-processor under the old key must move it too. The standalone apps drop their Jackson 3.1.7 override: Boot 4.2's BOM already brings 3.1.8.
+- **Dependencies.** Testcontainers 2.0.5, PostgreSQL JDBC 42.7.15, Tomcat websocket 11.0.29 (aligned with core and el), gRPC 1.86.0, lz4-java 1.15.0, re2j 1.9, central-publishing-maven-plugin 0.12.0, exec-maven-plugin 3.8.0.
+
+### Fixed
+- **`SECURITY_ENABLED=false` no longer starts up saying the application is protected.** The standalone apps' filter chain permits every request under that setting, but it counted as protection, so the startup line read "Protected by the application's Spring Security", at INFO. It is now a warning that says the consoles, and the REST API when no api key is set, are open. Who gets in does not change.
+
+### Build
+- CodeQL action 4.39.1 (init and analyze on the same version); the Python SDK tests run on Ubuntu 24.04, which still carries Python 3.9; `actions/checkout` 7.0.1, `actions/setup-python` 7.1.0, `docker/login-action` 4.7.0.
 
 ## [2.43.0] - 2026-12-03
 
@@ -25,7 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Mateu 3.0.0 (GA).** The consoles, the standalone orchestrator, the examples, the testbench and the demo services move from Mateu 3.0-beta.67 to the 3.0.0 release. The demo shell stays on 3.0-beta.51 (it still signs in through `@KeycloakSecured`).
 
 ### Fixed
-- **`SECURITY_ENABLED=false` no longer starts up saying the application is protected.** The standalone apps' filter chain permits every request under that setting, but it counted as protection, so the startup line read "Protected by the application's Spring Security", at INFO. It is now a warning that says the consoles, and the REST API when no api key is set, are open. Who gets in does not change.
 
 ## [2.42.1] - 2026-11-15
 
