@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Spring Boot 4.2 and Spring Cloud 2026.0.** The engine, the standalone apps and the generated task modules move from Spring Boot 4.1.2 / Spring Cloud 2025.1.4 to 4.2.0 / 2026.0.0. The two go together: Spring Cloud Stream 2026.0's Kafka binder needs a class that only Boot 4.2 has. Boot 4.2 removes `org.springframework.boot.env.EnvironmentPostProcessor`, so the engine's environment post-processors (and their `META-INF/spring.factories` keys) now implement `org.springframework.boot.EnvironmentPostProcessor`, available since Boot 4.0 — an application that registers its own post-processor under the old key must move it too. The standalone apps drop their Jackson 3.1.7 override: Boot 4.2's BOM already brings 3.1.8.
+
 ## [2.43.0] - 2026-12-03
 
 ### Added
