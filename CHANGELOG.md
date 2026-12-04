@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Mateu 3.0.13.** The consoles, the standalone orchestrator, the examples, the testbench and the demo services move on to Mateu 3.0.13, the latest 3.0.x patch release.
 - **Mateu 3.0.0 (GA).** The consoles, the standalone orchestrator, the examples, the testbench and the demo services move from Mateu 3.0-beta.67 to the 3.0.0 release. The demo shell stays on 3.0-beta.51 (it still signs in through `@KeycloakSecured`).
 
+### Fixed
+- **`SECURITY_ENABLED=false` no longer starts up saying the application is protected.** The standalone apps' filter chain permits every request under that setting, but it counted as protection, so the startup line read "Protected by the application's Spring Security", at INFO. It is now a warning that says the consoles, and the REST API when no api key is set, are open. Who gets in does not change.
+
 ## [2.42.1] - 2026-11-15
 
 ### Changed
