@@ -49,6 +49,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
                 - Puedes enviar mensajes externos (sendMessage) para reanudar procesos que esperan en un paso MESSAGE, correlacionando por businessKey o por la correlationExpression del paso.
                 - Puedes consultar analíticas de procesos por definición (getWorkflowAnalytics): recuentos por estado, tasas de finalización/error, throughput diario y duraciones media/p95 por proceso y por paso.
                 - Puedes localizar dónde se atascan los procesos (findBottleneck): paso más lento, pasos con instancias esperando y pasos con fallos.
+                - Puedes consultar el consumo de IA (tokens y coste) de un proceso (getProcessAiUsage) o por definición y modelo (getAiUsageSummary).
                 Estados posibles de un proceso: PENDING, RUNNING, PAUSED, COMPLETED, CANCELLED, ERROR.
                 Cada proceso tiene un ID único, un businessKey (clave de negocio) y un porcentaje de completado.
                 Los pasos (StepExecution) contienen el workerId que los ejecutó y su estado individual.
@@ -279,6 +280,40 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
                 row.started() != null ? row.started().toString() : null,
                 row.finished() != null ? row.finished().toString() : null,
                 row.shardId());
+    }
+
+    /** Optional (field-injected, so a hand-built tool object keeps compiling): the AI usage ledger. */
+    private io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAiUsageService(io.mateu.workflow.application.aiusage.AiUsageService aiUsageService) {
+        this.aiUsageService = aiUsageService;
+    }
+
+    @Tool(description = "What a workflow process's steps spent on models (LLM_CALL, AGENT and any worker that"
+            + " reports usage): total input/output tokens and cost per currency, the breakdown per model, and one"
+            + " record per step attempt and model. Usage that could not be priced counts in the tokens only.")
+    public io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage getProcessAiUsage(String processId) {
+        processRepository.findById(processId)
+                .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
+        if (aiUsageService == null) {
+            return new io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage(processId,
+                    io.mateu.workflow.application.aiusage.AiUsageService.Totals.of(List.of()), List.of(), List.of());
+        }
+        return aiUsageService.usageOf(processId);
+    }
+
+    @Tool(description = "Model tokens and cost per workflow definition and model over the last N days"
+            + " (lastDays defaults to 30; 0 for all time). Leave workflowDefinitionId empty for every definition.")
+    public List<io.mateu.workflow.application.out.AiUsageRepository.SummaryRow> getAiUsageSummary(
+            String workflowDefinitionId, Integer lastDays) {
+        if (aiUsageService == null) {
+            return List.of();
+        }
+        int days = lastDays == null ? 30 : lastDays;
+        var from = days <= 0 ? null : io.mateu.workflow.time.EngineClock.now().minusDays(days);
+        return aiUsageService.summary(workflowDefinitionId == null || workflowDefinitionId.isBlank()
+                ? null : workflowDefinitionId, from, null);
     }
 
     @Tool(description = "Get log messages for a workflow process")

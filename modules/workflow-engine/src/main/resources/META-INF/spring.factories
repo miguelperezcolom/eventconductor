@@ -1,4 +1,4 @@
-org.springframework.boot.env.EnvironmentPostProcessor=\
+org.springframework.boot.EnvironmentPostProcessor=\
   io.mateu.workflow.autoconfigure.EmbeddedModeAutoConfigurationExcluder,\
   io.mateu.workflow.autoconfigure.KafkaBindingDefaults,\
   io.mateu.workflow.autoconfigure.HibernateBatchingDefaults

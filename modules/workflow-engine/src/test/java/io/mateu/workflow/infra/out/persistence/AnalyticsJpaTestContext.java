@@ -41,7 +41,9 @@ import java.util.Map;
                 // Search attributes and batch operations (2.30), on the same migrated schemas.
                 ProcessSearchAttributeEntityRepository.class, BatchOperationEntityRepository.class,
                 // Process updates (2.33).
-                ProcessUpdateEntityRepository.class}))
+                ProcessUpdateEntityRepository.class,
+                // The AI usage ledger.
+                AiUsageRecordEntityRepository.class}))
 class AnalyticsJpaTestContext {
 
     static AnnotationConfigApplicationContext open(DataSource dataSource) {
