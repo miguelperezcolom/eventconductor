@@ -64,6 +64,12 @@ public class CamelWorkerProperties {
         private String result;
         /** How long a send (and, for {@code in-out}, its reply) may take before the attempt fails, retryable. */
         private Duration timeout = Duration.ofSeconds(30);
+        /**
+         * At most this many sends per period on this endpoint ({@code 20/s}, {@code 100/m}, {@code 1000/h}),
+         * per worker instance. Excess sends wait their turn; one that would wait longer than {@code timeout}
+         * fails, retryable.
+         */
+        private String rate;
 
         public String getUri() { return uri; }
         public void setUri(String uri) { this.uri = uri; }
@@ -81,5 +87,7 @@ public class CamelWorkerProperties {
         public void setResult(String result) { this.result = result; }
         public Duration getTimeout() { return timeout; }
         public void setTimeout(Duration timeout) { this.timeout = timeout; }
+        public String getRate() { return rate; }
+        public void setRate(String rate) { this.rate = rate; }
     }
 }

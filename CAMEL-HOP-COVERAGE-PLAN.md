@@ -125,7 +125,7 @@ workflow:
       receive; tests with `seda:` and `file:`; e2e: a message starts a process.
 - [x] **P3 — formats**: `json | xml | csv | text` in both modules (`CamelPayloads`, Jackson XML/CSV, XXE off),
       startup check.
-- [ ] **P4 — rate limit** per endpoint (token bucket in the worker, excess waits).
+- [x] **P4 — rate limit** per endpoint (even spacing in the worker, excess waits up to `timeout`, then fails retryable; per worker instance).
 - [ ] **P5 — docs**: guide "Coming from Apache Camel or MuleSoft" (EIP → EC mapping, endpoints,
       triggers, what stays out), example, `CHANGELOG`, this plan marked done.
 

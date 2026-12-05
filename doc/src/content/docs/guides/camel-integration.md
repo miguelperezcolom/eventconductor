@@ -79,6 +79,7 @@ workflow:
 | `headers` | Message headers; `${var}` takes a process variable. |
 | `result` | With `in-out`: the variable the reply body lands in. |
 | `timeout` | How long the send (and the reply) may take; default `30s`. |
+| `rate` | At most this many sends per period — `20/s`, `100/m`, `1000/h` — spaced evenly. Excess sends wait their turn; one whose turn is further away than `timeout` fails, retryable (the step's backoff then spreads the load). Per worker instance: with three worker pods the endpoint sees up to three times the rate. |
 
 The step's outputs are `camelMessageId` and, with `in-out`, the `result` variable.
 
