@@ -1,6 +1,6 @@
 # Plan: covering Apache Camel, MuleSoft and Apache Hop use cases — from the outside of the core
 
-> Status: **IN PROGRESS (2026-12-04)** — branch `feat/camel-coverage`, one PR per phase (stacked like
+> Status: **IMPLEMENTED (2026-12-04)** — P0–P5 in PRs #728, #730, #731, #732 and the P5 PR — branch `feat/camel-coverage`, one PR per phase (stacked like
 > #710–#714). Supersedes the 2026-10-26 draft. Owner's constraints, same as
 > `AUTOMATION-STUDIO-COVERAGE-PLAN.md`: **nothing may break** and **the core stays untouched** —
 > `workflow-engine`, `shared`, the definition schema and the step types do not change. Everything is a
@@ -126,7 +126,7 @@ workflow:
 - [x] **P3 — formats**: `json | xml | csv | text` in both modules (`CamelPayloads`, Jackson XML/CSV, XXE off),
       startup check.
 - [x] **P4 — rate limit** per endpoint (even spacing in the worker, excess waits up to `timeout`, then fails retryable; per worker instance).
-- [ ] **P5 — docs**: guide "Coming from Apache Camel or MuleSoft" (EIP → EC mapping, endpoints,
+- [x] **P5 — docs**: guide "Coming from Apache Camel or MuleSoft" (EIP → EC mapping, endpoints,
       triggers, what stays out), example, `CHANGELOG`, this plan marked done.
 
 ## 6. Hop / data side

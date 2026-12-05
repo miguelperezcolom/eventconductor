@@ -13,7 +13,8 @@ import java.util.Map;
 
 /**
  * Writes a process value as a message body and reads a message body back, in one of the payload formats
- * worker-camel and trigger-camel share. A value that is already text is always sent as it is.
+ * worker-camel and trigger-camel share. A value that is already text is sent as it is — except JSON text
+ * with {@code xml} or {@code csv}, which is converted (process variables travel as text).
  */
 public final class CamelPayloads {
 
@@ -47,7 +48,16 @@ public final class CamelPayloads {
     /** The body for a value; {@link IllegalArgumentException} when the value does not fit the format. */
     public static String write(Object value, Format format, String xmlRoot) {
         if (value instanceof String text) {
-            return text;
+            if ((format == Format.XML || format == Format.CSV) && looksLikeJson(text)) {
+                // Process variables travel as text: a list or object kept as JSON is converted, not sent as JSON.
+                try {
+                    value = JSON.readValue(text.strip(), Object.class);
+                } catch (JsonProcessingException notJson) {
+                    return text;
+                }
+            } else {
+                return text;
+            }
         }
         try {
             return switch (format) {
@@ -98,6 +108,11 @@ public final class CamelPayloads {
             default:
                 throw new IllegalStateException(String.valueOf(format));
         }
+    }
+
+    private static boolean looksLikeJson(String text) {
+        var trimmed = text.strip();
+        return trimmed.startsWith("{") || trimmed.startsWith("[");
     }
 
     private static String csv(Object value) throws JsonProcessingException {

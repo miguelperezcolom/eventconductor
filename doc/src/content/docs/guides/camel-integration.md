@@ -153,7 +153,8 @@ started; `workflow.schedulers.background=false` adds the routes without starting
 ## Payload formats
 
 Endpoints (`format`, for the body sent and the reply) and triggers (`format`, for the body received)
-share four formats. A variable that already holds text is always sent as it is.
+share four formats. A variable that already holds text is sent as it is — except, with `xml` and `csv`,
+text that is JSON: process variables travel as text, so a list kept as JSON is converted.
 
 | `format` | Sending a variable | Reading a body |
 |---|---|---|
@@ -185,6 +186,77 @@ files or call URLs (XXE). A body that cannot be written in its format, or a repl
 fails the step without retrying (`BAD_BODY`, `BAD_REPLY`) — it is a configuration or partner problem a
 retry does not fix. Mappings beyond this (renaming fields, EDI, fixed-width) belong in a route of your
 own: Camel's data formats inside a `direct:` route the endpoint calls.
+
+## A complete example: an order across partners
+
+A saga over three Camel endpoints. The warehouse answers a reservation (request-reply over JMS); the
+invoice goes to the partner's SFTP as CSV; if the partner cannot take it, the engine releases the
+reservation — the compensation sends the reservation the warehouse replied — and the process ends
+`COMPENSATED`. Nothing in the definition is Camel: swap SFTP for AS2 or JMS for AMQP in configuration.
+
+```yaml
+workflow:
+  camel:
+    endpoints:
+      reserve-stock:
+        uri: "jms:queue:warehouse.reserve?requestTimeout=10000"
+        exchange: in-out
+        body: items
+        result: reservation
+      deliver-invoice:
+        uri: "sftp://files.partner.com/invoices?username=acme&password=${PARTNER_SFTP_PASSWORD}"
+        body: items
+        format: csv
+        headers: { CamelFileName: "invoice-${orderId}.csv" }
+        rate: 30/m
+      release-stock:
+        uri: "jms:queue:warehouse.release"
+        body: reservation
+```
+
+```yaml
+id: order-across-partners
+steps:
+  - { id: start, type: START, name: Order received }
+  - id: reserve
+    type: ACTION
+    name: Reserve stock at the warehouse
+    task: camel-reserve-stock@1
+    compensable: true
+    compensationStepId: release
+    preconditionStepId: start
+  - id: invoice
+    type: ACTION
+    name: Deliver the invoice to the partner
+    task: camel-deliver-invoice@1
+    retries: 3
+    preconditionStepId: reserve
+  - { id: end, type: END, name: Order placed, preconditionStepId: invoice }
+  - { id: release, type: ACTION, name: Release the stock, task: camel-release-stock@1 }
+```
+
+This flow runs in the repository's end-to-end suite (`CamelOrderSagaE2eTest`), with `direct:` routes
+standing in for the broker and the SFTP server.
+
+## Coming from MuleSoft
+
+| MuleSoft (Anypoint) | EventConductor |
+|---|---|
+| Flow / sub-flow | Definition / `PROCESS` step (a child process) |
+| Connector operation | `camel-<name>@1` task (`worker-camel`), `HTTP_CALL`, or any worker |
+| Listener / scheduler source (JMS, SFTP, Anypoint MQ…) | Camel trigger (`trigger-camel`), `schedules`, Kafka/webhook triggers |
+| Choice, scatter-gather, for-each, until-successful | `CHOICE`, `FORK`/`JOIN`, `forEach`, step `retries` |
+| Error handler, on-error-propagate / continue | retries, incidents, compensation, `onIterationFailure` |
+| Transactions across systems | sagas: `compensable` steps and their compensations |
+| DataWeave | `xml`/`csv`/`json` formats here; anything richer in a route of your own or a worker |
+| Object store, VM queues | process variables; the engine's outbox |
+| API Manager, Exchange, policies | out of scope — put a gateway in front of `/workflow/api` |
+| CloudHub runtime | the engine and workers as Spring Boot apps, or the Helm chart |
+
+The difference that matters: a Mule flow is a thread with a message; when the runtime restarts in the
+middle, what was in flight is the error handler's problem. Here every step is persisted, so an order
+halfway through survives a restart, retries per step, waits days for a person if it must, and is
+undone step by step when it cannot finish.
 
 ## Where it runs
 
