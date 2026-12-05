@@ -4,7 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
 import io.mateu.workflow.time.EngineClock;
-import io.mateu.workflow.trigger.camel.CamelTriggersProperties.Format;
+import io.mateu.workflow.worker.camel.CamelPayloads;
+import io.mateu.workflow.worker.camel.CamelPayloads.Format;
 import io.mateu.workflow.trigger.camel.CamelTriggersProperties.Trigger;
 import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
@@ -124,23 +125,9 @@ public class CamelTriggerRoutes extends RouteBuilder {
         return message.getMessageId();
     }
 
-    /** The body as Camel's type converters read it (a file, a stream, bytes, text) — parsed when JSON. */
+    /** The body as Camel's type converters read it (a file, a stream, bytes, text), in the trigger's format. */
     static Object body(String text, Format format) {
-        if (text == null) {
-            return null;
-        }
-        if (format == Format.TEXT) {
-            return text;
-        }
-        var trimmed = text.strip();
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            try {
-                return JSON.readValue(trimmed, Object.class);
-            } catch (JsonProcessingException notJson) {
-                return text;
-            }
-        }
-        return text;
+        return CamelPayloads.read(text, format);
     }
 
     private static String rootMessage(Throwable e) {

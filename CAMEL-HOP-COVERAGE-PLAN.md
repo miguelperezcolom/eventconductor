@@ -123,7 +123,7 @@ workflow:
       engine (`workflow-e2e`).
 - [x] **P2 — `trigger-camel`**: routes → `InboundEventService`, id/type/destination, ack after
       receive; tests with `seda:` and `file:`; e2e: a message starts a process.
-- [ ] **P3 — formats**: `json | xml | csv | text` in both modules (Jackson XML / commons-csv),
+- [x] **P3 — formats**: `json | xml | csv | text` in both modules (`CamelPayloads`, Jackson XML/CSV, XXE off),
       startup check.
 - [ ] **P4 — rate limit** per endpoint (token bucket in the worker, excess waits).
 - [ ] **P5 — docs**: guide "Coming from Apache Camel or MuleSoft" (EIP → EC mapping, endpoints,

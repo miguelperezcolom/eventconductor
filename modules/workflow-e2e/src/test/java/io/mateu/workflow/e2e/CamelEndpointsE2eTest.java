@@ -68,7 +68,7 @@ class CamelEndpointsE2eTest extends AbstractE2eTest {
         var audit = new CamelWorkerProperties.Endpoint();
         audit.setUri("mock:quotes");
         audit.setBody("sku");
-        audit.setFormat(CamelWorkerProperties.Format.TEXT);
+        audit.setFormat(io.mateu.workflow.worker.camel.CamelPayloads.Format.TEXT);
         properties.getEndpoints().put("quote-audit", audit);
         var endpoints = new CamelEndpoints(properties, camel);
 

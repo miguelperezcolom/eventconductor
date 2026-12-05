@@ -48,21 +48,16 @@ public class CamelWorkerProperties {
     /** Fire and forget, or wait for the reply. */
     public enum Exchange { IN_ONLY, IN_OUT }
 
-    /** How the body is written and the reply read. */
-    public enum Format {
-        /** Body: the variable as JSON (a string variable is sent as is); reply: parsed when it is JSON. */
-        JSON,
-        /** Body and reply as plain text. */
-        TEXT
-    }
-
     public static class Endpoint {
         /** The Camel endpoint URI. Its component must be on the classpath. */
         private String uri;
         private Exchange exchange = Exchange.IN_ONLY;
         /** The process variable sent as the body; absent → every variable of the task, as a JSON object. */
         private String body;
-        private Format format = Format.JSON;
+        /** {@code json} (default), {@code text}, {@code xml} or {@code csv}: how the body is written and the reply read. */
+        private CamelPayloads.Format format = CamelPayloads.Format.JSON;
+        /** With {@code format: xml}: the document's root element. */
+        private String xmlRoot = "message";
         /** Message headers, templates over process variables. */
         private Map<String, String> headers = new LinkedHashMap<>();
         /** For {@code in-out}: the variable the reply body lands in. */
@@ -76,8 +71,10 @@ public class CamelWorkerProperties {
         public void setExchange(Exchange exchange) { this.exchange = exchange; }
         public String getBody() { return body; }
         public void setBody(String body) { this.body = body; }
-        public Format getFormat() { return format; }
-        public void setFormat(Format format) { this.format = format; }
+        public CamelPayloads.Format getFormat() { return format; }
+        public void setFormat(CamelPayloads.Format format) { this.format = format; }
+        public String getXmlRoot() { return xmlRoot; }
+        public void setXmlRoot(String xmlRoot) { this.xmlRoot = xmlRoot; }
         public Map<String, String> getHeaders() { return headers; }
         public void setHeaders(Map<String, String> headers) { this.headers = headers; }
         public String getResult() { return result; }
