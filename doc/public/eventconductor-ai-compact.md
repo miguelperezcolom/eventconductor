@@ -308,6 +308,7 @@ class BookingSagaTest {
   `workflow.message-api.allow-anonymous=true`; else 401. Consoles (admin UI, MCP, rule reads): Spring Security or
   `allow-anonymous`; else 403. `workflow.ui.enabled=false` unmounts the UI; `@EnableWorkflowUi` for embedded apps
   mounting it. Standalone apps: HTTP Basic, set `SECURITY_PASSWORD`.
+- Try a step (`workflow.try.enabled`, off by default; dev/test engines): `POST /workflow/api/try/step {definition, stepId, variables, mode: render|execute}` renders a step (credentials redacted) or executes an HTTP_CALL/LLM_CALL/TRANSFORM/RULE through its handler outside any process; caller needs `workflow.try.required-roles`; IDE ▶ with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
 - Stored credentials (module `integration-credentials`): `auth: { credential: NAME }` names a credential created at runtime (REST `/workflow/api/credentials`), encrypted, host-bound; never write secret values in a definition.
 - HTTP credentials: `workflow.http.connections.<name>`, profiles `workflow.http.auth.<name>` (bound to hosts via
   `.hosts` or `workflow.http.allowed-hosts`, else `HTTP_FORBIDDEN_AUTH`), `${secret:NAME}` only from

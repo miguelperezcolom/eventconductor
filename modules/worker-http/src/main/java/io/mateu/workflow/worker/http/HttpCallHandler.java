@@ -125,12 +125,19 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
 
         var started = System.nanoTime();
         HttpResponse<String> response;
+        var sent = new LinkedHashMap<String, Object>();
         try {
-            response = send(client, build(request, connection, uri, method, auth, timeout), timeout);
-            if (response.statusCode() == 401 && auth != null && "oauth2-client-credentials".equals(auth.profile().getType())) {
-                // The cached token may have been revoked or rotated: fetch a fresh one, once.
-                tokens.invalidate(auth.name());
-                response = send(client, build(request, connection, uri, method, auth, timeout), timeout);
+            try {
+                response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                if (response.statusCode() == 401 && auth != null && "oauth2-client-credentials".equals(auth.profile().getType())) {
+                    // The cached token may have been revoked or rotated: fetch a fresh one, once.
+                    tokens.invalidate(auth.name());
+                    response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                }
+            } finally {
+                if (context != null && !sent.isEmpty()) {
+                    context.observe("request", sent);
+                }
             }
         } catch (HttpTimeoutException e) {
             metrics.call(label, "timeout", System.nanoTime() - started);
@@ -142,6 +149,9 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var status = response.statusCode();
         var body = response.body();
         metrics.call(label, String.valueOf(status), System.nanoTime() - started);
+        if (context != null) {
+            context.observe("response", observedResponse(status, response.headers().map(), body));
+        }
         log.info("HTTP_CALL {} {} → {} in {} ms (step {})", method, redacted(uri), status,
                 (System.nanoTime() - started) / 1_000_000, context == null ? null : context.stepId());
 
@@ -161,7 +171,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     }
 
     private HttpRequest build(JsonNode request, HttpWorkerProperties.Connection connection, URI uri, String method,
-                              ResolvedAuth auth, Duration timeout) throws IOException {
+                              ResolvedAuth auth, Duration timeout, Map<String, Object> sent) throws IOException {
         var builder = HttpRequest.newBuilder().timeout(timeout);
         var headers = new LinkedHashMap<String, String>();
         if (connection != null) {
@@ -178,10 +188,22 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             headers.put("Content-Type", "json".equals(text(request, "bodyKind")) ? "application/json" : "text/plain; charset=utf-8");
         }
         var target = uri;
+        var beforeAuth = new LinkedHashMap<>(headers);
         if (auth != null) {
             target = auth.apply(headers, uri);
         }
         headers.forEach(builder::header);
+        sent.clear();
+        sent.put("method", method);
+        // Query values may carry personal data, and an api-key profile may have put a key there.
+        sent.put("url", target.equals(uri) ? uri.toString() : redacted(target));
+        sent.put("headers", redactedHeaders(headers, beforeAuth));
+        if (auth != null) {
+            sent.put("auth", auth.name().startsWith("inline:") ? "inline" : auth.name());
+        }
+        if (body != null) {
+            sent.put("body", body);
+        }
         builder.uri(target);
         builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
@@ -465,6 +487,43 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     private static String text(JsonNode node, String field) {
         var value = node.path(field);
         return value.isMissingNode() || value.isNull() ? null : value.asText();
+    }
+
+    /** The value a trial shows instead of a credential. */
+    static final String REDACTED = "••••";
+
+    /**
+     * The headers as sent, for a trial run to show: every header the auth step added or changed, and every
+     * header whose name says it carries a credential, redacted.
+     */
+    static Map<String, String> redactedHeaders(Map<String, String> sent, Map<String, String> beforeAuth) {
+        var shown = new LinkedHashMap<String, String>();
+        sent.forEach((name, value) -> shown.put(name,
+                !java.util.Objects.equals(beforeAuth.get(name), value) || sensitiveHeader(name) ? REDACTED : value));
+        return shown;
+    }
+
+    static boolean sensitiveHeader(String name) {
+        var lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("authorization") || lower.equals("proxy-authorization") || lower.equals("cookie")
+                || lower.contains("api-key") || lower.contains("apikey") || lower.contains("token")
+                || lower.contains("secret") || lower.contains("password") || lower.contains("signature");
+    }
+
+    /** The response as received, for a trial run to show: status, headers (no cookies) and the body, parsed when JSON. */
+    private static Map<String, Object> observedResponse(int status, Map<String, List<String>> headers, String body) {
+        var shown = new LinkedHashMap<String, Object>();
+        shown.put("status", status);
+        var flat = new LinkedHashMap<String, String>();
+        headers.forEach((name, values) -> {
+            if (name != null && !name.startsWith(":")) {
+                flat.put(name.toLowerCase(java.util.Locale.ROOT), name.equalsIgnoreCase("set-cookie") || sensitiveHeader(name)
+                        ? REDACTED : values.isEmpty() ? null : values.getFirst());
+            }
+        });
+        shown.put("headers", flat);
+        shown.put("body", parsed(body));
+        return shown;
     }
 
     /** The URL for logs and reasons, without its query string (which may carry personal data or keys). */

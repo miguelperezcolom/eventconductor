@@ -61,6 +61,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
           return fetch ? fetch(...args) : [{ id: 'workflow-case-assessor', name: 'Case assessor' }];
         },
       };
+      if (name === './tryStep') return { registerTryStep() {} };
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
         GraphExecutionController: class {

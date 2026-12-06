@@ -21,7 +21,8 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onCustomEditor:eventconductor.graphEditor",
-    "onCustomEditor:eventconductor.formEditor"
+    "onCustomEditor:eventconductor.formEditor",
+    "onLanguage:yaml"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -195,6 +196,11 @@
         "command": "eventconductor.openExecution",
         "title": "EventConductor: Open Execution",
         "icon": "$(graph)"
+      },
+      {
+        "command": "eventconductor.tryStep",
+        "title": "EventConductor: Try Step",
+        "icon": "$(debug-alt-small)"
       }
     ],
     "menus": {
@@ -202,6 +208,10 @@
         {
           "command": "eventconductor.exportSvg",
           "when": "activeCustomEditorId == eventconductor.graphEditor"
+        },
+        {
+          "command": "eventconductor.tryStep",
+          "when": "isWorkspaceTrusted"
         }
       ],
       "explorer/context": [
@@ -273,6 +283,11 @@
           "command": "eventconductor.runWorkflow",
           "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
           "group": "navigation@4"
+        },
+        {
+          "command": "eventconductor.tryStep",
+          "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
+          "group": "navigation@5"
         }
       ]
     },

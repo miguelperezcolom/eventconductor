@@ -238,6 +238,7 @@ class AiReferenceExamplesTest {
     static final List<String> DOC_PAGES = List.of(
             "doc/src/content/docs/guides/http-calls.md",
             "doc/src/content/docs/guides/credentials.md",
+            "doc/src/content/docs/guides/trying-a-step.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
             "doc/src/content/docs/guides/ai-usage-and-cost.md",

@@ -87,6 +87,10 @@ opening a file shows the graph by default, backed by the underlying text documen
   for those extensions and for `*.workflow.yaml` / `*.ec.yaml`, so the text view gives validation
   and completion. Install the **YAML** extension by Red Hat (recommended automatically via the
   extension pack).
+- **Trying a step** — a **▶ Try step** CodeLens above every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE`
+  and `PUBLISH_EVENT` step in the text view (and **EventConductor: Try Step** in the graph's toolbar)
+  renders or executes it on the test engine against a sample from `<name>.ec.samples.yaml`, or chained
+  after the last try. See [Trying a Step](/guides/trying-a-step/).
 - **Theme** — the graph follows VS Code's light/dark theme.
 
 Install from the Marketplace (search *EventConductor*), or from the `.vsix` in the
@@ -101,6 +105,10 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
 **Editor / Split / Preview** toolbar toggles switch between text-only, graph-only, or both.
 
 - **Two-way sync** between the graph and the document, same as VS Code.
+- **Trying a step** — a run icon in the gutter of every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE`
+  and `PUBLISH_EVENT` step renders or executes it on the test engine (*Tools → EventConductor:
+  Configure Test Engine*) against a sample from `<name>.ec.samples.yaml`, or chained after the last
+  try, and shows what was sent beside what came back. See [Trying a Step](/guides/trying-a-step/).
 - **Same graph editor** as VS Code, inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included. The plugin has no execution view, so there are no runs to expand
   or child runs to open.

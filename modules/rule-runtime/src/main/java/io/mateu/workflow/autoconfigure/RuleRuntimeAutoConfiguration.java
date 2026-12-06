@@ -82,4 +82,12 @@ public class RuleRuntimeAutoConfiguration {
     public EvaluateRuleUseCase evaluateRuleUseCase(RuleEvaluator ruleEvaluator) {
         return new EvaluateRuleUseCase(ruleEvaluator);
     }
+
+    /** Trial runs of RULE steps for the engine's "try a step" endpoint, when the engine runs in this JVM. */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.infra.in.trial.RuleTaskTrialRunner ruleTaskTrialRunner(RuleEvaluator ruleEvaluator,
+                                                                                    FactCoercer factCoercer) {
+        return new io.mateu.workflow.infra.in.trial.RuleTaskTrialRunner(ruleEvaluator, factCoercer);
+    }
 }
