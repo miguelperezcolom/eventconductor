@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`TRANSFORM` step: reshape data without a worker.** `set:` (variable name → payload template) and `unset:` (names to remove) compute process variables from the process's state in the step-over that reaches the step — no dispatch, no worker, on the synchronous fast path, like `REPLY`. All or nothing: a value that fails, or renders to `null` (almost always a misspelt variable), fails the step and writes nothing. Lists and maps are stored as JSON text, as a worker's output would be. Names are identifiers, not `__*`, `process`, `step`, `now` or `businessKey`; no `forEach` on a `TRANSFORM`. Validated on import and by `eventconductor:validate` (shared `TransformRules`), in the JSON schema, and drawn in the graph (amber `{ }` node). See [Transforming Data](doc/src/content/docs/guides/transforming-data.md).
+- **A function library in every template and guard.** Without a prefix: `map`, `filter`, `find`, `count`, `sum` (exact decimals), `min`, `max`, `sortBy`, `groupBy`, `distinct`, `flatten`, `chunk`, `join`, `keys`, `values`, `pick`, `omit`, `merge`, `formatDate`, `parseDate`, `addDuration`, `lower`, `upper`, `trim`, `split`, `regexReplace` (RE2, linear time), `jsonParse`, `jsonStringify`, `uuid`. A variable that holds a JSON array or object is read as a list or map where one is expected: `${sum(items, i -> i.price * i.qty)}` works on what a worker reported.
+
+### Changed
+- **Lambdas in expressions, only as arguments of the function library.** `i -> i.price` is now accepted inside a call to a library function and refused anywhere else — called directly, in a list or map literal, passed to a method, returned from a lambda, or as a `function(x) {…}` literal — so no expression can recurse or loop. The check (`LambdaGuard`, in `definition-analysis`) walks JEXL's parse tree and is shared by the engine and the Maven plugin. Templates now also turn a stack overflow while evaluating into an ordinary template error, as guards already did. Rule expressions are unchanged.
+
 ## [2.45.0] - 2026-12-05
 
 ### Added

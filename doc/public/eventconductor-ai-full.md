@@ -445,6 +445,15 @@ No worker. `LOCK` takes the named per-key lock — `lockName` (the domain, defau
 ```
 No worker. Records the process's reply — `replyVariables` (a JSON object of those variables) or `replyExpression` (a JEXL value, e.g. `{'bookingId': bookingId, 'status': 'CONFIRMED'}`); neither = `{}` — on the process, in the same transaction, and completes; the flow carries on (an early REPLY answers while the saga continues). **At most one per run**: two REPLY steps must be on different branches of a dominating `CHOICE` (or a step's normal vs timeout route); validated on import and by the Maven plugin. Not allowed as a compensation step or injected by DYNAMIC. A reply that cannot be computed, or exceeds `workflow.sync.max-reply-bytes`, fails the step. Used with the definition-level `syncInvocation` (§3) and the invocation API: `POST /workflow/api/definitions/{id}/invocations` (`Idempotency-Key` required, `Prefer: wait=N`) → 200 reply / 202 + `Location` / 502 failure outcome; `Accept: text/event-stream` for progress events. See guides/synchronous-invocation.
 
+### TRANSFORM — compute variables, no worker
+```json
+{ "id": "shape", "type": "TRANSFORM", "name": "Prepare the summary", "preconditionStepId": "fetch",
+  "set": { "total": "${sum(items, i -> i.price * i.qty)}", "vipItems": "${filter(items, i -> i.price > 100)}",
+           "title": "Order ${orderId} · ${formatDate(placedAt, 'dd MMM yyyy')}" },
+  "unset": ["rawResponse"] }
+```
+No worker. `set` is variable name → payload template (a leaf that is one `${…}` keeps its type; lists/maps are stored as JSON text); `unset` removes variables after `set`; at least one. Completes in the step-over that reaches it (like REPLY), all or nothing: a value that fails or renders to `null` fails the step and writes nothing. Names: identifiers, not `__*`, `process`, `step`, `now`, `businessKey`; not in both; no `forEach` (map inside `set`). **Function library**, in every template and guard, no prefix: `map filter find count sum min max sortBy groupBy distinct flatten chunk join keys values pick omit merge formatDate parseDate addDuration lower upper trim split regexReplace jsonParse jsonStringify uuid`; a variable holding JSON text is read as a list/map. Lambdas (`i -> …`) only as arguments of these functions — anywhere else refused on import and by the Maven plugin. See guides/transforming-data.
+
 ### PUBLISH_EVENT — publish a domain event
 ```json
 { "id": "announce", "type": "PUBLISH_EVENT", "name": "Booking confirmed", "preconditionStepId": "confirm",

@@ -112,6 +112,7 @@ export default defineConfig({
 						{ label: 'Batch Data Automation (from Automation Studio)', slug: 'guides/batch-data-automation' },
 						{ label: 'Integration over Apache Camel (from Camel or MuleSoft)', slug: 'guides/camel-integration' },
 						{ label: 'Payload Templates', slug: 'guides/payload-templates' },
+						{ label: 'Transforming Data', slug: 'guides/transforming-data' },
 						{ label: 'Scheduling and Deadlines', slug: 'guides/scheduling-and-deadlines' },
 						{ label: 'Implementing Workers', slug: 'guides/workers' },
 						{ label: 'Workers over HTTP (any language)', slug: 'guides/http-workers' },

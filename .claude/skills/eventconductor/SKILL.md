@@ -52,6 +52,7 @@ features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `pri
 | start on a domain event / webhook | definition `triggers` (or `events.yaml`) |
 | start on a schedule | `schedules` / `cronExpression` (or `cron.yaml`) |
 | caller waits for the answer over HTTP | `syncInvocation.enabled` + a `REPLY` step |
+| reshape data (totals, filters, grouping, dates) without a worker | `TRANSFORM` (`set:` templates with `sum`/`filter`/`groupBy`/`formatDate`…) |
 | change a running process with validation and an answer | definition `updates` (+ update-with-start) |
 | same step once per list item | `forEach` (parallel/sequential, `output`) |
 | several steps once per list item (dynamic fork) | `PROCESS` with `forEach` + inline `steps:`; `forEach.onIterationFailure` (failFast/continue/compensateAll) |

@@ -1,8 +1,30 @@
 # Plan: integrations — credentials, connectors, polling triggers, transforms and trying a step
 
-> Status: **DRAFT (2026-10-19)** — written to answer "could EventConductor cover n8n's use cases?".
-> §7 lists the open decisions with a recommendation each; nothing is implemented. One PR per phase;
-> each phase compiles and tests green on its own.
+> Status: **ACCEPTED (2026-12-06)** — written 2026-10-19 to answer "could EventConductor cover n8n's use
+> cases?"; accepted as the roadmap of an **iPaaS built on top of EventConductor** (§0). Every §7
+> decision is resolved as recommended. One PR per phase; each phase compiles and tests green on its own.
+> Progress in §5.
+
+## 0. Layering — an iPaaS on top, the engine stays an engine
+
+EventConductor remains a general-purpose workflow engine. The integration platform is a layer above it,
+and the line between the two decides where each phase's code goes:
+
+- **Engine (`workflow-engine`, `shared`, `definition-analysis`)** gets only *generic primitives* that any
+  workflow benefits from and that need the step-over or the definition model: the `TRANSFORM` step and
+  the function library (P1), a credential-resolution **port** (P2), `errorWhen` / named errors on
+  `HTTP_CALL` (P4), the import hook that expands a connector operation into an `HTTP_CALL` (P4), the
+  trigger hook a poll feeds (P7), the try-a-step endpoint (P8).
+- **iPaaS layer (opt-in modules, nothing on the classpath = nothing changes)**: the credential store and
+  its OAuth2 flows (`integration-credentials`), the connector model, resolver and generator
+  (`integration-connectors`, Maven goal), the bundled connector pack (`connectors`), polling
+  (`http-poll@1` in `worker-http`, scheduler module), their admin pages, REST and MCP. Same pattern as
+  `worker-camel`, `worker-sql`, `trigger-files`: "the engine does not change" is the default answer.
+- **Already covered since this plan was written** (2.44–2.45): `worker-mail` (SMTP, so P6 no longer needs
+  one), `worker-sql`, `worker-files` + `trigger-files`, `worker-camel` + `trigger-camel` (Camel's
+  components as tasks and starting sources — the long tail of protocols a connector pack does not reach:
+  SFTP, JMS, AMQP, MQTT, SOAP…). Connectors (P4) stay the answer for *HTTP APIs* with typed operations;
+  Camel endpoints for everything that is not HTTP.
 
 ## 1. Goal
 
@@ -296,9 +318,11 @@ merged into the sample.
 
 ## 5. Phases (one PR each)
 
-- [ ] **P0 — Plan & decisions.** This document reviewed; §7 resolved.
-- [ ] **P1 — `TRANSFORM` + function library.** Small, independent, immediately useful; makes every later
-  phase's examples readable.
+- [x] **P0 — Plan & decisions.** This document reviewed; §7 resolved (2026-12-06); §0 layering added.
+- [x] **P1 — `TRANSFORM` + function library.** Small, independent, immediately useful; makes every later
+  phase's examples readable. *Done:* `TemplateFunctions` (shared), `LambdaGuard` + `FunctionLibrary` +
+  `TransformRules` (definition-analysis, shared with the Maven plugin), TRANSFORM resolved in the
+  step-over (`TransformResolver`), schema, graph, guide *Transforming Data*.
 - [ ] **P2 — Credential store.** Model, encryption, `CredentialKeyProvider`, jpa/memory, `{ credential }`
   in auth, resolver chain, internal endpoint for kafka workers, admin UI page, REST, audit.
 - [ ] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
@@ -306,7 +330,8 @@ merged into the sample.
 - [ ] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
   named errors on `HTTP_CALL`, validation (engine + Maven plugin), graph, admin page, MCP.
 - [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
-- [ ] **P6 — Bundled connector pack + `worker-mail`.** First wave (§3.2), each with an example definition.
+- [ ] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
+  shipped in 2.44.0.)
 - [ ] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
   back-off, incidents, Events page; dist test.
 - [ ] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
@@ -331,7 +356,7 @@ MVP for a demo against n8n: P1, P2, P4 (with two or three hand-written connector
 - **Multi-tenant credential sharing / RBAC per credential**: credentials are engine-wide, admin-managed
   in this plan.
 
-## 7. Decisions — OPEN (recommendation first)
+## 7. Decisions — RESOLVED 2026-12-06 (each as recommended, the first option)
 
 1. **Who refreshes OAuth2 tokens** — **the engine** (single refresher, row lock; workers receive access
    tokens only). *Alternative:* each worker refreshes — simpler in embedded, broken by refresh-token

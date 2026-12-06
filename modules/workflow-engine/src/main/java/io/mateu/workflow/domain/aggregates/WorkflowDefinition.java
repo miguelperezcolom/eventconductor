@@ -1263,6 +1263,18 @@ public record WorkflowDefinition(
                 }
                 requireValidTemplate(step.replyTemplate(), "REPLY step '" + step.id() + "' replyTemplate");
             }
+            if (StepType.TRANSFORM.equals(step.type()) || step.set() != null || step.unset() != null) {
+                var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.TransformRules.violations(
+                        step.id(), step.type() == null ? null : step.type().name(), step.set(), step.unset(),
+                        step.forEach() != null));
+                if (problems.isEmpty() && step.set() != null) {
+                    problems.addAll(io.mateu.workflow.template.Templates.problems(step.set(),
+                            "TRANSFORM step '" + step.id() + "' set"));
+                }
+                if (!problems.isEmpty()) {
+                    throw new IllegalStateException(String.join("; ", problems) + ".");
+                }
+            }
             if (StepType.AGENT.equals(step.type())) {
                 if (step.retries() != 0) throw new IllegalStateException("AGENT step '" + step.id()
                         + "' must use retries: 0; restart the process explicitly to create a new invocation");

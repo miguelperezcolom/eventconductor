@@ -24,7 +24,7 @@ public class JEXLEvaluator {
      * {@code createScript}, or JEXL's expression grammar widens, the denial is still written down
      * here. Loops are what would let a guard spin forever on an orchestration thread; lambdas are
      * enabled only so the function library can take them ({@code filter(items, i -> i.vip)}), and
-     * {@link io.mateu.workflow.expression.LambdaGuard} (run by {@link ExpressionGuard#check}) refuses
+     * {@link io.mateu.workflow.analysis.LambdaGuard} (run by {@link ExpressionGuard#check}) refuses
      * one anywhere else, so none can be called directly or call itself;
      * {@code newInstance} is a second lock on the door {@link JexlPermissions#RESTRICTED} already
      * holds shut; {@code sideEffectGlobal} is what stops a guard from rewriting the process

@@ -64,6 +64,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `compensate` | END | `true`: reaching it rolls the process back on purpose — in-flight work cancelled, every completed compensable step compensated newest first, process ends `COMPENSATED` (`COMPENSATION_FAILED` if an undo fails). For a business decision to undo; not with `compensateAbandoned`. In a child, fails the parent's PROCESS step |
 | `lockName`, `lockKey` | LOCK/UNLOCK | JEXL key |
 | `replyVariables` \| `replyExpression` \| `replyTemplate` | REPLY | at most one |
+| `set`, `unset` | TRANSFORM | `set`: variable → payload template (function library: `sum(items, i -> i.price)`, `filter`, `groupBy`, `formatDate`…); `unset`: names to remove. At least one; no `forEach`; names not `__*`/`process`/`step`/`now`/`businessKey` |
 | `event` | PUBLISH_EVENT | `{destination, type, key?, payload \| payloadTemplate \| payloadVariables, format?}` |
 | `http` | HTTP_CALL | `{connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn}` |
 | `agent` | AGENT | `{ref, taskPrompt?, input?, outputVariable, mcp?, rag?, peers?, allowSensitiveVariables?}` — `ref` must be published in the IA catalogue (checked at import); `retries: 0`; default `timeout` 5 min |
@@ -112,6 +113,8 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 - **LOCK / UNLOCK** — per-key critical section; a busy lock parks the step `WAITING_ON_LOCK` (FIFO).
 - **REPLY** — answer a synchronous caller; at most one per run (two only on exclusive CHOICE branches);
   the flow carries on.
+- **TRANSFORM** — compute variables with no worker (`set:` name → template, `unset:` names); completes
+  in the step-over, all or nothing; a value that fails or is `null` fails the step.
 - **DYNAMIC** — a worker that injects steps at runtime (advanced; `workers` guide).
 - **CONTINUE_AS_NEW** — end this run (`COMPLETED`, outcome `continued`) and start a fresh run with the
   same business key; nothing may follow it.

@@ -1,0 +1,12 @@
+id: transform-broken
+name: A TRANSFORM that reads a variable nobody set
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: shape
+    type: TRANSFORM
+    name: Shape
+    preconditionStepId: start
+    set:
+      greeting: "${upper(guestNmae)}"
+  - { id: end, type: END, name: End, preconditionStepId: shape }

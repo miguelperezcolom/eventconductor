@@ -53,6 +53,14 @@ public enum StepType {
     LLM_CALL,
 
     /**
+     * Compute process variables from the process's state ({@code set}: name → template, with the function
+     * library — {@code sum}, {@code filter}, {@code groupBy}, {@code formatDate}…; {@code unset}: names to
+     * remove). Engine-internal: it completes in the step-over that starts it, with no worker and no
+     * dispatch, so it is on the synchronous fast path. A value that cannot be rendered fails the step.
+     */
+    TRANSFORM,
+
+    /**
      * Ends this process — COMPLETED, outcome {@code continued} — and starts a fresh run of the same
      * definition with the same business key and the variables its {@code continueAsNew} block carries,
      * the two linked. Keeps the history of an entity- or subscription-style process bounded.

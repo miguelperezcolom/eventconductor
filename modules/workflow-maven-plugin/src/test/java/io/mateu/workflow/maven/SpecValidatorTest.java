@@ -1112,4 +1112,54 @@ class SpecValidatorTest {
         assertThat(violations).anyMatch(v -> v.contains("startPolicy.key reads the sensitive variable(s) cardNumber"));
         assertThat(violations).anyMatch(v -> v.contains("triggers[0].businessKey reads the event field(s)"));
     }
+
+    private List<String> transform(String shapeStep) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree("""
+                id: shape-order
+                name: Shape an order
+                version: 1
+                steps:
+                  - { id: start, type: START, name: Start }
+                %s
+                  - { id: end, type: END, name: End, preconditionStepId: shape }
+                """.formatted(shapeStep.indent(2).stripTrailing())));
+    }
+
+    @Test
+    void aTransformIsValidatedAsTheEngineDoes() throws Exception {
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set:
+                    total: "${sum(items, i -> i.price * i.qty)}"
+                    title: "Order ${orderId}"
+                  unset: [raw]
+                """)).isEmpty();
+        assertThat(transform("""
+                - { id: shape, type: TRANSFORM, name: Shape, preconditionStepId: start }
+                """)).anyMatch(v -> v.contains("must set or unset at least one variable"));
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set: { total: "${(x -> x)(1)}" }
+                """)).anyMatch(v -> v.contains("step 'shape' set.total") && v.contains("library function"));
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set: { process: "${1}" }
+                """)).anyMatch(v -> v.contains("'process' is a name every template already reads"));
+        assertThat(transform("""
+                - id: shape
+                  type: ACTION
+                  name: Shape
+                  preconditionStepId: start
+                  set: { total: "${1}" }
+                """)).anyMatch(v -> v.contains("set applies only to TRANSFORM steps"));
+    }
 }

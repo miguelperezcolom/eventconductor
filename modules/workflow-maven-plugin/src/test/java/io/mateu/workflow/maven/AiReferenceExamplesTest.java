@@ -247,6 +247,7 @@ class AiReferenceExamplesTest {
             "doc/src/content/docs/guides/request-response.md",
             "doc/src/content/docs/guides/why-a-process-engine.mdx",
             "doc/src/content/docs/guides/loops-and-multi-instance.md",
+            "doc/src/content/docs/guides/transforming-data.md",
             "doc/src/content/docs/workshop/00-setup.md",
             "doc/src/content/docs/workshop/01-first-flow.md",
             "doc/src/content/docs/workshop/02-one-booking-per-room.md",

@@ -38,7 +38,7 @@ import java.util.UUID;
  * <p>It is what makes data shaping possible without a worker — the {@code TRANSFORM} step's
  * {@code set:}, an HTTP body, a REPLY, a trigger's variables, a guard. The functions are pure (except
  * {@link #uuid()}), never reach outside the values they are given, and are the only place a lambda
- * may appear: {@link io.mateu.workflow.expression.LambdaGuard} refuses one anywhere but as an
+ * may appear: {@link io.mateu.workflow.analysis.LambdaGuard} refuses one anywhere but as an
  * argument of a function listed in {@link #NAMES}, so a lambda can neither be called directly nor
  * escape, and an expression still cannot loop.
  *
@@ -53,11 +53,7 @@ import java.util.UUID;
 public final class TemplateFunctions {
 
     /** Every function of the library: the names a lambda may be an argument of. */
-    public static final Set<String> NAMES = Set.of(
-            "map", "filter", "find", "sum", "min", "max", "count", "groupBy", "sortBy", "distinct",
-            "flatten", "chunk", "keys", "values", "pick", "omit", "merge", "formatDate", "parseDate",
-            "addDuration", "lower", "upper", "trim", "split", "join", "regexReplace", "jsonParse",
-            "jsonStringify", "uuid");
+    public static final Set<String> NAMES = io.mateu.workflow.analysis.FunctionLibrary.NAMES;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 

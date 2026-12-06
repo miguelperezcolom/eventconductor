@@ -559,6 +559,21 @@ public class SpecValidator {
                 checkJexl(replyExpr, "step '" + id + "' replyExpression", violations);
             }
             checkTemplate(step.get("replyTemplate"), "step '" + id + "' replyTemplate", violations);
+            // TRANSFORM (set / unset): the engine's own TransformRules, then each template's expressions.
+            JsonNode set = step.get("set");
+            JsonNode unset = step.get("unset");
+            boolean hasSet = set != null && !set.isNull();
+            boolean hasUnset = unset != null && !unset.isNull();
+            if ("TRANSFORM".equals(type) || hasSet || hasUnset) {
+                var transformViolations = io.mateu.workflow.analysis.TransformRules.violations(id, type,
+                        hasSet ? TEMPLATE_READER.convertValue(set, Object.class) : null,
+                        hasUnset ? TEMPLATE_READER.convertValue(unset, Object.class) : null,
+                        has(step, "forEach"));
+                violations.addAll(transformViolations);
+                if (transformViolations.isEmpty() && hasSet) {
+                    checkTemplate(set, "step '" + id + "' set", violations);
+                }
+            }
             if ("AGENT".equals(type)) {
                 JsonNode agent = step.get("agent");
                 if (agent != null) {
@@ -934,6 +949,8 @@ public class SpecValidator {
         if (expression == null) return;
         try {
             jexl.createExpression(expression);
+            // The engine's sandbox allows a lambda only as an argument of the function library.
+            io.mateu.workflow.analysis.LambdaGuard.check(expression, where);
         } catch (Exception e) {
             violations.add(where + ": invalid JEXL expression '" + expression + "' (" + e.getMessage() + ")");
         }

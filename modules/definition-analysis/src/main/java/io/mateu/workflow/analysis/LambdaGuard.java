@@ -1,6 +1,5 @@
-package io.mateu.workflow.expression;
+package io.mateu.workflow.analysis;
 
-import io.mateu.workflow.template.functions.TemplateFunctions;
 import org.apache.commons.jexl3.JexlFeatures;
 import org.apache.commons.jexl3.parser.ASTArguments;
 import org.apache.commons.jexl3.parser.ASTFunctionNode;
@@ -13,7 +12,7 @@ import org.apache.commons.jexl3.parser.Parser;
 
 /**
  * Lambdas are allowed in an expression <em>only as an argument of a library function</em>
- * ({@link TemplateFunctions#NAMES}): {@code sum(items, i -> i.price)} passes, while
+ * ({@link FunctionLibrary#NAMES}): {@code sum(items, i -> i.price)} passes, while
  * {@code (x -> x)(1)}, {@code [x -> 1]}, {@code obj.method(x -> 1)}, a lambda returned from a lambda
  * and a {@code function(x) {…}} literal are refused.
  *
@@ -28,7 +27,8 @@ import org.apache.commons.jexl3.parser.Parser;
  * <p>The check walks JEXL's own parse tree rather than the text, so a lambda cannot be hidden inside
  * what a text scan would take for a string or a regex literal. It runs only when the source could hold
  * a lambda at all ({@code ->}, {@code =>} or {@code function}), so ordinary guards on the hot path pay
- * for one {@code indexOf}.
+ * for one {@code indexOf}. Shared by the engine ({@code ExpressionGuard}) and the Maven plugin, so a
+ * definition is refused at build time for exactly what the engine would refuse at import.
  */
 public final class LambdaGuard {
 
@@ -44,7 +44,7 @@ public final class LambdaGuard {
      *
      * @param expression the expression source; null passes
      * @param what       what the expression is, for the message
-     * @throws ExpressionGuard.ExpressionRejectedException if a lambda is misplaced
+     * @throws MisplacedLambdaException if a lambda is misplaced
      */
     public static void check(String expression, String what) {
         if (expression == null || !mayHoldALambda(expression)) {
@@ -100,11 +100,18 @@ public final class LambdaGuard {
         return callee instanceof ASTIdentifier identifier
                 && !(identifier instanceof ASTNamespaceIdentifier)
                 && identifier.getSymbol() < 0
-                && TemplateFunctions.NAMES.contains(identifier.getName());
+                && FunctionLibrary.NAMES.contains(identifier.getName());
     }
 
-    private static ExpressionGuard.ExpressionRejectedException refused(String what, String why) {
-        return new ExpressionGuard.ExpressionRejectedException(
+    /** A lambda where the sandbox does not allow one. */
+    public static final class MisplacedLambdaException extends IllegalArgumentException {
+        public MisplacedLambdaException(String message) {
+            super(message);
+        }
+    }
+
+    private static MisplacedLambdaException refused(String what, String why) {
+        return new MisplacedLambdaException(
                 what + " expression " + why + "; a lambda (x -> …) may only be passed to a library function"
                         + " such as map, filter, sum or groupBy");
     }

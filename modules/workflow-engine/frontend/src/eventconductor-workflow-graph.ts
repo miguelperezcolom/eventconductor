@@ -60,7 +60,7 @@ type StepType =
     | "START" | "ACTION" | "USER_TASK" | "RULE" | "TIMER"
     | "WAIT_FOR_MESSAGE" | "SEND_MESSAGE" | "FORK" | "JOIN" | "CHOICE" | "PROCESS" | "END" | "DYNAMIC"
     | "LOCK" | "UNLOCK" | "REPLY" | "PUBLISH_EVENT" | "HTTP_CALL" | "LLM_CALL"
-    | "CONTINUE_AS_NEW" | "AGENT";
+    | "TRANSFORM" | "CONTINUE_AS_NEW" | "AGENT";
 /** Whether a workflow is open for business. DRAFT is an older value that meant nothing. */
 type WorkflowStatus = "ACTIVE" | "DISABLED" | "ARCHIVED" | "DRAFT";
 
@@ -151,6 +151,10 @@ interface WorkflowStep {
     lockKey?: string;
     /** REPLY only: the reply as a structured template. */
     replyTemplate?: unknown;
+    /** TRANSFORM only: variable name → template, written to the process. */
+    set?: Record<string, unknown>;
+    /** TRANSFORM only: variables removed from the process. */
+    unset?: string[];
     /** Deprecated alias for `compensable`. */
     rollbackable?: boolean;
     /** Cap on successful runs within one process; 0 inherits the workflow's default. */
@@ -697,7 +701,7 @@ function iterationTip(item: IterationItem): string {
 const STEP_TYPES: StepType[] = [
     "START", "ACTION", "USER_TASK", "RULE", "TIMER",
     "WAIT_FOR_MESSAGE", "SEND_MESSAGE", "FORK", "JOIN", "CHOICE", "PROCESS", "END", "DYNAMIC",
-    "LOCK", "UNLOCK", "REPLY", "PUBLISH_EVENT", "HTTP_CALL", "LLM_CALL", "CONTINUE_AS_NEW", "AGENT",
+    "LOCK", "UNLOCK", "REPLY", "PUBLISH_EVENT", "HTTP_CALL", "LLM_CALL", "TRANSFORM", "CONTINUE_AS_NEW", "AGENT",
 ];
 
 /**
@@ -761,6 +765,8 @@ const NODE_STYLE: Record<StepType, NodeStyle> = {
     // Ends this run and starts the next one of the chain: rose, with a restart arrow, drawn with the
     // heavy border of an END — it is an end, followed by a fresh beginning.
     CONTINUE_AS_NEW:  {fill: "#fdf2f8", stroke: "#db2777", symbol: "restart"},
+    // Data shaped in place, no worker: amber, with a "transform" glyph (curly braces around an arrow).
+    TRANSFORM:        {fill: "#fffbeb", stroke: "#d97706", symbol: "transform"},
 };
 /**
  * The paint properties written onto each element when the graph is exported as a standalone SVG.
@@ -879,6 +885,10 @@ const SYMBOLS: Record<string, ReturnType<typeof svg>> = {
     // A robot head with an antenna — a model that acts, through tools.
     // A circular arrow coming back on itself — the run ends and starts again (CONTINUE_AS_NEW).
     restart:   svg`<path d="M10.2 4.2 A4.6 4.6 0 1 0 10.6 7.6"/><path d="M10.6 1.2 V4.4 H7.4"/>`,
+    // Curly braces around an arrow — data reshaped in place (TRANSFORM).
+    transform: svg`<path d="M3 1 Q1.5 1 1.5 2.5 V4.5 Q1.5 6 0.5 6 Q1.5 6 1.5 7.5 V9.5 Q1.5 11 3 11"/>
+                   <path d="M9 1 Q10.5 1 10.5 2.5 V4.5 Q10.5 6 11.5 6 Q10.5 6 10.5 7.5 V9.5 Q10.5 11 9 11"/>
+                   <path d="M3.8 6 H8.2 M6.6 4.4 L8.2 6 L6.6 7.6" stroke-linecap="round"/>`,
 };
 
 /**
@@ -939,12 +949,21 @@ function badgeOf(step: WorkflowStep): string {
             + (step.awaitReply ? " " + describeAwaitReply(step.awaitReply) : "");
         case "LLM_CALL": return "✦ " + (step.llm?.connection || "llm") + (step.llm?.model ? " · " + step.llm.model : "");
         case "CONTINUE_AS_NEW": return "↻ " + (step.continueAsNew?.version === "latest" ? "latest" : "same version");
+        case "TRANSFORM": return "{ } " + describeTransform(step);
         case "AGENT": return step.agent?.ref || "Select agent";
         case "TIMER": return "⏱ " + (step.until ? describeMoment(step.until)
             : step.untilVariable ? "until " + step.untilVariable
             : step.duration ? String(step.duration) : "TIMER");
         default: return step.type; // START, END
     }
+}
+
+/** "total, title − raw" — what a TRANSFORM writes and removes. */
+function describeTransform(step: WorkflowStep): string {
+    const written = step.set ? Object.keys(step.set) : [];
+    const removed = step.unset ?? [];
+    const shown = written.length > 3 ? written.slice(0, 3).join(", ") + " +" + (written.length - 3) : written.join(", ");
+    return (shown || "TRANSFORM") + (removed.length ? " − " + removed.join(", ") : "");
 }
 
 /** "booking:bookingId" — the lock a LOCK/UNLOCK step names. */

@@ -188,7 +188,7 @@ public final class MigrationRules {
 
     /** Step types that complete in the step-over that starts them: no process is ever left waiting in one. */
     public static final Set<String> INSTANT_TYPES =
-            Set.of("START", "END", "FORK", "JOIN", "CHOICE", "REPLY", "SEND_MESSAGE", "UNLOCK");
+            Set.of("START", "END", "FORK", "JOIN", "CHOICE", "REPLY", "TRANSFORM", "SEND_MESSAGE", "UNLOCK");
 
     /** The fields that say what a worker is asked to do; a change to any of them re-dispatches a task in flight. */
     public static final List<String> CONTRACT_FIELDS =

@@ -821,6 +821,7 @@
             "PUBLISH_EVENT",
             "HTTP_CALL",
             "LLM_CALL",
+            "TRANSFORM",
             "CONTINUE_AS_NEW",
             "AGENT"
           ]
@@ -1434,6 +1435,27 @@
             "null"
           ],
           "description": "END only: true ends the process by rolling it back on purpose — what is still in flight is cancelled and every compensable step that completed is compensated, newest first, as a failed process's saga rollback does; the process ends COMPENSATED (COMPENSATION_FAILED if a compensation fails). For a business decision to undo (the guest cancelled), where nothing failed. Not together with compensateAbandoned. Absent/false: the END completes the process."
+        },
+        "set": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "TRANSFORM only: the variables to write, name → structured template. A leaf that is exactly one ${...} expression keeps its type (a list or a map is stored as JSON text); text around expressions makes a string. Every value is rendered before any is written; one that fails or renders to null fails the step. The function library is available: map, filter, find, sum, min, max, count, groupBy, sortBy, distinct, flatten, chunk, join, split, keys, values, pick, omit, merge, formatDate, parseDate, addDuration, lower, upper, trim, regexReplace, jsonParse, jsonStringify, uuid — lambdas (i -> i.price) only as their arguments.",
+          "propertyNames": {
+            "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "unset": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "TRANSFORM only: variables to remove from the process (large intermediates no later step needs), after set."
         },
         "joinType": {
           "type": [
@@ -2294,6 +2316,32 @@
                 "description": "AGENT failures are final; durable recovery/redelivery preserves the invocation. Explicit process restart creates a new invocation."
               }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "TRANSFORM"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "set"
+                ]
+              },
+              {
+                "required": [
+                  "unset"
+                ]
+              }
+            ]
           }
         }
       ]
