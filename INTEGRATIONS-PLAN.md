@@ -338,8 +338,20 @@ merged into the sample.
 - [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
 - [ ] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
   shipped in 2.44.0.)
-- [ ] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
+- [x] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
   back-off, incidents, Events page; dist test.
+  *Done:* `PollTrigger` on `EventTrigger` + `PollTriggerRules` (definition-analysis, shared with the Maven
+  plugin) + schema; `http-poll@1` (`HttpPollHandler`, reusing `HttpCallHandler.exchange`: guards, auth,
+  `{ credential }`); module `integration-polling` (scheduler as a `SchedulerPass`, claim + lease per trigger
+  row, cursor, hashed seen-items with retention, back-off, incident after `failure-threshold`, JDBC with its
+  own migrations + memory, REST list/run-now, gauge/counter); generic engine hooks: detached tasks
+  (`DetachedTasks`/`DetachedTaskHandler`, routed before any step lookup), `InboundEventService.receiveForTrigger`,
+  `TriggerHealthProvider` (Events page: status *Failing*, last poll summary); e2e embedded (memory + jpa
+  restart) and DIST-40 over Kafka; guide *Polling Triggers*.
+  *Deferred:* `operation:` polls against a connector (needs P4); a poll incident is on the Events page, log and
+  gauge, not on the process Incidents page (those are process-bound); MCP tools and a "poll now" button in the
+  console (REST only); passing the seen ids to the worker, so an API without a cursor that answers more than
+  `maxItems` still reaches the rest (today they are reached only as the cursor moves).
 - [ ] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
 - [ ] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
   *Trying a step*), "coming from n8n" page mapping nodes to steps, a gallery of example definitions,

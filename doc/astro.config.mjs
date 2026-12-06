@@ -110,6 +110,7 @@ export default defineConfig({
 						{ label: 'Publishing Domain Events', slug: 'guides/publishing-events' },
 						{ label: 'Starting on and Waiting for Domain Events', slug: 'guides/domain-event-triggers' },
 						{ label: 'Starting a Workflow from a Webhook', slug: 'guides/webhooks' },
+						{ label: 'Polling Triggers', slug: 'guides/polling-triggers' },
 						{ label: 'Batch Data Automation (from Automation Studio)', slug: 'guides/batch-data-automation' },
 						{ label: 'Integration over Apache Camel (from Camel or MuleSoft)', slug: 'guides/camel-integration' },
 						{ label: 'Payload Templates', slug: 'guides/payload-templates' },

@@ -32,11 +32,21 @@ import java.util.Map;
  *                    means the top-level members of {@code data} (when it is a JSON object); empty means none
  * @param startPolicy optional per-key flow control of the starts this trigger makes (debounce, throttle,
  *                    singleton; its key a template over the event); null means the definition's, if any
+ * @param poll        a polling trigger's poll ({@link PollTrigger}) — instead of {@code destination} and
+ *                    {@code type}: the trigger is fed by the items its own poll finds, each an event whose
+ *                    {@code data} is the item. Only in a definition (not in an {@code events.yaml}); null for
+ *                    an event trigger
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@JsonPropertyOrder({"id", "destination", "type", "filter", "businessKey", "variables", "startPolicy"})
+@JsonPropertyOrder({"id", "destination", "type", "poll", "filter", "businessKey", "variables", "startPolicy"})
 public record EventTrigger(String id, String destination, String type, String filter, String businessKey,
-                           Map<String, Object> variables, StartPolicy startPolicy) {
+                           Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll) {
+
+    /** An event trigger (fed by a destination's events), not a polling one. */
+    public EventTrigger(String id, String destination, String type, String filter, String businessKey,
+                        Map<String, Object> variables, StartPolicy startPolicy) {
+        this(id, destination, type, filter, businessKey, variables, startPolicy, null);
+    }
 
     /** The shape before flow control: a trigger with no start policy of its own. */
     public EventTrigger(String id, String destination, String type, String filter, String businessKey,
@@ -46,8 +56,8 @@ public record EventTrigger(String id, String destination, String type, String fi
 
     public EventTrigger {
         id = blank(id) ? null : id.trim();
-        destination = destination == null ? null : destination.trim();
-        type = type == null ? null : type.trim();
+        destination = blank(destination) ? null : destination.trim();
+        type = blank(type) ? null : type.trim();
         filter = blank(filter) ? null : filter;
         businessKey = blank(businessKey) ? null : businessKey;
         // Insertion order kept (the author's order); null stays null so the exporter writes nothing.
@@ -56,7 +66,13 @@ public record EventTrigger(String id, String destination, String type, String fi
 
     /** The same trigger under another id. */
     public EventTrigger withId(String newId) {
-        return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy);
+        return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy, poll);
+    }
+
+    /** Whether this trigger is fed by its own poll rather than by a destination's events. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean polls() {
+        return poll != null;
     }
 
     private static boolean blank(String s) {

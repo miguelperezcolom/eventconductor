@@ -56,6 +56,13 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- Polling triggers (DIST-40): the scheduler in the orchestrator, the poll served over Kafka. -->
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-polling</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>worker-events</artifactId>
             <version>1.0-SNAPSHOT</version>

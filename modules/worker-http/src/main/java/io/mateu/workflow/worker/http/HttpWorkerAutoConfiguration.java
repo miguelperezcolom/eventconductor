@@ -13,7 +13,7 @@ import java.net.InetAddress;
 import java.util.Map;
 
 /**
- * Registers the built-in {@code http-call@1} task wherever this module is on the classpath: the
+ * Registers the built-in {@code http-call@1} and {@code http-poll@1} tasks wherever this module is on the classpath: the
  * transport (worker-embedded in the engine's pod, worker-kafka in a worker deployment) collects it
  * like any task. {@code workflow.http.enabled=false} leaves it out.
  */
@@ -87,6 +87,20 @@ public class HttpWorkerAutoConfiguration {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public TaskRegistration httpCallTaskRegistration(HttpCallHandler handler, HttpWorkerProperties properties) {
         return new TaskRegistration<>("http-call", 1, properties.getTopic(), HttpCallHandler.Input.class,
+                (Class<Map<String, Object>>) (Class) Map.class, handler);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public HttpPollHandler httpPollHandler(HttpCallHandler http) {
+        return new HttpPollHandler(http);
+    }
+
+    /** {@code http-poll@1}: one run of a polling trigger, served beside {@code http-call@1}, on the same topic. */
+    @Bean
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public TaskRegistration httpPollTaskRegistration(HttpPollHandler handler, HttpWorkerProperties properties) {
+        return new TaskRegistration<>(HttpPollHandler.TASK, 1, properties.getTopic(), HttpPollHandler.Input.class,
                 (Class<Map<String, Object>>) (Class) Map.class, handler);
     }
 

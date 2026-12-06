@@ -435,8 +435,17 @@ public class SpecValidator {
                 JsonNode trigger = triggers.get(i);
                 String where = "triggers[" + i + "]";
                 triggerIds.add(text(trigger, "id"));
-                violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
-                        text(trigger, "id"), text(trigger, "destination"), text(trigger, "type"), where));
+                JsonNode poll = trigger.get("poll");
+                if (poll != null && !poll.isNull()) {
+                    // A polling trigger: the engine's own PollTriggerRules, then the templates of its poll.
+                    violations.addAll(io.mateu.workflow.analysis.PollTriggerRules.violations(text(trigger, "id"),
+                            text(trigger, "destination"), text(trigger, "type"),
+                            poll.isObject() ? TEMPLATE_READER.convertValue(poll, Map.class) : null, where));
+                    checkPoll(poll, where, violations);
+                } else {
+                    violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
+                            text(trigger, "id"), text(trigger, "destination"), text(trigger, "type"), where));
+                }
                 checkEventReading(trigger, "businessKey", where, violations);
                 JsonNode triggerPolicy = trigger.get("startPolicy");
                 if (triggerPolicy != null && !triggerPolicy.isNull()) {
@@ -785,6 +794,28 @@ public class SpecValidator {
                 checkTemplate(publishEvent.get("key"), where + ".publishEvent.key", violations);
             }
         }
+    }
+
+    /** A polling trigger's templates and expressions: the request's, items, itemId and cursor. */
+    private void checkPoll(JsonNode poll, String where, List<String> violations) {
+        if (!poll.isObject()) {
+            return;
+        }
+        JsonNode http = poll.get("http");
+        if (http != null && http.isObject()) {
+            for (String field : List.of("url", "path", "query", "headers", "body", "bodyTemplate")) {
+                JsonNode value = http.get(field);
+                if (value != null && !value.toString().contains("${secret:")) {
+                    checkTemplate(value, where + " poll.http." + field, violations);
+                }
+            }
+        }
+        String items = text(poll, "items");
+        if (isSet(items)) {
+            checkJexl(items, where + " poll.items", violations);
+        }
+        checkTemplate(poll.get("itemId"), where + " poll.itemId", violations);
+        checkTemplate(poll.get("cursor"), where + " poll.cursor", violations);
     }
 
     private void checkTemplate(JsonNode template, String where, List<String> violations) {

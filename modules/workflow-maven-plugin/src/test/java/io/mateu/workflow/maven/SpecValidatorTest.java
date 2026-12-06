@@ -366,6 +366,67 @@ class SpecValidatorTest {
     }
 
     @Test
+    void pollingTriggersAreValidatedWithTheEnginesRules() throws Exception {
+        var valid = new YAMLMapper().readTree("""
+                name: New guest rows
+                triggers:
+                  - id: new-rows
+                    poll:
+                      every: PT5M
+                      http:
+                        connection: sheets
+                        path: /values/Bookings
+                        query: { since: "${cursor}" }
+                        auth: { credential: sheets-acme }
+                      items: body.values
+                      itemId: "${item[0]}"
+                      cursor: "${max(map(items, i -> i[5]))}"
+                    variables:
+                      bookingId: "${data[0]}"
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, valid)).isEmpty();
+
+        var invalid = new YAMLMapper().readTree("""
+                name: Bad polls
+                triggers:
+                  - poll:
+                      every: PT1S
+                      http:
+                        url: https://sheets.example.com/rows
+                        output: { x: body }
+                      itemId: "${item.id"
+                      items: "body.values >"
+                  - id: both
+                    destination: bookings
+                    type: com.acme.x
+                    poll:
+                      every: PT5M
+                      http: { url: "https://a.example.com" }
+                      itemId: "${item.id}"
+                  - id: no-http
+                    poll:
+                      every: PT5M
+                      itemId: "${item.id}"
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, invalid))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0]: a polling trigger needs an id"))
+                .anySatisfy(v -> assertThat(v).contains("shorter than PT10S"))
+                .anySatisfy(v -> assertThat(v).contains("poll.http.output is not read by a poll"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0] poll.itemId"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0] poll.items"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[1]: a polling trigger takes no destination or type"))
+                .anySatisfy(v -> assertThat(v).contains("http"));
+    }
+
+    @Test
     void aTriggerWithoutATypeFailsTheSchema() throws Exception {
         var doc = new YAMLMapper().readTree("""
                 name: No type
