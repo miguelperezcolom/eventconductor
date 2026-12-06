@@ -7,8 +7,9 @@ package io.mateu.workflow.expression;
  *
  * <p><b>Why a guard exists at all.</b> The JEXL sandbox ({@code JexlPermissions.RESTRICTED} plus
  * expression — not script — parsing) already denies the two things that would be catastrophic:
- * reflection cannot reach {@code Runtime}, and an expression cannot contain a loop, an assignment
- * or a lambda, so it cannot spin. What it does not deny is an expression that is merely
+ * reflection cannot reach {@code Runtime}, and an expression cannot contain a loop or an assignment,
+ * and a lambda only as an argument of the function library ({@link LambdaGuard}, checked last here),
+ * so it cannot spin. What it does not deny is an expression that is merely
  * <em>enormous</em>. {@code ((((…1…))))} nested a few thousand deep makes JEXL's recursive-descent
  * parser exhaust the thread stack, and a {@link StackOverflowError} is an {@link Error}: every
  * fail-closed {@code catch (Exception)} around a guard evaluation lets it straight through, and it
@@ -70,6 +71,9 @@ public final class ExpressionGuard {
                 }
             }
         }
+        // Lambdas only as arguments of the function library (see LambdaGuard): checked once the
+        // size and nesting are known to be safe to parse.
+        LambdaGuard.check(expression, what);
     }
 
     /**

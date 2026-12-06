@@ -22,14 +22,17 @@ public class JEXLEvaluator {
      * a loop or an assignment is a parse error there whatever the features say. Declaring them
      * keeps the refusal from depending on that one call: the day a caller reaches for
      * {@code createScript}, or JEXL's expression grammar widens, the denial is still written down
-     * here. Loops and lambdas are what would let a guard spin forever on an orchestration thread;
+     * here. Loops are what would let a guard spin forever on an orchestration thread; lambdas are
+     * enabled only so the function library can take them ({@code filter(items, i -> i.vip)}), and
+     * {@link io.mateu.workflow.expression.LambdaGuard} (run by {@link ExpressionGuard#check}) refuses
+     * one anywhere else, so none can be called directly or call itself;
      * {@code newInstance} is a second lock on the door {@link JexlPermissions#RESTRICTED} already
      * holds shut; {@code sideEffectGlobal} is what stops a guard from rewriting the process
      * variables it is supposed to be reading.
      */
     private static final JexlFeatures GUARD_FEATURES = new JexlFeatures()
             .loops(false)
-            .lambda(false)
+            .lambda(true)
             .newInstance(false)
             .script(false)
             .annotation(false)
