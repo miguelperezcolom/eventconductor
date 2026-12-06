@@ -1218,6 +1218,13 @@ and rate-limit permits.
   actions.dispatchWorkflow), `stripe` (customers.create, paymentIntents.create/capture/cancel/retrieve,
   refunds.create; form-encoded, `Idempotency-Key` makes retries safe). Gmail send and Sheets append are not retried
   blindly (`retryOn: []`). Guide: guides/connector-pack.
+  **Try a step** (`workflow.try.enabled`, default off; `workflow.try.required-roles`, falling back to
+  `workflow.security.operations.required-roles`; `workflow.try.rate-limit-per-minute`, 30):
+  `POST /workflow/api/try/step {definition (text or object), stepId, variables, mode: render|execute}` validates
+  the definition and renders the step (HTTP request with credential headers redacted, LLM prompt, event, TRANSFORM
+  result, rule inputs) or executes an HTTP_CALL / LLM_CALL / TRANSFORM / RULE synchronously through the same
+  handler (SSRF and credential host rules apply) outside any process — no process, outbox, retry or compensation.
+  The IDE plugins put a ▶ on each step, with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
   ```yaml
   workflow:
     http:

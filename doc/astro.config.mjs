@@ -106,6 +106,7 @@ export default defineConfig({
 						{ label: 'Stored Credentials', slug: 'guides/credentials' },
 						{ label: 'Connectors', slug: 'guides/connectors' },
 						{ label: 'Connector Pack', slug: 'guides/connector-pack' },
+						{ label: 'Trying a Step', slug: 'guides/trying-a-step' },
 						{ label: 'LLM Calls', slug: 'guides/llm-calls' },
 						{ label: 'Agents in Workflows', slug: 'guides/workflow-agents' },
 						{ label: 'AI Usage and Cost', slug: 'guides/ai-usage-and-cost' },

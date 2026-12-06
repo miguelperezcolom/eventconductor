@@ -237,6 +237,36 @@ class HttpCallHandlerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void aWatchedRunReportsWhatWasSentAndReceivedWithCredentialsRedacted() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{\"ok\":true}"));
+        var observed = new java.util.LinkedHashMap<String, Object>();
+        var context = new io.mateu.workflow.worker.api.TaskContext() {
+            public String taskExecutionId() { return "try-1"; }
+            public String processId() { return null; }
+            public String workflowDefinitionId() { return "wd"; }
+            public String stepId() { return "call"; }
+            public boolean isCancelled() { return false; }
+            public void progress(String message) { }
+            public void observe(String what, Object value) { observed.put(what, value); }
+        };
+
+        handler.handle(new HttpCallHandler.Input(request(
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Tenant\":\"acme\",\"X-Session-Token\":\"abc\"},"
+                        + "\"auth\":{\"type\":\"bearer\",\"token\":\"${secret:TOKEN}\"}}")), context);
+
+        var sent = (Map<String, Object>) observed.get("request");
+        assertThat(sent).containsEntry("method", "GET").containsEntry("url", base + "/api/x").containsEntry("auth", "inline");
+        assertThat((Map<String, String>) sent.get("headers")).containsEntry("X-Tenant", "acme").containsEntry("X-Client", "ec")
+                .containsEntry("Authorization", "••••").containsEntry("X-Session-Token", "••••");
+        var received = (Map<String, Object>) observed.get("response");
+        assertThat(received).containsEntry("status", 200).containsEntry("body", Map.of("ok", true));
+        assertThat((Map<String, String>) received.get("headers")).containsEntry("x-trace", "abc");
+        assertThat(observed.toString()).doesNotContain("t0k3n");
+        assertThat(lastHeaders().get("Authorization")).containsExactly("Bearer t0k3n");
+    }
+
+    @Test
     void theConnectionsDefaultAuthIsUsedAndOAuthTokensAreCachedAndRefreshedOn401() throws Exception {
         routes.put("/token", (e, b) -> {
             tokenCalls.incrementAndGet();

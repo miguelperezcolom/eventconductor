@@ -193,6 +193,10 @@ public final class TaskDispatcher {
                 return cancellations.isCancelled(task.taskExecutionId());
             }
 
+            public void observe(String what, Object value) {
+                sink.observed(task, what, value);
+            }
+
             public void progress(String message) {
                 if (message != null) {
                     log.debug("Task {} progress: {}", task.taskExecutionId(), message);

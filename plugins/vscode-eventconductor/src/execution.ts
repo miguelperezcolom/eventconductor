@@ -44,13 +44,15 @@ function requireTrust(): void {
 }
 function showError(error: unknown): void { void vscode.window.showErrorMessage(error instanceof Error ? error.message : "Execution request failed."); }
 
-async function configuredClient(context: vscode.ExtensionContext): Promise<EngineClient> {
+/** The configured test engine's client (Configure Test Engine), with its stored credentials. */
+export async function configuredClient(context: vscode.ExtensionContext,
+  limits?: { timeoutMs?: number; maxBytes?: number }): Promise<EngineClient> {
   const value = vscode.workspace.getConfiguration("eventconductor").get<string>("testEngineUrl");
   if (!value) throw new Error("Run EventConductor: Configure Test Engine first.");
   const endpoint = engineEndpoint(value);
   const stored = await context.secrets.get(SECRET + endpoint.href);
   const credentials: EngineCredentials = stored ? JSON.parse(stored) : {};
-  return new EngineClient(endpoint.href, credentials);
+  return new EngineClient(endpoint.href, credentials, limits);
 }
 
 async function configureTestEngine(context: vscode.ExtensionContext): Promise<void> {

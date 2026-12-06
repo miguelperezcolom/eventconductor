@@ -264,6 +264,7 @@ class AiReferenceExamplesTest {
             "doc/src/content/docs/guides/connectors.md",
             "doc/src/content/docs/guides/connector-pack.md",
             "doc/src/content/docs/guides/polling-triggers.md",
+            "doc/src/content/docs/guides/trying-a-step.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
             "doc/src/content/docs/guides/ai-usage-and-cost.md",

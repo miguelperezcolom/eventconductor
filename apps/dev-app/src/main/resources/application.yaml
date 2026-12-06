@@ -12,6 +12,11 @@ workflow:
   # Off by default since 2.27.0; never on for an engine reachable on a network.
   message-api:
     allow-anonymous: true
+  # "Try a step" from the IDE plugins (POST /workflow/api/try/step). This app has no login, so callers are
+  # unidentified: let them in. Never on for an engine reachable on a network.
+  try:
+    enabled: true
+    allow-unidentified: true
   mode: ${WORKFLOW_MODE:kafka}
   persistence: ${WORKFLOW_PERSISTENCE:jpa}
 

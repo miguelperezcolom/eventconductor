@@ -119,6 +119,14 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
         var options = options(model, request, modelName, structured && "native".equalsIgnoreCase(connection.getStructuredOutput())
                 ? schemaJson : null);
 
+        if (context != null) {
+            var sent = new java.util.LinkedHashMap<String, Object>();
+            sent.put("connection", connectionName);
+            sent.put("model", modelName);
+            sent.put("system", system);
+            sent.put("prompt", prompt);
+            context.observe("request", sent);
+        }
         var started = System.nanoTime();
         ChatResponse response;
         try {
@@ -132,6 +140,15 @@ public class LlmCallHandler implements TaskHandler<LlmCallHandler.Input, Map<Str
         }
         var elapsed = System.nanoTime() - started;
         var answer = answerOf(response, modelName);
+        if (context != null) {
+            var observed = new java.util.LinkedHashMap<String, Object>();
+            observed.put("model", answer.model());
+            observed.put("text", answer.text());
+            observed.put("finishReason", answer.finishReason());
+            observed.put("inputTokens", answer.inputTokens());
+            observed.put("outputTokens", answer.outputTokens());
+            context.observe("response", observed);
+        }
         metrics.tokens(call, "input", answer.inputTokens());
         metrics.tokens(call, "output", answer.outputTokens());
 

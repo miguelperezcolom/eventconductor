@@ -81,6 +81,10 @@ services:
       # configuration (WORKFLOW_HTTP_CONNECTIONS_<NAME>_BASEURL=..., see the configuration reference);
       # absolute URLs may only target the hosts listed here.
       WORKFLOW_HTTP_ALLOWED_HOSTS: ""
+      # "Try a step" from the IDE plugins (POST /workflow/api/try/step) for the admin login (role ADMIN).
+      # A local demo only: keep it off on any engine reachable on a network.
+      WORKFLOW_TRY_ENABLED: "true"
+      WORKFLOW_TRY_REQUIRED_ROLES: ADMIN
     ports:
       - "8105:8080"
     depends_on:

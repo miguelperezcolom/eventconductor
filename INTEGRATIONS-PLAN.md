@@ -403,7 +403,17 @@ merged into the sample.
   gauge, not on the process Incidents page (those are process-bound); MCP tools and a "poll now" button in the
   console (REST only); passing the seen ids to the worker, so an API without a cursor that answers more than
   `maxItems` still reaches the rest (today they are reached only as the cursor moves).
-- [ ] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
+- [x] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
+  *Done:* `POST /workflow/api/try/step` (`TryStepService`, engine) with render for HTTP_CALL / LLM_CALL /
+  PUBLISH_EVENT / TRANSFORM / RULE and execute for all but PUBLISH_EVENT; `TaskTrialRunner` port in `shared`,
+  served by `worker-api` (any registered task handler, through a `TaskDispatcher` whose sink keeps the answer)
+  and `rule-runtime`; `TaskContext.observe` for the request/response a handler exchanged (`worker-http`,
+  `worker-llm`); guards `workflow.try.enabled` / `required-roles` / `allow-unidentified` /
+  `rate-limit-per-minute`; on in `dev-app` and the compose demo; VS Code CodeLens + command and IntelliJ gutter
+  action + *Configure Test Engine*, samples sidecar `<name>.ec.samples.yaml` (created on demand), chain mode;
+  guide *Trying a Step*. *Deferred:* trying a poll trigger's call — P7 adds an entry point next to `tryStep`
+  that renders the poll request and runs `http-poll@1` through the same `TaskTrialRunner`; capturing a sample
+  from a real process run (*"the variables this step saw in process X"*) in the plugins.
 - [ ] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
   *Trying a step*), "coming from n8n" page mapping nodes to steps, a gallery of example definitions,
   configuration and AI reference files, skill, CHANGELOG.
