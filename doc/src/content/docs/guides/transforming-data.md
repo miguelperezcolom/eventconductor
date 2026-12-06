@@ -34,6 +34,8 @@ steps:
 - **`unset`** — variables to remove from the process: large intermediates (a raw API response) that no later step needs. Applied after `set`.
 - At least one of the two.
 
+`set` here takes **templates** (`"${sum(items, i -> i.price)}"`, or text around expressions), like every other payload a step builds. A definition's [process updates](/guides/updating-running-processes/) also have a `set:`, which takes **bare JEXL expressions** (`note: "payload.note"`) — the two are different blocks.
+
 **How it runs.** Engine-internal, like `REPLY`: the step completes in the step-over that reaches it — no dispatch, no worker, no topic — so a `TRANSFORM` costs nothing on the [synchronous fast path](/guides/synchronous-invocation/). Every value is rendered before anything is written: the variables change together or not at all.
 
 **Failures are loud.** A value whose expression fails, or that renders to `null`, fails the step (`ERROR`), so retries, compensation and incidents apply as for any other step. A `null` is refused because in a `TRANSFORM` it is almost always a misspelt variable; to remove a variable, `unset` it. The step's log says which entry failed and why:
