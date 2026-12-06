@@ -50,6 +50,9 @@ features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `pri
 | send a request AND wait for its reply | `awaitReply` on `HTTP_CALL` / `PUBLISH_EVENT` (never request → separate WAIT_FOR_MESSAGE) |
 | emit a domain event | `PUBLISH_EVENT` (`event: {destination, type, payload}`) |
 | start on a domain event / webhook | definition `triggers` (or `events.yaml`) |
+| start once per new row/issue of an API that cannot push | trigger with `id` + `poll: {every, http \| http.operation, items, itemId, cursor?}` (module `integration-polling`) |
+| call a SaaS API by typed operation | `HTTP_CALL` `http: {operation: slack/chat.postMessage, auth: {credential: NAME}, input: {...}}` (modules `integration-connectors` + `connectors`) |
+| name a credential, never a secret | `auth: { credential: NAME }` — stored, host-bound, OAuth2 refreshed by the engine (`integration-credentials`) |
 | start on a schedule | `schedules` / `cronExpression` (or `cron.yaml`) |
 | caller waits for the answer over HTTP | `syncInvocation.enabled` + a `REPLY` step |
 | reshape data (totals, filters, grouping, dates) without a worker | `TRANSFORM` (`set:` templates with `sum`/`filter`/`groupBy`/`formatDate`…) |

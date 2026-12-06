@@ -43,7 +43,54 @@ Each operation is the most useful slice of its API, not all of it. For anything 
 
 To have `eventconductor:validate` check steps against the pack at build time, add `connectors` to the plugin's `<dependencies>` as well (see [Validation](/guides/connectors/#validation)).
 
-Every call needs a [stored credential](/guides/credentials/) of a type the connector accepts, **bound to the API's host** (`slack.com`, `graph.microsoft.com`, `sheets.googleapis.com`, `gmail.googleapis.com`, `<site>.atlassian.net`, `api.github.com`, `api.stripe.com`). The connectors that list `oauth2-authorization-code` work today with a `bearer` credential holding a token you obtained; a stored OAuth2 authorization-code flow, with refresh by the engine, is a later phase.
+Every call needs a [stored credential](/guides/credentials/) of a type the connector accepts, **bound to the API's host** (`slack.com`, `graph.microsoft.com`, `sheets.googleapis.com`, `gmail.googleapis.com`, `<site>.atlassian.net`, `api.github.com`, `api.stripe.com`).
+
+## Credentials for each connector
+
+| Connector | Usual credential | Notes |
+|---|---|---|
+| Slack | `bearer` — a bot token (`xoxb-…`) | Bot tokens do not expire unless you turn on token rotation; with rotation on, use an OAuth2 app instead |
+| Microsoft Teams | `oauth2-authorization-code` | A user's (a service account's) delegated consent: Graph only lets a user post messages |
+| Google Sheets, Gmail | `oauth2-authorization-code` | A Google OAuth client; a person of the Workspace consents once |
+| Jira | `basic` — an account's e-mail + API token | Or OAuth 2.0 (3LO) with a `connection` to `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3` |
+| GitHub | `bearer` — a fine-grained personal access token or an app installation token | |
+| Stripe | `bearer` — a restricted key (`rk_…`) | Grant only the resources the processes use |
+
+A connector that lists `oauth2-authorization-code` also accepts a `bearer` credential holding a token you obtained elsewhere — fine for a test, but nobody refreshes it.
+
+For the OAuth2 ones, register the app once and have the account's owner consent ([OAuth2 authorization code](/guides/credentials/#oauth2-authorization-code)); the engine refreshes the token from then on, and a revoked consent becomes an incident that says how to re-authorise:
+
+```yaml
+workflow:
+  credentials:
+    master-key: ${CREDENTIALS_MASTER_KEY}
+    oauth2:
+      redirect-uri: https://engine.acme-hotels.example/workflow/oauth2/callback
+      apps:
+        google:                                    # Google Sheets and Gmail
+          authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+          token-uri: https://oauth2.googleapis.com/token
+          client-id: ${GOOGLE_CLIENT_ID}
+          client-secret: ${GOOGLE_CLIENT_SECRET}
+          scopes: [https://www.googleapis.com/auth/spreadsheets, https://www.googleapis.com/auth/gmail.send]
+          authorization-parameters: { access_type: offline, prompt: consent }   # so Google returns a refresh token
+          hosts: [sheets.googleapis.com, gmail.googleapis.com]
+        microsoft:                                 # Microsoft Teams (Graph, delegated)
+          authorization-uri: https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/authorize
+          token-uri: https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/token
+          client-id: ${AZURE_CLIENT_ID}
+          client-secret: ${AZURE_CLIENT_SECRET}
+          scopes: [offline_access, ChannelMessage.Send, ChatMessage.Send]
+          hosts: [graph.microsoft.com]
+```
+
+```bash
+# the account owner opens the returned authorizationUrl and consents
+curl -X POST $ENGINE/workflow/api/oauth2/authorizations -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{ "credential": "partner-sheet", "app": "google", "description": "Tour operator booking sheet" }'
+```
+
+Microsoft rotates refresh tokens at every refresh: the engine keeps the new one in the same write and refreshes once across all nodes, so a credential is never left holding a dead token.
 
 ## Behaviour worth knowing
 

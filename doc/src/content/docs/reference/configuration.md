@@ -9,7 +9,7 @@ description: Complete reference for all EventConductor configuration properties.
 |---|---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` | Event dispatch mode |
 | `workflow.test-runs.enabled` | boolean | `false` | Enable manual IDE test runs from embedded definitions at `POST /workflow/api/test-runs`. Calls real workers; use a test environment. Does not publish definitions or register triggers/schedules. Each run executes under a private definition id (`vscode-<id>-<runId>`), so it never mixes with a published definition's instances, analytics or migrations. Normal REST and flow authorization still apply |
-| `workflow.try.enabled` | boolean | `false` | Enable *try a step* at `POST /workflow/api/try/step`: render one step of a definition the caller sends against sample variables, or execute an `HTTP_CALL`, `LLM_CALL`, `TRANSFORM` or `RULE` step through its handler, outside any process. Development and test engines only. See [Trying a Step](/guides/trying-a-step/) |
+| `workflow.try.enabled` | boolean | `false` | Enable *try a step* at `POST /workflow/api/try/step`: render one step of a definition the caller sends against sample variables, or execute an `HTTP_CALL`, `LLM_CALL`, `TRANSFORM` or `RULE` step through its handler, outside any process; and `POST /workflow/api/try/poll` for a polling trigger's call. Development and test engines only. See [Trying a Step](/guides/trying-a-step/) |
 | `workflow.try.required-roles` | list | `${workflow.security.operations.required-roles}` | Roles a caller must hold to try a step. None configured refuses every try with 403; an `X-Api-Key` alone identifies no caller and is refused |
 | `workflow.try.allow-unidentified` | boolean | `false` | Let callers with no identity try steps — for a local engine without login only (the `dev-app`) |
 | `workflow.try.rate-limit-per-minute` | integer | `30` | Tries per caller per minute, per engine instance; `0` means no limit. Over it: 429 with `Retry-After` |
@@ -530,6 +530,10 @@ In kafka mode that is the orchestrator itself (`orchestrator-standalone-app` run
 | `workflow.http.credentials.engine-url` | — | A standalone worker: the engine that resolves `auth: { credential }` (its internal endpoint). Not needed beside the engine. |
 | `workflow.http.credentials.service-key` | — | Sent as `X-Service-Key`; must match the engine's `workflow.credentials.service-key`. |
 | `workflow.http.credentials.cache-ttl` | `5m` | How long a fetched credential is kept (a token's expiry shortens it). |
+
+### Integrations (iPaaS modules)
+
+The opt-in modules of the [integration layer](/guides/integrations/). The standalone orchestrator image and the `dev-app` include all four; the credential store stays off until `workflow.credentials.master-key` is set (`WORKFLOW_CREDENTIALS_MASTER_KEY`).
 
 ### Stored credentials (`workflow.credentials.*`, in the engine with `integration-credentials`)
 

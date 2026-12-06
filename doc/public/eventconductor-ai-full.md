@@ -216,7 +216,7 @@ host (`--ec-*` tokens).
 | send a request AND wait for its reply | `awaitReply` on `HTTP_CALL` / `PUBLISH_EVENT` (never request → separate WAIT_FOR_MESSAGE) |
 | emit a domain event | `PUBLISH_EVENT` (`event: {destination, type, payload}`) |
 | start on a domain event / webhook | definition `triggers` (or `events.yaml`) |
-| start once per new row/record of an API that cannot push | a trigger with `id` + `poll: {every (≥PT10S), http (an HTTP_CALL http block, no output/retryOn), items? (JEXL over {status,headers,body}), itemId (template over `item`), cursor? (template over `items`/`headers`/`body`/`previousCursor`), initial?: skip\|start, maxItems?}` — no destination/type; the item is `data`; module `integration-polling`, executed by the HTTP worker as `http-poll@1` (the engine never calls out); each item once (seen-items table + receipts), back-off and an incident after `workflow.poll.failure-threshold` failures. Guide: guides/polling-triggers |
+| start once per new row/record of an API that cannot push | a trigger with `id` + `poll: {every (≥PT10S), http (an HTTP_CALL http block, no output/retryOn — or a connector `operation` + `input`, expanded on import like a step's), items? (JEXL over {status,headers,body,cursor}), itemId (template over `item`), cursor? (template over `items`/`status`/`headers`/`body`/`cursor`), initial?: skip\|start, maxItems?}` — no destination/type; the item is `data`; module `integration-polling`, executed by the HTTP worker as `http-poll@1` (the engine never calls out); each item once (seen-items table + receipts), back-off and an incident after `workflow.poll.failure-threshold` failures. Guide: guides/polling-triggers |
 | start on a schedule | `schedules` / `cronExpression` (or `cron.yaml`) |
 | caller waits for the answer over HTTP | `syncInvocation.enabled` + a `REPLY` step |
 | change a running process with validation and an answer | definition `updates` (+ update-with-start) |
@@ -1224,7 +1224,13 @@ and rate-limit permits.
   the definition and renders the step (HTTP request with credential headers redacted, LLM prompt, event, TRANSFORM
   result, rule inputs) or executes an HTTP_CALL / LLM_CALL / TRANSFORM / RULE synchronously through the same
   handler (SSRF and credential host rules apply) outside any process — no process, outbox, retry or compensation.
+  The definition is expanded first (connector operations become their requests). `POST /workflow/api/try/poll
+  {definition, triggerId, cursor, mode}` renders or executes a polling trigger's call through `http-poll@1` and
+  answers `__pollResult` (items `{id, data}`, next cursor, truncated) — nothing marked seen, no process started.
   The IDE plugins put a ▶ on each step, with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
+  **Integrations overview**: the iPaaS layer (credentials + OAuth2, connectors + generator + pack, polling,
+  TRANSFORM, try a step) — guides/integrations; n8n nodes mapped to EC — guides/coming-from-n8n; complete
+  examples (poll → TRANSFORM → connector calls → USER_TASK) — guides/integration-examples.
   ```yaml
   workflow:
     http:

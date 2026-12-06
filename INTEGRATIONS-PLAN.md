@@ -1,6 +1,6 @@
 # Plan: integrations — credentials, connectors, polling triggers, transforms and trying a step
 
-> Status: **ACCEPTED (2026-12-06)** — written 2026-10-19 to answer "could EventConductor cover n8n's use
+> Status: **ACCEPTED (2026-12-06), ALL PHASES DONE (P1–P9, see §5 Final status)** — written 2026-10-19 to answer "could EventConductor cover n8n's use
 > cases?"; accepted as the roadmap of an **iPaaS built on top of EventConductor** (§0). Every §7
 > decision is resolved as recommended. One PR per phase; each phase compiles and tests green on its own.
 > Progress in §5.
@@ -414,9 +414,34 @@ merged into the sample.
   guide *Trying a Step*. *Deferred:* trying a poll trigger's call — P7 adds an entry point next to `tryStep`
   that renders the poll request and runs `http-poll@1` through the same `TaskTrialRunner`; capturing a sample
   from a real process run (*"the variables this step saw in process X"*) in the plugins.
-- [ ] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
+- [x] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
   *Trying a step*), "coming from n8n" page mapping nodes to steps, a gallery of example definitions,
   configuration and AI reference files, skill, CHANGELOG.
+  *Done:* integration branch with P1–P8 merged (conflicts resolved; `HttpCallHandler.exchange` now applies named
+  errors and `errorWhen` for calls and polls alike); full reactor + plugin suites green. Cross-phase seams: poll
+  triggers naming a connector `operation` (P7 × P4 — `ConnectorResolver` expands `poll.http`, shared
+  `HttpRequestRenderer.request`, plugin validation); trying a poll's call `POST /workflow/api/try/poll` and connector
+  expansion in try-a-step (P8 × P7/P4; `PollTaskRenderer` moved into the engine); generated form bodies through
+  `formEncode` (P5 × P6); the four modules in `dev-app` and the standalone orchestrator / compose demo (store off
+  without a master key; OAuth2 controllers guarded against component-scan double registration). Docs: guides
+  *Integrations* (overview), *Coming from n8n*, *Integration Examples* (three end-to-end definitions, validated),
+  sidebar group *Integrations (iPaaS)*, OAuth2 per connector in *Connector Pack*, poll-over-operation and try-poll
+  sections, configuration and AI reference files, skill, CHANGELOG consolidated.
+  *Deferred:* see the status table below.
+
+### Final status
+
+| Phase | Status | Deferred (each a follow-up) |
+|---|---|---|
+| P0+P1 — TRANSFORM, function library | Done | — |
+| P2 — Credential store | Done | Console page (with the Integrations menu) |
+| P3 — OAuth2 authorization code | Done | Console page; dropping a cached token on an early 401; signed browser-binding cookie for console-started flows |
+| P4 — Connectors | Done | Console "Integrations" menu (needs Mateu `MenuSupplier`); connectors from git import; IDE completion of `operation:` / `input:` |
+| P5 — OpenAPI generator | Done | Multipart/binary bodies; query arrays as one value; Swagger 2.0; merging a regenerated file into an edited one (form encoding: done in P9) |
+| P6 — Connector pack | Done | Second wave of connectors (wiring into dev-app/compose: done in P9) |
+| P7 — Polling triggers | Done | Poll incidents on the process Incidents page; MCP tools and a "poll now" console button; passing seen ids to the worker (`operation:` polls: done in P9) |
+| P8 — Try a step | Done | A ▶ for poll triggers in the IDE plugins (REST `try/poll` exists); capturing samples from a real process run (trying a poll: done in P9) |
+| P9 — Docs, examples, integration | Done | — |
 
 MVP for a demo against n8n: P1, P2, P4 (with two or three hand-written connectors), P7, P8.
 

@@ -71,13 +71,58 @@ So a poll goes through exactly the same guards as an `HTTP_CALL`: named connecti
 |---|---|---|
 | `every` | yes | How often, as an ISO-8601 duration. At least `PT10S`. |
 | `http` | yes | The request, as an `HTTP_CALL`'s `http` block — without `output` or `retryOn` (the poll's own back-off replaces retries). Templates see `cursor`, `lastRunAt` and `now`. |
-| `items` | no | JEXL over `{status, headers, body}` giving the list of items. Absent: the body itself must be the list. |
+| `items` | no | JEXL over `{status, headers, body, cursor}` giving the list of items. Absent: the body itself must be the list. |
 | `itemId` | yes | A template over `item` that identifies an item. Two items with the same id are the same item. |
-| `cursor` | no | A template over `items` (the items kept), `headers`, `body` and `previousCursor`, rendered after each successful poll. Empty or absent keeps the previous cursor. |
+| `cursor` | no | A template over `items` (the items kept), `status`, `headers`, `body` and `cursor` (the previous one), rendered after each successful poll. Empty or absent keeps the previous cursor. |
 | `initial` | no | `skip` (default): the first poll only learns what is already there — nothing starts. `start`: the first poll starts a process for every item it finds. |
 | `maxItems` | no | Most items read per poll, the first ones of the answer (1–10000; default `workflow.poll.max-items`, 500). The rest are reached on the next polls **as the cursor moves past them** — so an API that can answer more than `maxItems` items needs a `cursor`, and should list oldest first. |
 
 A poll trigger needs an `id` and has neither `destination` nor `type`.
+
+## Polling a connector operation
+
+`poll.http` can name a [connector](/guides/connectors/) operation instead of writing the request — a list endpoint, polled for what is new. It is expanded on import as a step's is: the operation's request, its credential types (`accepts`), its `errorWhen` and named errors (a named error fails the poll, which backs off); not its `output` or `retryOn`, which a poll does not take. The inputs are templates over `cursor`, `lastRunAt` and `now`.
+
+```yaml
+id: new-overbookings
+name: Handle each overbooking issue
+version: 1
+triggers:
+  - id: overbooking-issues
+    poll:
+      every: PT2M
+      http:
+        operation: jira/issues.search
+        auth: { credential: jira-revenue }
+        input:
+          site: acme-hotels
+          jql: "project = REV AND labels = overbooking AND statusCategory = 'To Do' ORDER BY created ASC"
+      items: body.issues                  # the response, as the API answers it
+      itemId: "${item.key}"
+    businessKey: "overbooking-${data.key}"
+    variables:
+      issueKey: "${data.key}"
+      summary: "${data.fields.summary}"
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: handle
+    type: USER_TASK
+    name: Agree an option with the guest
+    formId: overbooking-option
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: handle
+```
+
+`items` reads the raw response (`body.issues`), not the operation's named outputs. `eventconductor:validate` checks the operation and its inputs at build time, as for a step. The [example gallery](/guides/integration-examples/) has complete ones.
+
+## Trying a poll
+
+`POST /workflow/api/try/poll` with `{definition, triggerId, cursor, mode}` renders the poll's request for a sample cursor — or, with `mode: execute`, makes it through the HTTP worker and answers the items it would find (id and data), the next cursor and whether the list was cut. Nothing is recorded as seen and no process starts. Same switches and guards as [trying a step](/guides/trying-a-step/).
 
 ## Each item once
 

@@ -52,8 +52,10 @@ step of a definition that is not imported yet — the HTTP request (credential h
 the event, the TRANSFORM result, the rule inputs — or execute an HTTP_CALL / LLM_CALL / TRANSFORM / RULE through
 its real handler, outside any process: `{definition: "<the .ec.yaml text>", stepId, variables, mode: render|execute}`
 → `{outcome: RENDERED|COMPLETED|FAILED, rendered, request, response, variables, error, durationMs}`. The IDE
-plugins' ▶ on a step does this with samples from `<name>.ec.samples.yaml`. Use it to iterate on one call; use
-`workflow-test` to pin the flow down.
+plugins' ▶ on a step does this with samples from `<name>.ec.samples.yaml`. Connector operations are expanded
+first. `POST /workflow/api/try/poll {definition, triggerId, cursor, mode}` does the same for a polling trigger's
+call (answers the items it would find and the next cursor; nothing is marked seen). Use it to iterate on one call;
+use `workflow-test` to pin the flow down.
 
 ## Test: `workflow-test`
 

@@ -186,7 +186,8 @@ What it maps:
 | `operationId` (without one: method and path, `GET /pets/{id}` → `getPetsById`); `summary` | operation name; `title` |
 | path, query and header parameters | inputs, and the `path` / `query` / `headers` templates over them (path parameters are `required`) |
 | a JSON request body that is an object | one input per top-level property and a `body` template; any other JSON body is one input, `body` |
-| a form (`application/x-www-form-urlencoded`) or text/XML body | a `bodyTemplate` and its `Content-Type`; form fields are sent **as given** — pass URL-encoded values |
+| a form (`application/x-www-form-urlencoded`) body that is an object | one input per field and a `bodyTemplate` of `${formEncode({...})}` with its `Content-Type`: values are percent-encoded, fields not given are left out |
+| a text/XML body (or a form that is not an object) | one input, `body`, sent as given, and its `Content-Type` |
 | the first `servers` entry (variables at their defaults; relative to the document's URL) | `baseUrl` |
 | the security schemes the chosen operations require | `auth.types`: `basic`, `bearer`, `api-key`, `oauth2-client-credentials`, `oauth2-authorization-code` (an OAuth2 API also takes a `bearer` token) and the OAuth2 `scopes` |
 | the first 2xx response's top-level properties (required first, at most 12) | `output`, each `from: body.<property>`; any other body is one output, `result` |
@@ -283,3 +284,9 @@ The definition schema describes `http.operation` and `http.input`; `connector-sc
 ```
 
 Without it, a step that names an `operation` fails its import with a message that says so; every other `HTTP_CALL` is unchanged.
+
+## Beyond steps
+
+- A [polling trigger](/guides/polling-triggers/#polling-a-connector-operation) can name an operation in its `poll.http` — a list endpoint polled for new items — and is expanded the same way.
+- [Trying a step](/guides/trying-a-step/) expands the definition as an import does, so an operation step is tried as the request it becomes.
+- With [OAuth2 authorization-code credentials](/guides/credentials/#oauth2-authorization-code) the engine refreshes the token an operation's call carries; see [credentials for each connector](/guides/connector-pack/#credentials-for-each-connector).

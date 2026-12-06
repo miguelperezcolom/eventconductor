@@ -105,6 +105,8 @@ Google Sheets, Gmail, Microsoft 365, Slack user tokens, HubSpot, Salesforce… a
       values: [["${bookingId}", "${guestName}", "${checkIn}"]]
 ```
 
+With the [connector pack](/guides/connector-pack/#credentials-for-each-connector), the same credential is what `google-sheets/values.append`, `gmail/messages.send` or `microsoft-teams/channels.postMessage` name in `auth`.
+
 ### 1. Register the OAuth2 app
 
 An **OAuth2 app** is the client you registered with the provider (a Google Cloud OAuth client, a Slack app, an Entra app registration): its authorize and token URIs, its client id and secret, default scopes. Many credentials share one app. Register `https://<engine>/workflow/oauth2/callback` as its redirect URI with the provider, and tell the engine its public URL:

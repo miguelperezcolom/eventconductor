@@ -67,7 +67,7 @@ The result opens beside the definition: what was sent (the request as the worker
 }
 ```
 
-`definition` is the definition's text (YAML or JSON, as in the file) or a JSON object; it is validated as an import validates it — the schema on the document as written, then the definition's rules — and a step inside an inline `PROCESS` body can be tried too. The answer:
+`definition` is the definition's text (YAML or JSON, as in the file) or a JSON object; it is validated as an import validates it — the schema on the document as written, the import-time expansions (a [connector operation](/guides/connectors/) becomes the plain request it stands for, pinned), then the definition's rules — and a step inside an inline `PROCESS` body can be tried too. The answer:
 
 ```json
 {
@@ -81,6 +81,21 @@ The result opens beside the definition: what was sent (the request as the worker
 ```
 
 `outcome` is `RENDERED`, `COMPLETED` or `FAILED` — a step that fails (a 404, a template that does not render, an unknown rule) is an answer with `error`, not an HTTP error. HTTP errors are for the request itself: `400` (no definition, an invalid one, an unknown step or mode, a step type that cannot be tried), `401`/`403` (access), `404` (trying is disabled), `429` (rate limit, with `Retry-After`), `501` (no handler for the step's task in this engine).
+
+## Trying a polling trigger
+
+A [polling trigger](/guides/polling-triggers/)'s call is a task too (`http-poll@1`). `POST /workflow/api/try/poll` tries it:
+
+```json
+{
+  "definition": "id: partner-bookings\n...",
+  "triggerId": "partner-rows",
+  "cursor": "2026-12-01",
+  "mode": "execute"
+}
+```
+
+`render` answers the request the poll would make with that cursor (credentials redacted) and how its answer is read (`items`, `itemId`, `cursor`). `execute` makes it through the HTTP worker's poll handler and answers, under `variables.__pollResult`, the items it found (`id`, `data`), the next cursor and whether the list was cut at `maxItems`. Nothing is recorded as seen and no process starts — the trigger's real state is untouched. `stepType` is `POLL` in the answer; the plugins do not have a ▶ for triggers yet, so call it over REST.
 
 ## Turning it on
 
