@@ -42,6 +42,7 @@ Or with an absolute URL:
     url: "https://api.partner.com/orders/${orderId}"
     auth: partner-key                                  # a named auth profile
     # auth: { type: bearer, token: "${secret:PARTNER_TOKEN}" }   # or inline, secrets by reference only
+    # auth: { credential: partner-api }              # or a stored credential (integration-credentials)
 ```
 
 ## How it runs
@@ -210,6 +211,7 @@ workflow:
     max-response-bytes: 1048576
 ```
 
+- **Stored credentials**: `auth: { credential: NAME }` names a credential an operator created at runtime — encrypted, bound to hosts, rotated without a redeploy. See [Stored Credentials](/guides/credentials/).
 - **Auth types**: `none`, `basic`, `bearer`, `api-key` (`in: header` or `query`), `oauth2-client-credentials` (token cached until it expires, refreshed once on a 401).
 - **No secret literal in a definition.** Definitions live in git. In an inline `auth` block, credential fields (`token`, `password`, `value`, `clientSecret`) accept only `${secret:NAME}`, resolved **in the worker, at call time**, from `workflow.http.secrets.NAME` or the `NAME` property/environment variable. A literal fails the build; a `${secret:…}` anywhere else (a header, the body) fails it too — it would end up in a task variable.
 - **Which values a definition can reach.** Only what is listed under `workflow.http.secrets` (map environment variables into it explicitly: `PARTNER_TOKEN: "${PARTNER_TOKEN}"`). Since 2.27.0 that is the default; before, `${secret:NAME}` fell back to *any* property or environment variable of the worker, so a definition author could send a database password or a cloud credential to a host of their choosing. `workflow.http.secrets-from-environment: true` restores that fallback — then restrict `allowed-hosts`; the worker logs a WARN at startup while the fallback is on and `allowed-hosts` is empty.

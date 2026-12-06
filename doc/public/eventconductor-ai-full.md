@@ -1186,6 +1186,10 @@ and rate-limit permits.
   `url` only when the host is in `workflow.http.auth.<name>.hosts` (or `workflow.http.allowed-hosts` is set);
   inline `${secret:…}` on an absolute URL needs `allowed-hosts`; else the step fails `HTTP_FORBIDDEN_AUTH`
   (non-retryable). Internal addresses are always refused for absolute URLs (`HTTP_FORBIDDEN_HOST`).
+  **Stored credentials** (module `integration-credentials`): `auth: { credential: NAME }` names a credential an
+  operator created at runtime (`/workflow/api/credentials`; MCP `listCredentials` is read-only) — encrypted under
+  `workflow.credentials.master-key`, always bound to its `hosts`, audited, rotated without a redeploy. Missing,
+  disabled or no store → `HTTP_CREDENTIAL` (non-retryable; an unreachable store is retried).
   ```yaml
   workflow:
     http:

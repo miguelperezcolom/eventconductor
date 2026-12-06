@@ -1,0 +1,104 @@
+package io.mateu.workflow.integration.credentials;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.worker.api.credentials.CredentialUnavailableException;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Access tokens for {@code oauth2-client-credentials} credentials, fetched by the store — so a worker
+ * receives a bearer token and never the client secret. One cached token per credential, kept until a minute
+ * before it expires; concurrent callers of an expired one wait for a single fetch.
+ */
+final class ClientCredentialsTokens {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    record Token(String value, Instant expiresAt) {
+    }
+
+    private final HttpClient client;
+    private final Clock clock;
+    private final Map<String, Token> tokens = new ConcurrentHashMap<>();
+    private final Map<String, Object> locks = new ConcurrentHashMap<>();
+
+    ClientCredentialsTokens(HttpClient client, Clock clock) {
+        this.client = client;
+        this.clock = clock;
+    }
+
+    Token token(String credential, String tokenUri, String clientId, String clientSecret, String scope) {
+        var cached = tokens.get(credential);
+        if (fresh(cached)) {
+            return cached;
+        }
+        synchronized (locks.computeIfAbsent(credential, key -> new Object())) {
+            cached = tokens.get(credential);
+            if (fresh(cached)) {
+                return cached;
+            }
+            var token = fetch(credential, tokenUri, clientId, clientSecret, scope);
+            tokens.put(credential, token);
+            return token;
+        }
+    }
+
+    void invalidate(String credential) {
+        tokens.remove(credential);
+    }
+
+    private boolean fresh(Token token) {
+        return token != null && clock.instant().isBefore(token.expiresAt().minusSeconds(60));
+    }
+
+    private Token fetch(String credential, String tokenUri, String clientId, String clientSecret, String scope) {
+        var form = "grant_type=client_credentials"
+                + (scope == null || scope.isBlank() ? "" : "&scope=" + URLEncoder.encode(scope, StandardCharsets.UTF_8));
+        var basic = java.util.Base64.getEncoder().encodeToString((URLEncoder.encode(clientId, StandardCharsets.UTF_8) + ":"
+                + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
+        var request = HttpRequest.newBuilder(URI.create(tokenUri)).timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .header("Authorization", "Basic " + basic)
+                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+        HttpResponse<String> response;
+        try {
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (java.io.IOException e) {
+            throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential
+                    + "': the token endpoint could not be reached (" + e.getMessage() + ")", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential + "': interrupted", e);
+        }
+        if (response.statusCode() / 100 != 2) {
+            // 4xx: the client is not (or no longer) accepted — a person has to look; 5xx: try again later.
+            boolean clientError = response.statusCode() / 100 == 4;
+            throw new CredentialUnavailableException(clientError ? "TOKEN_REFUSED" : "UNREACHABLE", "credential '"
+                    + credential + "': the token endpoint answered " + response.statusCode());
+        }
+        try {
+            var body = JSON.readTree(response.body());
+            var token = body.path("access_token").asText(null);
+            if (token == null || token.isBlank()) {
+                throw new CredentialUnavailableException("TOKEN_REFUSED", "credential '" + credential
+                        + "': the token endpoint's answer has no access_token");
+            }
+            var expiresIn = body.path("expires_in").asLong(3600);
+            return new Token(token, clock.instant().plusSeconds(Math.max(expiresIn, 61)));
+        } catch (java.io.IOException e) {
+            throw new CredentialUnavailableException("TOKEN_REFUSED", "credential '" + credential
+                    + "': the token endpoint's answer is not JSON", e);
+        }
+    }
+}

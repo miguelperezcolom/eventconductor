@@ -86,6 +86,13 @@
             <artifactId>spring-boot-starter-webmvc</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- The credential store, resolving auth: { credential } for the http-call task. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-credentials</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
         <!-- The built-in http-call task, driven through the engine against a local server. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

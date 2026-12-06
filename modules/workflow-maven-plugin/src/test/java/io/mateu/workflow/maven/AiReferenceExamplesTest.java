@@ -237,6 +237,7 @@ class AiReferenceExamplesTest {
     /** Doc pages whose examples are checked too (the ones the AI material leans on most). */
     static final List<String> DOC_PAGES = List.of(
             "doc/src/content/docs/guides/http-calls.md",
+            "doc/src/content/docs/guides/credentials.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
             "doc/src/content/docs/guides/ai-usage-and-cost.md",

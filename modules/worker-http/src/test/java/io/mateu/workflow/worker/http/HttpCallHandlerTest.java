@@ -289,6 +289,65 @@ class HttpCallHandlerTest {
                 });
     }
 
+    private HttpCallHandler storedCredentialsHandler(io.mateu.workflow.worker.api.credentials.CredentialResolver resolver) {
+        return new HttpCallHandler(properties, new SecretResolver(properties.getSecrets()::get),
+                new HostGuard(List.of(), InetAddress::getAllByName), null, () -> resolver);
+    }
+
+    @Test
+    void aStoredCredentialIsSentAsItIsAndOnlyToItsHosts() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{}"));
+        var store = new java.util.HashMap<String, io.mateu.workflow.worker.api.credentials.CredentialAccess>();
+        // A value that looks like a secret reference is not resolved: a stored value is used as it is.
+        store.put("local-bot", io.mateu.workflow.worker.api.credentials.CredentialAccess.bearer("local-bot",
+                "${secret:TOKEN}", List.of("127.0.0.1"), null));
+        store.put("elsewhere", io.mateu.workflow.worker.api.credentials.CredentialAccess.apiKey("elsewhere",
+                "X-Key", "k", null, List.of("api.partner.test")));
+        handler = storedCredentialsHandler(name -> {
+            var access = store.get(name);
+            if (access == null) {
+                throw new io.mateu.workflow.worker.api.credentials.CredentialUnavailableException("UNKNOWN",
+                        "credential '" + name + "' does not exist");
+            }
+            return access;
+        });
+
+        call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"local-bot\"}}");
+        assertThat(lastHeaders().get("Authorization")).containsExactly("Bearer ${secret:TOKEN}");
+
+        properties.setCredentialsToAnyHost(true);
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"elsewhere\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_FORBIDDEN_AUTH");
+                    assertThat(f.reason()).contains("api.partner.test").doesNotContain("\"k\"");
+                });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"nope\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isFalse();
+                });
+        assertThat(seen).hasSize(1);
+    }
+
+    @Test
+    void anUnreachableStoreIsRetryableAndNoStoreIsAConfigurationProblem() throws Exception {
+        handler = storedCredentialsHandler(name -> {
+            throw new io.mateu.workflow.worker.api.credentials.CredentialUnavailableException("UNREACHABLE", "down");
+        });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"a\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isTrue();
+                });
+        handler = storedCredentialsHandler(null);
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"a\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.reason()).contains("integration-credentials");
+                });
+        assertThat(seen).isEmpty();
+    }
+
     /** A handler whose guard sees {@code *.partner.test} / {@code attacker.test} as public hosts (that never answer). */
     private HttpCallHandler publicHostsHandler(List<String> allowedHosts) throws Exception {
         var publicAddress = InetAddress.getByAddress(new byte[] {(byte) 203, 0, 113, 7});

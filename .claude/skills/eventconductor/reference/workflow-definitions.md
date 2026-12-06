@@ -66,7 +66,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `replyVariables` \| `replyExpression` \| `replyTemplate` | REPLY | at most one |
 | `set`, `unset` | TRANSFORM | `set`: variable → payload template (function library: `sum(items, i -> i.price)`, `filter`, `groupBy`, `formatDate`…); `unset`: names to remove. At least one; no `forEach`; names not `__*`/`process`/`step`/`now`/`businessKey` |
 | `event` | PUBLISH_EVENT | `{destination, type, key?, payload \| payloadTemplate \| payloadVariables, format?}` |
-| `http` | HTTP_CALL | `{connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn}` |
+| `http` | HTTP_CALL | `{connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn}` — `auth`: a profile name, an inline block with `${secret:NAME}`, or `{ credential: NAME }` (a stored credential) |
 | `agent` | AGENT | `{ref, taskPrompt?, input?, outputVariable, mcp?, rag?, peers?, allowSensitiveVariables?}` — `ref` must be published in the IA catalogue (checked at import); `retries: 0`; default `timeout` 5 min |
 | `llm` | LLM_CALL | `{connection, model?, system?, prompt, temperature?, maxTokens?, responseSchema?, output? \| outputVariable?, usageVariable?, allowSensitiveVariables?}` |
 | `continueAsNew` | CONTINUE_AS_NEW | `{version?: same\|latest, variables?: [names] \| {name: template}}` |

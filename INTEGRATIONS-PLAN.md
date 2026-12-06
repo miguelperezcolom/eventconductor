@@ -323,8 +323,14 @@ merged into the sample.
   phase's examples readable. *Done:* `TemplateFunctions` (shared), `LambdaGuard` + `FunctionLibrary` +
   `TransformRules` (definition-analysis, shared with the Maven plugin), TRANSFORM resolved in the
   step-over (`TransformResolver`), schema, graph, guide *Transforming Data*.
-- [ ] **P2 — Credential store.** Model, encryption, `CredentialKeyProvider`, jpa/memory, `{ credential }`
+- [x] **P2 — Credential store.** Model, encryption, `CredentialKeyProvider`, jpa/memory, `{ credential }`
   in auth, resolver chain, internal endpoint for kafka workers, admin UI page, REST, audit.
+  *Done:* module `integration-credentials` (envelope AES-256-GCM, master key / key rotation, JDBC with its
+  own migrations + memory, REST, audit, read-only MCP, store-fetched client-credentials tokens),
+  `CredentialResolver` port in `worker-api`, `auth: { credential }` in `worker-http` (always host-bound,
+  `HTTP_CREDENTIAL`), `RemoteCredentialResolver` for standalone workers, guide *Stored Credentials*.
+  *Deferred:* the console page — the console menu is static; it is built with P4's connector page, as one
+  opt-in "Integrations" menu contributed by the modules.
 - [ ] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
   `NEEDS_REAUTH`, incidents.
 - [ ] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and

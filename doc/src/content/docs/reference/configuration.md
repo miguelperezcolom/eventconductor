@@ -523,6 +523,22 @@ In kafka mode that is the orchestrator itself (`orchestrator-standalone-app` run
 | `workflow.http.allowed-hosts` | *(any public host)* | Hosts absolute URLs — and the `token-uri` of an inline OAuth2 block — may target (`api.x.com`, `*.partner.com`). Internal addresses are always refused for them; a host that does not resolve is refused too (a retryable `HTTP_IO`). |
 | `workflow.http.connect-timeout` / `read-timeout` | `PT5S` / `PT30S` | Timeouts for absolute URLs. |
 | `workflow.http.max-response-bytes` | `1048576` | Largest response read; larger fails the step. |
+| `workflow.http.credentials.engine-url` | — | A standalone worker: the engine that resolves `auth: { credential }` (its internal endpoint). Not needed beside the engine. |
+| `workflow.http.credentials.service-key` | — | Sent as `X-Service-Key`; must match the engine's `workflow.credentials.service-key`. |
+| `workflow.http.credentials.cache-ttl` | `5m` | How long a fetched credential is kept (a token's expiry shortens it). |
+
+### Stored credentials (`workflow.credentials.*`, in the engine with `integration-credentials`)
+
+See [Stored Credentials](/guides/credentials/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.credentials.enabled` | `true` | Create the store's beans at all. |
+| `workflow.credentials.master-key` | — | 32 random bytes, base64 (`openssl rand -base64 32`). Without it the store is disabled — never in clear. |
+| `workflow.credentials.keys.<id>` | — | Several master keys, for rotation; old ones stay readable. |
+| `workflow.credentials.active-key` | — | The key id that wraps new data keys (required with several `keys`). |
+| `workflow.credentials.service-key` | — | What standalone HTTP workers send to `/workflow/internal/credentials/{name}/access`; empty, the endpoint answers 404. |
+| `workflow.credentials.persistence` | `auto` | `auto` (the database when there is a data source), `jdbc` or `memory`. |
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 

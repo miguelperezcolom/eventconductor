@@ -59,9 +59,22 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     private final OAuth2TokenCache tokens;
     private final HttpCallMetrics metrics;
     private final Map<String, HttpClient> clients = new ConcurrentHashMap<>();
+    /** Where {@code auth: { credential: NAME }} is resolved; null when no credential store is reachable. */
+    private final java.util.function.Supplier<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentials;
 
     public HttpCallHandler(HttpWorkerProperties properties, SecretResolver secrets, HostGuard hostGuard,
                            HttpCallMetrics metrics) {
+        this(properties, secrets, hostGuard, metrics, () -> null);
+    }
+
+    /**
+     * @param credentials the credential store's resolver — looked up at each call, so it may be registered
+     *                    after this handler; returning null means steps naming a credential fail
+     */
+    public HttpCallHandler(HttpWorkerProperties properties, SecretResolver secrets, HostGuard hostGuard,
+                           HttpCallMetrics metrics,
+                           java.util.function.Supplier<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentials) {
+        this.credentials = credentials == null ? () -> null : credentials;
         this.properties = properties;
         this.secrets = secrets;
         this.hostGuard = hostGuard;
@@ -208,6 +221,9 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (node.isTextual()) {
             return profile(node.asText());
         }
+        if (node.isObject() && node.has("credential")) {
+            return stored(node.path("credential").asText());
+        }
         if (node.isObject()) {
             var inline = JSON.convertValue(node, HttpWorkerProperties.AuthProfile.class);
             return new ResolvedAuth("inline:" + node, inline, true);
@@ -232,10 +248,17 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
      * {@code workflow.http.credentials-to-any-host=true} lifts these limits.
      */
     String credentialRefusal(ResolvedAuth auth, HttpWorkerProperties.Connection connection, URI uri) {
+        var host = uri.getHost() == null ? "" : uri.getHost();
+        if (auth.stored != null) {
+            // A stored credential is bound to the hosts its owner listed, whatever the switches below say:
+            // through a connection or to an absolute URL, it goes to those hosts or nowhere.
+            return auth.stored.hosts().stream().anyMatch(pattern -> HostGuard.matches(pattern, host)) ? null
+                    : "credential '" + auth.stored.name() + "' may not be sent to host '" + host
+                            + "': it is bound to " + auth.stored.hosts();
+        }
         if (properties.isCredentialsToAnyHost()) {
             return null;
         }
-        var host = uri.getHost() == null ? "" : uri.getHost();
         var allowedHostsSet = hostGuard.restricted();
         var profile = auth.profile();
         if (!auth.fromDefinition) {
@@ -265,6 +288,42 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                 .anyMatch(value -> value != null && value.contains("${secret:"));
     }
 
+    /**
+     * A credential from the store, as headers-ready material. A missing, disabled or not-yet-authorised one
+     * is final (a person has to act); a store that cannot be reached is retried.
+     */
+    private ResolvedAuth stored(String name) {
+        var resolver = credentials.get();
+        if (resolver == null) {
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' cannot be resolved: no credential store"
+                    + " is configured (add integration-credentials beside the engine, or set"
+                    + " workflow.http.credentials.engine-url on a standalone worker)", false);
+        }
+        io.mateu.workflow.worker.api.credentials.CredentialAccess access;
+        try {
+            access = resolver.access(name);
+        } catch (io.mateu.workflow.worker.api.credentials.CredentialUnavailableException e) {
+            throw new TaskFailure("HTTP_CREDENTIAL", e.getMessage(), e.retryable());
+        }
+        if (!java.util.Set.of("basic", "bearer", "api-key").contains(access.type())) {
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' came back as '" + access.type()
+                    + "', which is not headers-ready material (basic, bearer, api-key)", false);
+        }
+        var profile = new HttpWorkerProperties.AuthProfile();
+        profile.setType(access.type());
+        profile.setUsername(access.username());
+        profile.setPassword(access.password());
+        profile.setToken(access.token());
+        if (access.header() != null) {
+            profile.setHeader(access.header());
+        }
+        profile.setValue(access.value());
+        if (access.in() != null) {
+            profile.setIn(access.in());
+        }
+        return new ResolvedAuth("credential:" + name, profile, false, access);
+    }
+
     private ResolvedAuth profile(String name) {
         var profile = properties.getAuth().get(name);
         if (profile == null) {
@@ -280,11 +339,24 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         private final HttpWorkerProperties.AuthProfile profile;
         /** An inline block from the definition: its token endpoint is untrusted, like a URL. */
         private final boolean fromDefinition;
+        /** A credential from the store: its values are the material itself, never {@code ${secret:…}} references. */
+        private final io.mateu.workflow.worker.api.credentials.CredentialAccess stored;
 
         ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition) {
+            this(name, profile, fromDefinition, null);
+        }
+
+        ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition,
+                     io.mateu.workflow.worker.api.credentials.CredentialAccess stored) {
             this.name = name;
             this.profile = profile;
             this.fromDefinition = fromDefinition;
+            this.stored = stored;
+        }
+
+        /** A configured value through the secret resolver; a stored credential's value as it is. */
+        private String secret(String value) {
+            return stored != null ? value : secrets.resolve(value);
         }
 
         String name() {
@@ -300,11 +372,11 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                 switch (profile.getType() == null ? "none" : profile.getType()) {
                     case "none" -> { }
                     case "basic" -> headers.put("Authorization", "Basic " + java.util.Base64.getEncoder().encodeToString(
-                            (secrets.resolve(profile.getUsername()) + ":" + secrets.resolve(profile.getPassword()))
+                            (secret(profile.getUsername()) + ":" + secret(profile.getPassword()))
                                     .getBytes(StandardCharsets.UTF_8)));
-                    case "bearer" -> headers.put("Authorization", "Bearer " + secrets.resolve(profile.getToken()));
+                    case "bearer" -> headers.put("Authorization", "Bearer " + secret(profile.getToken()));
                     case "api-key" -> {
-                        var value = secrets.resolve(profile.getValue());
+                        var value = secret(profile.getValue());
                         if ("query".equals(profile.getIn())) {
                             var separator = uri.getRawQuery() == null ? "?" : "&";
                             return URI.create(uri + separator + URLEncoder.encode(profile.getHeader(), StandardCharsets.UTF_8)
@@ -313,8 +385,8 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                         headers.put(profile.getHeader(), value);
                     }
                     case "oauth2-client-credentials" -> headers.put("Authorization", "Bearer " + tokens.token(name,
-                            profile.getTokenUri(), secrets.resolve(profile.getClientId()),
-                            secrets.resolve(profile.getClientSecret()), profile.getScope(),
+                            profile.getTokenUri(), secret(profile.getClientId()),
+                            secret(profile.getClientSecret()), profile.getScope(),
                             fromDefinition ? hostGuard : null));
                     default -> throw new TaskFailure("HTTP_CONFIG", "unknown auth type '" + profile.getType() + "'", false);
                 }

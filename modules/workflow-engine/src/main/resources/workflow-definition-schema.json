@@ -1111,7 +1111,7 @@
               "description": "Process variable → JEXL over {status, headers, body} (body parsed when JSON)."
             },
             "auth": {
-              "description": "A named auth profile (workflow.http.auth.<name>), or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references.",
+              "description": "A named auth profile (workflow.http.auth.<name>); {credential: NAME} — a credential from the credential store (integration-credentials), applied only to the hosts it is bound to; or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references.",
               "type": [
                 "string",
                 "object",

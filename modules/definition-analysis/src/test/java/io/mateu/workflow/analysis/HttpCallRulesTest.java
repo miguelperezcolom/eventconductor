@@ -27,6 +27,15 @@ class HttpCallRulesTest {
     }
 
     @Test
+    void aStoredCredentialIsNamedAndNothingElse() {
+        assertThat(HttpCallRules.problems(http("connection", "chat", "auth", Map.of("credential", "slack-acme")), "s")).isEmpty();
+        assertThat(HttpCallRules.problems(http("connection", "chat", "auth", Map.of("credential", "no spaces")), "s"))
+                .anyMatch(p -> p.contains("credential"));
+        assertThat(HttpCallRules.problems(http("connection", "chat", "auth",
+                Map.of("credential", "slack-acme", "token", "${secret:T}")), "s")).anyMatch(p -> p.contains("credential"));
+    }
+
+    @Test
     void theRulesRefuseWhatCouldNotWorkOrWouldLeakACredential() {
         assertThat(HttpCallRules.problems(null, "s")).singleElement().asString().contains("http block");
         assertThat(HttpCallRules.problems(http(), "s")).anyMatch(p -> p.contains("exactly one of connection and url"));

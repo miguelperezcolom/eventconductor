@@ -17,6 +17,8 @@ public final class HttpCallRules {
     public static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD");
     public static final Set<String> CREDENTIAL_FIELDS = Set.of("token", "password", "value", "clientSecret", "client-secret");
     public static final Pattern SECRET_REFERENCE = Pattern.compile("^\\$\\{secret:[A-Za-z0-9_.-]+}$");
+    /** A stored credential's name, as {@code auth: { credential: NAME }} gives it. */
+    public static final Pattern CREDENTIAL_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,99}");
     private static final Pattern RETRY_ON = Pattern.compile("4xx|5xx|io|[1-5][0-9][0-9]");
 
     /** Problems with an http block; {@code http} is the block as a map (null when absent). */
@@ -55,7 +57,20 @@ public final class HttpCallRules {
             }
         }
         var auth = http.get("auth");
-        if (auth instanceof Map<?, ?> inline) {
+        if (auth instanceof Map<?, ?> named && named.containsKey("credential")) {
+            // A credential from the store: a name, nothing else beside it — the store holds the type,
+            // the secrets and the hosts it may go to.
+            var credential = named.get("credential");
+            if (credential == null || !CREDENTIAL_NAME.matcher(String.valueOf(credential)).matches()) {
+                problems.add(where + " auth.credential must be a credential's name (letters, digits, '.', '_', '-'),"
+                        + " not '" + credential + "'.");
+            }
+            if (named.size() > 1) {
+                problems.add(where + " auth with a credential takes nothing else (found "
+                        + String.join(", ", named.keySet().stream().map(String::valueOf)
+                        .filter(key -> !"credential".equals(key)).sorted().toList()) + ").");
+            }
+        } else if (auth instanceof Map<?, ?> inline) {
             inline.forEach((key, value) -> {
                 if (CREDENTIAL_FIELDS.contains(String.valueOf(key))
                         && (value == null || !SECRET_REFERENCE.matcher(String.valueOf(value)).matches())) {
@@ -64,7 +79,7 @@ public final class HttpCallRules {
                 }
             });
         } else if (auth != null && !(auth instanceof String)) {
-            problems.add(where + " auth must be a profile name or an inline block.");
+            problems.add(where + " auth must be a profile name, { credential: NAME } or an inline block.");
         }
         return problems;
     }
