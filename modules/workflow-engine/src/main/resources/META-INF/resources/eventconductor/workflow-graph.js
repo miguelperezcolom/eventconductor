@@ -989,7 +989,7 @@ function _U(p) {
     case "PUBLISH_EVENT":
       return "📣 " + (p.event?.destination || "event") + (p.awaitReply ? " " + thn(p.awaitReply) : "");
     case "HTTP_CALL":
-      return (p.http?.method || "GET") + " " + (p.http?.connection || p.http?.url || "http") + (p.awaitReply ? " " + thn(p.awaitReply) : "");
+      return (p.http?.operation ? "⧉ " + (p.http.operationTitle || p.http.operation) : (p.http?.method || "GET") + " " + (p.http?.connection || p.http?.url || "http")) + (p.awaitReply ? " " + thn(p.awaitReply) : "");
     case "LLM_CALL":
       return "✦ " + (p.llm?.connection || "llm") + (p.llm?.model ? " · " + p.llm.model : "");
     case "CONTINUE_AS_NEW":
@@ -3582,7 +3582,7 @@ let rr = class extends vP {
                     ` : ln}
                     ${p.type === "HTTP_CALL" ? D("HTTP", vn`
                         <input class="inp" readonly title="Edit the http block in the YAML"
-                               .value="${(p.http?.method || "GET") + " " + (p.http?.connection ? p.http.connection + (p.http.path || "") : p.http?.url || "")}"/>`) : ""}
+                               .value="${p.http?.operation ? (p.http.operationTitle ? p.http.operationTitle + " — " : "") + p.http.operation : (p.http?.method || "GET") + " " + (p.http?.connection ? p.http.connection + (p.http.path || "") : p.http?.url || "")}"/>`) : ""}
                     ${p.type === "AGENT" ? vn`
                         ${D("Published agent", vn`<select class="inp" ?disabled="${E || !this.agentCatalogue.length}"
                             @change="${E ? ln : (J) => {

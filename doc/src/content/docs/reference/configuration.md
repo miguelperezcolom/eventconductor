@@ -540,6 +540,15 @@ See [Stored Credentials](/guides/credentials/).
 | `workflow.credentials.service-key` | — | What standalone HTTP workers send to `/workflow/internal/credentials/{name}/access`; empty, the endpoint answers 404. |
 | `workflow.credentials.persistence` | `auto` | `auto` (the database when there is a data source), `jdbc` or `memory`. |
 
+### Connectors (`workflow.connectors.*`, in the engine with `integration-connectors`)
+
+See [Connectors](/guides/connectors/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
+| `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
+
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 
 In kafka mode that is the orchestrator itself, or the optional `llm-worker-standalone-app`; in embedded mode, the application with `worker-llm` (or `builtin-workers`).

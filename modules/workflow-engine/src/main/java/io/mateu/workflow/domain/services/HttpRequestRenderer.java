@@ -37,16 +37,24 @@ public final class HttpRequestRenderer {
         if (http == null) {
             throw new IllegalArgumentException("HTTP_CALL step '" + step.id() + "' has no http block.");
         }
-        var context = TemplateContext.of(process, step, stepExecutionId, scope);
+        Map<String, Object> context = TemplateContext.of(process, step, stepExecutionId, scope);
+        // With inputs (a connector operation's expansion), the inputs are rendered from the process first and
+        // the request's templates see them and nothing else: the operation's templates cannot reach a process
+        // variable that happens to share an input's name, and an input left out reads as null.
+        boolean withInputs = http.input() != null;
+        if (withInputs) {
+            context = renderInputs(http.input(), context);
+        }
         var request = new LinkedHashMap<String, Object>();
         request.put("method", http.method() == null ? "GET" : http.method().toUpperCase());
         request.put("connection", http.connection());
         request.put("url", http.url() == null ? null : Templates.renderText(http.url(), context));
         request.put("path", http.path() == null ? null : Templates.renderText(http.path(), context));
-        request.put("query", renderValues(http.query(), context));
-        request.put("headers", renderValues(http.headers(), context));
+        request.put("query", renderValues(http.query(), context, withInputs));
+        request.put("headers", renderValues(http.headers(), context, withInputs));
         if (http.body() != null) {
-            request.put("body", Templates.renderJson(http.body(), context));
+            var body = Templates.render(http.body(), context);
+            request.put("body", json(withInputs ? withoutNulls(body) : body));
             request.put("bodyKind", "json");
         } else if (http.bodyTemplate() != null) {
             request.put("body", Templates.renderText(http.bodyTemplate(), context));
@@ -56,6 +64,15 @@ public final class HttpRequestRenderer {
         request.put("output", http.output());
         request.put("auth", http.auth());
         request.put("retryOn", http.retryOn() == null ? List.of("5xx", "io") : http.retryOn());
+        if (http.errorWhen() != null && !http.errorWhen().isBlank()) {
+            request.put("errorWhen", http.errorWhen());
+        }
+        if (http.errors() != null && !http.errors().isEmpty()) {
+            request.put("errors", http.errors());
+        }
+        if (http.operation() != null) {
+            request.put("operation", http.operation());
+        }
         request.put("idempotencyKey", stepExecutionId);
         try {
             return JSON.writeValueAsString(request);
@@ -64,13 +81,50 @@ public final class HttpRequestRenderer {
         }
     }
 
-    private static Map<String, String> renderValues(Map<String, String> values, Map<String, Object> context) {
+    private static Map<String, Object> renderInputs(Map<String, Object> inputs, Map<String, Object> processContext) {
+        var rendered = new java.util.HashMap<String, Object>();
+        inputs.forEach((name, template) -> rendered.put(name, Templates.render(template, processContext)));
+        return rendered;
+    }
+
+    private static Map<String, String> renderValues(Map<String, String> values, Map<String, Object> context,
+                                                    boolean dropEmpty) {
         if (values == null) {
             return null;
         }
         var rendered = new LinkedHashMap<String, String>();
-        values.forEach((name, value) -> rendered.put(name, Templates.renderText(value, context)));
+        values.forEach((name, value) -> {
+            var text = Templates.renderText(value, context);
+            if (!dropEmpty || (text != null && !text.isEmpty())) {
+                rendered.put(name, text);
+            }
+        });
         return rendered;
+    }
+
+    /** A rendered body without the members whose value is null — an optional input that was not given. */
+    private static Object withoutNulls(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            var kept = new LinkedHashMap<String, Object>();
+            map.forEach((key, member) -> {
+                if (member != null) {
+                    kept.put(String.valueOf(key), withoutNulls(member));
+                }
+            });
+            return kept;
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().map(HttpRequestRenderer::withoutNulls).toList();
+        }
+        return value;
+    }
+
+    private static String json(Object value) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new Templates.TemplateException("The rendered template is not representable as JSON", e);
+        }
     }
 
     /** Definition errors of an http block: the shared structural rules, then every template expression. */
@@ -92,6 +146,19 @@ public final class HttpRequestRenderer {
         if (http.output() != null) {
             http.output().forEach((variable, expression) ->
                     checkTemplate("${" + expression + "}", where + " http.output." + variable, problems));
+        }
+        if (http.input() != null) {
+            http.input().forEach((name, template) -> checkTemplate(template, where + " http.input." + name, problems));
+        }
+        if (http.errorWhen() != null) {
+            problems.addAll(Templates.expressionProblems(http.errorWhen(), where + " http.errorWhen"));
+        }
+        if (http.errors() != null) {
+            http.errors().forEach((name, error) -> {
+                if (error != null) {
+                    problems.addAll(Templates.expressionProblems(error.when(), where + " http.errors." + name + ".when"));
+                }
+            });
         }
         return problems;
     }

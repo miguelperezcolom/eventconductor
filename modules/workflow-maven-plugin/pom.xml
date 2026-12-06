@@ -141,6 +141,12 @@
                                         <include>task-contract-schema.json</include>
                                     </includes>
                                 </resource>
+                                <resource>
+                                    <directory>${project.basedir}/../integration-connectors/src/main/resources</directory>
+                                    <includes>
+                                        <include>connector-schema.json</include>
+                                    </includes>
+                                </resource>
                             </resources>
                         </configuration>
                     </execution>

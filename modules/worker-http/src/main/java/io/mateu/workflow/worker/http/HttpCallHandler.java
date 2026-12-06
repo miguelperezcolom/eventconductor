@@ -35,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Anything else fails it with code {@code HTTP_<status>} and the start of the body as the reason;
  *       an I/O error or timeout fails it with {@code HTTP_IO}. Whether the step's {@code retries} apply
  *       is {@code retryOn} (default {@code [5xx, io]}): a failure outside it is final.</li>
+ *   <li>Named {@code errors} are checked first, on any status, in order: the first whose {@code when} holds
+ *       fails the step with its name as the code (retried only with {@code retryable: true}). Then
+ *       {@code errorWhen}, on a response the status accepted, fails it with {@code HTTP_ERROR}, final.</li>
  *   <li>The step execution id goes out as {@code Idempotency-Key}, the same on every retry of the step,
  *       so a server that honours it applies a retried call once.</li>
  * </ul>
@@ -145,12 +148,43 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         log.info("HTTP_CALL {} {} → {} in {} ms (step {})", method, redacted(uri), status,
                 (System.nanoTime() - started) / 1_000_000, context == null ? null : context.stepId());
 
-        if (!isSuccess(status, request.path("successStatus"))) {
-            var excerpt = body.length() > REASON_BODY_CHARS ? body.substring(0, REASON_BODY_CHARS) + "…" : body;
-            throw failure("HTTP_" + status, method + " " + redacted(uri) + " answered " + status
-                    + (excerpt.isBlank() ? "" : ": " + excerpt), retryable(status, retryOn));
+        var excerpt = body.length() > REASON_BODY_CHARS ? body.substring(0, REASON_BODY_CHARS) + "…" : body;
+        var answered = method + " " + redacted(uri) + " answered " + status;
+        var responseContext = responseContext(status, response.headers().map(), body);
+        // Named errors first, on any status: an API's own error, told apart by name (a catch or an incident
+        // can tell channel_not_found from a 500), retried only when the rule says so.
+        var errors = request.path("errors");
+        if (errors.isObject()) {
+            for (var entry : errors.properties()) {
+                if (holds(entry.getValue().path("when").asText(null), responseContext, "errors." + entry.getKey() + ".when")) {
+                    throw failure(entry.getKey(), answered + ", which is error '" + entry.getKey() + "'"
+                            + (excerpt.isBlank() ? "" : ": " + excerpt), entry.getValue().path("retryable").asBoolean(false));
+                }
+            }
         }
-        return outputs(request.path("output"), status, response.headers().map(), body);
+        if (!isSuccess(status, request.path("successStatus"))) {
+            throw failure("HTTP_" + status, answered + (excerpt.isBlank() ? "" : ": " + excerpt), retryable(status, retryOn));
+        }
+        var errorWhen = text(request, "errorWhen");
+        if (errorWhen != null && holds(errorWhen, responseContext, "errorWhen")) {
+            throw failure("HTTP_ERROR", answered + " but errorWhen (" + errorWhen + ") holds"
+                    + (excerpt.isBlank() ? "" : ": " + excerpt), false);
+        }
+        return outputs(request.path("output"), responseContext);
+    }
+
+    /** Whether a response rule holds; a rule that cannot be evaluated is a definition error, final. */
+    private static boolean holds(String expression, Map<String, Object> context, String where) {
+        if (expression == null || expression.isBlank()) {
+            return false;
+        }
+        Object value;
+        try {
+            value = Templates.render("${" + expression + "}", context);
+        } catch (Templates.TemplateException e) {
+            throw new TaskFailure("HTTP_OUTPUT", where + ": " + e.getMessage(), false);
+        }
+        return Boolean.TRUE.equals(value) || "true".equals(value);
     }
 
     /** Sends the request and reads its (capped) body within {@code timeout} — headers and body. */
@@ -222,7 +256,9 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             return profile(node.asText());
         }
         if (node.isObject() && node.has("credential")) {
-            return stored(node.path("credential").asText());
+            var accepts = new java.util.ArrayList<String>();
+            node.path("accepts").forEach(type -> accepts.add(type.asText()));
+            return stored(node.path("credential").asText(), accepts);
         }
         if (node.isObject()) {
             var inline = JSON.convertValue(node, HttpWorkerProperties.AuthProfile.class);
@@ -292,7 +328,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
      * A credential from the store, as headers-ready material. A missing, disabled or not-yet-authorised one
      * is final (a person has to act); a store that cannot be reached is retried.
      */
-    private ResolvedAuth stored(String name) {
+    private ResolvedAuth stored(String name, List<String> accepts) {
         var resolver = credentials.get();
         if (resolver == null) {
             throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' cannot be resolved: no credential store"
@@ -308,6 +344,12 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (!java.util.Set.of("basic", "bearer", "api-key").contains(access.type())) {
             throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' came back as '" + access.type()
                     + "', which is not headers-ready material (basic, bearer, api-key)", false);
+        }
+        if (!accepts.isEmpty() && !accepts.contains(access.type())) {
+            // A connector says which credential types its API takes: an api-key sent to an OAuth2 API is refused here
+            // rather than by the API, and the operator sees which credential is the wrong kind.
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' is " + access.type()
+                    + " material, but this call accepts " + accepts, false);
         }
         var profile = new HttpWorkerProperties.AuthProfile();
         profile.setType(access.type());
@@ -429,17 +471,22 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         return new TaskFailure(code, reason, retryable);
     }
 
-    private Map<String, Object> outputs(JsonNode output, int status, Map<String, List<String>> headers, String body) {
-        var result = new LinkedHashMap<String, Object>();
-        if (!output.isObject()) {
-            return result;
-        }
+    /** What output and error rules read: {@code {status, headers, body}}, the body parsed when it is JSON. */
+    private static Map<String, Object> responseContext(int status, Map<String, List<String>> headers, String body) {
         var context = new LinkedHashMap<String, Object>();
         context.put("status", status);
         var flatHeaders = new LinkedHashMap<String, String>();
         headers.forEach((name, values) -> flatHeaders.put(name.toLowerCase(), values.isEmpty() ? null : values.getFirst()));
         context.put("headers", flatHeaders);
         context.put("body", parsed(body));
+        return context;
+    }
+
+    private Map<String, Object> outputs(JsonNode output, Map<String, Object> context) {
+        var result = new LinkedHashMap<String, Object>();
+        if (!output.isObject()) {
+            return result;
+        }
         output.properties().forEach(entry -> {
             try {
                 result.put(entry.getKey(), Templates.render("${" + entry.getValue().asText() + "}", context));

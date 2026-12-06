@@ -50,6 +50,7 @@ public class WorkflowExecutionController {
     private final MessageApiProperties access;
     private final ObjectProvider<CallerResolver> callers;
     private final boolean enabled;
+    private ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionExpander> expanders;
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
     public WorkflowExecutionController(WorkflowTestRunService tests, ProcessOperationsService processes,
@@ -61,6 +62,12 @@ public class WorkflowExecutionController {
         this.tests = tests; this.processes = processes; this.repository = repository; this.steps = steps;
         this.snapshots = snapshots; this.validator = validator;
         this.access = access; this.callers = callers; this.enabled = enabled;
+    }
+
+    /** Import-time expanders (connectors), applied to a test run's document as to an imported one. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setExpanders(ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionExpander> expanders) {
+        this.expanders = expanders;
     }
 
     public record TestRunRequest(String runId, @Schema(type = "object") Map<String, Object> definition,
@@ -103,6 +110,14 @@ public class WorkflowExecutionController {
         var definition = json.treeToValue(source, WorkflowDefinition.class);
         definition = definition.withSteps(definition.steps().stream()
                 .map(step -> step.withWorkflowDefinitionId(definitionId)).toList());
+        if (expanders != null) {
+            try {
+                definition = io.mateu.workflow.application.out.WorkflowDefinitionExpander.expandAll(definition,
+                        expanders.orderedStream());
+            } catch (IllegalStateException error) {
+                throw new IllegalArgumentException(error.getMessage(), error);
+            }
+        }
         validator.validate(definition);
         try { definition.checkInvariants(); }
         catch (IllegalStateException error) { throw new IllegalArgumentException(error.getMessage(), error); }
@@ -169,11 +184,18 @@ public class WorkflowExecutionController {
         node.retain("id", "name", "version", "description", "steps", "layout");
         for (var step : node.withArray("steps")) {
             var agent = step.path("agent");
+            var http = step.path("http");
             ((ObjectNode) step).retain("id", "name", "type", "description", "preconditionStepId", "preconditionStepIds",
                     "preconditions", "preconditionExpression", "parallel", "compensable", "compensationStepId",
                     "onTimeoutStepId", "maxSuccessfulExecutions", "joinType", "repeat", "loopBack", "forEach", "childWorkflowDefinitionId");
             if (agent.isObject() && agent.hasNonNull("ref"))
                 ((ObjectNode) step).set("agent", json.createObjectNode().set("ref", agent.get("ref")));
+            // A connector operation is what the step does, not how: its name and title, never the request.
+            if (http.isObject() && http.hasNonNull("operation")) {
+                var shown = json.createObjectNode().put("operation", http.get("operation").asText());
+                if (http.hasNonNull("operationTitle")) shown.put("operationTitle", http.get("operationTitle").asText());
+                ((ObjectNode) step).set("http", shown);
+            }
         }
         return json.convertValue(node, new com.fasterxml.jackson.core.type.TypeReference<>() {});
     }

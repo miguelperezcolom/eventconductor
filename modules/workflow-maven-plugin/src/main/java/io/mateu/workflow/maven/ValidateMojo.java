@@ -61,6 +61,14 @@ public class ValidateMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project.basedir}/src/main/resources/tasks")
     File tasksDirectory;
 
+    /**
+     * Directory holding connectors ({@code .ecconnector}): validated, and what an HTTP_CALL step's
+     * {@code operation} is checked against — together with the connectors on this plugin's own classpath
+     * ({@code connectors/**}, e.g. a connector pack added to the plugin's {@code <dependencies>}).
+     */
+    @Parameter(defaultValue = "${project.basedir}/src/main/resources/connectors")
+    File connectorsDirectory;
+
     /** Validate workflow definitions. */
     @Parameter(property = "eventconductor.validate.workflows", defaultValue = "true")
     boolean validateWorkflows;
@@ -100,6 +108,7 @@ public class ValidateMojo extends AbstractMojo {
         List<String> failures = new ArrayList<>();
         int validated = 0;
 
+        validated += validateConnectors(validator, failures);
         if (validateWorkflows) {
             validated += validateDirectory(validator, SpecValidator.Kind.WORKFLOW, workflowsDirectory, failures);
             validated += validateCronFiles(validator, failures);
@@ -133,6 +142,36 @@ public class ValidateMojo extends AbstractMojo {
         }
 
         getLog().info("EventConductor: " + validated + " definition(s) validated successfully.");
+    }
+
+    /** Validates the project's connectors and makes the valid ones nameable by the workflows validated next. */
+    private int validateConnectors(SpecValidator validator, List<String> failures) throws MojoExecutionException {
+        if (connectorsDirectory == null || !connectorsDirectory.isDirectory()) {
+            return 0;
+        }
+        List<Path> files;
+        try (Stream<Path> walk = Files.walk(connectorsDirectory.toPath())) {
+            files = walk.filter(Files::isRegularFile)
+                    .filter(file -> file.getFileName().toString().endsWith(ClasspathConnectors.SUFFIX)).sorted().toList();
+        } catch (IOException e) {
+            throw new MojoExecutionException("Could not scan " + connectorsDirectory, e);
+        }
+        for (Path file : files) {
+            JsonNode document;
+            try {
+                document = YAML.readTree(file.toFile());
+            } catch (IOException e) {
+                failures.add(file + ": could not parse (" + e.getMessage() + ")");
+                continue;
+            }
+            List<String> violations = validator.validate(SpecValidator.Kind.CONNECTOR, document);
+            if (violations.isEmpty()) {
+                validator.addConnector(document);
+            } else {
+                failures.add(file + ":\n  - " + String.join("\n  - ", violations));
+            }
+        }
+        return files.size();
     }
 
     private int validateDirectory(SpecValidator validator, SpecValidator.Kind kind, File directory,

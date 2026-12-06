@@ -40,7 +40,9 @@ public class SpecValidator {
         /** A {@code cron.yaml} / {@code cron.yml} schedule file next to the workflow definitions. */
         CRON("schemas/cron-schema.json"),
         /** An {@code events.yaml} / {@code events.yml} event-trigger file next to the workflow definitions. */
-        EVENTS("schemas/events-schema.json");
+        EVENTS("schemas/events-schema.json"),
+        /** A connector ({@code .ecconnector}): one HTTP API's typed operations (integration-connectors). */
+        CONNECTOR("schemas/connector-schema.json");
 
         final String schemaResource;
 
@@ -55,6 +57,13 @@ public class SpecValidator {
     private final Schema taskSchema;
     private final Schema cronSchema;
     private final Schema eventsSchema;
+    private final Schema connectorSchema;
+    /**
+     * The connectors an HTTP_CALL step's {@code operation} is checked against, by id and version: those on this
+     * plugin's classpath ({@code connectors/**}, e.g. a connector pack added as a plugin dependency) and those
+     * {@link #addConnector added} from the project.
+     */
+    private final Map<String, java.util.TreeMap<Integer, Map<?, ?>>> connectors = new java.util.HashMap<>();
     // parse-only engine; expressions are never evaluated during validation.
     private final JexlEngine jexl = new JexlBuilder().create();
 
@@ -65,6 +74,30 @@ public class SpecValidator {
         this.taskSchema = loadSchema(Kind.TASK.schemaResource);
         this.cronSchema = loadSchema(Kind.CRON.schemaResource);
         this.eventsSchema = loadSchema(Kind.EVENTS.schemaResource);
+        this.connectorSchema = loadSchema(Kind.CONNECTOR.schemaResource);
+        ClasspathConnectors.scan(SpecValidator.class.getClassLoader()).forEach(this::addConnector);
+    }
+
+    /**
+     * Makes {@code connector} one an operation can name, when it is valid (an invalid one is reported where it
+     * is validated, as a {@link Kind#CONNECTOR}). The same id and version twice: the first stays.
+     */
+    public void addConnector(JsonNode connector) {
+        if (connector == null || !connector.isObject() || !validate(Kind.CONNECTOR, connector).isEmpty()) {
+            return;
+        }
+        Map<?, ?> document = TEMPLATE_READER.convertValue(connector, Map.class);
+        connectors.computeIfAbsent(connector.get("id").asText(), id -> new java.util.TreeMap<>())
+                .putIfAbsent(connector.get("version").asInt(), document);
+    }
+
+    /** The connector an operation reference names (the latest version when it names none), or null. */
+    private Map<?, ?> connector(io.mateu.workflow.analysis.ConnectorRules.Reference reference) {
+        var versions = connectors.get(reference.connector());
+        if (versions == null || versions.isEmpty()) {
+            return null;
+        }
+        return reference.version() == null ? versions.lastEntry().getValue() : versions.get(reference.version());
     }
 
     private static Schema loadSchema(String resource) {
@@ -105,6 +138,10 @@ public class SpecValidator {
             case EVENTS -> {
                 addSchemaViolations(eventsSchema, document, violations);
                 addEventSemantics(document, violations);
+            }
+            case CONNECTOR -> {
+                addSchemaViolations(connectorSchema, document, violations);
+                addConnectorSemantics(document, violations);
             }
         }
         return violations;
@@ -586,8 +623,21 @@ public class SpecValidator {
                 @SuppressWarnings("unchecked")
                 var httpMap = http == null || !http.isObject() ? null
                         : (java.util.Map<String, Object>) TEMPLATE_READER.convertValue(http, java.util.Map.class);
-                violations.addAll(io.mateu.workflow.analysis.HttpCallRules.problems(httpMap, "HTTP_CALL step '" + id + "'"));
+                violations.addAll(io.mateu.workflow.analysis.HttpCallRules.problems(httpMap, "HTTP_CALL step '" + id + "'", true));
+                if (httpMap != null && io.mateu.workflow.analysis.HttpCallRules.isUnexpandedOperation(httpMap)) {
+                    var reference = io.mateu.workflow.analysis.ConnectorRules.reference(String.valueOf(httpMap.get("operation")));
+                    if (reference != null) {
+                        violations.addAll(io.mateu.workflow.analysis.ConnectorRules.useProblems(httpMap, connector(reference),
+                                "HTTP_CALL step '" + id + "'"));
+                    }
+                }
                 if (httpMap != null) {
+                    JsonNode input = http.get("input");
+                    if (input != null && input.isObject()) {
+                        input.properties().forEach(entry -> checkTemplate(entry.getValue(),
+                                "step '" + id + "' http.input." + entry.getKey(), violations));
+                    }
+                    checkResponseRules(http, "step '" + id + "' http", violations);
                     for (var field : List.of("url", "path", "query", "headers", "body", "bodyTemplate")) {
                         var value = http.get(field);
                         if (value != null && !value.toString().contains("${secret:")) {
@@ -785,6 +835,50 @@ public class SpecValidator {
                 checkTemplate(publishEvent.get("key"), where + ".publishEvent.key", violations);
             }
         }
+    }
+
+    /** {@code errorWhen} and named {@code errors}: expressions over the response, on a step or a connector operation. */
+    private void checkResponseRules(JsonNode block, String where, List<String> violations) {
+        JsonNode errorWhen = block.get("errorWhen");
+        if (errorWhen != null && errorWhen.isTextual()) {
+            checkJexl(errorWhen.asText(), where + ".errorWhen", violations);
+        }
+        JsonNode errors = block.get("errors");
+        if (errors != null && errors.isObject()) {
+            errors.properties().forEach(entry -> {
+                JsonNode when = entry.getValue().get("when");
+                if (when != null && when.isTextual()) {
+                    checkJexl(when.asText(), where + ".errors." + entry.getKey() + ".when", violations);
+                }
+            });
+        }
+    }
+
+    /** A connector: the shared rules (definition-analysis {@code ConnectorRules}), then its templates and expressions. */
+    private void addConnectorSemantics(JsonNode connector, List<String> violations) {
+        Map<?, ?> document = TEMPLATE_READER.convertValue(connector, Map.class);
+        violations.addAll(io.mateu.workflow.analysis.ConnectorRules.documentProblems(document, "connector"));
+        JsonNode operations = connector.get("operations");
+        if (operations == null || !operations.isObject()) {
+            return;
+        }
+        operations.properties().forEach(entry -> {
+            var where = "connector operation '" + entry.getKey() + "'";
+            JsonNode operation = entry.getValue();
+            for (var field : List.of("path", "query", "headers", "body", "bodyTemplate")) {
+                checkTemplate(operation.get(field), where + " " + field, violations);
+            }
+            JsonNode output = operation.get("output");
+            if (output != null && output.isObject()) {
+                output.properties().forEach(out -> {
+                    JsonNode from = out.getValue().get("from");
+                    if (from != null && from.isTextual()) {
+                        checkJexl(from.asText(), where + " output '" + out.getKey() + "'", violations);
+                    }
+                });
+            }
+            checkResponseRules(operation, where, violations);
+        });
     }
 
     private void checkTemplate(JsonNode template, String where, List<String> violations) {

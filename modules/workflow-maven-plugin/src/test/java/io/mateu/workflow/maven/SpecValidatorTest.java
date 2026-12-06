@@ -1004,6 +1004,91 @@ class SpecValidatorTest {
     }
 
     @Test
+    void aConnectorOperationIsCheckedAgainstTheConnectorsOnTheClasspath() throws Exception {
+        // connectors/slack.ecconnector and github.ecconnector are on the test classpath, as a pack would be.
+        var good = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "notify", "type": "HTTP_CALL", "name": "Notify", "preconditionStepId": "start",
+                   "http": {"operation": "slack/chat.postMessage", "auth": {"credential": "slack-acme"},
+                            "input": {"channel": "#bookings", "text": "Booking ${bookingId} confirmed"},
+                            "output": {"messageTs": "ts"},
+                            "errors": {"archived": {"when": "body.error == 'is_archived'"}}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "a", "type": "HTTP_CALL", "name": "A", "preconditionStepId": "start",
+                   "http": {"operation": "slack/chat.postMessage", "method": "GET",
+                            "input": {"channel": "${room +}", "colour": "red"}, "errorWhen": "body.ok =="}},
+                  {"id": "b", "type": "HTTP_CALL", "name": "B", "preconditionStepId": "a",
+                   "http": {"operation": "jira/issues.create"}},
+                  {"id": "c", "type": "HTTP_CALL", "name": "C", "preconditionStepId": "b",
+                   "http": {"operation": "github@1/issues.close"}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("which defines method"))
+                .anyMatch(v -> v.contains("must give input 'text'"))
+                .anyMatch(v -> v.contains("gives input 'colour'"))
+                .anyMatch(v -> v.contains("http.input.channel"))
+                .anyMatch(v -> v.contains("http.errorWhen"))
+                .anyMatch(v -> v.contains("connector 'jira'"))
+                .anyMatch(v -> v.contains("'issues.close'"));
+    }
+
+    @Test
+    void aConnectorFileIsValidatedAndThenNameable() throws Exception {
+        var mapper = new YAMLMapper();
+        var connector = mapper.readTree("""
+                id: frontdesk
+                version: 2
+                title: Front desk
+                baseUrl: https://frontdesk.example.com/api
+                auth: { types: [api-key] }
+                operations:
+                  guests.notify:
+                    title: Notify a guest
+                    method: POST
+                    path: /guests/${guestId}/notifications
+                    input:
+                      guestId: { type: string, required: true }
+                      message: { type: string, required: true }
+                    body: { message: "${message}" }
+                    output:
+                      notificationId: { from: body.id }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CONNECTOR, connector)).isEmpty();
+        var step = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "tell", "type": "HTTP_CALL", "name": "Tell the guest", "preconditionStepId": "start",
+                   "http": {"operation": "frontdesk/guests.notify", "input": {"guestId": "${guestId}", "message": "Hi"}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, step)).anyMatch(v -> v.contains("'frontdesk'"));
+        validator.addConnector(connector);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, step)).isEmpty();
+
+        var broken = mapper.readTree("""
+                id: frontdesk
+                version: 3
+                baseUrl: https://frontdesk.example.com/api
+                operations:
+                  guests.notify:
+                    path: /guests/${guest}
+                    colour: red
+                    errorWhen: "status =="
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CONNECTOR, broken))
+                .anyMatch(v -> v.contains("colour"))
+                .anyMatch(v -> v.contains("references 'guest'"))
+                .anyMatch(v -> v.contains("errorWhen"));
+    }
+
+    @Test
     void llmCallsAreCheckedByTheSharedRulesAndTheirTemplatesParsed() throws Exception {
         var good = json("""
                 {"id": "l", "name": "L", "version": 1, "steps": [

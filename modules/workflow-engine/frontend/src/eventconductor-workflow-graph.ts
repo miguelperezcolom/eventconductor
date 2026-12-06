@@ -98,7 +98,9 @@ interface WorkflowStep {
     /** PUBLISH_EVENT only: the event to publish. */
     event?: { destination?: string; type?: string; key?: string };
     /** HTTP_CALL only: the request to make. */
-    http?: { connection?: string; url?: string; method?: string; path?: string };
+    http?: { connection?: string; url?: string; method?: string; path?: string;
+        /** A connector operation (<connector>@<version>/<operation>), and its title — set on import. */
+        operation?: string; operationTitle?: string };
     agent?: {ref: string; taskPrompt?: string; input?: unknown; mcp?: string[]; rag?: string[]; peers?: string[]; outputVariable: string;
         /** Lets taskPrompt/input read the definition's sensitive variables; task context, kept when the agent changes. */
         allowSensitiveVariables?: boolean};
@@ -945,7 +947,9 @@ function badgeOf(step: WorkflowStep): string {
             : step.replyTemplate !== undefined && step.replyTemplate !== null ? "template" : "REPLY");
         case "PUBLISH_EVENT": return "📣 " + (step.event?.destination || "event")
             + (step.awaitReply ? " " + describeAwaitReply(step.awaitReply) : "");
-        case "HTTP_CALL": return (step.http?.method || "GET") + " " + (step.http?.connection || step.http?.url || "http")
+        case "HTTP_CALL": return (step.http?.operation
+                ? "⧉ " + (step.http.operationTitle || step.http.operation)
+                : (step.http?.method || "GET") + " " + (step.http?.connection || step.http?.url || "http"))
             + (step.awaitReply ? " " + describeAwaitReply(step.awaitReply) : "");
         case "LLM_CALL": return "✦ " + (step.llm?.connection || "llm") + (step.llm?.model ? " · " + step.llm.model : "");
         case "CONTINUE_AS_NEW": return "↻ " + (step.continueAsNew?.version === "latest" ? "latest" : "same version");
@@ -5111,7 +5115,8 @@ export class MateuWorkflowElk extends LitElement {
                     ` : nothing}
                     ${step.type === "HTTP_CALL" ? field("HTTP", html`
                         <input class="inp" readonly title="Edit the http block in the YAML"
-                               .value="${(step.http?.method || "GET") + " " + (step.http?.connection
+                               .value="${step.http?.operation ? (step.http.operationTitle ? step.http.operationTitle + " — " : "")
+                                   + step.http.operation : (step.http?.method || "GET") + " " + (step.http?.connection
                                    ? step.http.connection + (step.http.path || "") : (step.http?.url || ""))}"/>`) : ""}
                     ${step.type === "AGENT" ? html`
                         ${field("Published agent", html`<select class="inp" ?disabled="${ro || !this.agentCatalogue.length}"

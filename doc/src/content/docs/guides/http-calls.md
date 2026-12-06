@@ -45,6 +45,8 @@ Or with an absolute URL:
     # auth: { credential: partner-api }              # or a stored credential (integration-credentials)
 ```
 
+For a known API, a [connector](/guides/connectors/) writes the request for you: `http: { operation: slack/chat.postMessage, input: {...} }`.
+
 ## How it runs
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:
@@ -57,6 +59,20 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 - A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name.
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.
+- **`errorWhen`** fails a response the status accepted — for the APIs that answer `200` with `{"ok": false}`. It is a JEXL over the same `{status, headers, body}`, and the failure (`HTTP_ERROR`) is final.
+- **Named `errors`** tell an API's own errors apart: checked in order on every response, before the status, the first whose `when` holds fails the step with **its name as the error code** — so the Errors tab, incidents and alerts say `channel_not_found`, not `HTTP_200`. It is retried only with `retryable: true`.
+
+  ```yaml
+  http:
+    connection: chat
+    method: POST
+    path: /chat.postMessage
+    body: { channel: "#bookings", text: "Booking ${bookingId} confirmed" }
+    errorWhen: "body.ok == false"
+    errors:
+      channel_not_found: { when: "body.error == 'channel_not_found'" }
+      ratelimited: { when: "status == 429", retryable: true }
+  ```
 - Every retry of a step sends the same **`Idempotency-Key`** (the step execution id), so a server that honours it applies a retried charge once. A connection can rename the header or turn it off (`idempotency-header: none`).
 
 ## Not creating duplicates in the target system

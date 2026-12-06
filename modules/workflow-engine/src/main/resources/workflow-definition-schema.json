@@ -1021,7 +1021,7 @@
             "null"
           ],
           "additionalProperties": false,
-          "description": "HTTP_CALL only: the request, rendered from the process state by the engine and made by the built-in http-call worker task. Exactly one of connection and url.",
+          "description": "HTTP_CALL only: the request, rendered from the process state by the engine and made by the built-in http-call worker task. Exactly one of connection and url — or a connector operation, which is expanded into them on import.",
           "properties": {
             "connection": {
               "type": [
@@ -1111,7 +1111,7 @@
               "description": "Process variable → JEXL over {status, headers, body} (body parsed when JSON)."
             },
             "auth": {
-              "description": "A named auth profile (workflow.http.auth.<name>); {credential: NAME} — a credential from the credential store (integration-credentials), applied only to the hosts it is bound to; or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references.",
+              "description": "A named auth profile (workflow.http.auth.<name>); {credential: NAME} — a credential from the credential store (integration-credentials), applied only to the hosts it is bound to (accepts: [bearer, ...] limits the types it may be — a connector sets it); or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references.",
               "type": [
                 "string",
                 "object",
@@ -1127,6 +1127,36 @@
                 "type": "string"
               },
               "description": "Failures the step's retries apply to: 5xx, 4xx, io or specific codes. Default [5xx, io] — a 4xx is not retried."
+            },
+            "errorWhen": {
+              "type": ["string", "null"],
+              "description": "A JEXL over {status, headers, body} that fails a response the status accepted — an API that answers 200 with ok: false. Final; the failure's code is HTTP_ERROR."
+            },
+            "errors": {
+              "type": ["object", "null"],
+              "description": "Named errors, checked in order on every response before the status: the first whose when holds fails the step with its name as the error code. Retried only with retryable: true.",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["when"],
+                "properties": {
+                  "when": {"type": "string", "description": "JEXL over {status, headers, body}."},
+                  "retryable": {"type": ["boolean", "null"], "default": false}
+                }
+              }
+            },
+            "operation": {
+              "type": ["string", "null"],
+              "pattern": "^[a-z0-9][a-z0-9_.-]*(@[1-9][0-9]*)?/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "description": "A connector operation, <connector>[@<version>]/<operation> (integration-connectors): expanded on import into the request (method, url or path, query, headers, body, output, errors) and pinned to a version. Leave method, url, path, query, headers and body out — the operation defines them; connection, auth, input, output, retryOn, successStatus, errorWhen and errors stay yours."
+            },
+            "operationTitle": {
+              "type": ["string", "null"],
+              "description": "Set on import by the connector expansion (\"<connector> · <operation>\"), for the graph. Not written by hand."
+            },
+            "input": {
+              "type": ["object", "null"],
+              "description": "Named values (templates over the process). With a connector operation, its inputs. When present, the request's own templates are rendered over these inputs only; an input that renders to null leaves its body member, query parameter or header out."
             }
           }
         },

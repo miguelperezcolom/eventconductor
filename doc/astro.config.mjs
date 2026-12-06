@@ -104,6 +104,7 @@ export default defineConfig({
 						{ label: 'Asynchronous Request/Response', slug: 'guides/request-response' },
 						{ label: 'HTTP Calls', slug: 'guides/http-calls' },
 						{ label: 'Stored Credentials', slug: 'guides/credentials' },
+						{ label: 'Connectors', slug: 'guides/connectors' },
 						{ label: 'LLM Calls', slug: 'guides/llm-calls' },
 						{ label: 'Agents in Workflows', slug: 'guides/workflow-agents' },
 						{ label: 'AI Usage and Cost', slug: 'guides/ai-usage-and-cost' },

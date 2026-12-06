@@ -333,8 +333,21 @@ merged into the sample.
   opt-in "Integrations" menu contributed by the modules.
 - [ ] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
   `NEEDS_REAUTH`, incidents.
-- [ ] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
+- [x] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
   named errors on `HTTP_CALL`, validation (engine + Maven plugin), graph, admin page, MCP.
+  *Done:* module `integration-connectors` (model, parser, versioned in-memory registry loaded from
+  `classpath*:connectors/**/*.ecconnector` — where P6's pack contributes — and `workflow.connectors.directories`;
+  `ConnectorResolver`; MCP `listConnectors` / `describeConnectorOperation`; read-only REST; `connector-schema.json`;
+  Slack and GitHub fixtures). Engine: `WorkflowDefinitionExpander` SPI run by `TaskReferenceResolver` on every import
+  path and by IDE test runs; `http.operation` / `operationTitle` / `input` (inputs rendered first, request templates
+  over them only, an input not given left out). `HTTP_CALL` `errorWhen` + named `errors` (worker-http) and
+  `auth: { credential, accepts }`. `ConnectorRules` in definition-analysis on the generic form, shared with
+  `eventconductor:validate` (`connectorsDirectory` + the plugin's classpath). Graph shows "Slack · Post a message".
+  Guide *Connectors*. *Deferred:* the console "Integrations" menu (Connectors + Credentials pages) — the menus are
+  annotation-built fields (`WorkflowAdminMenu`); making them contributable means moving them to Mateu's
+  `MenuSupplier`, which changes how the console shell routes and hydrates the engine's app (a UI change with its
+  own UI e2e), so it is its own PR; REST and MCP cover listing meanwhile. Connectors from git import (point
+  `workflow.connectors.directories` at a checkout meanwhile); IDE completion of `operation:` / `input:` keys.
 - [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
 - [ ] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
   shipped in 2.44.0.)

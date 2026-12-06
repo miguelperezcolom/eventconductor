@@ -93,6 +93,13 @@
             <version>1.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- Connector operations expanded into HTTP_CALL on import (connectors/*.ecconnector in test resources). -->
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-connectors</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
         <!-- The built-in http-call task, driven through the engine against a local server. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

@@ -107,6 +107,7 @@ src/main/resources/workflows/order.ec.yaml:
 | `formsDirectory` | | `${basedir}/src/main/resources/forms` | Form definitions directory (validated only; forms ship via forms directory/git import). |
 | `rulesDirectory` | | `${basedir}/src/main/resources/rules` | Rule definitions directory. |
 | `tasksDirectory` | | `${basedir}/src/main/resources/tasks` | Task contracts directory. |
+| `connectorsDirectory` | | `${basedir}/src/main/resources/connectors` | Connectors (`.ecconnector`): validated, and what an `HTTP_CALL` step's `operation` is checked against — with the connectors on the plugin's own classpath (add a connector pack to the plugin's `<dependencies>`). See [Connectors](/guides/connectors/). |
 | `validateWorkflows` | `eventconductor.validate.workflows` | `true` | Validate workflows. |
 | `validateForms` | `eventconductor.validate.forms` | `true` | Validate forms. |
 | `validateRules` | `eventconductor.validate.rules` | `true` | Validate rules. |

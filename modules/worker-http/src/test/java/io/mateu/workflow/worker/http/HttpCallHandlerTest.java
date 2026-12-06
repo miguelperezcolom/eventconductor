@@ -152,6 +152,42 @@ class HttpCallHandlerTest {
     }
 
     @Test
+    void errorWhenFailsAnAcceptedResponseAndNamedErrorsComeFirstUnderTheirName() throws Exception {
+        routes.put("/api/post", (e, b) -> reply(e, 200, b.contains("ghost")
+                ? "{\"ok\":false,\"error\":\"channel_not_found\"}"
+                : b.contains("busy") ? "{\"ok\":false,\"error\":\"busy\"}" : "{\"ok\":true,\"ts\":\"1.2\"}"));
+        routes.put("/api/limited", (e, b) -> reply(e, 429, "{\"ok\":false,\"error\":\"ratelimited\"}"));
+        var rules = "\"errorWhen\":\"body.ok == false\",\"errors\":{"
+                + "\"channel_not_found\":{\"when\":\"body.error == 'channel_not_found'\"},"
+                + "\"ratelimited\":{\"when\":\"status == 429\",\"retryable\":true}},\"output\":{\"ts\":\"body.ts\"}";
+
+        assertThat(call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\",\"body\":\"{}\"," + rules + "}"))
+                .containsEntry("ts", "1.2");
+        assertThatThrownBy(() -> call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\","
+                + "\"body\":\"{\\\"channel\\\":\\\"ghost\\\"}\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("channel_not_found");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("error 'channel_not_found'");
+                });
+        assertThatThrownBy(() -> call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\","
+                + "\"body\":\"{\\\"channel\\\":\\\"busy\\\"}\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_ERROR");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("errorWhen").contains("busy");
+                });
+        // A named error applies on any status: a 429 is told apart, and retried because the rule says so.
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/limited\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("ratelimited");
+                    assertThat(f.retryable()).isTrue();
+                });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/post\",\"errorWhen\":\"body.ok ==\"}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_OUTPUT"));
+    }
+
+    @Test
     void successStatusDecidesWhatCompletes() throws Exception {
         routes.put("/api/gone", (e, b) -> reply(e, 404, ""));
         assertThat(call("{\"connection\":\"local\",\"path\":\"/gone\",\"successStatus\":[404],\"output\":{\"s\":\"status\"}}"))
@@ -327,6 +363,23 @@ class HttpCallHandlerTest {
                     assertThat(f.retryable()).isFalse();
                 });
         assertThat(seen).hasSize(1);
+    }
+
+    @Test
+    void aCredentialOfATypeTheCallDoesNotAcceptIsRefusedBeforeTheCall() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{}"));
+        handler = storedCredentialsHandler(name -> io.mateu.workflow.worker.api.credentials.CredentialAccess.apiKey(name,
+                "X-Key", "k", null, List.of("127.0.0.1")));
+
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"key\",\"accepts\":[\"bearer\"]}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("api-key").contains("[bearer]");
+                });
+        assertThat(seen).isEmpty();
+        call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"key\",\"accepts\":[\"bearer\",\"api-key\"]}}");
+        assertThat(lastHeaders().get("X-key")).containsExactly("k");
     }
 
     @Test

@@ -1,0 +1,49 @@
+id: github
+version: 1
+title: GitHub
+description: Issues and comments on GitHub repositories (REST API v3).
+docs: https://docs.github.com/rest
+baseUrl: https://api.github.com
+auth:
+  types: [bearer, oauth2-authorization-code]
+  scopes: [repo]
+operations:
+  issues.create:
+    title: Open an issue
+    method: POST
+    path: /repos/${owner}/${repo}/issues
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    input:
+      owner: { type: string, required: true }
+      repo: { type: string, required: true }
+      title: { type: string, required: true }
+      body: { type: string }
+      labels: { type: array, default: [] }
+    body:
+      title: "${title}"
+      body: "${body}"
+      labels: "${labels}"
+    successStatus: [201]
+    output:
+      issueNumber: { type: integer, from: "body.number" }
+      issueUrl: { type: string, from: "body.html_url" }
+    errors:
+      repository_not_found: { when: "status == 404" }
+      validation_failed: { when: "status == 422" }
+  issues.comment:
+    title: Comment on an issue
+    method: POST
+    path: /repos/${owner}/${repo}/issues/${number}/comments
+    headers:
+      Accept: application/vnd.github+json
+    input:
+      owner: { type: string, required: true }
+      repo: { type: string, required: true }
+      number: { type: integer, required: true }
+      body: { type: string, required: true }
+    body: { body: "${body}" }
+    successStatus: [201]
+    output:
+      commentUrl: { type: string, from: "body.html_url" }

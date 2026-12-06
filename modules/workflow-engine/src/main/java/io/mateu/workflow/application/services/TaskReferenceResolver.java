@@ -5,7 +5,6 @@ import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import io.mateu.workflow.tasks.TaskContract;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
@@ -20,13 +19,31 @@ import org.springframework.stereotype.Service;
  * the same check the Maven plugin makes at build time is enforced here at load time.
  */
 @Service
-@RequiredArgsConstructor
 public class TaskReferenceResolver {
 
     private final TaskContractRepository taskContractRepository;
+    /** Import-time expanders contributed by opt-in modules (connectors); none in the engine itself. */
+    private final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionExpander> expanders;
 
-    /** Returns a copy of {@code definition} with every ACTION step's task reference pinned. */
-    public WorkflowDefinition resolve(WorkflowDefinition definition) {
+    public TaskReferenceResolver(TaskContractRepository taskContractRepository) {
+        this(taskContractRepository, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public TaskReferenceResolver(TaskContractRepository taskContractRepository,
+                                 org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionExpander> expanders) {
+        this.taskContractRepository = taskContractRepository;
+        this.expanders = expanders;
+    }
+
+    /**
+     * Returns a copy of {@code definition} expanded by every {@link io.mateu.workflow.application.out.WorkflowDefinitionExpander}
+     * (a connector operation into its request, say) and with every ACTION step's task reference pinned. Every
+     * import path calls it before the definition is validated and saved.
+     */
+    public WorkflowDefinition resolve(WorkflowDefinition imported) {
+        final WorkflowDefinition definition = expanders == null || imported == null ? imported
+                : io.mateu.workflow.application.out.WorkflowDefinitionExpander.expandAll(imported, expanders.orderedStream());
         if (definition == null || definition.steps() == null || definition.steps().isEmpty()) {
             return definition;
         }

@@ -50,4 +50,51 @@ class HttpCallRulesTest {
                 .anyMatch(p -> p.contains("only allowed in an inline auth"));
         assertThat(HttpCallRules.problems(http("connection", "c", "auth", 42), "s")).anyMatch(p -> p.contains("profile name"));
     }
+
+    @Test
+    void namedErrorsAndErrorWhenHaveAShape() {
+        assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "errorWhen", "body.ok == false",
+                "errors", Map.of("channel_not_found", Map.of("when", "body.error == 'x'", "retryable", false))), "s")).isEmpty();
+        assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "errors",
+                Map.of("not a name", Map.of("when", "true"), "missing", Map.of("retryable", "yes"))), "s"))
+                .anyMatch(p -> p.contains("error name 'not a name'"))
+                .anyMatch(p -> p.contains("errors.missing must define when"));
+        assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "errorWhen", ""), "s"))
+                .anyMatch(p -> p.contains("errorWhen"));
+        assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "auth",
+                Map.of("credential", "gh", "accepts", List.of("bearer", "oauth2"))), "s"))
+                .anyMatch(p -> p.contains("auth.accepts"));
+        assertThat(HttpCallRules.problems(http("url", "https://a.b/c", "auth",
+                Map.of("credential", "gh", "accepts", List.of("bearer"))), "s")).isEmpty();
+    }
+
+    @Test
+    void aConnectorOperationIsCheckedAsWrittenAndRefusedUnexpandedAtRunTime() {
+        var step = http("operation", "slack/chat.postMessage", "auth", Map.of("credential", "slack-acme"),
+                "input", Map.of("channel", "#bookings"));
+        assertThat(HttpCallRules.problems(step, "s", true)).isEmpty();
+        assertThat(HttpCallRules.problems(step, "s")).singleElement().asString().contains("was not expanded");
+        assertThat(HttpCallRules.problems(http("operation", "Slack chat", "url", null), "s", true))
+                .anyMatch(p -> p.contains("is not <connector>[@<version>]/<operation>"));
+        assertThat(HttpCallRules.problems(http("operation", "slack@2/chat.postMessage", "method", "GET",
+                "body", Map.of(), "input", "text"), "s", true))
+                .anyMatch(p -> p.contains("which defines method"))
+                .anyMatch(p -> p.contains("which defines body"))
+                .anyMatch(p -> p.contains("input must be a map"));
+        assertThat(HttpCallRules.problems(http("operation", "slack/chat.postMessage",
+                "input", Map.of("text", "${secret:T}")), "s", true)).anyMatch(p -> p.contains("${secret:"));
+        // Expanded: the operation stays beside the request, which is checked as any other.
+        assertThat(HttpCallRules.problems(http("operation", "slack@1/chat.postMessage",
+                "url", "https://slack.com/api/chat.postMessage", "method", "POST", "input", Map.of()), "s")).isEmpty();
+    }
+
+    @Test
+    void malformedInputAndErrorsAreRefused() {
+        assertThat(HttpCallRules.problems(http("url", "https://a.b", "input", "x", "errors", "boom"), "s"))
+                .anyMatch(p -> p.contains("input must be a map"))
+                .anyMatch(p -> p.contains("errors must map"));
+        assertThat(HttpCallRules.problems(http("url", "https://a.b", "errors",
+                Map.of("e", Map.of("when", "true", "retryable", "maybe"))), "s"))
+                .anyMatch(p -> p.contains("retryable must be true or false"));
+    }
 }
