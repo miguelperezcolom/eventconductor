@@ -579,12 +579,8 @@
     "EventTrigger": {
       "title": "EventTrigger",
       "type": "object",
-      "description": "One event trigger: when a domain event of type arrives on destination and filter holds, the engine starts a process of this definition with variables as its initial variables. While the definition is ACTIVE and the trigger is not paused (Workflow → Events, REST or MCP); a PAUSED definition's process is created already paused, as for a schedule; a DISABLED or ARCHIVED definition starts nothing. Idempotent: the same event (CloudEvents source + id) starts at most one process per trigger, whatever the channel and however many times it is delivered.",
+      "description": "One event trigger: when a domain event of type arrives on destination and filter holds, the engine starts a process of this definition with variables as its initial variables. While the definition is ACTIVE and the trigger is not paused (Workflow → Events, REST or MCP); a PAUSED definition's process is created already paused, as for a schedule; a DISABLED or ARCHIVED definition starts nothing. Idempotent: the same event (CloudEvents source + id) starts at most one process per trigger, whatever the channel and however many times it is delivered. A polling trigger declares poll instead of destination and type: for a system that cannot push, the engine polls it on an interval (through the HTTP worker, task http-poll@1) and every item seen for the first time is an event for this trigger (data = the item) — the same filter, businessKey, variables and startPolicy apply. Polls run where the integration-polling module is installed.",
       "additionalProperties": false,
-      "required": [
-        "destination",
-        "type"
-      ],
       "properties": {
         "id": {
           "type": [
@@ -596,15 +592,24 @@
           "description": "Optional name of the trigger (letters, digits, '.', '_', '-'), unique in the definition. A pause is kept under it and the default business key carries it. Absent means derived from the type (com.acme.booking.created; a second trigger with the same type gets -2)."
         },
         "destination": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "minLength": 1,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-          "description": "A logical destination, mapped to a topic by workflow.events.destinations.<name>.topic — the same names PUBLISH_EVENT publishes to, never a topic itself. In kafka mode the engine consumes the topics of the destinations that some trigger or onEvent names (consumer group workflow.events.consumer.group); events also arrive through POST /workflow/api/events/{destination}, the publishInboundEvent MCP tool, the embedded InboundEventService and, in embedded mode, from this engine's own PUBLISH_EVENT steps."
+          "description": "Event triggers: a logical destination logical destination, mapped to a topic by workflow.events.destinations.<name>.topic — the same names PUBLISH_EVENT publishes to, never a topic itself. In kafka mode the engine consumes the topics of the destinations that some trigger or onEvent names (consumer group workflow.events.consumer.group); events also arrive through POST /workflow/api/events/{destination}, the publishInboundEvent MCP tool, the embedded InboundEventService and, in embedded mode, from this engine's own PUBLISH_EVENT steps."
         },
         "type": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "minLength": 1,
           "description": "The CloudEvents type to match (ce_type), e.g. com.acme.booking.created. '*' matches any run of characters (com.acme.booking.*); a lone '*' matches every event on the destination, including plain records that carry no type."
+        },
+        "poll": {
+          "$ref": "#/$defs/PollTrigger"
         },
         "filter": {
           "type": [
@@ -631,6 +636,83 @@
         "startPolicy": {
           "$ref": "#/$defs/StartPolicy",
           "description": "This trigger's own flow control; its key is a template over the event. Absent: the definition's startPolicy, if any."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "destination",
+            "type"
+          ]
+        },
+        {
+          "required": [
+            "id",
+            "poll"
+          ]
+        }
+      ]
+    },
+    "PollTrigger": {
+      "title": "PollTrigger",
+      "type": "object",
+      "description": "A polling trigger's poll: every `every`, the request in http is made by the HTTP worker (task http-poll@1, topic http-calls — the engine pod never calls out), the response is read into a list (items), each item gets a stable id (itemId), and every item whose id this trigger has not seen starts a process through the trigger's filter, businessKey and variables, evaluated over the event context with data = the item. The request's templates are rendered over cursor (what the previous poll's cursor template gave; null on the first), lastRunAt and now. Failures back off exponentially (up to every × workflow.poll.max-backoff-factor) and after workflow.poll.failure-threshold in a row the trigger shows as Failing on Workflow → Events. Pause and resume it like any trigger.",
+      "additionalProperties": false,
+      "required": [
+        "every",
+        "http",
+        "itemId"
+      ],
+      "properties": {
+        "every": {
+          "type": "string",
+          "minLength": 1,
+          "description": "ISO-8601 duration between two polls (PT5M, PT1H); at least PT10S."
+        },
+        "http": {
+          "$ref": "#/$defs/Step/properties/http",
+          "description": "The request, as an HTTP_CALL's http block: a connection or a url, method, query, headers, body, and auth — a profile name, { credential: NAME } from the credential store, or an inline block of ${secret:…} references. Not output or retryOn: the response is read with items, itemId and cursor. Goes through the HTTP worker's host guard and credential host binding like any HTTP_CALL."
+        },
+        "items": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JEXL (without ${...}) over {status, headers, body, cursor} giving the list of items, e.g. body.values or filter(body.issues, i -> i.fields.status.name == 'Open'). Absent: the body, when it is a JSON array."
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Template over {item, cursor} giving an item's stable id, e.g. \"${item.id}\" or \"${item[0]}\": an item whose id was already seen starts nothing (also across restarts, with the engine on jpa)."
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional template over {items (the ones kept), body, headers, status, cursor} giving the cursor the next poll renders its request with, e.g. \"${max(map(items, i -> i.updatedAt))}\" or \"${headers['x-next-page']}\". Kept when it renders empty."
+        },
+        "initial": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "skip",
+            "start",
+            null
+          ],
+          "default": "skip",
+          "description": "The first poll: skip (default) records every item already there as seen and starts nothing; start processes the backlog."
+        },
+        "maxItems": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "The most items one poll hands over (default and ceiling workflow.poll.max-items, 500). The cursor is computed over the items kept, so the rest come on the next polls."
         }
       }
     },

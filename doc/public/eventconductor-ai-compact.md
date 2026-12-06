@@ -132,6 +132,7 @@ steps:
 | send a request and wait for its reply | `awaitReply` on `HTTP_CALL`/`PUBLISH_EVENT` (never request → separate wait: races) |
 | emit a domain event | `PUBLISH_EVENT` `event: {destination, type, key, payload}` |
 | start on an event / webhook / schedule | `triggers` (or `events.yaml`) / `webhook-gateway` / `schedules`, `cronExpression` (or `cron.yaml`) |
+| start per new item of an API that cannot push | trigger with `poll: {every, http, items?, itemId, cursor?, initial?: skip\|start, maxItems?}` (no destination/type; module `integration-polling`; served as `http-poll@1` by the HTTP worker) |
 | caller waits over HTTP | `syncInvocation.enabled` + `REPLY` |
 | change a running process, get an answer | definition `updates` (+ update-with-start) |
 | once per list item / poll / rework | `forEach` / `repeat` / `loopBack` (`maxIterations` required) |

@@ -559,6 +559,22 @@ See [Connectors](/guides/connectors/).
 | `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
 | `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
 
+### Polling triggers (`workflow.poll.*`, in the engine with `integration-polling`)
+
+See [Polling Triggers](/guides/polling-triggers/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.poll.enabled` | `true` | Create the scheduler's beans at all. |
+| `workflow.poll.tick` | `1s` | How often the scheduler looks for due polls (`workflow.schedulers.background=false` stops the loop). |
+| `workflow.poll.max-items` | `500` | Items read per poll when a trigger sets no `maxItems`. |
+| `workflow.poll.reply-timeout` | `PT2M` | How long a claimed poll waits for the HTTP worker; past it, the poll counts as failed and another node may claim it. |
+| `workflow.poll.failure-threshold` | `5` | Failures in a row that raise an incident (Events page, `ERROR` log, `eventconductor.poll.incidents`). |
+| `workflow.poll.max-backoff-factor` | `8` | Back-off after failures: `every` × 2, × 4… up to this factor. |
+| `workflow.poll.seen-retention` | `P30D` | Item ids not seen again for this long are forgotten. |
+| `workflow.poll.topic` | `http-calls` | The topic `http-poll@1` is dispatched on (kafka mode). |
+| `workflow.poll.persistence` | `auto` | `auto` (the database with `workflow.persistence=jpa`), `jdbc` or `memory`. |
+
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 
 In kafka mode that is the orchestrator itself, or the optional `llm-worker-standalone-app`; in embedded mode, the application with `worker-llm` (or `builtin-workers`).

@@ -30,7 +30,7 @@ public record EventTriggerRow(
         return new EventTriggerRow(rowId(view), view.workflowId(), view.triggerId(), EventFormats.destination(view),
                 view.type(), EventFormats.orDash(view.filter()), EventFormats.businessKey(view),
                 EventFormats.variables(view), view.sourceLabel(), EventFormats.orDash(view.pausedBy()),
-                EventFormats.status(view.state()));
+                EventFormats.status(view));
     }
 
     /** The row id of a trigger: {@code <workflow>~<trigger>}. */

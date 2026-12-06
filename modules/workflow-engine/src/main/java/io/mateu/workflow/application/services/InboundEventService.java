@@ -168,6 +168,39 @@ public class InboundEventService {
         return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates));
     }
 
+    /**
+     * Hands an event to <em>one</em> trigger of one definition — the hook a trigger that is fed by something
+     * other than a destination uses (a polling trigger's items, {@code integration-polling}). Nothing else is
+     * matched: no other trigger and no waiting step hears it. Everything else is what {@link #receive} does for
+     * a matching trigger: the definition must accept new instances and the trigger must not be paused, the
+     * receipt under {@code (trigger:<workflow>/<trigger>, source, id)} makes a redelivery a duplicate, and the
+     * trigger's filter, business key, variables and start policy apply over the event context.
+     *
+     * @return what it did; no receipts and no duplicates when the trigger does not exist (any more)
+     * @throws IllegalArgumentException when the event has no id or source
+     */
+    public Result receiveForTrigger(String workflowId, String triggerId, InboundEvent event) {
+        Objects.requireNonNull(event, "event");
+        if (blank(event.id()) || blank(event.source())) {
+            throw new IllegalArgumentException("An event handed to a trigger needs an id and a source (they are what"
+                    + " make a redelivery a duplicate).");
+        }
+        var acted = new ArrayList<EventReceipt>();
+        var duplicates = new ArrayList<String>();
+        var definition = workflowDefinitionRepository.findById(workflowId).orElse(null);
+        var trigger = definition == null ? null : definition.identifiedTriggers().stream()
+                .filter(t -> t.id().equals(triggerId)).findFirst().orElse(null);
+        if (trigger == null) {
+            log.info("Event {} for trigger '{}' of workflow '{}': no such trigger, nothing started", event.id(),
+                    triggerId, workflowId);
+            return new Result(event.destination(), event.id(), event.source(), List.of(), List.of());
+        }
+        start(definition, trigger, event, InboundEvents.context(event), pauses.findAll().keySet(), acted, duplicates);
+        acted.forEach(receipt -> count(event, receipt.outcome().name()));
+        duplicates.forEach(receiver -> count(event, "DUPLICATE"));
+        return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates));
+    }
+
     private void start(WorkflowDefinition definition, EventTrigger trigger, InboundEvent event, Map<String, Object> context,
                        Set<String> paused, List<EventReceipt> acted, List<String> duplicates) {
         if (definition.id() == null || !definition.status().accceptsNewInstances()) {
@@ -388,7 +421,8 @@ public class InboundEventService {
     private void count(InboundEvent event, String outcome) {
         var registry = meterRegistry == null ? null : meterRegistry.getIfAvailable();
         if (registry != null) {
-            registry.counter("eventconductor.events.received", "destination", event.destination(), "outcome", outcome)
+            registry.counter("eventconductor.events.received", "destination",
+                            event.destination() == null ? "none" : event.destination(), "outcome", outcome)
                     .increment();
         }
     }

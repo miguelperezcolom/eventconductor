@@ -1,0 +1,23 @@
+{
+  "id": "dist-poll-trigger",
+  "name": "Distributed: a polling trigger served by the HTTP worker over Kafka",
+  "version": 1,
+  "triggers": [
+    {
+      "id": "partner-rows",
+      "poll": {
+        "every": "PT10S",
+        "http": { "connection": "partner-sheet", "path": "/rows", "query": { "since": "${cursor}" } },
+        "items": "body.rows",
+        "itemId": "${item.id}",
+        "cursor": "${max(map(items, i -> i.updated))}"
+      },
+      "businessKey": "dist-poll-${data.id}",
+      "variables": { "bookingId": "${data.id}" }
+    }
+  ],
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "start" }
+  ]
+}

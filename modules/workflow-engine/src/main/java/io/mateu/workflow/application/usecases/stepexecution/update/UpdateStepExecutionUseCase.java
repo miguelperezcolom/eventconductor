@@ -59,7 +59,27 @@ public class UpdateStepExecutionUseCase {
         this.aiUsageService = aiUsageService;
     }
 
+    /**
+     * Optional (field-injected): where the replies of detached tasks — tasks that belong to no process, such as a
+     * polling trigger's {@code http-poll@1} — go instead of to a step execution.
+     */
+    io.mateu.workflow.application.detached.DetachedTaskReplies detachedTaskReplies;
+
+    @Autowired(required = false)
+    public void setDetachedTaskReplies(io.mateu.workflow.application.detached.DetachedTaskReplies detachedTaskReplies) {
+        this.detachedTaskReplies = detachedTaskReplies;
+    }
+
     public void handle(UpdateStepExecutionCommand command) {
+        if (io.mateu.workflow.application.detached.DetachedTasks.isDetached(command.stepId())) {
+            // Not a step's: no process to lock, no step execution to update.
+            if (detachedTaskReplies != null) {
+                detachedTaskReplies.route(command);
+            } else {
+                log.warn("Dropping a reply for detached task {}: nothing routes detached replies here", command.stepId());
+            }
+            return;
+        }
         var processId = repository.findById(command.stepId())
                 .orElseThrow(() -> new UnknownStepExecutionException(command.stepId()))
                 .getProcessId();

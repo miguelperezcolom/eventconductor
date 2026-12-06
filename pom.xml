@@ -69,6 +69,7 @@
       <module>modules/integration-connectors</module>
       <module>modules/connectors</module>
       <module>modules/connector-generator</module>
+      <module>modules/integration-polling</module>
       <module>modules/worker-events</module>
       <module>modules/builtin-workers</module>
         <module>modules/webhook-gateway</module>

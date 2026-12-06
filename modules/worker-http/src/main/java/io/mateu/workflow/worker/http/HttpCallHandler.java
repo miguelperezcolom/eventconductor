@@ -92,6 +92,39 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (request == null || !request.isObject()) {
             throw new TaskFailure("HTTP_REQUEST", "the task carries no rendered HTTP request", false);
         }
+        var response = exchange(request, context, "HTTP_CALL");
+        return outputs(request.path("output"), response.context());
+    }
+
+    /**
+     * A response whose status is a success: the status, the headers as received, and the (capped) body.
+     */
+    public record Response(int status, Map<String, List<String>> headers, String body) {
+
+        /** {@code {status, headers, body}} — headers flattened to their first value, lower-case; body parsed when JSON. */
+        public Map<String, Object> context() {
+            var context = new LinkedHashMap<String, Object>();
+            context.put("status", status);
+            var flatHeaders = new LinkedHashMap<String, String>();
+            headers.forEach((name, values) -> flatHeaders.put(name.toLowerCase(), values.isEmpty() ? null : values.getFirst()));
+            context.put("headers", flatHeaders);
+            context.put("body", parsed(body));
+            return context;
+        }
+    }
+
+    /**
+     * Makes a rendered request — the host guard, the connection, the auth (profile, inline or stored credential,
+     * always bound to its hosts), the timeouts and the response cap — and returns the response when its status
+     * is a success ({@code successStatus}, default any 2xx) and no response rule fails it (named {@code errors},
+     * checked first on any status, and {@code errorWhen}). Every other outcome is a {@link TaskFailure}:
+     * a named error, {@code HTTP_ERROR}, {@code HTTP_<status>}, {@code HTTP_IO}, {@code HTTP_FORBIDDEN_HOST}, {@code HTTP_FORBIDDEN_AUTH},
+     * {@code HTTP_CREDENTIAL}, {@code HTTP_CONFIG} or {@code HTTP_REQUEST}. Shared by {@code http-call} and
+     * {@code http-poll}, so a poll goes through exactly the egress rules a call does.
+     *
+     * @param kind what is calling, for the log line ({@code HTTP_CALL}, {@code POLL})
+     */
+    public Response exchange(JsonNode request, TaskContext context, String kind) throws Exception {
         var retryOn = new ArrayList<String>();
         request.path("retryOn").forEach(node -> retryOn.add(node.asText()));
         if (retryOn.isEmpty() && request.path("retryOn").isMissingNode()) {
@@ -145,7 +178,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var status = response.statusCode();
         var body = response.body();
         metrics.call(label, String.valueOf(status), System.nanoTime() - started);
-        log.info("HTTP_CALL {} {} → {} in {} ms (step {})", method, redacted(uri), status,
+        log.info("{} {} {} → {} in {} ms (step {})", kind, method, redacted(uri), status,
                 (System.nanoTime() - started) / 1_000_000, context == null ? null : context.stepId());
 
         var excerpt = body.length() > REASON_BODY_CHARS ? body.substring(0, REASON_BODY_CHARS) + "…" : body;
@@ -170,7 +203,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             throw failure("HTTP_ERROR", answered + " but errorWhen (" + errorWhen + ") holds"
                     + (excerpt.isBlank() ? "" : ": " + excerpt), false);
         }
-        return outputs(request.path("output"), responseContext);
+        return new Response(status, response.headers().map(), body);
     }
 
     /** Whether a response rule holds; a rule that cannot be evaluated is a definition error, final. */
@@ -473,13 +506,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
 
     /** What output and error rules read: {@code {status, headers, body}}, the body parsed when it is JSON. */
     private static Map<String, Object> responseContext(int status, Map<String, List<String>> headers, String body) {
-        var context = new LinkedHashMap<String, Object>();
-        context.put("status", status);
-        var flatHeaders = new LinkedHashMap<String, String>();
-        headers.forEach((name, values) -> flatHeaders.put(name.toLowerCase(), values.isEmpty() ? null : values.getFirst()));
-        context.put("headers", flatHeaders);
-        context.put("body", parsed(body));
-        return context;
+        return new Response(status, headers, body).context();
     }
 
     private Map<String, Object> outputs(JsonNode output, Map<String, Object> context) {
@@ -497,7 +524,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         return result;
     }
 
-    private static Object parsed(String body) {
+    static Object parsed(String body) {
         var trimmed = body == null ? "" : body.strip();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {

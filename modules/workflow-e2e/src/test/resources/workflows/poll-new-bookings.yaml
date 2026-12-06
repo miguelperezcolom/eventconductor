@@ -1,0 +1,33 @@
+id: poll-new-bookings
+name: Welcome the guests a partner adds to its booking sheet
+version: 1
+triggers:
+  - id: partner-rows
+    poll:
+      every: PT5M
+      http:
+        connection: partner-sheet
+        path: /rows
+        query:
+          since: "${cursor}"
+        auth:
+          credential: partner-sheet
+      items: body.values
+      itemId: "${item[0]}"
+      cursor: "${max(map(items, i -> i[2]))}"
+    businessKey: "partner-booking-${data[0]}"
+    variables:
+      bookingId: "${data[0]}"
+      guest: "${data[1]}"
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: welcome
+    type: ACTION
+    name: Send the guest a welcome note
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: welcome

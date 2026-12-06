@@ -26,6 +26,6 @@ public record TriggerRow(
     public static TriggerRow of(TriggerView view) {
         return new TriggerRow(view.key(), view.triggerId(), EventFormats.destination(view), view.type(),
                 EventFormats.orDash(view.filter()), EventFormats.businessKey(view), EventFormats.variables(view),
-                view.sourceLabel(), EventFormats.status(view.state()));
+                view.sourceLabel(), EventFormats.status(view));
     }
 }

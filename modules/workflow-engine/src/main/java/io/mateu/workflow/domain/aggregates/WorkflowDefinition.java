@@ -1073,8 +1073,12 @@ public record WorkflowDefinition(
         for (int i = 0; i < triggers.size(); i++) {
             var trigger = triggers.get(i);
             var where = "triggers[" + i + "]";
-            violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
-                    trigger.id(), trigger.destination(), trigger.type(), where));
+            if (trigger.polls()) {
+                violations.addAll(pollProblems(trigger, where));
+            } else {
+                violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
+                        trigger.id(), trigger.destination(), trigger.type(), where));
+            }
             violations.addAll(eventTemplateProblems(trigger.filter(), trigger.businessKey(), trigger.variables(), where));
         }
         violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.duplicateIdViolations(
@@ -1083,6 +1087,38 @@ public record WorkflowDefinition(
             throw new IllegalStateException(String.join("; ", violations) + ".");
         }
     }
+
+    /**
+     * A polling trigger's problems: the shared structural rules ({@code PollTriggerRules}), then every template
+     * and expression in its poll — the request's templates, {@code items}, {@code itemId} and {@code cursor}.
+     */
+    public static List<String> pollProblems(EventTrigger trigger, String where) {
+        var poll = trigger.poll();
+        @SuppressWarnings("unchecked")
+        var asMap = (Map<String, Object>) POLL_JSON.convertValue(poll, Map.class);
+        var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.PollTriggerRules.violations(
+                trigger.id(), trigger.destination(), trigger.type(), asMap, where));
+        var http = poll.http();
+        if (http != null) {
+            var prefix = where + " poll.http";
+            for (var template : new Object[]{http.url(), http.path(), http.query(), http.headers(), http.body(), http.bodyTemplate()}) {
+                if (template != null && !String.valueOf(template).contains("${secret:")) {
+                    problems.addAll(io.mateu.workflow.template.Templates.problems(template, prefix));
+                }
+            }
+        }
+        problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(poll.items(), where + " poll.items"));
+        if (poll.itemId() != null) {
+            problems.addAll(io.mateu.workflow.template.Templates.problems(poll.itemId(), where + " poll.itemId"));
+        }
+        if (poll.cursor() != null) {
+            problems.addAll(io.mateu.workflow.template.Templates.problems(poll.cursor(), where + " poll.cursor"));
+        }
+        return problems;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper POLL_JSON = new com.fasterxml.jackson.databind.ObjectMapper()
+            .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL);
 
     /**
      * The filter, a text template and the variable templates of a trigger or an onEvent, parsed. The one

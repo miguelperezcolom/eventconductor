@@ -2805,6 +2805,42 @@ components:
           type: boolean
         deadline:
           type: string
+    HttpCall:
+      type: object
+      properties:
+        auth: {}
+        body: {}
+        bodyTemplate:
+          type: string
+        connection:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        method:
+          type: string
+        output:
+          type: object
+          additionalProperties:
+            type: string
+        path:
+          type: string
+        query:
+          type: object
+          additionalProperties:
+            type: string
+        retryOn:
+          type: array
+          items:
+            type: string
+        successStatus:
+          type: array
+          items:
+            type: integer
+            format: int32
+        url:
+          type: string
     Incident:
       type: object
       description: "One incident: a step of a definition failing with one family of\
@@ -3043,6 +3079,24 @@ components:
           example: Partner API fixed; re-run the booking
       required:
       - reason
+    PollTrigger:
+      type: object
+      properties:
+        cursor:
+          type: string
+        every:
+          type: string
+        http:
+          $ref: "#/components/schemas/HttpCall"
+        initial:
+          type: string
+        itemId:
+          type: string
+        items:
+          type: string
+        maxItems:
+          type: integer
+          format: int32
     ProblemDetail:
       type: object
       properties:
@@ -3595,6 +3649,13 @@ components:
           additionalProperties: {}
         workflowId:
           type: string
+    TriggerHealth:
+      type: object
+      properties:
+        failing:
+          type: boolean
+        summary:
+          type: string
     TriggerView:
       type: object
       properties:
@@ -3610,6 +3671,8 @@ components:
           type: boolean
         filter:
           type: string
+        health:
+          $ref: "#/components/schemas/TriggerHealth"
         origin:
           type: string
         paused:
@@ -3619,6 +3682,8 @@ components:
           format: date-time
         pausedBy:
           type: string
+        poll:
+          $ref: "#/components/schemas/PollTrigger"
         source:
           type: string
         sourceLabel:
