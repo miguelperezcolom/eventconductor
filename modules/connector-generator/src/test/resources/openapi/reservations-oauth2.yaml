@@ -1,0 +1,182 @@
+openapi: 3.1.0
+info:
+  title: Acme Hotels Reservations API
+  summary: Reservations, guest notes and availability of Acme Hotels properties.
+  version: 2024-06-01
+servers:
+  - url: https://api.acme-hotels.example/reservations/v2/
+security:
+  - acmeOAuth: [reservations:read]
+paths:
+  /properties/{propertyId}/availability:
+    get:
+      operationId: listAvailability
+      summary: Room availability for a stay
+      tags: [availability]
+      parameters:
+        - $ref: '#/components/parameters/PropertyId'
+        - name: arrival
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: departure
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: room-type
+          in: query
+          schema:
+            type: string
+            enum: [single, double, suite]
+      responses:
+        '200':
+          description: Available rooms
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rooms]
+                properties:
+                  rooms:
+                    type: array
+                    items: {type: object}
+                  currency: {type: string}
+        '429':
+          description: Too many requests
+  /reservations:
+    post:
+      operationId: createReservation
+      summary: Create a reservation
+      tags: [reservations]
+      security:
+        - acmeOAuth: [reservations:write]
+        - acmeService: [reservations:write]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A key that makes a retried create return the first reservation.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [propertyId, guest, arrival, departure]
+              properties:
+                propertyId: {type: string}
+                guest:
+                  type: object
+                  properties:
+                    name: {type: string}
+                    email: {type: string, format: email}
+                arrival: {type: string, format: date}
+                departure: {type: string, format: date}
+                notes: {type: [string, "null"]}
+                status:
+                  type: string
+                  readOnly: true
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reservation'}
+        '409':
+          description: No room left for these dates
+        '422':
+          description: Invalid reservation
+  /reservations/{reservationId}:
+    get:
+      operationId: getReservation
+      summary: Get a reservation
+      tags: [reservations]
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: The reservation
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Reservation'}
+        '404':
+          description: Not found
+  /reservations/{reservationId}/notes:
+    post:
+      operationId: reservations.addNote
+      summary: Add a note for the front desk
+      tags: [reservations]
+      security:
+        - acmeOAuth: [reservations:write]
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string}
+                reservationId:
+                  type: string
+                  description: Echoed back; must match the path.
+      responses:
+        '201':
+          description: Added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  noteId: {type: string}
+components:
+  parameters:
+    PropertyId:
+      name: propertyId
+      in: path
+      required: true
+      schema: {type: string}
+  schemas:
+    Reservation:
+      type: object
+      required: [reservationId, status]
+      properties:
+        reservationId: {type: string}
+        status:
+          type: string
+          enum: [confirmed, waitlisted, cancelled]
+        propertyId: {type: string}
+        arrival: {type: string, format: date}
+        departure: {type: string, format: date}
+        total:
+          type: object
+          properties:
+            amount: {type: number}
+            currency: {type: string}
+        size: {type: integer, description: Guests in the room.}
+  securitySchemes:
+    acmeOAuth:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://auth.acme-hotels.example/oauth/authorize
+          tokenUrl: https://auth.acme-hotels.example/oauth/token
+          scopes:
+            reservations:read: Read reservations
+            reservations:write: Create and change reservations
+    acmeService:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.acme-hotels.example/oauth/token
+          scopes:
+            reservations:write: Create and change reservations

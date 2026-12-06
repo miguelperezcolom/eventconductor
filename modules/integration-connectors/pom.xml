@@ -47,6 +47,13 @@
             <scope>provided</scope>
         </dependency>
 
+        <!-- Round trip: connectors generated from OpenAPI load and expand here. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>connector-generator</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>

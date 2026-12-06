@@ -1,0 +1,168 @@
+# Generated from reservations-oauth2.yaml (Acme Hotels Reservations API 2024-06-01, OpenAPI 3.1.0) by the EventConductor connector generator.
+# A starting point: this file is now the source of truth. Review it, keep the operations and
+# outputs your processes use, and give it a new version when a request or an output changes.
+#
+# Credentials (a step's auth: { credential: NAME } names one):
+#   - acmeOAuth: oauth2-authorization-code — authorization URL https://auth.acme-hotels.example/oauth/authorize, token URL https://auth.acme-hotels.example/oauth/token.
+#   - acmeService: an oauth2-client-credentials credential with tokenUrl https://auth.acme-hotels.example/oauth/token.
+
+id: acme-reservations
+version: 1
+title: Acme Hotels Reservations API
+description: "Reservations, guest notes and availability of Acme Hotels properties."
+baseUrl: https://api.acme-hotels.example/reservations/v2
+auth:
+  types:
+    - oauth2-authorization-code
+    - bearer
+    - oauth2-client-credentials
+  scopes:
+    - reservations:read
+    - reservations:write
+operations:
+  listAvailability:
+    title: Room availability for a stay
+    method: GET
+    path: "/properties/${propertyId}/availability"
+    query:
+      arrival: "${arrival}"
+      departure: "${departure}"
+      room-type: "${roomType}"
+    input:
+      propertyId:
+        type: string
+        required: true
+      arrival:
+        type: string
+        required: true
+      departure:
+        type: string
+        required: true
+      roomType:
+        type: string
+        description: "One of: single, double, suite."
+    output:
+      rooms:
+        type: array
+        from: body.rooms
+      currency:
+        type: string
+        from: body.currency
+    errors:
+      rate_limited:
+        when: status == 429
+        retryable: true
+  createReservation:
+    title: Create a reservation
+    method: POST
+    path: /reservations
+    headers:
+      Idempotency-Key: "${idempotencyKey}"
+    input:
+      idempotencyKey:
+        type: string
+        required: true
+        description: A key that makes a retried create return the first reservation.
+      propertyId:
+        type: string
+        required: true
+      guest:
+        type: object
+        required: true
+      arrival:
+        type: string
+        required: true
+      departure:
+        type: string
+        required: true
+      notes:
+        type: string
+    body:
+      propertyId: "${propertyId}"
+      guest: "${guest}"
+      arrival: "${arrival}"
+      departure: "${departure}"
+      notes: "${notes}"
+    output:
+      reservationId:
+        type: string
+        from: body.reservationId
+      status:
+        type: string
+        from: body.status
+      propertyId:
+        type: string
+        from: body.propertyId
+      arrival:
+        type: string
+        from: body.arrival
+      departure:
+        type: string
+        from: body.departure
+      total:
+        type: object
+        from: body.total
+      size:
+        type: integer
+        from: "body['size']"
+        description: Guests in the room.
+    errors:
+      conflict:
+        when: status == 409
+      validation_failed:
+        when: status == 422
+  getReservation:
+    title: Get a reservation
+    method: GET
+    path: "/reservations/${reservationId}"
+    input:
+      reservationId:
+        type: string
+        required: true
+    output:
+      reservationId:
+        type: string
+        from: body.reservationId
+      status:
+        type: string
+        from: body.status
+      propertyId:
+        type: string
+        from: body.propertyId
+      arrival:
+        type: string
+        from: body.arrival
+      departure:
+        type: string
+        from: body.departure
+      total:
+        type: object
+        from: body.total
+      size:
+        type: integer
+        from: "body['size']"
+        description: Guests in the room.
+    errors:
+      not_found:
+        when: status == 404
+  reservations.addNote:
+    title: Add a note for the front desk
+    method: POST
+    path: "/reservations/${reservationId}/notes"
+    input:
+      reservationId:
+        type: string
+        required: true
+      text:
+        type: string
+        required: true
+      body_reservationId:
+        type: string
+        description: Echoed back; must match the path.
+    body:
+      text: "${text}"
+      reservationId: "${body_reservationId}"
+    output:
+      noteId:
+        type: string
+        from: body.noteId

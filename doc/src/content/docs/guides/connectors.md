@@ -159,6 +159,88 @@ A file that does not load is logged and skipped — never fatal to the engine; a
 
 Connectors are kept in memory and read again at every start. That is enough: a definition keeps its expansion once imported, so a process — and a definition already in the database — never needs a connector to run.
 
+## Generating a connector from OpenAPI
+
+Most APIs already describe themselves in an OpenAPI document — a SaaS's published spec, or your own services'. The generator turns one into an `.ecconnector` you then edit: **generation is a starting point, the file is the source of truth**. Pick the operations your processes use (all of a large spec is noise):
+
+```bash
+mvn io.mateu.workflow:workflow-maven-plugin:generate-connector \
+    -Deventconductor.connector.spec=https://api.acme-hotels.example/openapi.yaml \
+    -Deventconductor.connector.id=acme-reservations \
+    -Deventconductor.connector.operations=createReservation,getReservation
+```
+
+It writes `src/main/resources/connectors/acme-reservations.ecconnector` — where the engine and [`eventconductor:validate`](/reference/maven-plugin/#generating-a-connector-the-generate-connector-goal) find it — and never overwrites an existing file (your edits) unless you pass `force`. The same generator runs without Maven:
+
+```bash
+java -jar connector-generator-<version>-cli.jar connector import \
+    --spec openapi.yaml --id acme-reservations --operations createReservation,getReservation
+```
+
+(`--tags`, `--paths '/v2/reservations*'`, `--base-url`, `--version`, `--out`, `--stdout`; `--help` lists them all.)
+
+What it maps:
+
+| OpenAPI | Connector |
+|---|---|
+| `operationId` (without one: method and path, `GET /pets/{id}` → `getPetsById`); `summary` | operation name; `title` |
+| path, query and header parameters | inputs, and the `path` / `query` / `headers` templates over them (path parameters are `required`) |
+| a JSON request body that is an object | one input per top-level property and a `body` template; any other JSON body is one input, `body` |
+| a form (`application/x-www-form-urlencoded`) or text/XML body | a `bodyTemplate` and its `Content-Type`; form fields are sent **as given** — pass URL-encoded values |
+| the first `servers` entry (variables at their defaults; relative to the document's URL) | `baseUrl` |
+| the security schemes the chosen operations require | `auth.types`: `basic`, `bearer`, `api-key`, `oauth2-client-credentials`, `oauth2-authorization-code` (an OAuth2 API also takes a `bearer` token) and the OAuth2 `scopes` |
+| the first 2xx response's top-level properties (required first, at most 12) | `output`, each `from: body.<property>`; any other body is one output, `result` |
+| documented 4xx responses | named `errors` (`404` → `not_found`, `409` → `conflict`, `422` → `validation_failed`, `429` → `rate_limited`, retryable) |
+
+From a reservations API with OAuth2 (an excerpt of what it writes):
+
+```yaml
+# Generated from openapi.yaml (Acme Hotels Reservations API 2024-06-01, OpenAPI 3.1.0) by the EventConductor connector generator.
+# A starting point: this file is now the source of truth. Review it, keep the operations and
+# outputs your processes use, and give it a new version when a request or an output changes.
+#
+# Credentials (a step's auth: { credential: NAME } names one):
+#   - acmeOAuth: oauth2-authorization-code — authorization URL https://auth.acme-hotels.example/oauth/authorize, token URL https://auth.acme-hotels.example/oauth/token.
+#   - acmeService: an oauth2-client-credentials credential with tokenUrl https://auth.acme-hotels.example/oauth/token.
+id: acme-reservations
+version: 1
+title: Acme Hotels Reservations API
+baseUrl: https://api.acme-hotels.example/reservations/v2
+auth:
+  types: [oauth2-authorization-code, bearer, oauth2-client-credentials]
+  scopes: [reservations:write]
+operations:
+  createReservation:
+    title: Create a reservation
+    method: POST
+    path: /reservations
+    headers:
+      Idempotency-Key: "${idempotencyKey}"
+    input:
+      idempotencyKey: { type: string, required: true }
+      propertyId: { type: string, required: true }
+      guest: { type: object, required: true }
+      arrival: { type: string, required: true }
+      departure: { type: string, required: true }
+      notes: { type: string }
+    body:
+      propertyId: "${propertyId}"
+      guest: "${guest}"
+      arrival: "${arrival}"
+      departure: "${departure}"
+      notes: "${notes}"
+    output:
+      reservationId: { type: string, from: body.reservationId }
+      status: { type: string, from: body.status }
+    errors:
+      conflict: { when: "status == 409" }
+      validation_failed: { when: "status == 422" }
+```
+
+The header says how to create the credential (an API key's header name, an OAuth2 token URL) and lists what was left out and why: operations whose body `HTTP_CALL` does not send (multipart, binary), cookie parameters, `OPTIONS`/`TRACE`, deprecated operations (`includeDeprecated` keeps them), response properties past `maxOutputs`, other servers. The generated connector passes the same rules as a hand-written one before it is written.
+
+**Fetching a document by URL** treats the URL as untrusted input, as `HTTP_CALL` does: `https` only (`allowHttp` for plain http), the host must resolve to public addresses only — loopback, private, link-local (cloud metadata) and similar are refused unless `allowInternalHosts` (for your own internal API: or download its document and pass the file) — redirects are followed by hand and each target checked again, no credentials or cookies are sent (a URL with user info is refused; the query is never written into the file), and the size and time are capped. Only the one document is read: its `$ref`s to other files or URLs are not followed (what they describe is left untyped, with a note). Swagger 2.0 documents are refused — convert them to OpenAPI 3 first.
+
 ## Validation
 
 The same rules hold at build time and at import (`ConnectorRules` in `definition-analysis`):
