@@ -76,7 +76,8 @@ public class CredentialRestController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(operationId = "createCredential", summary = "Create a credential",
-            description = "type: basic | bearer | api-key | oauth2-client-credentials; hosts: where it may be sent"
+            description = "type: basic | bearer | api-key | oauth2-client-credentials | oauth2-authorization-code (to import"
+                    + " an existing refresh token; a new one is authorised with POST /workflow/api/oauth2/authorizations); hosts: where it may be sent"
                     + " (required); settings: the type's non-secret fields; secrets: the type's secret fields, never"
                     + " returned again.")
     public Credential create(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,

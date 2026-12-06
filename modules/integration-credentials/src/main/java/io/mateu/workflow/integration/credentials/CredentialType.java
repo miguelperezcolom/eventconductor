@@ -14,7 +14,14 @@ public enum CredentialType {
     BEARER("bearer", List.of(), List.of("token"), List.of("token")),
     API_KEY("api-key", List.of("header", "in"), List.of("value"), List.of("value")),
     OAUTH2_CLIENT_CREDENTIALS("oauth2-client-credentials", List.of("tokenUri", "scope"),
-            List.of("clientId", "clientSecret"), List.of("clientId", "clientSecret"));
+            List.of("clientId", "clientSecret"), List.of("clientId", "clientSecret")),
+    /**
+     * A user's consent to an {@link OAuth2App}, granted through the authorization-code flow
+     * ({@code POST /workflow/api/oauth2/authorizations}) — or imported with an existing refresh token. The
+     * engine refreshes its access token; a worker only ever receives that access token, as {@code bearer}.
+     */
+    OAUTH2_AUTHORIZATION_CODE("oauth2-authorization-code", List.of("app", "scope"),
+            List.of("refreshToken", "accessToken"), List.of());
 
     private final String id;
     private final List<String> settings;
@@ -28,7 +35,10 @@ public enum CredentialType {
         this.requiredSecrets = requiredSecrets;
     }
 
-    /** As written in an API call or a definition: {@code basic}, {@code bearer}, {@code api-key}, {@code oauth2-client-credentials}. */
+    /**
+     * As written in an API call: {@code basic}, {@code bearer}, {@code api-key}, {@code oauth2-client-credentials},
+     * {@code oauth2-authorization-code}.
+     */
     public String id() {
         return id;
     }

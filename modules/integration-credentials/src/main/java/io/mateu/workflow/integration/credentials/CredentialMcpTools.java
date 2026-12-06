@@ -24,7 +24,7 @@ public class CredentialMcpTools implements McpTools {
     }
 
     @Tool(description = "List the stored credentials an HTTP_CALL step can name with auth: { credential: NAME } —"
-            + " name, type (basic, bearer, api-key, oauth2-client-credentials), the hosts each may be sent to, and"
+            + " name, type (basic, bearer, api-key, oauth2-client-credentials, oauth2-authorization-code), the hosts each may be sent to, and"
             + " whether it is ACTIVE, DISABLED or NEEDS_REAUTH. Never returns secret values; credentials are created"
             + " and rotated by an operator in the console or over REST, not through MCP.")
     public List<CredentialSummary> listCredentials() {

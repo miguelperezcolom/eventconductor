@@ -1190,6 +1190,12 @@ and rate-limit permits.
   operator created at runtime (`/workflow/api/credentials`; MCP `listCredentials` is read-only) — encrypted under
   `workflow.credentials.master-key`, always bound to its `hosts`, audited, rotated without a redeploy. Missing,
   disabled or no store → `HTTP_CREDENTIAL` (non-retryable; an unreachable store is retried).
+  **OAuth2 authorization code** (same module): an OAuth2 app (`/workflow/api/oauth2/apps` or
+  `workflow.credentials.oauth2.apps.<name>`) plus a person's consent (`POST /workflow/api/oauth2/authorizations`
+  → open `authorizationUrl`; callback `GET /workflow/oauth2/callback`; state single-use + PKCE) make an
+  `oauth2-authorization-code` credential, named like any other. The engine refreshes it (one node at a time,
+  rotated refresh tokens kept); workers receive only the access token. A refused refresh → `NEEDS_REAUTH`: steps
+  fail final with `HTTP_CREDENTIAL` until `POST /workflow/api/credentials/{name}/reauthorize`, then retry.
   **Connectors** (module `integration-connectors`): an `.ecconnector` file (id, version, `baseUrl`, `auth.types`,
   `operations` with typed `input`, request templates over the inputs only, `output: { name: { from } }`, `errorWhen`,
   `errors`) loaded from classpath `connectors/**` and `workflow.connectors.directories`. A step names
