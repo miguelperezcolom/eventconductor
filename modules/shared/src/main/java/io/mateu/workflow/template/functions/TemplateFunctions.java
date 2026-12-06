@@ -423,6 +423,72 @@ public final class TemplateFunctions {
         return Pattern.compile(pattern).matcher(text(value)).replaceAll(replacement == null ? "" : replacement);
     }
 
+    // ----------------------------------------------------------------------------------- encodings
+
+    /**
+     * Text percent-encoded (UTF-8, RFC 3986: a space is {@code %20}, never {@code +}), safe as one path segment,
+     * a query value or a form value: {@code /values/${urlEncode(range)}:append}.
+     */
+    public String urlEncode(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return java.net.URLEncoder.encode(text(value), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20").replace("*", "%2A").replace("%7E", "~");
+    }
+
+    /**
+     * A map as an {@code application/x-www-form-urlencoded} body: members percent-encoded, null members left out,
+     * nested maps and lists in bracket notation ({@code metadata[bookingId]=B-1}, {@code items[0]=a}) — the form
+     * Stripe and Rails-style APIs read.
+     */
+    public String formEncode(Object map) {
+        if (map == null) {
+            return "";
+        }
+        var pairs = new ArrayList<String>();
+        formPairs(null, map instanceof Map<?, ?> ? map : map(map, "formEncode"), pairs);
+        return String.join("&", pairs);
+    }
+
+    private void formPairs(String prefix, Object value, List<String> pairs) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof Map<?, ?> map) {
+            // A map literal in an expression is unordered: its members go in name order, so the body is stable.
+            var entries = new ArrayList<Map.Entry<?, ?>>(map.entrySet());
+            if (!(map instanceof LinkedHashMap<?, ?>) && !(map instanceof java.util.SortedMap<?, ?>)) {
+                entries.sort(Comparator.comparing(entry -> String.valueOf(entry.getKey())));
+            }
+            entries.forEach(entry -> formPairs(prefix == null ? String.valueOf(entry.getKey())
+                    : prefix + "[" + entry.getKey() + "]", entry.getValue(), pairs));
+        } else if (value instanceof Collection<?> || value.getClass().isArray()) {
+            int index = 0;
+            for (var item : value instanceof Collection<?> list ? list : java.util.Arrays.asList(arrayItems(value))) {
+                formPairs(prefix + "[" + index++ + "]", item, pairs);
+            }
+        } else if (prefix != null) {
+            pairs.add(urlEncode(prefix) + "=" + urlEncode(value));
+        }
+    }
+
+    private static Object[] arrayItems(Object array) {
+        var items = new Object[java.lang.reflect.Array.getLength(array)];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = java.lang.reflect.Array.get(array, i);
+        }
+        return items;
+    }
+
+    /** Text (UTF-8) as standard base64 — for a MIME encoded word, a basic credential built by hand, and the like. */
+    public String base64(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return java.util.Base64.getEncoder().encodeToString(text(value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     // ----------------------------------------------------------------------------------------- json
 
     /** JSON text read as a value (a map, a list, a number, …). */

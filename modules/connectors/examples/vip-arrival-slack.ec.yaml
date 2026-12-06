@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A VIP guest arrives today: the front desk channel is told, the guest's concierge gets a direct message, and the
+# channel post is marked done when the concierge confirms the room is ready.
+# Connector: slack (bundled pack). Credential: slack-frontdesk (a bot token, bearer, bound to slack.com).
+id: vip-arrival-slack
+name: Prepare a VIP arrival
+version: 1
+steps:
+  - id: start
+    type: START
+    name: VIP booking arrives today
+  - id: split
+    type: FORK
+    name: Front desk and concierge
+    preconditionStepId: start
+  - id: announce
+    type: HTTP_CALL
+    name: Tell the front desk
+    preconditionStepId: split
+    http:
+      operation: slack/chat.postMessage
+      auth: { credential: slack-frontdesk }
+      input:
+        channel: "#front-desk"
+        text: ":star: VIP arrival today — ${guestName}, room ${roomNumber}, ETA ${eta} (booking ${bookingId})"
+      output:
+        announcementTs: ts
+        announcementChannel: channel
+  - id: find-concierge
+    type: HTTP_CALL
+    name: Find the concierge on Slack
+    preconditionStepId: split
+    http:
+      operation: slack/users.lookupByEmail
+      auth: { credential: slack-frontdesk }
+      input:
+        email: "${conciergeEmail}"
+      output:
+        conciergeSlackId: userId
+  - id: brief-concierge
+    type: HTTP_CALL
+    name: Brief the concierge
+    preconditionStepId: find-concierge
+    http:
+      operation: slack/chat.postMessage
+      auth: { credential: slack-frontdesk }
+      input:
+        channel: "${conciergeSlackId}"
+        text: "${guestName} arrives at ${eta}. Preferences: ${preferences}. Please confirm in the console when room ${roomNumber} is ready."
+  - id: both-told
+    type: JOIN
+    name: Both told
+    joinType: AND
+    preconditionStepIds: [announce, brief-concierge]
+  - id: room-ready
+    type: USER_TASK
+    name: Confirm the room is ready
+    formId: vip-room-ready
+    preconditionStepId: both-told
+    assignment:
+      candidateGroups: [concierges]
+      dueDate: PT4H
+  - id: mark-done
+    type: HTTP_CALL
+    name: Mark the announcement done
+    preconditionStepId: room-ready
+    http:
+      operation: slack/reactions.add
+      auth: { credential: slack-frontdesk }
+      input:
+        channel: "${announcementChannel}"
+        timestamp: "${announcementTs}"
+        name: white_check_mark
+  - id: end
+    type: END
+    name: Ready for the guest
+    preconditionStepId: mark-done

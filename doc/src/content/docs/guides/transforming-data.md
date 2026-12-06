@@ -101,6 +101,9 @@ Values are ISO text — an instant (`2026-12-06T09:30:00Z`), a date-time with or
 | `split(text, ',')` | parts around a literal separator, empty parts kept |
 | `regexReplace(text, pattern, replacement)` | every match replaced (`$1` for a group); RE2 syntax, linear time — no lookaround or backreferences |
 | `jsonParse(text)`, `jsonStringify(value)` | JSON in and out |
+| `urlEncode(text)` | percent-encoded for a path segment, a query or a form value (a space is `%20`) |
+| `formEncode(map)` | an `application/x-www-form-urlencoded` body: nested maps and lists in brackets (`metadata[bookingId]=B-1`), null members left out |
+| `base64(text)` | the text's UTF-8 bytes as base64 |
 | `uuid()` | a random UUID |
 
 ### Lambdas

@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A booking is confirmed: the guest gets a confirmation from the hotel's Google Workspace mailbox, replies go to
+# the front desk, and three days before arrival a reminder with the check-in details follows.
+# Connector: gmail (bundled pack). Credential: gmail-reservations (OAuth2 token with gmail.send for
+# reservations@…, bound to gmail.googleapis.com). For plain SMTP use worker-mail's send-email@1 instead.
+id: booking-confirmation-gmail
+name: Confirm a booking by e-mail
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Booking confirmed
+  - id: confirm
+    type: HTTP_CALL
+    name: Send the confirmation
+    preconditionStepId: start
+    http:
+      operation: gmail/messages.send
+      auth: { credential: gmail-reservations }
+      input:
+        to: "${guestName} <${guestEmail}>"
+        replyTo: frontdesk@acme-hotels.example
+        subject: "Your stay at ${hotelName} — booking ${bookingId}"
+        html: true
+        text: "<p>Dear ${guestName},</p><p>Your ${roomType} room is confirmed from ${formatDate(checkIn, 'EEEE d MMMM')} for ${nights} night(s).</p><p>We look forward to welcoming you.</p>"
+      output:
+        confirmationMessageId: messageId
+  - id: before-arrival
+    type: TIMER
+    name: Three days before arrival
+    preconditionStepId: confirm
+    until:
+      date: "${checkIn}"
+      offset: -P3D
+      at: "10:00"
+      zone: Europe/Madrid
+      ifPast: fire
+  - id: remind
+    type: HTTP_CALL
+    name: Send the check-in details
+    preconditionStepId: before-arrival
+    http:
+      operation: gmail/messages.send
+      auth: { credential: gmail-reservations }
+      input:
+        to: "${guestName} <${guestEmail}>"
+        replyTo: frontdesk@acme-hotels.example
+        subject: "See you soon at ${hotelName}"
+        text: "Dear ${guestName}, check-in opens at 15:00 on ${checkIn}. Reply to this e-mail to tell us your arrival time or any request."
+  - id: end
+    type: END
+    name: Guest informed
+    preconditionStepId: remind

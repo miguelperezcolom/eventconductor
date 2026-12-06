@@ -53,11 +53,30 @@ class AiReferenceExamplesTest {
             Pattern.DOTALL);
     private static final String SKIP_MARKER = "<!-- ec-example: skip -->";
 
-    private final SpecValidator validator = new SpecValidator();
+    private final SpecValidator validator = withThePack(new SpecValidator());
     private final ObjectMapper json = new ObjectMapper();
     private final YAMLMapper yaml = new YAMLMapper();
     private final Set<String> stepTypes = stepTypes();
     private final Set<String> topLevelFields = topLevelFields();
+
+    /**
+     * The bundled connector pack (modules/connectors), read from the repository — it cannot be a dependency of the
+     * plugin, whose tests it uses — so the docs can show its operations (stripe/paymentIntents.create) and have
+     * them checked.
+     */
+    private static SpecValidator withThePack(SpecValidator validator) {
+        var pack = REPO.resolve("modules/connectors/src/main/resources/connectors");
+        if (Files.isDirectory(pack)) {
+            try (Stream<Path> files = Files.list(pack)) {
+                for (Path file : files.filter(f -> f.toString().endsWith(".ecconnector")).sorted().toList()) {
+                    validator.addConnector(new YAMLMapper().readTree(file.toFile()));
+                }
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        return validator;
+    }
 
     record Example(Path file, int line, String lang, String body) {
         @Override
@@ -243,6 +262,7 @@ class AiReferenceExamplesTest {
             "doc/src/content/docs/guides/http-calls.md",
             "doc/src/content/docs/guides/credentials.md",
             "doc/src/content/docs/guides/connectors.md",
+            "doc/src/content/docs/guides/connector-pack.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
             "doc/src/content/docs/guides/ai-usage-and-cost.md",

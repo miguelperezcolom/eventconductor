@@ -452,7 +452,7 @@ No worker. Records the process's reply — `replyVariables` (a JSON object of th
            "title": "Order ${orderId} · ${formatDate(placedAt, 'dd MMM yyyy')}" },
   "unset": ["rawResponse"] }
 ```
-No worker. `set` is variable name → payload template (a leaf that is one `${…}` keeps its type; lists/maps are stored as JSON text); `unset` removes variables after `set`; at least one. Completes in the step-over that reaches it (like REPLY), all or nothing: a value that fails or renders to `null` fails the step and writes nothing. Names: identifiers, not `__*`, `process`, `step`, `now`, `businessKey`; not in both; no `forEach` (map inside `set`). **Function library**, in every template and guard, no prefix: `map filter find count sum min max sortBy groupBy distinct flatten chunk join keys values pick omit merge formatDate parseDate addDuration lower upper trim split regexReplace jsonParse jsonStringify uuid`; a variable holding JSON text is read as a list/map. Lambdas (`i -> …`) only as arguments of these functions — anywhere else refused on import and by the Maven plugin. See guides/transforming-data.
+No worker. `set` is variable name → payload template (a leaf that is one `${…}` keeps its type; lists/maps are stored as JSON text); `unset` removes variables after `set`; at least one. Completes in the step-over that reaches it (like REPLY), all or nothing: a value that fails or renders to `null` fails the step and writes nothing. Names: identifiers, not `__*`, `process`, `step`, `now`, `businessKey`; not in both; no `forEach` (map inside `set`). **Function library**, in every template and guard, no prefix: `map filter find count sum min max sortBy groupBy distinct flatten chunk join keys values pick omit merge formatDate parseDate addDuration lower upper trim split regexReplace jsonParse jsonStringify urlEncode formEncode base64 uuid`; a variable holding JSON text is read as a list/map. Lambdas (`i -> …`) only as arguments of these functions — anywhere else refused on import and by the Maven plugin. See guides/transforming-data.
 
 ### PUBLISH_EVENT — publish a domain event
 ```json
@@ -1198,6 +1198,13 @@ and rate-limit permits.
   plain request, pinned (`slack@1/...`), and `auth: { credential }` gains `accepts` (the connector's credential
   types). Required/unknown inputs are checked at import and by `eventconductor:validate`. MCP `listConnectors`,
   `describeConnectorOperation`; REST `GET /workflow/api/connectors`. Guide: guides/connectors.
+  **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
+  users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
+  user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),
+  `jira` (issues.create/get/comment/transition/search; `site` input), `github` (issues.create/comment/update,
+  actions.dispatchWorkflow), `stripe` (customers.create, paymentIntents.create/capture/cancel/retrieve,
+  refunds.create; form-encoded, `Idempotency-Key` makes retries safe). Gmail send and Sheets append are not retried
+  blindly (`retryOn: []`). Guide: guides/connector-pack.
   ```yaml
   workflow:
     http:

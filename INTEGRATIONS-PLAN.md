@@ -349,8 +349,21 @@ merged into the sample.
   own UI e2e), so it is its own PR; REST and MCP cover listing meanwhile. Connectors from git import (point
   `workflow.connectors.directories` at a checkout meanwhile); IDE completion of `operation:` / `input:` keys.
 - [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
-- [ ] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
+- [x] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
   shipped in 2.44.0.)
+  *Done:* module `connectors` (resources only, `connectors/*.ecconnector`): Slack, Microsoft Teams (Graph),
+  Google Sheets, Gmail send, Jira Cloud, GitHub, Stripe — hand-written against each API (vendor error shapes as named
+  errors, rate limits retryable, Gmail send / Sheets append `retryOn: []`, Stripe form-encoded and made retry-safe
+  by the step's `Idempotency-Key`). An example definition per connector (`modules/connectors/examples`). Tests: every
+  file loads from the classpath as the engine loads it, passes `ConnectorRules`, `connector-schema.json` and
+  `eventconductor:validate`, unique `id@version`; every response rule evaluates on JSON/HTML/empty answers; every
+  example validates and expands through `ConnectorResolver`; rendered requests checked per vendor; e2e
+  `ConnectorPackE2eTest` (Stripe against a local stub; `workflow-e2e` now uses the pack's Slack instead of a
+  fixture). Generic additions: `urlEncode`, `formEncode`, `base64` in the function library (form bodies, path
+  segments, MIME encoded words). Guide *Connector Pack*; doc examples are checked against the pack.
+  *Deferred:* wiring into `dev-app` / the docker-compose orchestrator — neither has `integration-connectors` yet,
+  so it is not a one-line change (add both modules together when the Integrations menu lands). OAuth2-only setups
+  (Teams, Gmail, Sheets) wait for P3; a `bearer` credential with a token works meanwhile.
 - [ ] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
   back-off, incidents, Events page; dist test.
 - [ ] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.

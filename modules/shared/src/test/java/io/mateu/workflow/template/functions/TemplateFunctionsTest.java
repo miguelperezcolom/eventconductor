@@ -138,6 +138,22 @@ class TemplateFunctionsTest {
     }
 
     @Test
+    void encodings() {
+        assertThat(eval("urlEncode('Bookings 2026!A:F')")).isEqualTo("Bookings%202026%21A%3AF");
+        assertThat(eval("urlEncode('ana+tag@example.com')")).isEqualTo("ana%2Btag%40example.com");
+        assertThat(eval("urlEncode(nothing)")).isNull();
+        assertThat(eval("formEncode({'email': 'ana+tag@example.com', 'name': 'Ana Ruiz', 'phone': nothing,"
+                + " 'metadata': {'bookingId': 'B-1'}, 'expand': ['latest_charge'], 'amount': 12000})"))
+                .isEqualTo("amount=12000&email=ana%2Btag%40example.com&expand%5B0%5D=latest_charge"
+                        + "&metadata%5BbookingId%5D=B-1&name=Ana%20Ruiz");
+        assertThat(eval("formEncode(nothing)")).isEqualTo("");
+        assertThat(eval("base64('Reserva confirmada ✓')")).isEqualTo(java.util.Base64.getEncoder()
+                .encodeToString("Reserva confirmada ✓".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        // Inside a text template, as a connector's form body uses it.
+        assertThat(Templates.renderText("${formEncode({'id': 'B-1'})}", VARS)).isEqualTo("id=B-1");
+    }
+
+    @Test
     void aWrongShapeSaysWhatWasExpected() {
         assertThatThrownBy(() -> eval("sum(threshold)"))
                 .isInstanceOf(Templates.TemplateException.class).hasMessageContaining("sum: expected a list");

@@ -1,0 +1,66 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>io.mateu.workflow</groupId>
+        <artifactId>eventconductor</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>connectors</artifactId>
+    <packaging>jar</packaging>
+
+    <name>connectors</name>
+    <description>
+        The bundled connector pack: .ecconnector files for the APIs integrations use most — Slack, Microsoft Teams
+        (Graph), Google Sheets, Gmail, Jira, GitHub and Stripe — as classpath resources (connectors/*.ecconnector).
+        Data only, no code: on the classpath beside integration-connectors, its operations can be named by an
+        HTTP_CALL (http.operation: stripe/paymentIntents.create); added to the workflow-maven-plugin's dependencies,
+        eventconductor:validate checks steps against them. Opt-in; released with the engine.
+    </description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Resources only: there is no code to measure. -->
+        <jacoco.skip>true</jacoco.skip>
+    </properties>
+
+    <dependencies>
+        <!-- The tests load every pack file as the engine does, expand the examples and validate them as the plugin does. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-connectors</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>workflow-maven-plugin</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- mateu-core (the engine's UI, reached through integration-connectors) ships its own
+                         schemas/workflow-definition-schema.json, which would shadow the plugin's in SpecValidator.
+                         The plugin never has it on its classpath, and nothing these tests run needs it. -->
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>io.mateu:mateu-core</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

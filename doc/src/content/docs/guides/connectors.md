@@ -145,7 +145,7 @@ http:
 
 The engine loads, at start:
 
-1. **The classpath** — every `connectors/**/*.ecconnector`, in any jar. Your application's own `src/main/resources/connectors/`, and a connector pack (a jar of `.ecconnector` resources) on the classpath, both contribute this way.
+1. **The classpath** — every `connectors/**/*.ecconnector`, in any jar. Your application's own `src/main/resources/connectors/`, and a connector pack (a jar of `.ecconnector` resources) on the classpath, both contribute this way. The [bundled pack](/guides/connector-pack/) (`io.mateu.workflow:connectors` — Slack, Microsoft Teams, Google Sheets, Gmail, Jira, GitHub, Stripe) is one.
 2. **Directories** — `workflow.connectors.directories`, walked for `*.ecconnector`.
 
 ```yaml

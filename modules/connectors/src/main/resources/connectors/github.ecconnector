@@ -1,0 +1,113 @@
+# GitHub REST API — https://docs.github.com/rest
+# A fine-grained personal access token or a GitHub App installation token, as a bearer credential.
+# Errors: 404 for a repository the token cannot see, 422 for a request GitHub refuses (validation), and rate
+# limits as 429 or as 403 with x-ratelimit-remaining: 0 — retried.
+id: github
+version: 1
+title: GitHub
+description: Issues, comments and workflow runs on GitHub repositories (REST API, version 2022-11-28).
+docs: https://docs.github.com/rest
+icon: github
+baseUrl: https://api.github.com
+auth:
+  types: [bearer, oauth2-authorization-code]
+  scopes: [repo]
+operations:
+  issues.create:
+    title: Open an issue
+    method: POST
+    path: /repos/${owner}/${repo}/issues
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    input:
+      owner: { type: string, required: true, description: "The account owning the repository" }
+      repo: { type: string, required: true }
+      title: { type: string, required: true }
+      body: { type: string, description: "Markdown" }
+      labels: { type: array, description: "Label names" }
+      assignees: { type: array, description: "Logins" }
+    body:
+      title: "${title}"
+      body: "${body}"
+      labels: "${labels}"
+      assignees: "${assignees}"
+    successStatus: [201]
+    output:
+      issueNumber: { type: integer, from: "body.number" }
+      issueUrl: { type: string, from: "body.html_url" }
+    errors:
+      rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
+      repository_not_found: { when: "status == 404" }
+      validation_failed: { when: "status == 422" }
+  issues.comment:
+    title: Comment on an issue
+    description: Also comments on a pull request (pull requests are issues).
+    method: POST
+    path: /repos/${owner}/${repo}/issues/${number}/comments
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    input:
+      owner: { type: string, required: true }
+      repo: { type: string, required: true }
+      number: { type: integer, required: true, description: "The issue or pull request number" }
+      body: { type: string, required: true, description: "Markdown" }
+    body: { body: "${body}" }
+    successStatus: [201]
+    output:
+      commentUrl: { type: string, from: "body.html_url" }
+    errors:
+      rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
+      issue_not_found: { when: "status == 404" }
+      forbidden: { when: "status == 403 && headers['x-ratelimit-remaining'] != '0'" }
+  issues.update:
+    title: Update an issue
+    description: Closes or reopens an issue, or changes its title, labels or assignees (only what is given changes).
+    method: PATCH
+    path: /repos/${owner}/${repo}/issues/${number}
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    input:
+      owner: { type: string, required: true }
+      repo: { type: string, required: true }
+      number: { type: integer, required: true }
+      state: { type: string, description: "open or closed" }
+      state_reason: { type: string, description: "completed, not_planned or reopened" }
+      title: { type: string }
+      labels: { type: array, description: "Replaces the labels" }
+      assignees: { type: array, description: "Replaces the assignees" }
+    body:
+      state: "${state}"
+      state_reason: "${state_reason}"
+      title: "${title}"
+      labels: "${labels}"
+      assignees: "${assignees}"
+    successStatus: [200]
+    output:
+      state: { type: string, from: "body.state" }
+    errors:
+      rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
+      issue_not_found: { when: "status == 404" }
+      validation_failed: { when: "status == 422" }
+  actions.dispatchWorkflow:
+    title: Run a workflow
+    description: Starts a GitHub Actions workflow that has a workflow_dispatch trigger, on a branch or tag.
+    method: POST
+    path: /repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches
+    headers:
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    input:
+      owner: { type: string, required: true }
+      repo: { type: string, required: true }
+      workflow: { type: string, required: true, description: "The workflow file name (deploy.yml) or its id" }
+      ref: { type: string, required: true, description: "Branch or tag" }
+      inputs: { type: object, description: "The workflow_dispatch inputs (at most 25)" }
+    body: { ref: "${ref}", inputs: "${inputs}" }
+    successStatus: [204]
+    errors:
+      rate_limited: { when: "status == 429 || (status == 403 && headers['x-ratelimit-remaining'] == '0')", retryable: true }
+      workflow_not_found: { when: "status == 404" }
+      validation_failed: { when: "status == 422" }

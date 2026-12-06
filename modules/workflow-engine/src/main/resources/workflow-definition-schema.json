@@ -1471,7 +1471,7 @@
             "object",
             "null"
           ],
-          "description": "TRANSFORM only: the variables to write, name → structured template. A leaf that is exactly one ${...} expression keeps its type (a list or a map is stored as JSON text); text around expressions makes a string. Every value is rendered before any is written; one that fails or renders to null fails the step. The function library is available: map, filter, find, sum, min, max, count, groupBy, sortBy, distinct, flatten, chunk, join, split, keys, values, pick, omit, merge, formatDate, parseDate, addDuration, lower, upper, trim, regexReplace, jsonParse, jsonStringify, uuid — lambdas (i -> i.price) only as their arguments.",
+          "description": "TRANSFORM only: the variables to write, name → structured template. A leaf that is exactly one ${...} expression keeps its type (a list or a map is stored as JSON text); text around expressions makes a string. Every value is rendered before any is written; one that fails or renders to null fails the step. The function library is available: map, filter, find, sum, min, max, count, groupBy, sortBy, distinct, flatten, chunk, join, split, keys, values, pick, omit, merge, formatDate, parseDate, addDuration, lower, upper, trim, regexReplace, jsonParse, jsonStringify, urlEncode, formEncode, base64, uuid — lambdas (i -> i.price) only as their arguments.",
           "propertyNames": {
             "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
           }

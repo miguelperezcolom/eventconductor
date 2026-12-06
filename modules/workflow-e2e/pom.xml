@@ -94,9 +94,16 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <!-- Connector operations expanded into HTTP_CALL on import (connectors/*.ecconnector in test resources). -->
+            <!-- Connector operations expanded into HTTP_CALL on import (from the bundled pack below). -->
             <groupId>io.mateu.workflow</groupId>
             <artifactId>integration-connectors</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- The bundled connector pack (connectors/*.ecconnector resources), as an application adds it. -->
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>connectors</artifactId>
             <version>1.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>

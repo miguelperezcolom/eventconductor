@@ -15,7 +15,7 @@ public final class FunctionLibrary {
             "map", "filter", "find", "sum", "min", "max", "count", "groupBy", "sortBy", "distinct",
             "flatten", "chunk", "keys", "values", "pick", "omit", "merge", "formatDate", "parseDate",
             "addDuration", "lower", "upper", "trim", "split", "join", "regexReplace", "jsonParse",
-            "jsonStringify", "uuid");
+            "jsonStringify", "urlEncode", "formEncode", "base64", "uuid");
 
     private FunctionLibrary() {
     }

@@ -1,0 +1,138 @@
+# Jira Cloud platform REST API v3 — https://developer.atlassian.com/cloud/jira/platform/rest/v3/
+# The site is an input (acme → https://acme.atlassian.net; anything but letters, digits and '-' is dropped, so
+# an input cannot point the call at another host). Credential: basic (the account's e-mail + an API token), or a
+# bearer token. OAuth 2.0 (3LO) apps call https://api.atlassian.com/ex/jira/{cloudId}/rest/api/3 instead: give
+# the step a connection with that base URL. Jira Data Center: a connection to your host (/rest/api/2 differs).
+# v3 takes rich text as Atlassian Document Format: description and comment are plain text wrapped in one paragraph.
+# Errors: { "errorMessages": [...], "errors": { field: message } } with 400; 401/403/404; 429 with Retry-After.
+id: jira
+version: 1
+title: Jira
+description: Open, read, comment on, transition and search Jira Cloud issues (REST API v3).
+docs: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/
+icon: jira
+baseUrl: https://${regexReplace(site, '[^A-Za-z0-9-]', '')}.atlassian.net/rest/api/3
+auth:
+  types: [basic, bearer, oauth2-authorization-code]
+  scopes: [read:jira-work, write:jira-work]
+operations:
+  issues.create:
+    title: Open an issue
+    method: POST
+    path: /issue
+    input:
+      site: { type: string, required: true, description: "The Jira Cloud site: acme for acme.atlassian.net" }
+      project: { type: string, required: true, description: "Project key, e.g. OPS" }
+      issueType: { type: string, default: Task, description: "Issue type name: Task, Bug, Story…" }
+      summary: { type: string, required: true }
+      description: { type: string, required: true, description: "Plain text (one paragraph)" }
+      labels: { type: array, description: "Labels (no spaces)" }
+      priority: { type: string, description: "Priority name: Highest, High, Medium…" }
+    body:
+      fields:
+        project: { key: "${project}" }
+        issuetype: { name: "${issueType}" }
+        summary: "${summary}"
+        labels: "${labels}"
+        priority: "${priority == null ? null : {'name': priority}}"
+        description:
+          type: doc
+          version: 1
+          content:
+            - type: paragraph
+              content:
+                - type: text
+                  text: "${description}"
+    successStatus: [201]
+    output:
+      issueKey: { type: string, from: "body.key", description: "e.g. OPS-123" }
+      issueId: { type: string, from: "body.id" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_issue: { when: "status == 400" }
+      forbidden: { when: "status == 401 || status == 403" }
+  issues.get:
+    title: Read an issue
+    description: Status, assignee and resolution of an issue — e.g. to see whether a ticket was handled.
+    method: GET
+    path: /issue/${issueKey}
+    query:
+      fields: "status,summary,assignee,resolution,priority"
+    input:
+      site: { type: string, required: true }
+      issueKey: { type: string, required: true, description: "OPS-123 or the issue id" }
+    output:
+      status: { type: string, from: "body.fields.status.name" }
+      statusCategory: { type: string, from: "body.fields.status.statusCategory.key", description: "new, indeterminate or done" }
+      summary: { type: string, from: "body.fields.summary" }
+      assignee: { type: string, from: "body.fields.assignee.displayName" }
+      resolution: { type: string, from: "body.fields.resolution.name" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      issue_not_found: { when: "status == 404" }
+      forbidden: { when: "status == 401 || status == 403" }
+  issues.comment:
+    title: Comment on an issue
+    method: POST
+    path: /issue/${issueKey}/comment
+    input:
+      site: { type: string, required: true }
+      issueKey: { type: string, required: true }
+      text: { type: string, required: true, description: "Plain text (one paragraph)" }
+    body:
+      body:
+        type: doc
+        version: 1
+        content:
+          - type: paragraph
+            content:
+              - type: text
+                text: "${text}"
+    successStatus: [201]
+    output:
+      commentId: { type: string, from: "body.id" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      issue_not_found: { when: "status == 404" }
+      forbidden: { when: "status == 401 || status == 403" }
+  issues.transition:
+    title: Move an issue
+    description: Applies a workflow transition by id (GET /issue/{key}/transitions lists them for an issue).
+    method: POST
+    path: /issue/${issueKey}/transitions
+    input:
+      site: { type: string, required: true }
+      issueKey: { type: string, required: true }
+      transitionId: { type: string, required: true, description: "The transition's id, e.g. 31" }
+    body:
+      transition: { id: "${transitionId}" }
+    successStatus: [204]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      transition_not_allowed: { when: "status == 400" }
+      issue_not_found: { when: "status == 404" }
+      forbidden: { when: "status == 401 || status == 403" }
+  issues.search:
+    title: Search issues (JQL)
+    description: One page of the issues a JQL query finds (enhanced search; give nextPageToken for the next page).
+    method: GET
+    path: /search/jql
+    query:
+      jql: "${jql}"
+      fields: "${fields}"
+      maxResults: "${maxResults}"
+      nextPageToken: "${nextPageToken}"
+    input:
+      site: { type: string, required: true }
+      jql: { type: string, required: true, description: "e.g. project = OPS AND labels = overbooking AND statusCategory != Done" }
+      fields: { type: string, default: "summary,status,assignee", description: "Comma-separated fields to return" }
+      maxResults: { type: integer, default: 50 }
+      nextPageToken: { type: string, description: "From the previous page" }
+    output:
+      issues: { type: array, from: "body.issues" }
+      nextPageToken: { type: string, from: "body.nextPageToken" }
+      isLast: { type: boolean, from: "body.isLast" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_jql: { when: "status == 400" }
+      forbidden: { when: "status == 401 || status == 403" }

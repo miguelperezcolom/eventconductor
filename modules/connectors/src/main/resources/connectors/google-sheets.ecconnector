@@ -1,0 +1,87 @@
+# Google Sheets API v4 — https://developers.google.com/workspace/sheets/api/reference/rest
+# An OAuth2 access token with a Sheets scope (authorization code, integrations P3; or a bearer token minted for a
+# service account the spreadsheet is shared with). The A1 range goes into the path percent-encoded
+# (urlEncode), so a sheet name with spaces works: 'Bookings 2026'!A:F.
+# Errors: { "error": { "code", "message", "status" } } — 400 INVALID_ARGUMENT (a bad range), 403
+# PERMISSION_DENIED, 404 NOT_FOUND, 429 RESOURCE_EXHAUSTED (per-minute quota, retried).
+id: google-sheets
+version: 1
+title: Google Sheets
+description: Append rows to, read and update ranges of a Google spreadsheet (Sheets API v4).
+docs: https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values
+icon: google-sheets
+baseUrl: https://sheets.googleapis.com/v4
+auth:
+  types: [oauth2-authorization-code, bearer]
+  scopes: [https://www.googleapis.com/auth/spreadsheets]
+operations:
+  values.append:
+    title: Append rows
+    description: Adds rows after the last row of the table found in the range (a log, a register).
+    method: POST
+    path: /spreadsheets/${spreadsheetId}/values/${urlEncode(range)}:append
+    query:
+      valueInputOption: "${valueInputOption}"
+      insertDataOption: INSERT_ROWS
+    input:
+      spreadsheetId: { type: string, required: true, description: "The id in the spreadsheet's URL" }
+      range: { type: string, required: true, description: "A1 notation of the table, e.g. Bookings!A:F" }
+      values: { type: array, required: true, description: "The rows: a list of lists of cell values" }
+      valueInputOption: { type: string, default: USER_ENTERED, description: "USER_ENTERED (parsed as typed in the UI) or RAW" }
+    body:
+      majorDimension: ROWS
+      values: "${values}"
+    output:
+      updatedRange: { type: string, from: "body.updates.updatedRange" }
+      updatedRows: { type: integer, from: "body.updates.updatedRows" }
+    # Appending is not idempotent: a 5xx or a lost answer may have appended already, so it is not retried blindly
+    # (it becomes an incident to look at). A 429 was refused before anything was written: retried.
+    retryOn: []
+    errors:
+      quota_exceeded: { when: "status == 429", retryable: true }
+      invalid_range: { when: "status == 400" }
+      permission_denied: { when: "status == 403" }
+      spreadsheet_not_found: { when: "status == 404" }
+  values.get:
+    title: Read a range
+    method: GET
+    path: /spreadsheets/${spreadsheetId}/values/${urlEncode(range)}
+    query:
+      valueRenderOption: "${valueRenderOption}"
+    input:
+      spreadsheetId: { type: string, required: true }
+      range: { type: string, required: true, description: "A1 notation, e.g. Rates!A2:C" }
+      valueRenderOption: { type: string, default: FORMATTED_VALUE, description: "FORMATTED_VALUE, UNFORMATTED_VALUE or FORMULA" }
+    output:
+      values: { type: array, from: "body.values", description: "Rows of cells; trailing empty rows and cells are left out" }
+      range: { type: string, from: "body.range" }
+    retryOn: [5xx, io]
+    errors:
+      quota_exceeded: { when: "status == 429", retryable: true }
+      invalid_range: { when: "status == 400" }
+      permission_denied: { when: "status == 403" }
+      spreadsheet_not_found: { when: "status == 404" }
+  values.update:
+    title: Update a range
+    description: Writes the given rows over a range (e.g. a status cell).
+    method: PUT
+    path: /spreadsheets/${spreadsheetId}/values/${urlEncode(range)}
+    query:
+      valueInputOption: "${valueInputOption}"
+    input:
+      spreadsheetId: { type: string, required: true }
+      range: { type: string, required: true, description: "A1 notation, e.g. Bookings!F12" }
+      values: { type: array, required: true, description: "The rows: a list of lists of cell values" }
+      valueInputOption: { type: string, default: USER_ENTERED, description: "USER_ENTERED or RAW" }
+    body:
+      majorDimension: ROWS
+      values: "${values}"
+    output:
+      updatedRange: { type: string, from: "body.updatedRange" }
+      updatedCells: { type: integer, from: "body.updatedCells" }
+    retryOn: [5xx, io]
+    errors:
+      quota_exceeded: { when: "status == 429", retryable: true }
+      invalid_range: { when: "status == 400" }
+      permission_denied: { when: "status == 403" }
+      spreadsheet_not_found: { when: "status == 404" }
