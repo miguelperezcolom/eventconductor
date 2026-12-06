@@ -1204,6 +1204,12 @@ and rate-limit permits.
   plain request, pinned (`slack@1/...`), and `auth: { credential }` gains `accepts` (the connector's credential
   types). Required/unknown inputs are checked at import and by `eventconductor:validate`. MCP `listConnectors`,
   `describeConnectorOperation`; REST `GET /workflow/api/connectors`. Guide: guides/connectors.
+  Generate one from OpenAPI 3.x: `mvn io.mateu.workflow:workflow-maven-plugin:generate-connector
+  -Deventconductor.connector.spec=openapi.yaml -Deventconductor.connector.id=acme
+  -Deventconductor.connector.operations=a,b` (or `java -jar connector-generator-<v>-cli.jar --spec … --id …`) writes an
+  editable `src/main/resources/connectors/<id>.ecconnector` (operations from operationIds, inputs from parameters and
+  the JSON body's properties, `baseUrl` from servers, `auth.types` from security schemes, outputs from the 2xx
+  response, named errors from 4xx); never overwrites without `force`; URLs: https and public hosts only by default.
   **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
   users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
   user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),

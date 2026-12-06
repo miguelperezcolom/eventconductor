@@ -359,7 +359,21 @@ merged into the sample.
   `MenuSupplier`, which changes how the console shell routes and hydrates the engine's app (a UI change with its
   own UI e2e), so it is its own PR; REST and MCP cover listing meanwhile. Connectors from git import (point
   `workflow.connectors.directories` at a checkout meanwhile); IDE completion of `operation:` / `input:` keys.
-- [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
+- [x] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
+  *Done:* module `connector-generator` (Jackson + `definition-analysis`, no Spring): `OpenApiConnectorGenerator`
+  (operations from operationIds or method + path; inputs from path/query/header parameters and the JSON body's
+  top-level properties, form/text bodies as `bodyTemplate`; `baseUrl` from servers; `auth.types` + scopes from the
+  security schemes the kept operations require; outputs from the 2xx response, capped; named errors from 4xx;
+  filters by operation, tag, path; result checked by `ConnectorRules`), `SpecLoader` (file or URL; https and public
+  hosts only by default, manual redirects re-checked, size/time caps, local `$ref`s only), the `-cli` jar
+  (`connector import --spec … --id …`) and the Maven goal `eventconductor:generate-connector` (never overwrites
+  without `force`). Fixtures: petstore-style, OAuth2 (3.1) and API-key (JSON) documents with golden files; round
+  trip through `ConnectorParser` / `ConnectorResolver` / `HttpRequestRenderer`; an e2e importing a definition over
+  a generated connector and running it with a stored bearer credential. Guide section in *Connectors*, Maven
+  plugin reference. *Deferred:* a `urlEncode` function (or form-encoded `body` in `HTTP_CALL`) so form operations
+  encode values themselves — today the generated `bodyTemplate` sends them as given and the file says so;
+  multipart/binary bodies (left out, with a note); query arrays sent as one value (noted); Swagger 2.0 (refused:
+  convert first); merging a regenerated file into an edited one (regenerate elsewhere and diff).
 - [x] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
   shipped in 2.44.0.)
   *Done:* module `connectors` (resources only, `connectors/*.ecconnector`): Slack, Microsoft Teams (Graph),

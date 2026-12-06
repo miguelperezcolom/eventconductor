@@ -1,0 +1,113 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Guest Messaging",
+    "version": "3.2",
+    "description": "Send SMS and e-mail to guests. Keys are per property."
+  },
+  "servers": [{"url": "https://messaging.example.net/api/v3"}],
+  "security": [{"ApiKeyAuth": []}],
+  "paths": {
+    "/messages": {
+      "post": {
+        "operationId": "sendMessage",
+        "summary": "Send a message",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["To", "Body"],
+                "properties": {
+                  "To": {"type": "string", "description": "The guest's phone number, E.164."},
+                  "Body": {"type": "string"},
+                  "StatusCallback": {"type": "string"},
+                  "ValidityPeriod": {"type": "integer"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sid": {"type": "string"},
+                    "status": {"type": "string"},
+                    "date-created": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"description": "Invalid number"},
+          "429": {"description": "Slow down"}
+        }
+      }
+    },
+    "/messages/{sid}": {
+      "get": {
+        "operationId": "getMessage",
+        "parameters": [
+          {"name": "sid", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "session", "in": "cookie", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The message",
+            "content": {"application/json": {"schema": {"$ref": "common.yaml#/components/schemas/Message"}}}
+          }
+        }
+      }
+    },
+    "/emails": {
+      "post": {
+        "operationId": "sendEmail",
+        "summary": "Send an e-mail",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {"type": "object", "properties": {"template": {"type": "string"}}},
+                  {"type": "object", "properties": {"html": {"type": "string"}}}
+                ]
+              }
+            }
+          }
+        },
+        "responses": {"202": {"description": "Accepted"}}
+      }
+    },
+    "/attachments": {
+      "post": {
+        "operationId": "uploadAttachment",
+        "requestBody": {
+          "content": {"multipart/form-data": {"schema": {"type": "object"}}}
+        },
+        "responses": {"201": {"description": "Stored"}}
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "security": [],
+        "responses": {"200": {"description": "Up", "content": {"text/plain": {"schema": {"type": "string"}}}}}
+      },
+      "options": {
+        "operationId": "healthOptions",
+        "responses": {"204": {"description": "Allowed methods"}}
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {"type": "apiKey", "in": "header", "name": "X-Api-Key"}
+    }
+  }
+}

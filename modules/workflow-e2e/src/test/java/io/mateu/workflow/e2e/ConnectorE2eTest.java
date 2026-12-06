@@ -52,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConnectorE2eTest extends AbstractE2eTest {
 
     static final String TOKEN = "xoxb-frontdesk-secret";
+    static final String ACME_TOKEN = "acme-oauth-access-token";
     static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired WorkflowDefinitionRepository definitions;
@@ -60,6 +61,8 @@ class ConnectorE2eTest extends AbstractE2eTest {
     HttpServer server;
     final List<String> authorizations = new CopyOnWriteArrayList<>();
     final List<Map<?, ?>> bodies = new CopyOnWriteArrayList<>();
+    final List<String> idempotencyKeys = new CopyOnWriteArrayList<>();
+    @Autowired io.mateu.workflow.application.usecases.directoryimport.ImportWorkflowDefinitionsFromDirectoryUseCase directoryImport;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -78,6 +81,18 @@ class ConnectorE2eTest extends AbstractE2eTest {
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
+        // The Acme reservations API, for the connector generated from its OpenAPI document.
+        server.createContext("/reservations/v2/reservations", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            idempotencyKeys.add(String.valueOf(exchange.getRequestHeaders().getFirst("Idempotency-Key")));
+            bodies.add(JSON.readValue(exchange.getRequestBody(), Map.class));
+            var bytes = "{\"reservationId\":\"R-981\",\"status\":\"confirmed\",\"propertyId\":\"PMI-1\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(201, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
         server.start();
 
         var store = new CredentialService(new InMemoryCredentialRepository(),
@@ -90,6 +105,11 @@ class ConnectorE2eTest extends AbstractE2eTest {
         var slack = new HttpWorkerProperties.Connection();
         slack.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api");
         properties.getConnections().put("slack-local", slack);
+        var acme = new HttpWorkerProperties.Connection();
+        acme.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/reservations/v2");
+        properties.getConnections().put("acme-local", acme);
+        store.create(new CredentialService.NewCredential("acme-reservations", "bearer", "Acme reservations", List.of("127.0.0.1"),
+                null, Map.of("token", ACME_TOKEN)), "ops");
         var resolver = new StoreCredentialResolver(store);
         var handler = new HttpCallHandler(properties, new SecretResolver(name -> null),
                 new HostGuard(List.of(), InetAddress::getAllByName), null, () -> resolver);
@@ -110,6 +130,7 @@ class ConnectorE2eTest extends AbstractE2eTest {
         var dispatcher = new TaskDispatcher(new TaskRegistry(List.of(registration)), sink, Cancellations.NONE,
                 new ObjectMapper(), true);
         worker.on("notify", (request, callback, invocation) -> dispatcher.dispatch(request));
+        worker.on("reserve", (request, callback, invocation) -> dispatcher.dispatch(request));
     }
 
     @AfterEach
@@ -156,5 +177,71 @@ class ConnectorE2eTest extends AbstractE2eTest {
         assertThat(step("cn-2", "notify").getStatus()).isEqualTo(StepExecutionStatus.ERROR);
         assertThat(errorsOf("cn-2")).anyMatch(error -> error.contains("channel_not_found"));
         assertThat(bodies).hasSize(1);
+    }
+
+    @Test
+    void aConnectorGeneratedFromAnOpenApiDocumentIsImportedAndRuns(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws IOException {
+        // eventconductor:generate-connector / the CLI, then the file loaded as the engine loads connectors.
+        var generated = io.mateu.workflow.connectorgen.OpenApiConnectorGenerator.generate(
+                new io.mateu.workflow.connectorgen.SpecLoader(io.mateu.workflow.connectorgen.SpecLoader.FetchPolicy.strict())
+                        .load("../connector-generator/src/test/resources/openapi/reservations-oauth2.yaml"),
+                io.mateu.workflow.connectorgen.GenerationOptions.defaults().withId("acme-reservations")
+                        .withOperations(java.util.Set.of("createReservation", "getReservation")));
+        connectors.register(io.mateu.workflow.integration.connectors.ConnectorParser.parse(generated.text(), generated.fileName()));
+
+        java.nio.file.Files.writeString(dir.resolve("reserve-room.ec.yaml"), """
+                id: reserve-room-generated-connector
+                name: Reserve the room through the connector generated from the reservations API
+                version: 1
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                  - id: reserve
+                    type: HTTP_CALL
+                    name: Reserve the room
+                    preconditionStepId: start
+                    http:
+                      operation: acme-reservations/createReservation
+                      connection: acme-local
+                      auth: { credential: acme-reservations }
+                      input:
+                        idempotencyKey: "${bookingId}"
+                        propertyId: "${hotelId}"
+                        guest: { name: "${guestName}", email: "${guestEmail}" }
+                        arrival: "${arrival}"
+                        departure: "${departure}"
+                      output:
+                        reservationId: reservationId
+                        reservationStatus: status
+                  - id: end
+                    type: END
+                    name: End
+                    preconditionStepId: reserve
+                """);
+        var result = directoryImport.handle(List.of(dir.toString()));
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.imported()).isNotEmpty();
+        var http = definitions.findById("reserve-room-generated-connector").orElseThrow().steps().stream()
+                .filter(step -> "reserve".equals(step.id())).findFirst().orElseThrow().http();
+        assertThat(http.operation()).isEqualTo("acme-reservations@1/createReservation");
+        assertThat(http.operationTitle()).isEqualTo("Acme Hotels Reservations API · Create a reservation");
+
+        createProcess("reserve-room-generated-connector", "gen-1", new Variable("bookingId", "B-77"),
+                new Variable("hotelId", "PMI-1"), new Variable("guestName", "Ana Ruiz"),
+                new Variable("guestEmail", "ana@example.com"), new Variable("arrival", "2027-03-01"),
+                new Variable("departure", "2027-03-04"));
+
+        var process = process("gen-1");
+        assertThat(process.getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(authorizations).containsExactly("Bearer " + ACME_TOKEN);
+        assertThat(idempotencyKeys).containsExactly("B-77");
+        assertThat(bodies).containsExactly(Map.of("propertyId", "PMI-1", "arrival", "2027-03-01",
+                "departure", "2027-03-04", "guest", Map.of("name", "Ana Ruiz", "email", "ana@example.com")));
+        assertThat(process.getVariables()).extracting("name", "value")
+                .contains(org.assertj.core.groups.Tuple.tuple("reservationId", "R-981"),
+                        org.assertj.core.groups.Tuple.tuple("reservationStatus", "confirmed"));
+        assertThat(process.getVariables().toString()).doesNotContain(ACME_TOKEN);
     }
 }

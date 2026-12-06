@@ -1,0 +1,107 @@
+# Generated from petstore.yaml (Swagger Petstore 1.0.0, OpenAPI 3.0.3) by the EventConductor connector generator.
+# A starting point: this file is now the source of truth. Review it, keep the operations and
+# outputs your processes use, and give it a new version when a request or an output changes.
+#
+# Notes:
+#   - The document lists another server: https://sandbox.petstore.example.com/v1 (Sandbox) — a step reaches it with a connection, or regenerate with that baseUrl.
+#   - Operation 'deletePetsById' is deprecated and left out (includeDeprecated keeps it).
+#   - Operation 'findPets': query parameter 'tags' is a list; it is sent as one value — give it joined the way the API expects (join(tags, ',')).
+
+id: petstore
+version: 1
+title: Swagger Petstore
+description: A sample API that uses a petstore as an example to demonstrate features in the OpenAPI 3.0 specification.
+docs: https://swagger.io/docs/specification/
+baseUrl: https://api.petstore.example.com/v1
+operations:
+  findPets:
+    title: List pets
+    description: Returns all pets the user has access to.
+    method: GET
+    path: /pets
+    query:
+      tags: "${tags}"
+      limit: "${limit}"
+    input:
+      tags:
+        type: array
+        description: tags to filter by
+      limit:
+        type: integer
+        description: maximum number of results to return
+    output:
+      result:
+        type: array
+        from: body
+        description: The response body.
+  addPet:
+    title: Add a pet
+    method: POST
+    path: /pets
+    input:
+      name:
+        type: string
+        required: true
+        description: The pet's name.
+      tag:
+        type: string
+    body:
+      name: "${name}"
+      tag: "${tag}"
+    output:
+      name:
+        type: string
+        from: body.name
+        description: The pet's name.
+      id:
+        type: integer
+        from: body.id
+      tag:
+        type: string
+        from: body.tag
+    errors:
+      validation_failed:
+        when: status == 422
+  find_pet_by_id:
+    title: Find a pet
+    method: GET
+    path: "/pets/${id}"
+    input:
+      id:
+        type: integer
+        required: true
+        description: ID of the pet
+    output:
+      name:
+        type: string
+        from: body.name
+        description: The pet's name.
+      id:
+        type: integer
+        from: body.id
+      tag:
+        type: string
+        from: body.tag
+    errors:
+      not_found:
+        when: status == 404
+  putStoreOrdersByOrderIdStatus:
+    title: Set an order's status
+    method: PUT
+    path: "/store/orders/${orderId}/status"
+    headers:
+      X-Request-Id: "${xRequestId}"
+      Content-Type: text/plain
+    input:
+      orderId:
+        type: string
+        required: true
+      xRequestId:
+        type: string
+      body:
+        type: string
+        description: The request body (text/plain).
+    bodyTemplate: "${body}"
+    errors:
+      conflict:
+        when: status == 409
