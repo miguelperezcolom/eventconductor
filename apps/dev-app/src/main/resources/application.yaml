@@ -17,6 +17,12 @@ workflow:
   try:
     enabled: true
     allow-unidentified: true
+  # The iPaaS modules on this app's classpath (credentials, connectors + pack, polling). The credential store
+  # is off until it has a master key: WORKFLOW_CREDENTIALS_MASTER_KEY=$(openssl rand -base64 32).
+  credentials:
+    master-key: ${WORKFLOW_CREDENTIALS_MASTER_KEY:}
+    oauth2:
+      redirect-uri: http://localhost:8991/workflow/oauth2/callback
   mode: ${WORKFLOW_MODE:kafka}
   persistence: ${WORKFLOW_PERSISTENCE:jpa}
 

@@ -51,7 +51,7 @@ class ConnectorGeneratorCliTest {
                 "--base-url", "https://eu.messaging.example.net/api/v3", "--include-deprecated")).isZero();
         assertThat(out.toString()).contains("id: guest-messaging").contains("baseUrl: https://eu.messaging.example.net/api/v3")
                 .doesNotContain("health:");
-        assertThat(err.toString()).contains("note: Operation 'sendMessage': the form body");
+        assertThat(err.toString()).contains("note: Operation 'getMessage': cookie parameter 'session' is left out");
 
         assertThat(run("--spec", fixture("petstore.yaml"), "--out", "connectors/pets.ecconnector")).isZero();
         assertThat(work.resolve("connectors/pets.ecconnector")).exists();

@@ -99,6 +99,35 @@ class PollTriggerE2eTest extends AbstractE2eTest {
     }
 
     @Test
+    void aPollThatNamesAConnectorOperationIsExpandedOnImportAndRunsLikeAnyOther() {
+        var definition = definitions.findById("poll-sheet-bookings").orElseThrow();
+        var http = definition.triggers().getFirst().poll().http();
+        assertThat(http.operation()).isEqualTo("google-sheets@1/values.get");
+        assertThat(http.path()).isEqualTo("/spreadsheets/${spreadsheetId}/values/${urlEncode(range)}");
+        assertThat(http.output()).as("a poll reads its response with items/itemId/cursor").isNull();
+        assertThat(http.retryOn()).as("a failed poll is retried with back-off").isNull();
+        assertThat(http.errors()).containsKey("spreadsheet_not_found");
+
+        sheet.serve(worker, "sheet-rows");
+        sheet.rows("[[\"SB-1\",\"Ana\"]]");
+        polls.runNow("poll-sheet-bookings", "sheet-rows");
+        polls.runOnce();
+        assertThat(sheet.requests).containsExactly(
+                "/sheet/spreadsheets/partner-bookings/values/Bookings%21A2%3AC?valueRenderOption=FORMATTED_VALUE");
+        assertThat(sheet.authorizations).containsExactly("Bearer " + PollScenario.TOKEN);
+
+        sheet.rows("[[\"SB-1\",\"Ana\"],[\"SB-2\",\"Bo\"]]");
+        polls.runNow("poll-sheet-bookings", "sheet-rows");
+        polls.runOnce();
+        var started = process("sheet-booking-SB-2");
+        assertThat(started.getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(started.getVariables()).extracting("name", "value")
+                .contains(org.assertj.core.groups.Tuple.tuple("guest", "Bo"));
+        assertThat(processRepository.findAll().stream()
+                .filter(p -> "poll-sheet-bookings".equals(p.getWorkflowDefinitionId())).count()).isEqualTo(1);
+    }
+
+    @Test
     void aFailingPollBacksOffAndIsReportedAndAPausedOneIsNotPolled() {
         worker.on(TRIGGER, (request, callback, invocation) -> {
             throw new IllegalStateException("the partner sheet answered 503");

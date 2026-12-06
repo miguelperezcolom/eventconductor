@@ -7,7 +7,6 @@
 #
 # Notes:
 #   - Operation OPTIONS /health is left out: HTTP_CALL does not send OPTIONS.
-#   - Operation 'sendMessage': the form body is a bodyTemplate; values are sent as given, so give them URL-encoded where they may hold '&', '=', '+' or spaces. Optional fields left out of it: StatusCallback, ValidityPeriod — add name=${input} and an input for the ones the process sends.
 #   - Operation 'getMessage': cookie parameter 'session' is left out (cookie parameters are not supported; it is required, so add it to headers by hand).
 #   - The reference 'common.yaml#/components/schemas/Message' points outside the document and is not followed: what it describes is left untyped.
 #   - Operation 'uploadAttachment' is left out: its request body (multipart/form-data) is not one HTTP_CALL sends — JSON, form and text bodies are; send it with a worker.
@@ -35,7 +34,11 @@ operations:
       Body:
         type: string
         required: true
-    bodyTemplate: "To=${To}&Body=${Body}"
+      StatusCallback:
+        type: string
+      ValidityPeriod:
+        type: integer
+    bodyTemplate: "${formEncode({'To': To, 'Body': Body, 'StatusCallback': StatusCallback, 'ValidityPeriod': ValidityPeriod})}"
     output:
       sid:
         type: string

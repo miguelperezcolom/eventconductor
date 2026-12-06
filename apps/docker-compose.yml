@@ -85,6 +85,12 @@ services:
       # A local demo only: keep it off on any engine reachable on a network.
       WORKFLOW_TRY_ENABLED: "true"
       WORKFLOW_TRY_REQUIRED_ROLES: ADMIN
+      # The iPaaS layer is on the image (credentials, connectors + the bundled pack, polling triggers). The
+      # credential store stays off until it has a master key: export WORKFLOW_CREDENTIALS_MASTER_KEY (base64 of
+      # 32 random bytes, e.g. `openssl rand -base64 32`) and keep it — losing it loses every stored credential.
+      # OAuth2 consent returns to http://localhost:8105/workflow/oauth2/callback (register that redirect URI).
+      WORKFLOW_CREDENTIALS_MASTER_KEY: ${WORKFLOW_CREDENTIALS_MASTER_KEY:-}
+      WORKFLOW_CREDENTIALS_OAUTH2_REDIRECT_URI: http://localhost:8105/workflow/oauth2/callback
     ports:
       - "8105:8080"
     depends_on:

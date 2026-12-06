@@ -16,7 +16,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  *
  * @param every    ISO-8601 duration between two polls ({@code PT5M}); at least ten seconds
  * @param http     the request, as an {@code HTTP_CALL}'s {@code http} block (connection or url, auth incl.
- *                 {@code { credential: NAME }}, query, headers, body) — without {@code output}
+ *                 {@code { credential: NAME }}, query, headers, body), or a connector {@code operation} with its
+ *                 {@code input} (expanded on import, as a step's is) — without {@code output} or {@code retryOn}
  * @param items    JEXL over {@code {status, headers, body, cursor}} giving the list of items; null means
  *                 {@code body} (a response that is a JSON array)
  * @param itemId   template over {@code {item, cursor}} giving an item's stable id — what makes it seen
@@ -36,6 +37,11 @@ public record PollTrigger(String every, HttpCall http, String items, String item
         items = items == null || items.isBlank() ? null : items;
         cursor = cursor == null || cursor.isBlank() ? null : cursor;
         initial = initial == null || initial.isBlank() ? null : initial.trim();
+    }
+
+    /** The same poll with another request (a connector operation expanded on import). */
+    public PollTrigger withHttp(HttpCall newHttp) {
+        return new PollTrigger(every, newHttp, items, itemId, cursor, initial, maxItems);
     }
 
     /** Whether the first poll processes what is already there ({@code initial: start}). */

@@ -27,6 +27,9 @@ class WorkflowSchemaInitializerTest {
 
     @Test
     void theEngineManagesItsOwnSchema() {
-        assertThat(context.getBeansOfType(ManagedSchemaInitializer.class)).hasSize(1);
+        // The engine's own, plus one per opt-in module with tables of its own (credentials, polling), each over
+        // its own migrations and history table.
+        assertThat(context.getBeansOfType(ManagedSchemaInitializer.class))
+                .containsOnlyKeys("workflowSchemaInitializer", "credentialsSchemaInitializer", "pollingSchemaInitializer");
     }
 }

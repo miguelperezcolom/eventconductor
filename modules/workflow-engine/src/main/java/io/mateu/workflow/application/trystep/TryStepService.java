@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import io.mateu.workflow.application.out.WorkflowDefinitionExpander;
 import io.mateu.workflow.application.services.DefinitionFileFormat;
 import io.mateu.workflow.application.services.WorkflowDefinitionValidator;
 import io.mateu.workflow.domain.aggregates.Process;
@@ -15,6 +16,7 @@ import io.mateu.workflow.domain.services.BuiltInTasks;
 import io.mateu.workflow.domain.services.ExternalEventRenderer;
 import io.mateu.workflow.domain.services.HttpRequestRenderer;
 import io.mateu.workflow.domain.services.LlmRequestRenderer;
+import io.mateu.workflow.domain.services.PollTaskRenderer;
 import io.mateu.workflow.domain.services.TransformResolver;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.infra.config.EventDestinationsProperties;
@@ -59,9 +61,13 @@ import java.util.regex.Pattern;
  * {@code workflow.try.allow-unidentified} lets an engine without login (a local dev app) try steps without a
  * caller.
  *
- * <p>Seam for polling triggers: a poll's call is a task like a step's ({@code http-poll@1}); trying one is
- * rendering its request and running it through the same {@link TaskTrialRunner} — a second entry point next
- * to {@link #tryStep}, not a change to this one.
+ * <p>A polling trigger's call is a task like a step's ({@code http-poll@1}): {@link #tryPoll} renders its request
+ * over a sample cursor and, in execute, runs it through the same {@link TaskTrialRunner} — answering the items the
+ * poll would find, their ids and the next cursor, and starting nothing.
+ *
+ * <p>The definition is expanded as an import expands it ({@link WorkflowDefinitionExpander}s — connector
+ * operations become their plain requests), so a step or a poll that names a connector operation is tried as it
+ * will run.
  */
 @Slf4j
 public class TryStepService {
@@ -120,6 +126,17 @@ public class TryStepService {
                                 Long durationMs) {
     }
 
+    /**
+     * A try of a polling trigger's call.
+     *
+     * @param definition the definition document (as in {@link TryStepRequest})
+     * @param triggerId  the polling trigger to try
+     * @param cursor     the cursor to render the request with, as the previous poll would have left it (null: a first poll)
+     * @param mode       {@code render} (default) or {@code execute}
+     */
+    public record TryPollRequest(Object definition, String triggerId, String cursor, String mode) {
+    }
+
     /** The step types that may be executed: no side effect on a process, and no other system's state taken over. */
     static final Set<StepType> EXECUTABLE = Set.of(StepType.HTTP_CALL, StepType.LLM_CALL, StepType.TRANSFORM, StepType.RULE);
     /** The step types that can be rendered. */
@@ -139,10 +156,23 @@ public class TryStepService {
     private final List<String> requiredRoles;
     private final boolean allowUnidentified;
     private final TryStepRateLimiter rateLimiter;
+    private final Supplier<List<WorkflowDefinitionExpander>> expanders;
+    private final Clock clock;
 
     public TryStepService(WorkflowDefinitionValidator validator, Supplier<List<TaskTrialRunner>> runners,
                           EventDestinationsProperties destinations, boolean kafkaMode, boolean enabled,
                           List<String> requiredRoles, boolean allowUnidentified, int rateLimitPerMinute, Clock clock) {
+        this(validator, runners, List::of, destinations, kafkaMode, enabled, requiredRoles, allowUnidentified,
+                rateLimitPerMinute, clock);
+    }
+
+    /** The same, with the import-time expanders opt-in modules contribute (connector operations). */
+    public TryStepService(WorkflowDefinitionValidator validator, Supplier<List<TaskTrialRunner>> runners,
+                          Supplier<List<WorkflowDefinitionExpander>> expanders,
+                          EventDestinationsProperties destinations, boolean kafkaMode, boolean enabled,
+                          List<String> requiredRoles, boolean allowUnidentified, int rateLimitPerMinute, Clock clock) {
+        this.expanders = expanders == null ? List::of : expanders;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
         this.validator = validator;
         this.runners = runners == null ? List::of : runners;
         this.destinations = destinations;
@@ -166,17 +196,7 @@ public class TryStepService {
     }
 
     public TryStepResult tryStep(TryStepRequest request, AuthorizationContext caller) {
-        if (!enabled) {
-            throw new TryStepException(TryStepException.Kind.DISABLED,
-                    "Trying a step is disabled. Set workflow.try.enabled=true on a development or test engine.");
-        }
-        authorize(caller);
-        var retryAfter = rateLimiter.acquire(caller == null || caller.subject() == null ? "(unidentified)" : caller.subject());
-        if (retryAfter > 0) {
-            throw new TryStepException(TryStepException.Kind.RATE_LIMITED,
-                    "Too many tries: the budget of workflow.try.rate-limit-per-minute is spent; try again in "
-                            + retryAfter + " s.", retryAfter);
-        }
+        admit(caller);
         if (request == null) {
             throw invalid("The request has no body.");
         }
@@ -214,6 +234,70 @@ public class TryStepService {
             case PUBLISH_EVENT -> event(step, process, executionId);
             default -> throw new IllegalStateException(type.name());
         };
+    }
+
+    /**
+     * Renders, or executes, the call of polling trigger {@code triggerId}: the request as {@code http-poll@1} would
+     * make it, over {@code {cursor, lastRunAt: null, now}}; execute runs it through the HTTP worker's poll handler and
+     * answers {@code __pollResult} — the items found ({@code {id, data}}), the next cursor, whether the list was cut —
+     * without recording anything as seen and without starting a process.
+     */
+    public TryStepResult tryPoll(TryPollRequest request, AuthorizationContext caller) {
+        admit(caller);
+        if (request == null) {
+            throw invalid("The request has no body.");
+        }
+        var mode = Mode.of(request.mode());
+        var definition = definitionOf(request.definition());
+        if (request.triggerId() == null || request.triggerId().isBlank()) {
+            throw invalid("triggerId is required.");
+        }
+        var trigger = definition.triggers() == null ? null : definition.triggers().stream()
+                .filter(candidate -> candidate != null && request.triggerId().trim().equals(candidate.id()))
+                .findFirst().orElse(null);
+        if (trigger == null) {
+            throw invalid("The definition has no trigger '" + request.triggerId() + "'.");
+        }
+        if (!trigger.polls()) {
+            throw new TryStepException(TryStepException.Kind.UNSUPPORTED, "Trigger '" + trigger.id() + "' is fed by"
+                    + " the events of a destination, not by a poll: publish a sample event to try it.");
+        }
+        var modeName = mode.name().toLowerCase(Locale.ROOT);
+        String task;
+        try {
+            task = PollTaskRenderer.render(trigger.poll(),
+                    PollTaskRenderer.context(request.cursor(), null, clock.instant()), request.cursor(),
+                    io.mateu.workflow.analysis.PollTriggerRules.MAX_ITEMS);
+        } catch (RuntimeException e) {
+            return new TryStepResult(trigger.id(), "POLL", modeName, Outcome.FAILED, null, null, null, null, null,
+                    "the poll request could not be rendered: " + e.getMessage(), null);
+        }
+        var parsed = parse(task);
+        var rendered = new LinkedHashMap<String, Object>(parsed);
+        rendered.put("request", httpView(mapOrNull(parsed.get("request"))));
+        if (mode == Mode.RENDER) {
+            return new TryStepResult(trigger.id(), "POLL", "render", Outcome.RENDERED, rendered, null, null, null,
+                    null, null, null);
+        }
+        var executionId = "try-" + UUID.randomUUID();
+        var definitionId = definition.id() == null || definition.id().isBlank() ? "try" : definition.id();
+        return run(trigger.id(), "POLL", definitionId, executionId, rendered, PollTaskRenderer.TASK_ID,
+                List.of(new io.mateu.workflow.dtos.Variable(PollTaskRenderer.VARIABLE, task)));
+    }
+
+    /** On, an authorised caller, within the rate limit. */
+    private void admit(AuthorizationContext caller) {
+        if (!enabled) {
+            throw new TryStepException(TryStepException.Kind.DISABLED,
+                    "Trying a step is disabled. Set workflow.try.enabled=true on a development or test engine.");
+        }
+        authorize(caller);
+        var retryAfter = rateLimiter.acquire(caller == null || caller.subject() == null ? "(unidentified)" : caller.subject());
+        if (retryAfter > 0) {
+            throw new TryStepException(TryStepException.Kind.RATE_LIMITED,
+                    "Too many tries: the budget of workflow.try.rate-limit-per-minute is spent; try again in "
+                            + retryAfter + " s.", retryAfter);
+        }
     }
 
     private void authorize(AuthorizationContext caller) {
@@ -318,11 +402,6 @@ public class TryStepService {
     /** Runs the step's task through the handler a dispatched task would reach, and keeps nothing. */
     private TryStepResult execute(Step step, Process process, String executionId, Map<String, Object> rendered,
                                   String taskId, Variable request) {
-        var runner = runners.get().stream().filter(candidate -> candidate.serves(taskId)).findFirst()
-                .orElseThrow(() -> new TryStepException(TryStepException.Kind.NOT_SERVED, "No handler for task '"
-                        + taskId + "' runs in this engine, so a " + step.type() + " step cannot be executed here (its"
-                        + " workers run elsewhere). Render works; execute needs the built-in workers"
-                        + " (builtin-workers / rule-runtime) on this engine's classpath."));
         var taskVariables = new ArrayList<io.mateu.workflow.dtos.Variable>();
         for (var variable : process.getVariables()) {
             if (!request.name().equals(variable.name())) {
@@ -330,8 +409,20 @@ public class TryStepService {
             }
         }
         taskVariables.add(new io.mateu.workflow.dtos.Variable(request.name(), request.value()));
-        var task = new TaskExecutionRequested(executionId, null, process.getWorkflowDefinitionId(), step.id(), taskId,
-                taskVariables, 1);
+        return run(step.id(), step.type().name(), process.getWorkflowDefinitionId(), executionId, rendered, taskId,
+                taskVariables);
+    }
+
+    /** Runs a task through the handler a dispatched task would reach, and keeps nothing. */
+    private TryStepResult run(String id, String type, String definitionId, String executionId,
+                              Map<String, Object> rendered, String taskId,
+                              List<io.mateu.workflow.dtos.Variable> taskVariables) {
+        var runner = runners.get().stream().filter(candidate -> candidate.serves(taskId)).findFirst()
+                .orElseThrow(() -> new TryStepException(TryStepException.Kind.NOT_SERVED, "No handler for task '"
+                        + taskId + "' runs in this engine, so a " + type + " cannot be executed here (its"
+                        + " workers run elsewhere). Render works; execute needs the built-in workers"
+                        + " (builtin-workers / rule-runtime) on this engine's classpath."));
+        var task = new TaskExecutionRequested(executionId, null, definitionId, id, taskId, taskVariables, 1);
         long started = System.nanoTime();
         TaskTrialOutcome outcome;
         try {
@@ -342,7 +433,7 @@ public class TryStepService {
         long elapsed = (System.nanoTime() - started) / 1_000_000;
         var written = new LinkedHashMap<String, Object>();
         outcome.variables().forEach(variable -> written.put(variable.name(), parsedOrText(variable.value())));
-        return new TryStepResult(step.id(), step.type().name(), "execute",
+        return new TryStepResult(id, type, "execute",
                 outcome.completed() ? Outcome.COMPLETED : Outcome.FAILED, rendered, written, null,
                 mapOrNull(outcome.observed().get("request")), mapOrNull(outcome.observed().get("response")),
                 outcome.reason(), elapsed);
@@ -388,6 +479,8 @@ public class TryStepService {
                 throw invalid("The definition has no steps.");
             }
             var id = definition.id() == null || definition.id().isBlank() ? "try" : definition.id();
+            // Expanded as an import expands it: a connector operation is tried as the plain request it becomes.
+            definition = WorkflowDefinitionExpander.expandAll(definition, expanders.get().stream());
             definition = definition.withSteps(definition.steps().stream()
                     .map(step -> step.withWorkflowDefinitionId(id)).toList());
             definition.checkInvariants();

@@ -1101,10 +1101,20 @@ public record WorkflowDefinition(
         var http = poll.http();
         if (http != null) {
             var prefix = where + " poll.http";
-            for (var template : new Object[]{http.url(), http.path(), http.query(), http.headers(), http.body(), http.bodyTemplate()}) {
+            for (var template : new Object[]{http.url(), http.path(), http.query(), http.headers(), http.body(), http.bodyTemplate(), http.input()}) {
                 if (template != null && !String.valueOf(template).contains("${secret:")) {
                     problems.addAll(io.mateu.workflow.template.Templates.problems(template, prefix));
                 }
+            }
+            // A connector operation's response rules (expanded on import) fail a poll like they fail a call.
+            problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(http.errorWhen(), prefix + ".errorWhen"));
+            if (http.errors() != null) {
+                http.errors().forEach((name, error) -> {
+                    if (error != null) {
+                        problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(error.when(),
+                                prefix + ".errors." + name + ".when"));
+                    }
+                });
             }
         }
         problems.addAll(io.mateu.workflow.template.Templates.expressionProblems(poll.items(), where + " poll.items"));

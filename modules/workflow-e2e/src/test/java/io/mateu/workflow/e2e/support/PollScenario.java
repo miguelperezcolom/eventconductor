@@ -54,6 +54,17 @@ public final class PollScenario implements AutoCloseable {
 
     public PollScenario(WorkflowDefinitionRepository definitions, UpdateStepExecutionUseCase updates) throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        // The same rows behind Google Sheets' values.get path, for a poll that names the connector operation.
+        server.createContext("/sheet/spreadsheets", exchange -> {
+            requests.add(exchange.getRequestURI().getRawPath()
+                    + (exchange.getRequestURI().getRawQuery() == null ? "" : "?" + exchange.getRequestURI().getRawQuery()));
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            var bytes = ("{\"range\":\"Bookings!A2:C\",\"values\":" + rows.get() + "}").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
         server.createContext("/sheet/rows", exchange -> {
             requests.add(exchange.getRequestURI().toString());
             authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));

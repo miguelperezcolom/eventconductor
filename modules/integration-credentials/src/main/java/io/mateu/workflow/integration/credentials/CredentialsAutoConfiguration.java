@@ -172,14 +172,19 @@ public class CredentialsAutoConfiguration {
             return new CredentialRestController(service, apiProperties, callerResolver);
         }
 
+        // An app that component-scans io.mateu.workflow (the standalone orchestrator) has already registered the
+        // OAuth2 controllers under their scanned names ("OAuth2RestController"), which differ from these methods'
+        // — without the guard both would map the same paths.
         @Bean
         @ConditionalOnBean(MessageApiProperties.class)
+        @ConditionalOnMissingBean(OAuth2RestController.class)
         OAuth2RestController oauth2RestController(OAuth2Service service, MessageApiProperties apiProperties,
                                                   ObjectProvider<CallerResolver> callerResolver) {
             return new OAuth2RestController(service, apiProperties, callerResolver);
         }
 
         @Bean
+        @ConditionalOnMissingBean(OAuth2CallbackController.class)
         OAuth2CallbackController oauth2CallbackController(OAuth2Service service, CredentialsProperties properties,
                                                           ObjectProvider<CallerResolver> callerResolver) {
             return new OAuth2CallbackController(service, properties, callerResolver);

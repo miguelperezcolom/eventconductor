@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.analysis.ConnectorRules;
 import io.mateu.workflow.analysis.HttpCallRules;
 import io.mateu.workflow.application.out.WorkflowDefinitionExpander;
+import io.mateu.workflow.domain.aggregates.EventTrigger;
 import io.mateu.workflow.domain.aggregates.HttpCall;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepType;
@@ -34,6 +35,10 @@ import java.util.Map;
  * </ul>
  * The step keeps {@code operation} and gains {@code operationTitle}, which the graph shows. A step already
  * expanded (it has a {@code url} or {@code path}) is left as it is.
+ *
+ * <p>A polling trigger's {@code poll.http} may name an operation too (a list endpoint polled for new items):
+ * it is expanded the same way, except that a poll takes no {@code output} or {@code retryOn} — its response
+ * is read by {@code items} / {@code itemId} / {@code cursor}, and a failed poll is tried again with back-off.
  */
 public class ConnectorResolver implements WorkflowDefinitionExpander {
 
@@ -47,10 +52,29 @@ public class ConnectorResolver implements WorkflowDefinitionExpander {
 
     @Override
     public WorkflowDefinition expand(WorkflowDefinition definition) {
-        if (definition == null || definition.steps() == null || !anyOperation(definition.steps())) {
-            return definition;
+        if (definition == null) {
+            return null;
         }
-        return definition.withSteps(definition.steps().stream().map(step -> expandStep(definition, step)).toList());
+        var result = definition;
+        if (definition.steps() != null && anyOperation(definition.steps())) {
+            result = result.withSteps(definition.steps().stream().map(step -> expandStep(definition, step)).toList());
+        }
+        if (definition.triggers() != null && definition.triggers().stream().anyMatch(ConnectorResolver::pollsOperation)) {
+            result = result.withTriggers(definition.triggers().stream()
+                    .map(trigger -> pollsOperation(trigger) ? expandPoll(definition, trigger) : trigger).toList());
+        }
+        return result;
+    }
+
+    private static boolean pollsOperation(EventTrigger trigger) {
+        return trigger != null && trigger.poll() != null && trigger.poll().http() != null
+                && trigger.poll().http().operation() != null;
+    }
+
+    private EventTrigger expandPoll(WorkflowDefinition definition, EventTrigger trigger) {
+        var http = trigger.poll().http();
+        var expanded = expandHttp(http, "Polling trigger '" + trigger.id() + "' in workflow '" + definition.id() + "'", true);
+        return expanded == http ? trigger : trigger.withPoll(trigger.poll().withHttp(expanded));
     }
 
     private static boolean anyOperation(List<Step> steps) {
@@ -66,12 +90,17 @@ public class ConnectorResolver implements WorkflowDefinitionExpander {
             return step;
         }
         var http = step.http();
+        var expanded = expandHttp(http, "Step '" + step.id() + "' in workflow '" + definition.id() + "'", false);
+        return expanded == http ? step : step.withHttp(expanded);
+    }
+
+    /** An http block that names an operation, expanded; {@code http} itself when it is expanded already. */
+    private HttpCall expandHttp(HttpCall http, String where, boolean poll) {
         @SuppressWarnings("unchecked")
         Map<String, Object> asMap = JSON.convertValue(http, Map.class);
         if (!HttpCallRules.isUnexpandedOperation(asMap)) {
-            return step;
+            return http;
         }
-        var where = "Step '" + step.id() + "' in workflow '" + definition.id() + "'";
         var problems = new ArrayList<>(HttpCallRules.problems(asMap, where, true));
         var reference = ConnectorRules.reference(http.operation());
         if (reference == null || !problems.isEmpty()) {
@@ -89,11 +118,16 @@ public class ConnectorResolver implements WorkflowDefinitionExpander {
             throw new IllegalStateException(String.join(" ", problems).trim());
         }
         var operation = connector.operations().get(reference.operation());
-        return step.withHttp(expanded(http, connector, reference, operation));
+        return expanded(http, connector, reference, operation, poll);
     }
 
     static HttpCall expanded(HttpCall http, Connector connector, ConnectorRules.Reference reference,
                              Connector.Operation operation) {
+        return expanded(http, connector, reference, operation, false);
+    }
+
+    static HttpCall expanded(HttpCall http, Connector connector, ConnectorRules.Reference reference,
+                             Connector.Operation operation, boolean poll) {
         var viaConnection = http.connection() != null && !http.connection().isBlank();
         var path = operation.path() == null ? "" : operation.path();
         String url = null;
@@ -114,9 +148,9 @@ public class ConnectorResolver implements WorkflowDefinitionExpander {
                 operation.body(),
                 operation.bodyTemplate(),
                 http.successStatus() != null ? http.successStatus() : operation.successStatus(),
-                outputs(http.output(), operation),
+                poll ? null : outputs(http.output(), operation),
                 auth(http.auth(), connector),
-                http.retryOn() != null ? http.retryOn() : operation.retryOn(),
+                poll ? null : http.retryOn() != null ? http.retryOn() : operation.retryOn(),
                 http.errorWhen() != null ? http.errorWhen() : operation.errorWhen(),
                 errors(http.errors(), operation.errors()),
                 reference.pinned(connector.version()),

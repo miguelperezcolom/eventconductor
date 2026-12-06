@@ -186,6 +186,53 @@ class ConnectorResolverTest {
     }
 
     @Test
+    void aPollingTriggerThatNamesAnOperationIsExpandedWithoutOutputOrRetryOn() throws IOException {
+        var definition = YAML.readValue("""
+                id: new-issues
+                name: New issues
+                version: 1
+                triggers:
+                  - id: issues
+                    poll:
+                      every: PT5M
+                      http:
+                        operation: github/issues.create
+                        auth: { credential: github-ops }
+                        input: { owner: acme, repo: ops, title: "${cursor}" }
+                      itemId: "${item.id}"
+                  - destination: bookings
+                    type: com.acme.booking.created
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """, WorkflowDefinition.class);
+
+        var expanded = resolver.expand(definition);
+
+        var http = expanded.triggers().getFirst().poll().http();
+        assertThat(http.operation()).isEqualTo("github@1/issues.create");
+        assertThat(http.url()).isEqualTo("https://api.github.com/repos/${owner}/${repo}/issues");
+        assertThat(http.input()).containsEntry("title", "${cursor}");
+        assertThat(http.output()).as("a poll reads its response with items/itemId/cursor").isNull();
+        assertThat(http.retryOn()).as("a failed poll is retried with back-off, not by retryOn").isNull();
+        assertThat(http.errors()).containsKeys("repository_not_found", "validation_failed");
+        assertThat(http.auth()).isEqualTo(Map.of("credential", "github-ops", "accepts", List.of("bearer")));
+        assertThat(expanded.triggers().get(1)).isEqualTo(definition.triggers().get(1));
+        assertThat(expanded.steps()).isEqualTo(definition.steps());
+        assertThat(resolver.expand(expanded)).as("idempotent").isEqualTo(expanded);
+        assertThat(io.mateu.workflow.domain.aggregates.WorkflowDefinition.pollProblems(expanded.triggers().getFirst(), "t"))
+                .isEmpty();
+
+        assertThatThrownBy(() -> resolver.expand(definition.withTriggers(List.of(definition.triggers().getFirst()
+                .withPoll(definition.triggers().getFirst().poll().withHttp(new HttpCall(null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, "github/issues.nope", null, Map.of())))))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Polling trigger 'issues' in workflow 'new-issues'")
+                .hasMessageContaining("issues.nope");
+    }
+
+    @Test
     void materialOfAnOAuth2CredentialIsABearerToken() {
         assertThat(ConnectorResolver.material("oauth2-authorization-code")).isEqualTo("bearer");
         assertThat(ConnectorResolver.material("api-key")).isEqualTo("api-key");

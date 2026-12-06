@@ -37,7 +37,24 @@ public final class HttpRequestRenderer {
         if (http == null) {
             throw new IllegalArgumentException("HTTP_CALL step '" + step.id() + "' has no http block.");
         }
-        Map<String, Object> context = TemplateContext.of(process, step, stepExecutionId, scope);
+        var request = request(http, TemplateContext.of(process, step, stepExecutionId, scope));
+        request.put("retryOn", http.retryOn() == null ? List.of("5xx", "io") : http.retryOn());
+        request.put("idempotencyKey", stepExecutionId);
+        try {
+            return JSON.writeValueAsString(request);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalArgumentException("The HTTP request is not representable as JSON", e);
+        }
+    }
+
+    /**
+     * An http block rendered over {@code context} into the request the worker makes — method, connection or url,
+     * path, query, headers, body, success status, output, auth, response rules and the operation it came from —
+     * without {@code retryOn} and {@code idempotencyKey}, which belong to the caller (a step's retry policy, a
+     * poll's back-off). Shared by HTTP_CALL steps and polling triggers, so a connector operation's inputs are
+     * rendered the same way for both.
+     */
+    public static Map<String, Object> request(HttpCall http, Map<String, Object> context) {
         // With inputs (a connector operation's expansion), the inputs are rendered from the process first and
         // the request's templates see them and nothing else: the operation's templates cannot reach a process
         // variable that happens to share an input's name, and an input left out reads as null.
@@ -63,7 +80,6 @@ public final class HttpRequestRenderer {
         request.put("successStatus", http.successStatus());
         request.put("output", http.output());
         request.put("auth", http.auth());
-        request.put("retryOn", http.retryOn() == null ? List.of("5xx", "io") : http.retryOn());
         if (http.errorWhen() != null && !http.errorWhen().isBlank()) {
             request.put("errorWhen", http.errorWhen());
         }
@@ -73,12 +89,7 @@ public final class HttpRequestRenderer {
         if (http.operation() != null) {
             request.put("operation", http.operation());
         }
-        request.put("idempotencyKey", stepExecutionId);
-        try {
-            return JSON.writeValueAsString(request);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new IllegalArgumentException("The HTTP request is not representable as JSON", e);
-        }
+        return request;
     }
 
     private static Map<String, Object> renderInputs(Map<String, Object> inputs, Map<String, Object> processContext) {

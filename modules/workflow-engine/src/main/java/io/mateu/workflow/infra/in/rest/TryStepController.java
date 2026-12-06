@@ -23,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * {@code POST /workflow/api/try/step}: render or execute one step of a definition the caller sends, against
- * sample variables, outside any process ({@link TryStepService}). Same access rule as the rest of
+ * sample variables, outside any process ({@link TryStepService}); {@code POST /workflow/api/try/poll}: the same
+ * for a polling trigger's call. Same access rule as the rest of
  * {@code /workflow/api/**} ({@link EngineApiAccess}); on top of it, off unless {@code workflow.try.enabled}
  * (404), a role ({@code workflow.try.required-roles}, 403) and a per-caller rate limit (429).
  */
@@ -58,6 +59,20 @@ public class TryStepController {
             @RequestBody(required = false) TryStepService.TryStepRequest body) {
         EngineApiAccess.verify(apiProperties, apiKey);
         return service.tryStep(body, caller());
+    }
+
+    @PostMapping("/poll")
+    @Operation(operationId = "tryPoll", summary = "Render or execute a polling trigger's call",
+            description = "Body: {definition (the .ec.yaml text, or a JSON object), triggerId, cursor, mode: render|execute}."
+                    + " render: the poll's request (credentials redacted) and how its response is read (items, itemId,"
+                    + " cursor). execute: the request made through the HTTP worker's http-poll@1 handler, outside the"
+                    + " scheduler; answers the items it would find (id and data), the next cursor and whether the list"
+                    + " was cut. Nothing is recorded as seen and no process starts. Same guards as /try/step.")
+    public TryStepService.TryStepResult tryPoll(
+            @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+            @RequestBody(required = false) TryStepService.TryPollRequest body) {
+        EngineApiAccess.verify(apiProperties, apiKey);
+        return service.tryPoll(body, caller());
     }
 
     private AuthorizationContext caller() {

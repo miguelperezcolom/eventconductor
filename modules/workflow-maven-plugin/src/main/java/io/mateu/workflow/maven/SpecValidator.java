@@ -477,7 +477,19 @@ public class SpecValidator {
                     // A polling trigger: the engine's own PollTriggerRules, then the templates of its poll.
                     violations.addAll(io.mateu.workflow.analysis.PollTriggerRules.violations(text(trigger, "id"),
                             text(trigger, "destination"), text(trigger, "type"),
-                            poll.isObject() ? TEMPLATE_READER.convertValue(poll, Map.class) : null, where));
+                            poll.isObject() ? TEMPLATE_READER.convertValue(poll, Map.class) : null, where, true));
+                    JsonNode pollHttp = poll.get("http");
+                    if (pollHttp != null && pollHttp.isObject()) {
+                        @SuppressWarnings("unchecked")
+                        var pollHttpMap = (Map<String, Object>) TEMPLATE_READER.convertValue(pollHttp, Map.class);
+                        if (io.mateu.workflow.analysis.HttpCallRules.isUnexpandedOperation(pollHttpMap)) {
+                            var reference = io.mateu.workflow.analysis.ConnectorRules.reference(String.valueOf(pollHttpMap.get("operation")));
+                            if (reference != null) {
+                                violations.addAll(io.mateu.workflow.analysis.ConnectorRules.useProblems(pollHttpMap,
+                                        connector(reference), where + " poll.http"));
+                            }
+                        }
+                    }
                     checkPoll(poll, where, violations);
                 } else {
                     violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(
@@ -897,12 +909,13 @@ public class SpecValidator {
         }
         JsonNode http = poll.get("http");
         if (http != null && http.isObject()) {
-            for (String field : List.of("url", "path", "query", "headers", "body", "bodyTemplate")) {
+            for (String field : List.of("url", "path", "query", "headers", "body", "bodyTemplate", "input")) {
                 JsonNode value = http.get(field);
                 if (value != null && !value.toString().contains("${secret:")) {
                     checkTemplate(value, where + " poll.http." + field, violations);
                 }
             }
+            checkResponseRules(http, where + " poll.http", violations);
         }
         String items = text(poll, "items");
         if (isSet(items)) {

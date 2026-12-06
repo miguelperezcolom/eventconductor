@@ -462,27 +462,19 @@ public final class OpenApiConnectorGenerator {
                 return true;
             }
             if (isForm && structured) {
-                // A text body: only the required fields, so an optional one not given is not sent as "name=".
-                var parts = new ArrayList<String>();
-                var optional = new ArrayList<String>();
+                // formEncode percent-encodes every value and leaves out the members whose input was not given,
+                // so optional fields are inputs like the required ones.
+                var members = new ArrayList<String>();
                 properties.properties().forEach(property -> {
                     if (document.schema(property.getValue()).path("readOnly").asBoolean(false)) {
                         return;
                     }
-                    if (!requiredNames.contains(property.getKey())) {
-                        optional.add(property.getKey());
-                        return;
-                    }
                     var input = claim(property.getKey(), "body", taken);
-                    inputs.put(input, inputSpec(property.getValue(), required, null));
-                    parts.add(property.getKey() + "=${" + input + "}");
+                    inputs.put(input, inputSpec(property.getValue(), required && requiredNames.contains(property.getKey()), null));
+                    members.add("'" + property.getKey().replace("\\", "\\\\").replace("'", "\\'") + "': " + input);
                 });
                 headers.put("Content-Type", mediaType);
-                result.put("bodyTemplate", String.join("&", parts));
-                note(where + ": the form body is a bodyTemplate; values are sent as given, so give them URL-encoded"
-                        + " where they may hold '&', '=', '+' or spaces."
-                        + (optional.isEmpty() ? "" : " Optional fields left out of it: " + summary(optional)
-                        + " — add name=${input} and an input for the ones the process sends."));
+                result.put("bodyTemplate", "${formEncode({" + String.join(", ", members) + "})}");
                 return true;
             }
             var input = claim("body", "request", taken);

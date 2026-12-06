@@ -93,7 +93,7 @@ class GeneratedConnectorRoundTripTest {
         generateAndLoad("reservations-oauth2.yaml", "acme-reservations");
         generateAndLoad("messaging-apikey.json", "messaging");
         var process = Process.builder().id("p").businessKey("BK").variables(List.of(new Variable("hotelId", "PMI-1"),
-                new Variable("phone", "%2B34600000000"))).build();
+                new Variable("phone", "+34 600 000 000"))).build();
 
         var availability = resolver.expand(ConnectorResolverTest.definition("""
                 operation: acme-reservations/listAvailability
@@ -108,11 +108,13 @@ class GeneratedConnectorRoundTripTest {
         var sms = resolver.expand(ConnectorResolverTest.definition("""
                 operation: messaging/sendMessage
                 auth: { credential: messaging-pmi }
-                input: { To: "${phone}", Body: "Your-room-is-ready" }   # URL-encoded, as the generated note asks
+                input: { To: "${phone}", Body: "Your room is ready & waiting" }   # formEncode encodes them
                 """)).steps().get(1);
         assertThat(sms.http().auth()).isEqualTo(Map.of("credential", "messaging-pmi", "accepts", List.of("api-key")));
         var form = JSON.readTree(HttpRequestRenderer.render(sms, process, "se-3"));
-        assertThat(form.path("body").asText()).isEqualTo("To=%2B34600000000&Body=Your-room-is-ready");
+        // Percent-encoded by formEncode, and the optional fields not given (StatusCallback, ValidityPeriod) left out.
+        assertThat(form.path("body").asText().split("&")).containsExactlyInAnyOrder(
+                "To=%2B34%20600%20000%20000", "Body=Your%20room%20is%20ready%20%26%20waiting");
         assertThat(form.path("headers").path("Content-Type").asText()).isEqualTo("application/x-www-form-urlencoded");
     }
 }

@@ -257,4 +257,73 @@ class TryStepServiceTest {
         var result = service(List.of()).tryStep(new TryStepRequest(tree, "triage", SAMPLE, "render"), ADMIN);
         assertThat(result.outcome()).isEqualTo(Outcome.RENDERED);
     }
+
+    static final String POLLING = DEFINITION + """
+            triggers:
+              - id: complaints
+                poll:
+                  every: PT5M
+                  http:
+                    method: GET
+                    url: "https://desk.example.com/tickets"
+                    query: { updatedSince: "${cursor}" }
+                    auth: { type: bearer, token: "${secret:DESK_TOKEN}" }
+                  items: body.tickets
+                  itemId: "${item.id}"
+                  cursor: "${max(map(items, i -> i.updatedAt))}"
+              - { destination: guest-relations, type: com.acme.guest.complaint-received }
+            """;
+
+    @Test
+    void aPollingTriggersCallIsRenderedAndExecutedThroughTheHttpPollTask() {
+        var poll = runner("http-poll@1", TaskTrialOutcome.completed(
+                List.of(new io.mateu.workflow.dtos.Variable("__pollResult", "{\"items\":[],\"cursor\":\"c\"}")), Map.of()));
+        var service = service(List.of(poll));
+
+        var rendered = service.tryPoll(new TryStepService.TryPollRequest(POLLING, "complaints", "2026-12-01", null), ADMIN);
+        assertThat(rendered.outcome()).isEqualTo(Outcome.RENDERED);
+        assertThat(rendered.stepType()).isEqualTo("POLL");
+        @SuppressWarnings("unchecked")
+        var request = (Map<String, Object>) rendered.rendered().get("request");
+        assertThat(request.get("query")).isEqualTo(Map.of("updatedSince", "2026-12-01"));
+        assertThat(request.get("retryOn")).isEqualTo(List.of());
+        assertThat(rendered.rendered()).containsEntry("items", "body.tickets").containsEntry("previousCursor", "2026-12-01");
+        assertThat(ran).isEmpty();
+
+        var executed = service.tryPoll(new TryStepService.TryPollRequest(POLLING, "complaints", null, "execute"), ADMIN);
+        assertThat(executed.outcome()).isEqualTo(Outcome.COMPLETED);
+        assertThat(ran).singleElement().satisfies(task -> {
+            assertThat(task.taskId()).isEqualTo("http-poll@1");
+            assertThat(task.stepId()).isEqualTo("complaints");
+        });
+
+        assertThatThrownBy(() -> service.tryPoll(new TryStepService.TryPollRequest(POLLING, "nope", null, null), ADMIN))
+                .extracting("kind").isEqualTo(TryStepException.Kind.INVALID);
+        assertThatThrownBy(() -> service.tryPoll(new TryStepService.TryPollRequest(POLLING.replace("- id: complaints",
+                "- id: complaints-x").replace("- { destination", "- { id: inbound, destination"), "inbound", null, null), ADMIN))
+                .extracting("kind").isEqualTo(TryStepException.Kind.UNSUPPORTED);
+        assertThatThrownBy(() -> service(false, List.of("ADMIN"), true, 0, List.of())
+                .tryPoll(new TryStepService.TryPollRequest(POLLING, "complaints", null, null), ADMIN))
+                .extracting("kind").isEqualTo(TryStepException.Kind.DISABLED);
+    }
+
+    static io.mateu.workflow.domain.aggregates.HttpCall v2(io.mateu.workflow.domain.aggregates.HttpCall h) {
+        return new io.mateu.workflow.domain.aggregates.HttpCall(h.connection(), h.method(),
+                "https://pms.example.com/v2/bookings/${bookingId}", h.path(), h.query(), h.headers(), h.body(),
+                h.bodyTemplate(), h.successStatus(), h.output(), h.auth(), h.retryOn(), h.errorWhen(), h.errors(),
+                h.operation(), h.operationTitle(), h.input());
+    }
+
+    @Test
+    void theDefinitionIsExpandedAsAnImportExpandsIt() {
+        io.mateu.workflow.application.out.WorkflowDefinitionExpander expander = definition -> definition.withSteps(
+                definition.steps().stream().map(step -> "lookup".equals(step.id())
+                        ? step.withHttp(v2(step.http())) : step).toList());
+        var service = new TryStepService(new WorkflowDefinitionValidator(), List::of, () -> List.of(expander),
+                new EventDestinationsProperties(), false, true, List.of("ADMIN"), false, 0, Clock.systemUTC());
+
+        var rendered = service.tryStep(request("lookup", "render"), ADMIN);
+
+        assertThat(rendered.rendered()).containsEntry("url", "https://pms.example.com/v2/bookings/B-42");
+    }
 }

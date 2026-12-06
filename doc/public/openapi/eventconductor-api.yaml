@@ -2814,11 +2814,24 @@ components:
           type: string
         connection:
           type: string
+        errorWhen:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/NamedError"
         headers:
           type: object
           additionalProperties:
             type: string
+        input:
+          type: object
+          additionalProperties: {}
         method:
+          type: string
+        operation:
+          type: string
+        operationTitle:
           type: string
         output:
           type: object
@@ -3069,6 +3082,13 @@ components:
           type: string
         totals:
           $ref: "#/components/schemas/Totals"
+    NamedError:
+      type: object
+      properties:
+        retryable:
+          type: boolean
+        when:
+          type: string
     OperationReason:
       type: object
       description: The reason a manual operation is performed.

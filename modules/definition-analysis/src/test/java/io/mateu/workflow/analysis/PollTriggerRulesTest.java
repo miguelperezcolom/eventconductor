@@ -72,6 +72,19 @@ class PollTriggerRulesTest {
     }
 
     @Test
+    void aConnectorOperationIsValidAsWrittenAndMustBeExpandedByTheTimeTheEngineRunsIt() {
+        var operation = poll("http", Map.of("operation", "google-sheets/values.get",
+                "auth", Map.of("credential", "partner-sheet"),
+                "input", Map.of("spreadsheetId", "abc", "range", "Bookings!A2:C")));
+        assertThat(PollTriggerRules.violations("rows", null, null, operation, "t", true)).isEmpty();
+        assertThat(PollTriggerRules.violations("rows", null, null, operation, "t"))
+                .anyMatch(v -> v.contains("which was not expanded"));
+        assertThat(PollTriggerRules.violations("rows", null, null,
+                poll("http", Map.of("operation", "google-sheets/values.get", "query", Map.of("q", "x"))), "t", true))
+                .anyMatch(v -> v.contains("which defines query"));
+    }
+
+    @Test
     void itemIdIsRequiredInitialIsSkipOrStartAndMaxItemsIsBounded() {
         assertThat(PollTriggerRules.violations("rows", null, null, poll("itemId", null), "t"))
                 .anyMatch(v -> v.contains("poll.itemId is required"));

@@ -19,7 +19,8 @@ import java.util.Set;
  *   <li>{@code destination} and {@code type} are not allowed beside {@code poll} — a trigger is fed either by
  *       the events of a destination or by its own poll.</li>
  *   <li>{@code every}: an ISO-8601 duration of at least {@link #MIN_EVERY}.</li>
- *   <li>{@code http}: the {@code HTTP_CALL} request block ({@link HttpCallRules}), without {@code output}
+ *   <li>{@code http}: the {@code HTTP_CALL} request block ({@link HttpCallRules}) — or a connector
+ *       {@code operation} with its {@code input}, expanded on import — without {@code output}
  *       and {@code retryOn} — a poll reads its response with {@code items} / {@code itemId} / {@code cursor},
  *       and a failed poll is always retried, with back-off.</li>
  *   <li>{@code itemId} is required: a template over {@code item} giving each item's stable id (what makes
@@ -52,6 +53,16 @@ public final class PollTriggerRules {
      * @param poll        the poll block as a map (parsed JSON/YAML)
      */
     public static List<String> violations(String id, String destination, String type, Map<?, ?> poll, String where) {
+        return violations(id, destination, type, poll, where, false);
+    }
+
+    /**
+     * The same, on a definition as written: with {@code sourceForm}, a {@code poll.http} that names a connector
+     * {@code operation} and is not expanded yet is checked as such ({@link HttpCallRules#problems(Map, String, boolean)});
+     * the operation and its inputs are the connector's business ({@link ConnectorRules#useProblems}).
+     */
+    public static List<String> violations(String id, String destination, String type, Map<?, ?> poll, String where,
+                                          boolean sourceForm) {
         var violations = new ArrayList<String>();
         var prefix = where == null || where.isBlank() ? "" : where + ": ";
         if (id == null || id.isBlank()) {
@@ -86,7 +97,7 @@ public final class PollTriggerRules {
         }
         var http = poll.get("http");
         if (http instanceof Map<?, ?> request) {
-            violations.addAll(HttpCallRules.problems(request, prefix + "poll.http"));
+            violations.addAll(HttpCallRules.problems(request, prefix + "poll.http", sourceForm));
             if (request.get("output") != null) {
                 violations.add(prefix + "poll.http.output is not read by a poll: the response is read with poll.items,"
                         + " poll.itemId and poll.cursor");

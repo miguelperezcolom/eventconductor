@@ -69,6 +69,11 @@ public record EventTrigger(String id, String destination, String type, String fi
         return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy, poll);
     }
 
+    /** The same trigger with another poll block (a connector operation expanded on import). */
+    public EventTrigger withPoll(PollTrigger newPoll) {
+        return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, newPoll);
+    }
+
     /** Whether this trigger is fed by its own poll rather than by a destination's events. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean polls() {

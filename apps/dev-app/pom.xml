@@ -137,6 +137,29 @@
             <artifactId>rule-engine</artifactId>
             <version>1.0-SNAPSHOT</version>
         </dependency>
+        <!-- The iPaaS layer (INTEGRATIONS-PLAN §0), opt-in modules: the credential store (OAuth2 included; off
+             until workflow.credentials.master-key is set), connectors expanded into HTTP_CALL on import, the
+             bundled connector pack, and polling triggers. Remove them to run the bare engine. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-credentials</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-connectors</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>connectors</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-polling</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
         <!-- gRPC server bits for the rule catalog (rule-engine declares them optional) -->
         <dependency>
             <groupId>io.grpc</groupId>

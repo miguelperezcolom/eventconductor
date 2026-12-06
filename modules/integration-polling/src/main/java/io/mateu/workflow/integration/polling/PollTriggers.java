@@ -8,6 +8,7 @@ import io.mateu.workflow.application.detached.DetachedTasks;
 import io.mateu.workflow.application.out.DownstreamEventPublisher;
 import io.mateu.workflow.application.out.TriggerPauseRepository;
 import io.mateu.workflow.application.out.WorkflowDefinitionRepository;
+import io.mateu.workflow.domain.services.PollTaskRenderer;
 import io.mateu.workflow.application.services.InboundEventService;
 import io.mateu.workflow.domain.aggregates.EventTrigger;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
@@ -30,7 +31,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -160,7 +160,7 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
                 if (state.leaseUntil() != null && state.leaseUntil().isBefore(now)) {
                     failed(state.runId(), state, trigger, "no answer from an HTTP worker within "
                             + properties.getReplyTimeout() + " (workflow.poll.reply-timeout): is a worker serving "
-                            + PollRequests.TASK_ID + " on topic '" + properties.getTopic() + "'?", now);
+                            + PollTaskRenderer.TASK_ID + " on topic '" + properties.getTopic() + "'?", now);
                 }
                 continue;
             }
@@ -188,18 +188,14 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
     private void dispatch(WorkflowDefinition definition, EventTrigger trigger, PollState state, String runId, Instant now) {
         String rendered;
         try {
-            var context = new LinkedHashMap<String, Object>();
-            context.put("cursor", state.cursor());
-            context.put("lastRunAt", state.lastRunAt() == null ? null : state.lastRunAt().toString());
-            context.put("now", now.toString());
-            rendered = PollRequests.render(trigger.poll(), context, state.cursor(), Math.max(1, properties.getMaxItems()));
+            rendered = PollTaskRenderer.render(trigger.poll(), PollTaskRenderer.context(state.cursor(), state.lastRunAt(), now), state.cursor(), Math.max(1, properties.getMaxItems()));
         } catch (RuntimeException e) {
             failed(runId, state, trigger, "the request could not be rendered: " + e.getMessage(), now);
             return;
         }
         log.debug("Poll '{}' of workflow '{}': run {} dispatched", trigger.id(), definition.id(), runId);
         var task = new TaskExecutionRequested(DetachedTasks.id(OWNER, runId), null, definition.id(), trigger.id(),
-                PollRequests.TASK_ID, List.of(new Variable(PollRequests.VARIABLE, rendered)), 1);
+                PollTaskRenderer.TASK_ID, List.of(new Variable(PollTaskRenderer.VARIABLE, rendered)), 1);
         try {
             publisher.publish(task, properties.getTopic());
         } catch (RuntimeException e) {
@@ -307,7 +303,7 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
         }
         if (result == null || !result.path("items").isArray()) {
             failed(runId, state, trigger, "the HTTP worker answered without a poll result (is it serving "
-                    + PollRequests.TASK_ID + "?)", now);
+                    + PollTaskRenderer.TASK_ID + "?)", now);
             return;
         }
         var source = "poll://" + state.workflowId() + "/" + state.triggerId();

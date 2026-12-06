@@ -56,6 +56,7 @@ class TryStepE2eTest extends AbstractE2eTest {
     @Autowired WorkflowDefinitionValidator validator;
     @Autowired TryStepService engineTryStepService;
     @Autowired StepExecutionRepository stepExecutions;
+    @Autowired org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionExpander> expanders;
 
     HttpServer server;
     final List<String> authorizations = new CopyOnWriteArrayList<>();
@@ -87,7 +88,28 @@ class TryStepE2eTest extends AbstractE2eTest {
                     http:
                       method: GET
                       url: "http://127.0.0.1:%d/bookings/${bookingId}"
-                  - { id: end, type: END, name: End, preconditionStepId: direct }
+                  - id: rates
+                    type: HTTP_CALL
+                    name: Read the partner's rates (a connector operation)
+                    preconditionStepId: direct
+                    http:
+                      operation: google-sheets/values.get
+                      connection: pms
+                      auth: { type: bearer, token: "${secret:PMS_TOKEN}" }
+                      input: { spreadsheetId: partner-rates, range: "Rates!A2:C" }
+                      output: { rows: values }
+                  - { id: end, type: END, name: End, preconditionStepId: rates }
+                triggers:
+                  - id: arrivals
+                    poll:
+                      every: PT5M
+                      http:
+                        connection: pms
+                        path: /arrivals
+                        query: { since: "${cursor}" }
+                        auth: { type: bearer, token: "${secret:PMS_TOKEN}" }
+                      itemId: "${item.bookingId}"
+                      cursor: "${max(map(items, i -> i.arrival))}"
                 """.formatted(server.getAddress().getPort());
     }
 
@@ -97,6 +119,23 @@ class TryStepE2eTest extends AbstractE2eTest {
         server.createContext("/pms/bookings/B-42", exchange -> {
             authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
             var bytes = "{\"roomType\":\"suite\",\"nights\":3}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.createContext("/pms/arrivals", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            var bytes = ("[{\"bookingId\":\"B-7\",\"arrival\":\"2026-12-10\"},"
+                    + "{\"bookingId\":\"B-8\",\"arrival\":\"2026-12-11\"}]").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.createContext("/pms/spreadsheets", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            var bytes = "{\"range\":\"Rates!A2:C\",\"values\":[[\"suite\",\"240\"]]}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
             exchange.getResponseBody().write(bytes);
@@ -112,10 +151,13 @@ class TryStepE2eTest extends AbstractE2eTest {
                 new HostGuard(List.of(), InetAddress::getAllByName), null);
         io.mateu.workflow.worker.api.TaskRegistration<?, ?> registration =
                 new HttpWorkerAutoConfiguration().httpCallTaskRegistration(handler, properties);
-        TaskTrialRunner runner = new RegistryTaskTrialRunner(new TaskRegistry(List.of(registration)));
+        io.mateu.workflow.worker.api.TaskRegistration<?, ?> poll = new HttpWorkerAutoConfiguration()
+                .httpPollTaskRegistration(new io.mateu.workflow.worker.http.HttpPollHandler(handler), properties);
+        TaskTrialRunner runner = new RegistryTaskTrialRunner(new TaskRegistry(List.of(registration, poll)));
 
-        var service = new TryStepService(validator, () -> List.of(runner), new EventDestinationsProperties(), false,
-                true, List.of("ADMIN"), false, 30, Clock.systemUTC());
+        // The engine's own expanders (integration-connectors is on this classpath): operations are tried expanded.
+        var service = new TryStepService(validator, () -> List.of(runner), () -> expanders.orderedStream().toList(),
+                new EventDestinationsProperties(), false, true, List.of("ADMIN"), false, 30, Clock.systemUTC());
         var api = new MessageApiProperties();
         api.setApiKey("try-key");
         var beans = new StaticListableBeanFactory();
@@ -178,6 +220,51 @@ class TryStepE2eTest extends AbstractE2eTest {
         assertThat(result.path("outcome").asText()).isEqualTo("FAILED");
         assertThat(result.path("error").asText()).contains("HTTP_FORBIDDEN_HOST");
         assertThat(authorizations).isEmpty();
+    }
+
+    @Test
+    void aStepThatNamesAConnectorOperationIsTriedAsThePlainRequestItExpandsInto() throws Exception {
+        var rendered = post("rates", "render", 200);
+        assertThat(rendered.path("outcome").asText()).isEqualTo("RENDERED");
+        assertThat(rendered.path("rendered").path("operation").asText()).isEqualTo("google-sheets@1/values.get");
+        assertThat(rendered.path("rendered").path("path").asText())
+                .isEqualTo("/spreadsheets/partner-rates/values/Rates%21A2%3AC");
+
+        var executed = post("rates", "execute", 200);
+        assertThat(executed.path("outcome").asText()).isEqualTo("COMPLETED");
+        assertThat(executed.path("variables").path("rows").get(0).get(0).asText()).isEqualTo("suite");
+        assertThat(executed.toString()).doesNotContain(TOKEN);
+    }
+
+    @Test
+    void aPollingTriggersCallIsRenderedAndExecutedWithoutStartingAnything() throws Exception {
+        var processesBefore = processRepository.findAll().size();
+
+        var rendered = postPoll("render", "2026-12-09");
+        assertThat(rendered.path("outcome").asText()).isEqualTo("RENDERED");
+        assertThat(rendered.path("stepType").asText()).isEqualTo("POLL");
+        assertThat(rendered.path("rendered").path("request").path("query").path("since").asText()).isEqualTo("2026-12-09");
+        assertThat(rendered.path("rendered").path("itemId").asText()).isEqualTo("${item.bookingId}");
+        assertThat(authorizations).isEmpty();
+
+        var executed = postPoll("execute", "2026-12-09");
+        assertThat(executed.path("outcome").asText()).isEqualTo("COMPLETED");
+        var result = executed.path("variables").path("__pollResult");
+        assertThat(result.path("items")).hasSize(2);
+        assertThat(result.path("items").get(0).path("id").asText()).isEqualTo("B-7");
+        assertThat(result.path("cursor").asText()).isEqualTo("2026-12-11");
+        assertThat(authorizations).containsExactly("Bearer " + TOKEN);
+        assertThat(executed.toString()).doesNotContain(TOKEN);
+        assertThat(processRepository.findAll()).hasSize(processesBefore);
+    }
+
+    JsonNode postPoll(String mode, String cursor) throws Exception {
+        var body = JSON.writeValueAsString(Map.of("definition", definition(), "triggerId", "arrivals",
+                "cursor", cursor, "mode", mode));
+        var response = mvc.perform(MockMvcRequestBuilders.post("/workflow/api/try/poll").header("X-Api-Key", "try-key")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        return JSON.readTree(response.getContentAsString(StandardCharsets.UTF_8));
     }
 
     @Test
