@@ -426,7 +426,9 @@ merged into the sample.
   without a master key; OAuth2 controllers guarded against component-scan double registration). Docs: guides
   *Integrations* (overview), *Coming from n8n*, *Integration Examples* (three end-to-end definitions, validated),
   sidebar group *Integrations (iPaaS)*, OAuth2 per connector in *Connector Pack*, poll-over-operation and try-poll
-  sections, configuration and AI reference files, skill, CHANGELOG consolidated.
+  sections, configuration and AI reference files, skill, CHANGELOG consolidated. Owner decisions applied: a ▶ for
+  poll triggers in both IDE plugins (`/try/poll`, render and execute, a sample `cursor`); form bodies in declared
+  order (JEXL map literals are `LinkedHashMap`s, `formEncode` keeps insertion order).
   *Deferred:* see the status table below.
 
 ### Final status
@@ -440,7 +442,7 @@ merged into the sample.
 | P5 — OpenAPI generator | Done | Multipart/binary bodies; query arrays as one value; Swagger 2.0; merging a regenerated file into an edited one (form encoding: done in P9) |
 | P6 — Connector pack | Done | Second wave of connectors (wiring into dev-app/compose: done in P9) |
 | P7 — Polling triggers | Done | Poll incidents on the process Incidents page; MCP tools and a "poll now" console button; passing seen ids to the worker (`operation:` polls: done in P9) |
-| P8 — Try a step | Done | A ▶ for poll triggers in the IDE plugins (REST `try/poll` exists); capturing samples from a real process run (trying a poll: done in P9) |
+| P8 — Try a step | Done | Capturing samples from a real process run (trying a poll over REST and a ▶ for poll triggers in the IDE plugins: done in P9) |
 | P9 — Docs, examples, integration | Done | — |
 
 MVP for a demo against n8n: P1, P2, P4 (with two or three hand-written connectors), P7, P8.

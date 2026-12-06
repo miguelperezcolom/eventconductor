@@ -268,6 +268,36 @@ class ConnectorPackTest {
     }
 
     @Test
+    void aStripeFormBodyIsTheSameTextEveryTimeInTheConnectorsDeclaredOrder() throws IOException {
+        // Definition YAML → connector expansion → request rendering → formEncode: insertion order end to end.
+        var step = """
+                operation: stripe/paymentIntents.create
+                auth: { credential: stripe-hotel }
+                input:
+                  metadata: { stay: "3 nights", bookingId: "${bookingId}", agent: front-desk }
+                  receiptEmail: "${guestEmail}"
+                  description: "Deposit for ${bookingId}"
+                  captureMethod: manual
+                  paymentMethod: pm_card_visa
+                  customer: "${customerId}"
+                  currency: eur
+                  amount: "${depositCents}"
+                """;
+        var variables = Map.of("depositCents", "20000", "customerId", "cus_1", "guestEmail", "ana@example.com",
+                "bookingId", "B-1");
+
+        var first = render(step, variables).path("body").asText();
+        var second = render(step, variables).path("body").asText();
+
+        // The connector's bodyTemplate order (not the step's input order, not name order); the metadata map as written.
+        assertThat(first).isEqualTo("amount=20000&currency=eur&customer=cus_1&payment_method=pm_card_visa"
+                + "&confirm=true&off_session=true&capture_method=manual&description=Deposit%20for%20B-1"
+                + "&receipt_email=ana%40example.com"
+                + "&metadata%5Bstay%5D=3%20nights&metadata%5BbookingId%5D=B-1&metadata%5Bagent%5D=front-desk");
+        assertThat(second).isEqualTo(first);
+    }
+
+    @Test
     void gmailSendsARawMessageWhoseHeadersAVariableCannotExtend() throws IOException {
         var request = render("""
                 operation: gmail/messages.send

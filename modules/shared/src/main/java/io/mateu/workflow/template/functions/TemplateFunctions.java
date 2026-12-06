@@ -440,7 +440,8 @@ public final class TemplateFunctions {
     /**
      * A map as an {@code application/x-www-form-urlencoded} body: members percent-encoded, null members left out,
      * nested maps and lists in bracket notation ({@code metadata[bookingId]=B-1}, {@code items[0]=a}) — the form
-     * Stripe and Rails-style APIs read.
+     * Stripe and Rails-style APIs read. Members go in the order they were declared — as written in the map literal
+     * or the connector, or as the JSON was — so the same body renders the same text every time.
      */
     public String formEncode(Object map) {
         if (map == null) {
@@ -456,9 +457,11 @@ public final class TemplateFunctions {
             return;
         }
         if (value instanceof Map<?, ?> map) {
-            // A map literal in an expression is unordered: its members go in name order, so the body is stable.
+            // Members go in the map's own order — the order they were declared in: map literals, parsed JSON and
+            // the definition's YAML are all insertion-ordered (LinkedHashMap). Only a map with no order of its own
+            // (a HashMap from elsewhere) falls back to name order, so the same body still renders the same text.
             var entries = new ArrayList<Map.Entry<?, ?>>(map.entrySet());
-            if (!(map instanceof LinkedHashMap<?, ?>) && !(map instanceof java.util.SortedMap<?, ?>)) {
+            if (!(map instanceof java.util.SequencedMap<?, ?>)) {
                 entries.sort(Comparator.comparing(entry -> String.valueOf(entry.getKey())));
             }
             entries.forEach(entry -> formPairs(prefix == null ? String.valueOf(entry.getKey())

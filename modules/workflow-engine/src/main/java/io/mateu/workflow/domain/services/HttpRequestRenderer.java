@@ -93,7 +93,7 @@ public final class HttpRequestRenderer {
     }
 
     private static Map<String, Object> renderInputs(Map<String, Object> inputs, Map<String, Object> processContext) {
-        var rendered = new java.util.HashMap<String, Object>();
+        var rendered = new LinkedHashMap<String, Object>();  // in declared order, like everything that reaches a body
         inputs.forEach((name, template) -> rendered.put(name, Templates.render(template, processContext)));
         return rendered;
     }

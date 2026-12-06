@@ -144,13 +144,37 @@ class TemplateFunctionsTest {
         assertThat(eval("urlEncode(nothing)")).isNull();
         assertThat(eval("formEncode({'email': 'ana+tag@example.com', 'name': 'Ana Ruiz', 'phone': nothing,"
                 + " 'metadata': {'bookingId': 'B-1'}, 'expand': ['latest_charge'], 'amount': 12000})"))
-                .isEqualTo("amount=12000&email=ana%2Btag%40example.com&expand%5B0%5D=latest_charge"
-                        + "&metadata%5BbookingId%5D=B-1&name=Ana%20Ruiz");
+                .isEqualTo("email=ana%2Btag%40example.com&name=Ana%20Ruiz&metadata%5BbookingId%5D=B-1"
+                        + "&expand%5B0%5D=latest_charge&amount=12000");
         assertThat(eval("formEncode(nothing)")).isEqualTo("");
         assertThat(eval("base64('Reserva confirmada ✓')")).isEqualTo(java.util.Base64.getEncoder()
                 .encodeToString("Reserva confirmada ✓".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         // Inside a text template, as a connector's form body uses it.
         assertThat(Templates.renderText("${formEncode({'id': 'B-1'})}", VARS)).isEqualTo("id=B-1");
+    }
+
+    @Test
+    void aFormBodyKeepsTheDeclaredOrderEveryTime() {
+        // Stripe-style: more members than a small HashMap keeps in insertion order by accident, nested metadata too.
+        var template = "${formEncode({'amount': 20000, 'currency': 'eur', 'customer': 'cus_1',"
+                + " 'payment_method': 'pm_card_visa', 'confirm': true, 'off_session': true, 'capture_method': 'manual',"
+                + " 'description': 'Deposit for B-1', 'receipt_email': 'ana@example.com', 'statement_descriptor': 'HOTEL MAR',"
+                + " 'metadata': {'stay': '3 nights', 'bookingId': 'B-1', 'agent': 'front-desk'}})}";
+        var expected = "amount=20000&currency=eur&customer=cus_1&payment_method=pm_card_visa&confirm=true"
+                + "&off_session=true&capture_method=manual&description=Deposit%20for%20B-1"
+                + "&receipt_email=ana%40example.com&statement_descriptor=HOTEL%20MAR"
+                + "&metadata%5Bstay%5D=3%20nights&metadata%5BbookingId%5D=B-1&metadata%5Bagent%5D=front-desk";
+
+        var first = Templates.renderText(template, VARS);
+        var second = Templates.renderText(template, VARS);
+
+        assertThat(first).isEqualTo(expected);
+        assertThat(second).isEqualTo(first);
+        // A map that arrives as JSON (a worker's output, a variable) keeps the order of its text.
+        assertThat(eval("formEncode(jsonParse('{\"zeta\": 1, \"alpha\": 2, \"mid\": {\"z\": 3, \"a\": 4}}'))"))
+                .isEqualTo("zeta=1&alpha=2&mid%5Bz%5D=3&mid%5Ba%5D=4");
+        // A map literal is ordered wherever it is serialised, not only in a form.
+        assertThat(Templates.renderText("${jsonStringify({'zeta': 1, 'alpha': 2, 'mid': 3})}", VARS)).isEqualTo("{\"zeta\":1,\"alpha\":2,\"mid\":3}");
     }
 
     @Test

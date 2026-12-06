@@ -53,6 +53,33 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
     }
 
     /**
+     * A map literal keeps the order it is written in. JEXL builds {@code {'a': 1, 'b': 2}} as a {@link java.util.HashMap},
+     * whose order is an accident of hashing; anything that serialises the map — {@code formEncode} building a form
+     * body, {@code jsonStringify}, a {@code TRANSFORM} writing JSON — would then send its members in an order nobody
+     * wrote. A {@link java.util.LinkedHashMap} makes the result the declared order, the same on every render.
+     */
+    @Override
+    public MapBuilder mapBuilder(int size) {
+        return mapBuilder(size, false);
+    }
+
+    @Override
+    public MapBuilder mapBuilder(int size, boolean extended) {
+        var map = new java.util.LinkedHashMap<Object, Object>(Math.max(size, 1) * 2);
+        return new MapBuilder() {
+            @Override
+            public void put(Object key, Object value) {
+                map.put(key, value);
+            }
+
+            @Override
+            public Object create() {
+                return map;
+            }
+        };
+    }
+
+    /**
      * The operator behind {@code =~} and {@code !~}.
      *
      * <p>JEXL calls this with the operands swapped from how they are written: {@code left =~ right}
