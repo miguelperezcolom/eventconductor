@@ -28,4 +28,34 @@ public interface CredentialRepository {
     void audit(CredentialAuditEntry entry);
 
     List<CredentialAuditEntry> auditOf(String name, int limit);
+
+    /**
+     * Runs {@code work} holding the credential's lock — across every engine node that shares this store — and
+     * gives it the credential as it is once the lock is held. What {@code work} writes through this repository
+     * is committed when it returns, on its own (never as part of a caller's transaction). This is how one node,
+     * and only one, refreshes an OAuth2 token: providers that rotate refresh tokens invalidate the old one,
+     * so two concurrent refreshes would leave one of them holding a dead token.
+     *
+     * <p>The default serialises callers within this JVM only; a repository shared by several nodes must lock
+     * the row (the JDBC one does: {@code SELECT … FOR UPDATE} in a new transaction).
+     */
+    default <T> T locked(String name, java.util.function.Function<Optional<Stored>, T> work) {
+        synchronized (LocalLocks.of(this, name)) {
+            return work.apply(find(name));
+        }
+    }
+
+    /** The default {@link #locked}'s per-name monitors. */
+    final class LocalLocks {
+        private static final java.util.Map<Object, java.util.Map<String, Object>> LOCKS =
+                java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+        static Object of(Object repository, String name) {
+            return LOCKS.computeIfAbsent(repository, key -> new java.util.concurrent.ConcurrentHashMap<>())
+                    .computeIfAbsent(name, key -> new Object());
+        }
+
+        private LocalLocks() {
+        }
+    }
 }

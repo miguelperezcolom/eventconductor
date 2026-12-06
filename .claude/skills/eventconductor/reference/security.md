@@ -59,6 +59,11 @@ Set these wherever `worker-http` runs: in kafka mode the orchestrator itself (or
   `*.partner.com`) — or, with no `hosts`, when `workflow.http.allowed-hosts` is set. Inline
   `${secret:…}` on an absolute URL needs `allowed-hosts`. Else the step fails, non-retryable,
   `HTTP_FORBIDDEN_AUTH`. (`workflow.http.credentials-to-any-host=true` = old behaviour, not recommended.)
+- Stored credentials (module `integration-credentials`, engine side): `auth: { credential: NAME }`; types
+  `basic|bearer|api-key|oauth2-client-credentials|oauth2-authorization-code`. The last comes from a person's
+  consent (`POST /workflow/api/oauth2/authorizations` against an OAuth2 app → open `authorizationUrl`); the engine
+  refreshes it and hands workers only the access token. `NEEDS_REAUTH` → steps fail final `HTTP_CREDENTIAL`;
+  fix with `POST /workflow/api/credentials/{name}/reauthorize`, then retry the incident.
 - Absolute URLs: `workflow.http.allowed-hosts` (empty = any public host); internal/private addresses
   are always refused (`HTTP_FORBIDDEN_HOST`) — reach internal services through a `connection`.
 - Error codes: `HTTP_<status>` (retried per `retryOn`, default `[5xx, io]`), `HTTP_IO`,

@@ -64,14 +64,10 @@ public class CredentialsAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public CredentialRepository credentialRepository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources) {
-        var mode = properties.getPersistence() == null ? "auto" : properties.getPersistence();
         var dataSource = dataSources.getIfAvailable();
-        if ("memory".equals(mode) || ("auto".equals(mode) && dataSource == null)) {
+        if (useMemory(properties, dataSource)) {
             log.info("Credentials are kept in memory: they are lost when this process stops.");
             return new InMemoryCredentialRepository();
-        }
-        if (dataSource == null) {
-            throw new IllegalStateException("workflow.credentials.persistence=jdbc needs a data source.");
         }
         return new JdbcCredentialRepository(new JdbcTemplate(dataSource));
     }
@@ -101,6 +97,70 @@ public class CredentialsAutoConfiguration {
         return new CredentialMcpTools(service);
     }
 
+    @Bean
+    @ConditionalOnMissingBean
+    public OAuth2Repository oauth2Repository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources) {
+        var dataSource = dataSources.getIfAvailable();
+        if (useMemory(properties, dataSource)) {
+            return new InMemoryOAuth2Repository();
+        }
+        return new JdbcOAuth2Repository(new JdbcTemplate(dataSource));
+    }
+
+    /** OAuth2 apps, consent flows and the engine-owned refresh of authorization-code credentials. */
+    @Bean
+    @ConditionalOnMissingBean
+    public OAuth2Service oauth2Service(CredentialService credentials, OAuth2Repository repository,
+                                       CredentialsProperties properties) {
+        return new OAuth2Service(credentials, repository,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build(),
+                properties.getOauth2());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public OAuth2McpTools oauth2McpTools(OAuth2Service service) {
+        return new OAuth2McpTools(service);
+    }
+
+    private static boolean useMemory(CredentialsProperties properties, DataSource dataSource) {
+        var mode = properties.getPersistence() == null ? "auto" : properties.getPersistence();
+        if ("memory".equals(mode) || ("auto".equals(mode) && dataSource == null)) {
+            return true;
+        }
+        if (dataSource == null) {
+            throw new IllegalStateException("workflow.credentials.persistence=jdbc needs a data source.");
+        }
+        return false;
+    }
+
+    /**
+     * {@code workflow.credentials.oauth2.refresh{outcome}} — every refresh attempt, by outcome (refreshed, rotated,
+     * needs_reauth, unreachable…) — and {@code workflow.credentials.needs.reauth}, the credentials waiting for a
+     * person. When the application has a Micrometer registry.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
+    static class Metrics {
+
+        @Bean
+        org.springframework.beans.factory.SmartInitializingSingleton credentialMetrics(
+                ObjectProvider<io.micrometer.core.instrument.MeterRegistry> registries, CredentialService credentials,
+                OAuth2Service oauth2) {
+            return () -> {
+                var registry = registries.getIfAvailable();
+                if (registry == null) {
+                    return;
+                }
+                oauth2.onRefresh(outcome -> registry.counter("workflow.credentials.oauth2.refresh", "outcome", outcome).increment());
+                io.micrometer.core.instrument.Gauge.builder("workflow.credentials.needs.reauth", credentials,
+                                service -> service.list().stream()
+                                        .filter(c -> c.status() == CredentialStatus.NEEDS_REAUTH).count())
+                        .description("Credentials that need a person to re-authorise or rotate them").register(registry);
+            };
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     static class Web {
@@ -110,6 +170,19 @@ public class CredentialsAutoConfiguration {
         CredentialRestController credentialRestController(CredentialService service, MessageApiProperties apiProperties,
                                                           ObjectProvider<CallerResolver> callerResolver) {
             return new CredentialRestController(service, apiProperties, callerResolver);
+        }
+
+        @Bean
+        @ConditionalOnBean(MessageApiProperties.class)
+        OAuth2RestController oauth2RestController(OAuth2Service service, MessageApiProperties apiProperties,
+                                                  ObjectProvider<CallerResolver> callerResolver) {
+            return new OAuth2RestController(service, apiProperties, callerResolver);
+        }
+
+        @Bean
+        OAuth2CallbackController oauth2CallbackController(OAuth2Service service, CredentialsProperties properties,
+                                                          ObjectProvider<CallerResolver> callerResolver) {
+            return new OAuth2CallbackController(service, properties, callerResolver);
         }
 
         @Bean

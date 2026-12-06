@@ -83,8 +83,115 @@ To keep the master key out of the process altogether, implement `CredentialKeyPr
 | `bearer` | — | `token` |
 | `api-key` | `header` (name), `in` (`header` or `query`) | `value` |
 | `oauth2-client-credentials` | `tokenUri` (https), `scope` | `clientId`, `clientSecret` |
+| `oauth2-authorization-code` | `app`, `scope` (granted) | `refreshToken`, `accessToken` — see [OAuth2 authorization code](#oauth2-authorization-code) |
 
 An `oauth2-client-credentials` token is cached until a minute before it expires. When the token endpoint refuses the client (a 4xx), the credential becomes **`NEEDS_REAUTH`** and steps that name it fail at once until someone rotates it.
+
+## OAuth2 authorization code
+
+Google Sheets, Gmail, Microsoft 365, Slack user tokens, HubSpot, Salesforce… act **on behalf of a person** who consents in a browser. That consent becomes an `oauth2-authorization-code` credential, and a definition names it like any other:
+
+```yaml
+- id: append-booking
+  type: HTTP_CALL
+  name: Append the booking row
+  http:
+    connection: sheets
+    method: POST
+    path: /v4/spreadsheets/${sheetId}/values/Bookings!A1:append?valueInputOption=RAW
+    auth:
+      credential: sheets-acme         # granted by the hotel's admin, refreshed by the engine
+    body:
+      values: [["${bookingId}", "${guestName}", "${checkIn}"]]
+```
+
+### 1. Register the OAuth2 app
+
+An **OAuth2 app** is the client you registered with the provider (a Google Cloud OAuth client, a Slack app, an Entra app registration): its authorize and token URIs, its client id and secret, default scopes. Many credentials share one app. Register `https://<engine>/workflow/oauth2/callback` as its redirect URI with the provider, and tell the engine its public URL:
+
+```yaml
+workflow:
+  credentials:
+    master-key: ${CREDENTIALS_MASTER_KEY}
+    oauth2:
+      redirect-uri: https://engine.acme.com/workflow/oauth2/callback
+      apps:                                   # apps in configuration (read-only over the API)
+        google:
+          authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+          token-uri: https://oauth2.googleapis.com/token
+          client-id: ${GOOGLE_CLIENT_ID}
+          client-secret: ${GOOGLE_CLIENT_SECRET}
+          scopes: [https://www.googleapis.com/auth/spreadsheets]
+          authorization-parameters: { access_type: offline, prompt: consent }   # Google: ask for a refresh token
+          hosts: [sheets.googleapis.com]      # what its credentials are bound to by default
+```
+
+Or create it at runtime — the client id and secret are sealed like a credential's secrets and never returned:
+
+```bash
+curl -X POST $ENGINE/workflow/api/oauth2/apps -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "slack", "authorizationUri": "https://slack.com/oauth/v2/authorize",
+  "tokenUri": "https://slack.com/api/oauth.v2.access", "clientAuthentication": "post",
+  "scopes": ["chat:write"], "hosts": ["slack.com"],
+  "clientId": "…", "clientSecret": "…"
+}'
+```
+
+Both URIs must be https. `pkce` is on by default (S256); a public client (no secret) must use it. `clientAuthentication` is `basic` (client_secret_basic, the default) or `post`.
+
+### 2. Consent
+
+Start a flow for a new credential, then open the returned `authorizationUrl` in a browser and consent:
+
+```bash
+curl -X POST $ENGINE/workflow/api/oauth2/authorizations -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' -d '{
+  "credential": "sheets-acme", "app": "google", "description": "Front desk sheets, ACME hotel"
+}'
+# → { "credential": "sheets-acme", "authorizationUrl": "https://accounts.google.com/…", "expiresAt": "…" }
+```
+
+`hosts` and `scopes` default to the app's. The provider redirects the browser to `GET /workflow/oauth2/callback`, which exchanges the code and stores the credential. The callback answers a small page — or, with `completion-url` set, redirects there with `?result=authorized&credential=…` (or `result=failed&error=…`).
+
+The flow is CSRF-safe: its `state` is 256 random bits, **single-use**, valid for `authorization-ttl` (10 minutes) and kept only as its SHA-256; the PKCE verifier never leaves the engine, so a code obtained in another flow cannot be redeemed. It is **bound to the person who started it**: when the callback request is authenticated (your security filter chain covers the path), it must be the same person. The callback needs no API key — the state is its authorisation — so permit `/workflow/oauth2/callback` in your filter chain, or let the browser sign in first.
+
+Have a refresh token from somewhere else (moving from another tool)? Import it: `POST /workflow/api/credentials` with `"type": "oauth2-authorization-code"`, `"settings": { "app": "google" }`, `"secrets": { "refreshToken": "…" }`.
+
+### 3. The engine refreshes
+
+A worker only ever receives the **access token** — as a bearer, through the same in-process resolver or internal endpoint as every other credential — never the refresh token or the client secret. When the access token has less than a minute to live, the engine refreshes it:
+
+- **One refresher.** Within a node, one thread; across nodes, one node — the credential's row is locked (`SELECT … FOR UPDATE`, in a transaction of its own) while it refreshes, and the others then read what it stored. Providers that **rotate refresh tokens** invalidate the old one at each refresh, so two concurrent refreshes would leave one of them holding a dead token; this cannot happen.
+- **Rotation.** A new refresh token in the answer replaces the old one in the same write.
+- **Transient failures** (unreachable, 5xx, 429): the still-valid access token is used meanwhile; once it has expired the step fails with a retryable `HTTP_CREDENTIAL`.
+- **Permanent failures** (`invalid_grant` — the user revoked the app, the refresh token expired — or `invalid_client`): the credential becomes **`NEEDS_REAUTH`**.
+
+### NEEDS_REAUTH
+
+Steps that name a `NEEDS_REAUTH` credential fail at once, **final** (not retried), with `HTTP_CREDENTIAL` and a message that says what to do — which is what their [incident](/guides/operating-running-processes/#incidents) shows:
+
+```text
+HTTP_CREDENTIAL: credential 'sheets-acme' needs re-authorisation (the provider refused its refresh token: … invalid_grant: Token has been expired or revoked.): re-authorise it (POST /workflow/api/credentials/sheets-acme/reauthorize, then open the authorizationUrl it returns), then retry the step
+```
+
+Re-authorise — `POST /workflow/api/credentials/{name}/reauthorize` (optional `{"scopes": [...]}`) returns a new `authorizationUrl` for the same credential — and retry the incident. The credential keeps its name, hosts and audit trail. With a Micrometer registry, `workflow.credentials.needs.reauth` counts the credentials waiting for a person, and `workflow.credentials.oauth2.refresh{outcome}` every refresh attempt (`refreshed`, `rotated`, `needs_reauth`, `unreachable`…).
+
+### Audit
+
+The credential's trail records `authorization-started`, `authorized`, `reauthorized`, `authorization-failed` (denied consent, a replayed or expired state, someone else's callback), `refreshed` (and whether the refresh token rotated), `needs-reauth` and `use-denied`. An app's trail (`GET /workflow/api/oauth2/apps/{name}/audit`) records its creation, changes, client rotations and deletion.
+
+| Call | Does |
+|---|---|
+| `GET /workflow/api/oauth2/apps` | Every app, from configuration and the store (no client id or secret) |
+| `GET /workflow/api/oauth2/apps/{name}` | One, and the credentials granted to it |
+| `POST /workflow/api/oauth2/apps` | Register an app |
+| `PATCH /workflow/api/oauth2/apps/{name}` | Change its endpoints, scopes, parameters or hosts |
+| `PUT /workflow/api/oauth2/apps/{name}/client` | Rotate its client secret (and id) |
+| `DELETE /workflow/api/oauth2/apps/{name}` | Delete — refused (409) while credentials are granted to it |
+| `POST /workflow/api/oauth2/authorizations` | Start a consent flow for a new credential |
+| `POST /workflow/api/credentials/{name}/reauthorize` | Start one that renews an existing credential |
+| `GET /workflow/oauth2/callback` | Where the provider sends the browser back |
+
+Over MCP, `listOAuth2Apps` and `getOAuth2App` are read-only, like the credential tools: consent is given by a person, in a browser.
 
 ## Bound to hosts
 
@@ -145,7 +252,7 @@ The endpoint is `POST /workflow/internal/credentials/{name}/access`. Without a `
 | Situation | Step fails with | Retried |
 |---|---|---|
 | No credential of that name | `HTTP_CREDENTIAL` | No |
-| Credential disabled or needing re-authorisation | `HTTP_CREDENTIAL` | No |
+| Credential disabled or needing re-authorisation (an OAuth2 refresh refused) | `HTTP_CREDENTIAL` | No |
 | Store disabled (no master key) or not installed | `HTTP_CREDENTIAL` | No |
-| Engine endpoint or token endpoint unreachable | `HTTP_CREDENTIAL` | Yes, per `retries` |
+| Engine endpoint or token endpoint unreachable (and the access token expired) | `HTTP_CREDENTIAL` | Yes, per `retries` |
 | Request host not in the credential's `hosts` | `HTTP_FORBIDDEN_AUTH` | No |

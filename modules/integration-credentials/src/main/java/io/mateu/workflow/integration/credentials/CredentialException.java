@@ -16,6 +16,15 @@ public abstract class CredentialException extends RuntimeException {
         public NotFound(String name) {
             super("No credential named '" + name + "'.");
         }
+
+        private NotFound(String message, boolean ignored) {
+            super(message);
+        }
+
+        /** No such OAuth2 app. */
+        public static NotFound app(String name) {
+            return new NotFound("No OAuth2 app named '" + name + "'.", true);
+        }
     }
 
     /** The request is malformed (400). */

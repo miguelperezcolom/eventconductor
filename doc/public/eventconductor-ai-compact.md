@@ -308,7 +308,7 @@ class BookingSagaTest {
   `workflow.message-api.allow-anonymous=true`; else 401. Consoles (admin UI, MCP, rule reads): Spring Security or
   `allow-anonymous`; else 403. `workflow.ui.enabled=false` unmounts the UI; `@EnableWorkflowUi` for embedded apps
   mounting it. Standalone apps: HTTP Basic, set `SECURITY_PASSWORD`.
-- Stored credentials (module `integration-credentials`): `auth: { credential: NAME }` names a credential created at runtime (REST `/workflow/api/credentials`), encrypted, host-bound; never write secret values in a definition.
+- Stored credentials (module `integration-credentials`): `auth: { credential: NAME }` names a credential created at runtime (REST `/workflow/api/credentials`), encrypted, host-bound; never write secret values in a definition. `oauth2-authorization-code` credentials come from a person's consent (`POST /workflow/api/oauth2/authorizations` → open `authorizationUrl`); the engine refreshes them, and one that needs re-authorisation fails its steps final with `HTTP_CREDENTIAL` (`POST /workflow/api/credentials/{name}/reauthorize`, then retry).
 - HTTP credentials: `workflow.http.connections.<name>`, profiles `workflow.http.auth.<name>` (bound to hosts via
   `.hosts` or `workflow.http.allowed-hosts`, else `HTTP_FORBIDDEN_AUTH`), `${secret:NAME}` only from
   `workflow.http.secrets.<NAME>`. LLM keys: `workflow.llm.connections.<name>.api-key`.

@@ -35,6 +35,22 @@ public class CredentialService {
     private final Function<String, List<String>> definitionsUsing;
     private final ClientCredentialsTokens tokens;
     private final Clock clock;
+    private volatile AuthorizationCode authorizationCode;
+
+    /**
+     * What {@code oauth2-authorization-code} credentials need from the OAuth2 side ({@link OAuth2Service}): their
+     * app checked, and their access token — refreshed by the engine when it is about to expire.
+     */
+    interface AuthorizationCode {
+        void checkApp(String app);
+
+        CredentialAccess access(Credential credential, Map<String, String> secrets);
+    }
+
+    /** Plugs in OAuth2 authorization-code support; without it such credentials cannot be created or used. */
+    void authorizationCode(AuthorizationCode authorizationCode) {
+        this.authorizationCode = authorizationCode;
+    }
 
     /**
      * @param cipher           null when no master key is configured: the store is disabled — listing works,
@@ -102,6 +118,7 @@ public class CredentialService {
         var hosts = hosts(request.hosts());
         var settings = settings(type, request.settings());
         var secrets = secrets(type, request.secrets(), true);
+        checkAuthorizationCode(type, settings, secrets);
         var now = clock.instant();
         var credential = new Credential(name, type, request.description(), hosts, settings, CredentialStatus.ACTIVE,
                 null, now, actor, now, actor, null);
@@ -120,6 +137,11 @@ public class CredentialService {
         var hosts = changes == null || changes.hosts() == null ? current.hosts() : hosts(changes.hosts());
         var settings = changes == null || changes.settings() == null ? current.settings()
                 : settings(current.type(), changes.settings());
+        if (current.type() == CredentialType.OAUTH2_AUTHORIZATION_CODE
+                && !java.util.Objects.equals(settings.get("app"), current.settings().get("app"))) {
+            throw new CredentialException.Invalid("An oauth2-authorization-code credential's app cannot change: its"
+                    + " tokens were granted to that app. Authorise a new credential instead.");
+        }
         var description = changes == null || changes.description() == null ? current.description() : changes.description();
         var now = clock.instant();
         var updated = new Credential(name, current.type(), description, hosts, settings, current.status(),
@@ -135,7 +157,9 @@ public class CredentialService {
         requireEnabled();
         var stored = stored(name);
         var current = stored.credential();
-        var sealed = cipher.seal(name, secrets(current.type(), secrets, true));
+        var given = secrets(current.type(), secrets, true);
+        checkAuthorizationCode(current.type(), current.settings(), given);
+        var sealed = cipher.seal(name, given);
         var now = clock.instant();
         var updated = new Credential(name, current.type(), current.description(), current.hosts(), current.settings(),
                 current.status() == CredentialStatus.NEEDS_REAUTH ? CredentialStatus.ACTIVE : current.status(),
@@ -193,9 +217,7 @@ public class CredentialService {
         var credential = stored.credential();
         if (credential.status() != CredentialStatus.ACTIVE) {
             audit(name, "use-denied", "system", credential.status().name());
-            throw new CredentialUnavailableException(credential.status().name(), "credential '" + name + "' is "
-                    + credential.status().name().toLowerCase().replace('_', '-')
-                    + (credential.statusReason() == null ? "" : " (" + credential.statusReason() + ")"));
+            throw unavailable(credential);
         }
         Map<String, String> secrets;
         try {
@@ -222,6 +244,14 @@ public class CredentialService {
                 }
                 yield CredentialAccess.bearer(name, token.value(), hosts, token.expiresAt());
             }
+            case OAUTH2_AUTHORIZATION_CODE -> {
+                var oauth2 = authorizationCode;
+                if (oauth2 == null) {
+                    throw new CredentialUnavailableException("UNSUPPORTED", "credential '" + name
+                            + "': OAuth2 authorization-code support is not configured");
+                }
+                yield oauth2.access(credential, secrets);
+            }
         };
         var now = clock.instant();
         if (credential.lastUsedAt() == null || credential.lastUsedAt().plus(TOUCH_EVERY).isBefore(now)) {
@@ -230,7 +260,61 @@ public class CredentialService {
         return access;
     }
 
+    /**
+     * Why a credential that is not {@code ACTIVE} cannot be used — the message the step that names it fails with,
+     * and so what its incident shows: what happened, and what a person does about it.
+     */
+    static CredentialUnavailableException unavailable(Credential credential) {
+        var name = credential.name();
+        var reason = credential.statusReason() == null ? "" : " (" + credential.statusReason() + ")";
+        if (credential.status() == CredentialStatus.NEEDS_REAUTH) {
+            var fix = credential.type() == CredentialType.OAUTH2_AUTHORIZATION_CODE
+                    ? "re-authorise it (POST /workflow/api/credentials/" + name + "/reauthorize, then open the"
+                    + " authorizationUrl it returns)"
+                    : "rotate its secrets (PUT /workflow/api/credentials/" + name + "/secrets)";
+            return new CredentialUnavailableException("NEEDS_REAUTH", "credential '" + name + "' needs re-authorisation"
+                    + reason + ": " + fix + ", then retry the step");
+        }
+        return new CredentialUnavailableException(credential.status().name(), "credential '" + name + "' is "
+                + credential.status().name().toLowerCase().replace('_', '-') + reason);
+    }
+
+    // ------------------------------------------------------------------------------------- for OAuth2Service
+
+    CredentialRepository repository() {
+        return repository;
+    }
+
+    CredentialCipher cipher() {
+        requireEnabled();
+        return cipher;
+    }
+
+    Clock clock() {
+        return clock;
+    }
+
+    void recordAudit(String name, String action, String actor, String detail) {
+        audit(name, action, actor, detail);
+    }
+
     // ------------------------------------------------------------------------------------- helpers
+
+    private void checkAuthorizationCode(CredentialType type, Map<String, String> settings, Map<String, String> secrets) {
+        if (type != CredentialType.OAUTH2_AUTHORIZATION_CODE) {
+            return;
+        }
+        var oauth2 = authorizationCode;
+        if (oauth2 == null) {
+            throw new CredentialException.Invalid("OAuth2 authorization-code support is not configured.");
+        }
+        oauth2.checkApp(settings.get("app"));
+        if (!secrets.containsKey("refreshToken") && !secrets.containsKey("accessToken")) {
+            throw new CredentialException.Invalid("An imported oauth2-authorization-code credential needs a refreshToken"
+                    + " (or at least an accessToken) in secrets. To authorise a new one, start a consent flow:"
+                    + " POST /workflow/api/oauth2/authorizations.");
+        }
+    }
 
     private Credential setStatus(String name, CredentialStatus status, String reason, String actor, String action) {
         var stored = stored(name);
@@ -255,7 +339,7 @@ public class CredentialService {
         repository.audit(new CredentialAuditEntry(UUID.randomUUID().toString(), name, action, actor, clock.instant(), detail));
     }
 
-    private static List<String> hosts(List<String> hosts) {
+    static List<String> hosts(List<String> hosts) {
         if (hosts == null || hosts.isEmpty()) {
             throw new CredentialException.Invalid("A credential must list the hosts it may be sent to (exact names or"
                     + " *.suffix): a credential with no hosts could be sent anywhere a definition points.");
@@ -296,18 +380,28 @@ public class CredentialService {
             if (tokenUri == null) {
                 throw new CredentialException.Invalid("An oauth2-client-credentials credential needs settings.tokenUri.");
             }
-            URI uri;
-            try {
-                uri = URI.create(tokenUri);
-            } catch (IllegalArgumentException e) {
-                throw new CredentialException.Invalid("settings.tokenUri is not a URL: " + tokenUri);
-            }
-            var loopback = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost());
-            if (!"https".equals(uri.getScheme()) && !("http".equals(uri.getScheme()) && loopback)) {
-                throw new CredentialException.Invalid("settings.tokenUri must be https (the client secret is sent to it).");
-            }
+            secureEndpoint(tokenUri, "settings.tokenUri", "the client secret is sent to it");
+        }
+        if (type == CredentialType.OAUTH2_AUTHORIZATION_CODE && settings.get("app") == null) {
+            throw new CredentialException.Invalid("An oauth2-authorization-code credential needs settings.app: the"
+                    + " OAuth2 app its tokens were granted to.");
         }
         return settings;
+    }
+
+    /** An endpoint secrets are sent to: https, or plain http on the loopback interface only (a laptop, a test). */
+    static URI secureEndpoint(String value, String what, String why) {
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException e) {
+            throw new CredentialException.Invalid(what + " is not a URL: " + value);
+        }
+        var loopback = "localhost".equals(uri.getHost()) || "127.0.0.1".equals(uri.getHost());
+        if (uri.getHost() == null || !"https".equals(uri.getScheme()) && !("http".equals(uri.getScheme()) && loopback)) {
+            throw new CredentialException.Invalid(what + " must be https (" + why + ").");
+        }
+        return uri;
     }
 
     private static Map<String, String> secrets(CredentialType type, Map<String, String> given, boolean complete) {

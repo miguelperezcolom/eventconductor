@@ -331,8 +331,19 @@ merged into the sample.
   `HTTP_CREDENTIAL`), `RemoteCredentialResolver` for standalone workers, guide *Stored Credentials*.
   *Deferred:* the console page — the console menu is static; it is built with P4's connector page, as one
   opt-in "Integrations" menu contributed by the modules.
-- [ ] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
+- [x] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
   `NEEDS_REAUTH`, incidents.
+  *Done:* in `integration-credentials`: `OAuth2App` (configuration or store, client sealed), credential type
+  `oauth2-authorization-code` (also importable from an existing refresh token), `OAuth2Service` (consent start /
+  re-authorise, callback with hashed single-use expiring state bound to its starter, PKCE S256, code exchange),
+  engine-owned refresh under `CredentialRepository.locked` (JDBC: `SELECT … FOR UPDATE` in a REQUIRES_NEW
+  transaction; plus a per-node single flight), refresh-token rotation, short-lived tokens refreshed half-way,
+  `NEEDS_REAUTH` on `invalid_grant`/`invalid_client` with an incident-friendly `HTTP_CREDENTIAL` message, audit,
+  Micrometer counter + gauge, REST + read-only MCP, migration `V2__oauth2.sql`; unit tests against a local fake
+  provider (state/PKCE, rotation, 16-thread and two-node JDBC single refresh, reauth), e2e `OAuth2CredentialE2eTest`.
+  *Deferred:* the console page (with P4's "Integrations" menu: list, *New → app*, re-authorise button, NEEDS_REAUTH
+  badge); invalidating a cached access token when an API answers 401 before its expiry (today: used until
+  `refreshAt`); a signed browser-binding cookie for the callback when the console starts the flow from the browser.
 - [ ] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
   named errors on `HTTP_CALL`, validation (engine + Maven plugin), graph, admin page, MCP.
 - [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.

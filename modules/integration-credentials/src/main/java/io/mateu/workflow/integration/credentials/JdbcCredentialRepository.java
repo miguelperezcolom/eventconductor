@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,9 +23,14 @@ public final class JdbcCredentialRepository implements CredentialRepository {
             + " wrapped_key, ciphertext, created_at, created_by, updated_at, updated_by, last_used_at";
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate ownTransaction;
 
     public JdbcCredentialRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        // A transaction of its own (REQUIRES_NEW): a refreshed — possibly rotated — token must be kept even when
+        // the caller's transaction rolls back, or the store would hold a refresh token the provider has revoked.
+        this.ownTransaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
+        this.ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     private final RowMapper<Stored> storedMapper = (rs, row) -> new Stored(
@@ -69,6 +77,13 @@ public final class JdbcCredentialRepository implements CredentialRepository {
                         + " key_id = ?, wrapped_key = ?, ciphertext = ?, updated_at = ?, updated_by = ? WHERE name = ?",
                 c.description(), write(c.hosts()), write(c.settings()), c.status().name(), c.statusReason(),
                 s.keyId(), s.wrappedKey(), s.ciphertext(), ts(c.updatedAt()), c.updatedBy(), c.name());
+    }
+
+    @Override
+    public <T> T locked(String name, java.util.function.Function<Optional<Stored>, T> work) {
+        return ownTransaction.execute(status -> work.apply(
+                jdbc.query("SELECT " + COLUMNS + " FROM workflow_credential WHERE name = ? FOR UPDATE", storedMapper, name)
+                        .stream().findFirst()));
     }
 
     @Override

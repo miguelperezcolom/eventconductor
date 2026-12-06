@@ -539,6 +539,16 @@ See [Stored Credentials](/guides/credentials/).
 | `workflow.credentials.active-key` | — | The key id that wraps new data keys (required with several `keys`). |
 | `workflow.credentials.service-key` | — | What standalone HTTP workers send to `/workflow/internal/credentials/{name}/access`; empty, the endpoint answers 404. |
 | `workflow.credentials.persistence` | `auto` | `auto` (the database when there is a data source), `jdbc` or `memory`. |
+| `workflow.credentials.oauth2.redirect-uri` | *(from the request)* | The callback as the provider redirects to it: the engine's public URL + `/workflow/oauth2/callback`, registered with every app. Set it behind a proxy or an ingress. |
+| `workflow.credentials.oauth2.completion-url` | — | Where the callback sends the browser afterwards (`?result=authorized&credential=…` or `result=failed&error=…`); empty, it answers a small page. |
+| `workflow.credentials.oauth2.authorization-ttl` | `10m` | How long a started consent flow can be completed (its `state` is single-use). |
+| `workflow.credentials.oauth2.apps.<name>.authorization-uri` / `.token-uri` | — | An OAuth2 app defined in configuration (read-only over the API); both https. |
+| `workflow.credentials.oauth2.apps.<name>.client-id` / `.client-secret` | — | Its client; omit the secret for a public client (PKCE required). |
+| `workflow.credentials.oauth2.apps.<name>.scopes` | — | Scopes asked for when an authorization names none. |
+| `workflow.credentials.oauth2.apps.<name>.pkce` | `true` | Send a PKCE S256 challenge. |
+| `workflow.credentials.oauth2.apps.<name>.client-authentication` | `basic` | `basic` (client_secret_basic) or `post` (client_secret_post). |
+| `workflow.credentials.oauth2.apps.<name>.authorization-parameters.<param>` | — | Extra consent-page parameters (Google: `access_type: offline`, `prompt: consent`). |
+| `workflow.credentials.oauth2.apps.<name>.hosts` | — | Hosts its credentials are bound to when an authorization lists none. |
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 

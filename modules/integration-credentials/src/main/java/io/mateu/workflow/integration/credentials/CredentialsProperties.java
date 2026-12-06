@@ -42,4 +42,64 @@ public class CredentialsProperties {
 
     /** {@code auto}, {@code jdbc} or {@code memory}. */
     private String persistence = "auto";
+
+    /** OAuth2 authorization code: the consent flow and the apps defined in configuration. */
+    private OAuth2 oauth2 = new OAuth2();
+
+    /**
+     * <pre>
+     *   workflow.credentials.oauth2:
+     *     redirect-uri: https://engine.acme.com/workflow/oauth2/callback   # registered with every app
+     *     completion-url: https://console.acme.com/credentials             # optional: where the browser goes after
+     *     authorization-ttl: 10m
+     *     apps:
+     *       google:
+     *         authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+     *         token-uri: https://oauth2.googleapis.com/token
+     *         client-id: ${GOOGLE_CLIENT_ID}
+     *         client-secret: ${GOOGLE_CLIENT_SECRET}
+     *         scopes: [https://www.googleapis.com/auth/spreadsheets]
+     *         authorization-parameters: { access_type: offline, prompt: consent }
+     *         hosts: [sheets.googleapis.com]
+     * </pre>
+     */
+    @Getter
+    @Setter
+    public static class OAuth2 {
+
+        /**
+         * The callback URL as the provider must redirect to it — the engine's public URL followed by
+         * {@code /workflow/oauth2/callback}, registered with every app. Empty: derived from the request that
+         * starts the flow (fine on a laptop; set it behind a proxy or an ingress).
+         */
+        private String redirectUri;
+
+        /**
+         * Where the callback sends the browser once it is done, with {@code ?credential=…&result=authorized} or
+         * {@code &result=failed&error=…}. Empty: the callback answers a small page saying how it went.
+         */
+        private String completionUrl;
+
+        /** How long a started consent flow can be completed (its {@code state} is single-use). */
+        private java.time.Duration authorizationTtl = java.time.Duration.ofMinutes(10);
+
+        /** Apps defined in configuration (read-only over the API); name → app. */
+        private Map<String, App> apps = new LinkedHashMap<>();
+    }
+
+    @Getter
+    @Setter
+    public static class App {
+        private String description;
+        private String authorizationUri;
+        private String tokenUri;
+        private String clientId;
+        private String clientSecret;
+        private java.util.List<String> scopes = new java.util.ArrayList<>();
+        private boolean pkce = true;
+        /** {@code basic} or {@code post}. */
+        private String clientAuthentication = "basic";
+        private Map<String, String> authorizationParameters = new LinkedHashMap<>();
+        private java.util.List<String> hosts = new java.util.ArrayList<>();
+    }
 }
