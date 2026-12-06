@@ -182,6 +182,12 @@ definition. It uses the test engine of **Configure Test Engine**, which must hav
 `workflow.try.enabled=true` and give your identity `workflow.try.required-roles`. Execute calls the step
 for real, outside any process: no retries, no compensation. See the guide *Trying a Step*.
 
+A trigger with `poll:` gets a **▶ Try poll** on its `id`: instead of variables it takes a sample's
+`cursor` (`samples: [{ name, cursor }]` in the same sidecar), **No cursor** (a first poll), or — after an
+executed poll of that trigger — **Continue from cursor '…'**, the next cursor it left. Render shows the
+poll's request; Execute makes it through `POST /workflow/api/try/poll` and shows the items it found
+(`variables.__pollResult`). Nothing is marked seen and no process starts.
+
 ## Develop
 
 ```bash

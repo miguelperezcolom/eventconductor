@@ -1,6 +1,6 @@
 import * as http from "node:http";
 import * as https from "node:https";
-import type { TryStepRequest, TryStepResult } from "./trySteps";
+import type { TryPollRequest, TryStepRequest, TryStepResult } from "./trySteps";
 
 export interface EngineCredentials { authorization?: string; apiKey?: string; }
 export interface ProcessView {
@@ -96,10 +96,14 @@ export class EngineClient {
     return result;
   }
 
-  /** POST /workflow/api/try/step — render or execute one step outside any process. */
-  async tryStep(request: TryStepRequest, signal?: AbortSignal): Promise<TryStepResult> {
-    const result = await this.request<TryStepResult>("POST", "try/step", request, signal);
-    if (typeof result?.outcome !== "string" || result.stepId !== request.stepId) {
+  /**
+   * POST /workflow/api/try/step — render or execute one step outside any process; or, for a polling trigger's
+   * request (it names a `triggerId`), POST /workflow/api/try/poll — its call, starting nothing.
+   */
+  async tryStep(request: TryStepRequest | TryPollRequest, signal?: AbortSignal): Promise<TryStepResult> {
+    const poll = "triggerId" in request;
+    const result = await this.request<TryStepResult>("POST", poll ? "try/poll" : "try/step", request, signal);
+    if (typeof result?.outcome !== "string" || result.stepId !== (poll ? request.triggerId : request.stepId)) {
       throw new EngineError("The engine returned an invalid try result.");
     }
     return result;
@@ -146,10 +150,10 @@ export class EngineClient {
           try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* non-JSON errors remain generic */ }
           if (status === 403 && path === "test-runs") {
             finish(new EngineError("The engine refused the test run. The connection's identity needs a role listed in workflow.test-runs.required-roles.", status));
-          } else if (status === 403 && path === "try/step") {
+          } else if (status === 403 && (path === "try/step" || path === "try/poll")) {
             finish(new EngineError(typeof result?.detail === "string" ? result.detail
               : "The engine refused the try. The connection's identity needs a role listed in workflow.try.required-roles.", status));
-          } else if (status === 404 && path === "try/step") {
+          } else if (status === 404 && (path === "try/step" || path === "try/poll")) {
             finish(new EngineError("Trying a step is unavailable. Update the engine and enable workflow.try.enabled=true on a development engine.", status));
           } else if (status === 429) {
             finish(new EngineError(typeof result?.detail === "string" ? result.detail : "Too many requests: wait a minute and try again.", status));

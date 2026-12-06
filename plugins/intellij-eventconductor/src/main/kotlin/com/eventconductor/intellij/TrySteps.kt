@@ -4,8 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.databind.node.ObjectNode
+import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.Constructor
+import org.yaml.snakeyaml.nodes.NodeId
+import org.yaml.snakeyaml.nodes.Tag
+import org.yaml.snakeyaml.representer.Representer
+import org.yaml.snakeyaml.resolver.Resolver
 import org.yaml.snakeyaml.nodes.MappingNode
 import org.yaml.snakeyaml.nodes.Node
 import org.yaml.snakeyaml.nodes.ScalarNode
@@ -16,6 +22,10 @@ import java.io.StringReader
  * "Try a step" — the pure half, kept free of the platform so plain unit tests run it: where the tryable
  * steps of a definition are, the samples sidecar `<name>.ec.samples.yaml`, chaining a step's output into the
  * next try, the request body and how a result reads. Mirrors the VS Code extension's `trySteps.ts`.
+ *
+ * A trigger with `poll:` is tried the same way (`POST /workflow/api/try/poll`): it is a tryable "step" of type
+ * [POLL_TYPE], a sample gives it a `cursor` instead of variables, and an executed poll's next cursor can be
+ * carried into the next try of the same trigger.
  */
 internal object TrySteps {
 
@@ -23,16 +33,29 @@ internal object TrySteps {
     val EXECUTABLE_TYPES = listOf("HTTP_CALL", "LLM_CALL", "TRANSFORM", "RULE")
     val TRYABLE_TYPES = EXECUTABLE_TYPES + "PUBLISH_EVENT"
 
+    /** The type a polling trigger has among the tryable things, as the engine's answer names it. */
+    const val POLL_TYPE = "POLL"
+
     private val json = ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT)
 
-    /** A step a ▶ can sit on: its id, type and where its `id` key starts (0-based line and column). */
-    data class TryableStep(val id: String, val type: String, val name: String?, val line: Int, val column: Int) {
-        val executable: Boolean get() = type in EXECUTABLE_TYPES
+    /** YAML 1.2 reading of plain scalars, as the VS Code side has it: `2026-12-01` is text (a cursor, say), not a date. */
+    private class DatesAsText : Resolver() {
+        override fun resolve(kind: NodeId, value: String?, implicit: Boolean): Tag =
+            super.resolve(kind, value, implicit).let { if (it == Tag.TIMESTAMP) Tag.STR else it }
     }
 
-    data class Sample(val name: String, val description: String?, val variables: Map<String, Any?>)
+    /** A step (or poll trigger) a ▶ can sit on: its id, type and where its `id` key starts (0-based line and column). */
+    data class TryableStep(val id: String, val type: String, val name: String?, val line: Int, val column: Int) {
+        val poll: Boolean get() = type == POLL_TYPE
+        val executable: Boolean get() = poll || type in EXECUTABLE_TYPES
+    }
 
-    /** Every tryable step, inline PROCESS bodies included. A document that does not parse has none. */
+    data class Sample(val name: String, val description: String?, val variables: Map<String, Any?>, val cursor: String? = null)
+
+    /**
+     * Every tryable step, inline PROCESS bodies included, and every trigger with `poll:` (type [POLL_TYPE]), in
+     * document order. A document that does not parse has none.
+     */
     fun tryableSteps(text: String): List<TryableStep> {
         val root = try {
             Yaml(LoaderOptions()).compose(StringReader(text))
@@ -68,9 +91,19 @@ internal object TrySteps {
             }
         }
         if (root is MappingNode) {
+            val triggers = root.value.firstOrNull { (it.keyNode as? ScalarNode)?.value == "triggers" }?.valueNode
+            (triggers as? SequenceNode)?.value?.filterIsInstance<MappingNode>()?.forEach { trigger ->
+                val keys = trigger.value.associateBy { (it.keyNode as? ScalarNode)?.value }
+                val idTuple = keys["id"] ?: return@forEach
+                val id = (idTuple.valueNode as? ScalarNode)?.value ?: return@forEach
+                if ("poll" !in keys) return@forEach
+                val keyNode = idTuple.keyNode
+                found += TryableStep(id, POLL_TYPE, (keys["name"]?.valueNode as? ScalarNode)?.value,
+                    keyNode.startMark.line, keyNode.startMark.column)
+            }
             visit(root.value.firstOrNull { (it.keyNode as? ScalarNode)?.value == "steps" }?.valueNode)
         }
-        return found
+        return found.sortedWith(compareBy({ it.line }, { it.column }))
     }
 
     fun isSamplesFile(name: String): Boolean = Regex("""\.ec\.samples\.ya?ml$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
@@ -83,7 +116,8 @@ internal object TrySteps {
     /** The samples a sidecar holds (`samples: [{name, description?, variables}]`). */
     fun parseSamples(text: String): List<Sample> {
         val root = try {
-            Yaml(LoaderOptions()).load<Any?>(text)
+            Yaml(Constructor(LoaderOptions()), Representer(DumperOptions()), DumperOptions(), LoaderOptions(), DatesAsText())
+                .load<Any?>(text)
         } catch (e: Exception) {
             throw IllegalArgumentException("The samples file is not valid YAML: ${e.message}")
         } ?: return emptyList()
@@ -98,14 +132,24 @@ internal object TrySteps {
                 is Map<*, *> -> value.entries.associate { it.key.toString() to it.value }
                 else -> throw IllegalArgumentException("Sample '$name': variables must be a mapping.")
             }
-            Sample(name, map["description"] as? String, variables)
+            val cursor = when (val value = map["cursor"]) {
+                null -> null
+                is Map<*, *>, is List<*> -> throw IllegalArgumentException("Sample '$name': cursor must be text.")
+                else -> value.toString()
+            }
+            Sample(name, map["description"] as? String, variables, cursor)
         }
     }
 
-    /** A first sidecar: one sample with the variables the step's templates read, blank. */
+    /** A first sidecar: one sample with the variables the step's templates read, blank — or a blank `cursor` for a poll trigger. */
     fun newSamplesFile(definitionText: String, stepId: String): String {
+        val header = "# Sample variables for trying this definition's steps, and cursors for its poll triggers (EventConductor: Try Step).\n"
         val names = linkedSetOf<String>()
         val definition = try { Yaml(LoaderOptions()).load<Any?>(definitionText) } catch (e: Exception) { null }
+        val triggers = (definition as? Map<*, *>)?.get("triggers") as? List<*> ?: emptyList<Any?>()
+        if (triggers.any { (it as? Map<*, *>)?.let { t -> t["id"] == stepId && "poll" in t } == true }) {
+            return header + "samples:\n  - name: example\n    description: A cursor for poll trigger '$stepId'\n    cursor: \"\"\n"
+        }
         fun scan(value: Any?) {
             when (value) {
                 is String -> Regex("""\$\{\s*([A-Za-z_][A-Za-z0-9_]*)""").findAll(value)
@@ -118,7 +162,7 @@ internal object TrySteps {
         }
         scan(findStep(definition, stepId))
         val variables = names.joinToString("") { "\n      $it: \"\"" }
-        return "# Sample variables for trying this definition's steps (EventConductor: Try Step).\n" +
+        return header +
             "samples:\n  - name: example\n    description: Variables step '$stepId' reads\n    variables:" +
             (if (names.isEmpty()) " {}" else variables) + "\n"
     }
@@ -135,6 +179,21 @@ internal object TrySteps {
     /** The body of `POST /workflow/api/try/step`. */
     fun requestBody(definition: String, stepId: String, variables: Map<String, Any?>, mode: String): String =
         json.writeValueAsString(mapOf("definition" to definition, "stepId" to stepId, "variables" to variables, "mode" to mode))
+
+    /** The body of `POST /workflow/api/try/poll`: a cursor (null: a first poll) instead of variables. */
+    fun pollRequestBody(definition: String, triggerId: String, cursor: String?, mode: String): String =
+        json.writeValueAsString(mapOf("definition" to definition, "triggerId" to triggerId, "cursor" to cursor, "mode" to mode))
+
+    /** The body of a try of [step], and the endpoint it goes to (`step` or `poll`, under `/workflow/api/try/`). */
+    fun request(definition: String, step: TryableStep, variables: Map<String, Any?>, cursor: String?, mode: String): Pair<String, String> =
+        if (step.poll) "poll" to pollRequestBody(definition, step.id, cursor, mode)
+        else "step" to requestBody(definition, step.id, variables, mode)
+
+    /** The cursor an executed poll left for the next one, or null (rendered, failed, or none). */
+    fun nextCursor(result: JsonNode): String? {
+        if (result.path("outcome").asText() != "COMPLETED" || result.path("stepType").asText() != POLL_TYPE) return null
+        return result.path("variables").path("__pollResult").path("cursor").takeIf { it.isTextual && it.asText().isNotEmpty() }?.asText()
+    }
 
     /**
      * Chain mode: the next try's variables are the previous ones with what the step wrote laid over them and
@@ -155,6 +214,9 @@ internal object TrySteps {
     fun summary(result: JsonNode, sample: String): String {
         val verb = if (result.path("mode").asText() == "execute") "Executed" else "Rendered"
         val duration = result.path("durationMs").takeIf { it.isNumber }?.let { " in ${it.asLong()} ms" } ?: ""
+        if (result.path("stepType").asText() == POLL_TYPE) {
+            return "$verb poll trigger '${result.path("stepId").asText()}' with $sample: " + result.path("outcome").asText() + duration
+        }
         return "$verb '${result.path("stepId").asText()}' (${result.path("stepType").asText()}) with '$sample': " +
             result.path("outcome").asText() + duration
     }

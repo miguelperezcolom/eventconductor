@@ -9,7 +9,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 
 /**
- * The transport of "try a step": `POST {engine}/workflow/api/try/step` with the configured credentials, never
+ * The transport of "try a step": `POST {engine}/workflow/api/try/step` (or `try/poll` for a polling trigger) with the configured credentials, never
  * following a redirect (which would carry them elsewhere), refusing credentials over plain HTTP except to
  * localhost, and turning the engine's refusals into what to do about them.
  *
@@ -36,8 +36,10 @@ internal class TryStepClient(engineUrl: String, private val authorization: Strin
     private val client: HttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
         .connectTimeout(Duration.ofSeconds(10)).build()
 
-    fun tryStep(body: String): JsonNode {
-        val request = HttpRequest.newBuilder(endpoint.resolve("workflow/api/try/step")).timeout(timeout)
+    /** @param target `step` (`/workflow/api/try/step`) or `poll` (`/workflow/api/try/poll`) */
+    fun tryStep(body: String, target: String = "step"): JsonNode {
+        require(target == "step" || target == "poll") { "Unknown try target '$target'." }
+        val request = HttpRequest.newBuilder(endpoint.resolve("workflow/api/try/$target")).timeout(timeout)
             .header("Content-Type", "application/json").header("Accept", "application/json")
             .apply { authorization?.let { header("Authorization", it) } }
             .apply { apiKey?.let { header("X-Api-Key", it) } }

@@ -90,7 +90,9 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Trying a step** — a **▶ Try step** CodeLens above every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE`
   and `PUBLISH_EVENT` step in the text view (and **EventConductor: Try Step** in the graph's toolbar)
   renders or executes it on the test engine against a sample from `<name>.ec.samples.yaml`, or chained
-  after the last try. See [Trying a Step](/guides/trying-a-step/).
+  after the last try. A trigger with `poll:` gets a **▶ Try poll**: a sample's `cursor`, none (a first
+  poll) or the cursor the last executed poll left, through `POST /workflow/api/try/poll`. See
+  [Trying a Step](/guides/trying-a-step/).
 - **Theme** — the graph follows VS Code's light/dark theme.
 
 Install from the Marketplace (search *EventConductor*), or from the `.vsix` in the
@@ -108,7 +110,9 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
 - **Trying a step** — a run icon in the gutter of every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE`
   and `PUBLISH_EVENT` step renders or executes it on the test engine (*Tools → EventConductor:
   Configure Test Engine*) against a sample from `<name>.ec.samples.yaml`, or chained after the last
-  try, and shows what was sent beside what came back. See [Trying a Step](/guides/trying-a-step/).
+  try, and shows what was sent beside what came back. Every trigger with `poll:` gets the run icon
+  too: it tries the poll's call (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a
+  first poll) or the cursor the last executed poll left. See [Trying a Step](/guides/trying-a-step/).
 - **Same graph editor** as VS Code, inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included. The plugin has no execution view, so there are no runs to expand
   or child runs to open.

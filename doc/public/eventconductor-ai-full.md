@@ -1227,7 +1227,8 @@ and rate-limit permits.
   The definition is expanded first (connector operations become their requests). `POST /workflow/api/try/poll
   {definition, triggerId, cursor, mode}` renders or executes a polling trigger's call through `http-poll@1` and
   answers `__pollResult` (items `{id, data}`, next cursor, truncated) — nothing marked seen, no process started.
-  The IDE plugins put a ▶ on each step, with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
+  The IDE plugins put a ▶ on each step and on each trigger with `poll:` (a sample `cursor` instead of variables),
+  with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
   **Integrations overview**: the iPaaS layer (credentials + OAuth2, connectors + generator + pack, polling,
   TRANSFORM, try a step) — guides/integrations; n8n nodes mapped to EC — guides/coming-from-n8n; complete
   examples (poll → TRANSFORM → connector calls → USER_TASK) — guides/integration-examples.

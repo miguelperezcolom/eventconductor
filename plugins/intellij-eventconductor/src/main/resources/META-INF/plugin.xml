@@ -34,7 +34,8 @@
         <fileEditorProvider implementation="com.eventconductor.intellij.EcFileEditorProvider"/>
         <fileEditorProvider implementation="com.eventconductor.intellij.FormFileEditorProvider"/>
         <!-- Try a step: a run icon in the gutter of every HTTP_CALL, LLM_CALL, TRANSFORM, RULE and
-             PUBLISH_EVENT step of a workflow definition (all of them YAML to the IDE, JSON ones too). -->
+             PUBLISH_EVENT step, and of every trigger with poll:, of a workflow definition (all of them
+             YAML to the IDE, JSON ones too). -->
         <codeInsight.lineMarkerProvider language="yaml"
                                         implementationClass="com.eventconductor.intellij.TryStepLineMarkerProvider"/>
     </extensions>

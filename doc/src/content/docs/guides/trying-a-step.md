@@ -42,6 +42,14 @@ samples:
 
 Values are YAML: strings, numbers, lists and maps (structures reach the engine as JSON, as a worker's output would). If there is no sidecar yet, the picker offers to create one with the variables the step's templates read.
 
+A sample for a [polling trigger](#trying-a-polling-trigger) gives a `cursor` instead of variables — the cursor the previous poll would have left:
+
+```yaml
+samples:
+  - name: since the first of December
+    cursor: "2026-12-01"
+```
+
 ## In the IDE
 
 Configure the engine once — **EventConductor: Configure Test Engine** (VS Code command palette; IntelliJ *Tools* menu): its URL and an API key, bearer token or HTTP Basic login, kept in the IDE's secret storage.
@@ -53,6 +61,8 @@ Then, on any `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE` or `PUBLISH_EVENT` ste
 3. Pick **Render** or **Execute**.
 
 The result opens beside the definition: what was sent (the request as the worker sent it, credential headers shown as `••••`) and what came back (the response, the variables the step would write, the error if it failed, the duration).
+
+A trigger with `poll:` gets the same ▶ (**▶ Try poll**), on its `id`. Instead of variables you pick a cursor: a sample's `cursor`, **No cursor** (a first poll), or — after an executed poll of the same trigger — **Continue from cursor '…'**, the next cursor that poll left, which walks the source page by page. Then **Render** or **Execute**, as for a step; the result shows the request and, when executed, the items found under `variables.__pollResult`. It calls [`POST /workflow/api/try/poll`](#trying-a-polling-trigger).
 
 ## Over REST
 
@@ -95,7 +105,7 @@ A [polling trigger](/guides/polling-triggers/)'s call is a task too (`http-poll@
 }
 ```
 
-`render` answers the request the poll would make with that cursor (credentials redacted) and how its answer is read (`items`, `itemId`, `cursor`). `execute` makes it through the HTTP worker's poll handler and answers, under `variables.__pollResult`, the items it found (`id`, `data`), the next cursor and whether the list was cut at `maxItems`. Nothing is recorded as seen and no process starts — the trigger's real state is untouched. `stepType` is `POLL` in the answer; the plugins do not have a ▶ for triggers yet, so call it over REST.
+`render` answers the request the poll would make with that cursor (credentials redacted) and how its answer is read (`items`, `itemId`, `cursor`). `execute` makes it through the HTTP worker's poll handler and answers, under `variables.__pollResult`, the items it found (`id`, `data`), the next cursor and whether the list was cut at `maxItems`. Nothing is recorded as seen and no process starts — the trigger's real state is untouched. `stepType` is `POLL` in the answer. In the IDE this is the **▶ Try poll** on the trigger's `id` ([above](#in-the-ide)).
 
 ## Turning it on
 

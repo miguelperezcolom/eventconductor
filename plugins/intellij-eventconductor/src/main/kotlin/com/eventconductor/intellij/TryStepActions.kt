@@ -43,6 +43,8 @@ import javax.swing.JPanel
  * "Try a step" in IntelliJ: a ▶ in the gutter of every tryable step of a workflow definition. It picks a
  * sample from the sidecar `<name>.ec.samples.yaml` (or chains the last try's output into its variables),
  * renders or executes the step on the configured test engine, and shows what was sent beside what came back.
+ * A trigger with `poll:` gets the same ▶: a sample's `cursor` (or none, a first poll, or the cursor the last
+ * executed poll left) instead of variables, through `POST /workflow/api/try/poll`.
  */
 class TryStepLineMarkerProvider : LineMarkerProvider {
 
@@ -58,7 +60,8 @@ class TryStepLineMarkerProvider : LineMarkerProvider {
         val offset = element.textRange.startOffset
         val line = document.getLineNumber(offset)
         val step = steps.firstOrNull { it.line == line && document.getLineStartOffset(line) + it.column == offset } ?: return null
-        val tooltip = (if (step.executable) "Try" else "Render") + " step '${step.id}' against a sample"
+        val tooltip = if (step.poll) "Try poll trigger '${step.id}' with a sample cursor"
+            else (if (step.executable) "Try" else "Render") + " step '${step.id}' against a sample"
         return LineMarkerInfo(element, element.textRange, AllIcons.Actions.Execute, { tooltip },
             { _, _ -> TryStepFlow.start(file.project, virtualFile, step) }, GutterIconRenderer.Alignment.LEFT, { tooltip })
     }
@@ -132,7 +135,8 @@ internal object TryStepFlow {
 
     private val LAST = Key.create<MutableMap<String, LastTry>>("eventconductor.lastTries")
 
-    private data class Choice(val label: String, val sample: String, val variables: Map<String, Any?>?, val edit: Boolean = false) {
+    private data class Choice(val label: String, val sample: String, val variables: Map<String, Any?>?, val edit: Boolean = false,
+                              val cursor: String? = null) {
         override fun toString() = label
     }
 
@@ -149,16 +153,30 @@ internal object TryStepFlow {
         val tries = project.getUserData(LAST) ?: mutableMapOf<String, LastTry>().also { project.putUserData(LAST, it) }
         val previous = tries[file.url]
         val choices = buildList {
-            if (previous != null && previous.result.path("outcome").asText() != "FAILED") {
+            if (step.poll) {
+                val carried = previous?.takeIf { it.stepId == step.id }?.let { TrySteps.nextCursor(it.result) }
+                if (carried != null) {
+                    add(Choice("Continue from cursor '$carried' (where the last executed poll left it)",
+                        "cursor '$carried' (after the last poll)", emptyMap(), cursor = carried))
+                }
+                samples.filter { it.cursor != null }.forEach {
+                    add(Choice(it.name + " — " + (it.description ?: "cursor '${it.cursor}'"),
+                        "cursor '${it.cursor}' (sample '${it.name}')", emptyMap(), cursor = it.cursor))
+                }
+                add(Choice("No cursor (a first poll)", "no cursor (a first poll)", emptyMap()))
+            } else if (previous != null && previous.result.path("outcome").asText() != "FAILED" &&
+                previous.result.path("stepType").asText() != TrySteps.POLL_TYPE) {
                 add(Choice("Chain after '${previous.stepId}' ('${previous.sample}' + what it wrote)",
                     "${previous.sample} → ${previous.stepId}", TrySteps.chainVariables(previous.variables, previous.result)))
             }
-            samples.forEach { add(Choice(it.name + (it.description?.let { d -> " — $d" } ?: ""), it.name, it.variables)) }
-            add(Choice("No variables", "(none)", emptyMap()))
+            if (!step.poll) {
+                samples.forEach { add(Choice(it.name + (it.description?.let { d -> " — $d" } ?: ""), it.name, it.variables)) }
+                add(Choice("No variables", "(none)", emptyMap()))
+            }
             add(Choice((if (sidecar == null) "Create " else "Edit ") + "$sidecarName…", "", null, edit = true))
         }
         JBPopupFactory.getInstance().createPopupChooserBuilder(choices)
-            .setTitle("Variables for '${step.id}'")
+            .setTitle(if (step.poll) "Cursor for '${step.id}'" else "Variables for '${step.id}'")
             .setItemChosenCallback { choice ->
                 if (choice.edit) editSamples(project, file, sidecarName, text, step.id)
                 else chooseMode(project, file, text, step, choice, tries)
@@ -172,7 +190,8 @@ internal object TryStepFlow {
             run(project, file, text, step, choice, "render", tries); return
         }
         JBPopupFactory.getInstance().createPopupChooserBuilder(listOf("Render — what it would send, no side effects",
-            "Execute — really call it, outside any process"))
+            if (step.poll) "Execute — really call it; nothing marked seen, no process started"
+            else "Execute — really call it, outside any process"))
             .setTitle("Try '${step.id}'")
             .setItemChosenCallback { picked -> run(project, file, text, step, choice, if (picked.startsWith("Execute")) "execute" else "render", tries) }
             .createPopup().showCenteredInCurrentWindow(project)
@@ -184,7 +203,8 @@ internal object TryStepFlow {
         object : Task.Backgroundable(project, "${if (mode == "execute") "Executing" else "Rendering"} '${step.id}'", true) {
             override fun run(indicator: ProgressIndicator) {
                 val result = try {
-                    TestEngineSettings.client().tryStep(TrySteps.requestBody(text, step.id, variables, mode))
+                    val (target, body) = TrySteps.request(text, step, variables, choice.cursor, mode)
+                    TestEngineSettings.client().tryStep(body, target)
                 } catch (e: Exception) {
                     ApplicationManager.getApplication().invokeLater {
                         Messages.showErrorDialog(project, e.message ?: "Trying the step failed.", "Try Step")
@@ -211,7 +231,8 @@ internal object TryStepFlow {
 /** What was sent beside what came back. */
 private class TryStepResultDialog(project: Project, private val result: JsonNode, private val sample: String) : DialogWrapper(project) {
     init {
-        title = "Try Step — ${result.path("stepId").asText()}"
+        title = (if (result.path("stepType").asText() == TrySteps.POLL_TYPE) "Try Poll — " else "Try Step — ") +
+            result.path("stepId").asText()
         isModal = false
         init()
     }

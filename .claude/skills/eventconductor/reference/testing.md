@@ -54,7 +54,8 @@ its real handler, outside any process: `{definition: "<the .ec.yaml text>", step
 → `{outcome: RENDERED|COMPLETED|FAILED, rendered, request, response, variables, error, durationMs}`. The IDE
 plugins' ▶ on a step does this with samples from `<name>.ec.samples.yaml`. Connector operations are expanded
 first. `POST /workflow/api/try/poll {definition, triggerId, cursor, mode}` does the same for a polling trigger's
-call (answers the items it would find and the next cursor; nothing is marked seen). Use it to iterate on one call;
+call (answers the items it would find and the next cursor; nothing is marked seen) — the plugins' ▶ on a `poll:`
+trigger, with a sample `cursor`. Use it to iterate on one call;
 use `workflow-test` to pin the flow down.
 
 ## Test: `workflow-test`
