@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.46.0] - 2026-12-07
-
 ### Added
 
 - **Connector pack, wave 2**: ten more connectors, each with an example definition (none cancels a booking on its own):
@@ -24,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Google Calendar
 
   See the [Connector Pack](doc/src/content/docs/guides/connector-pack.md) guide. Telegram (bot token in the URL path) and PagerDuty Events (routing key in the body) wait for a credential that can be placed there.
+
+## [2.46.0] - 2026-12-07
 
 ### Added
 
