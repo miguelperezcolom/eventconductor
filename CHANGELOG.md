@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Data mapping in the graph editor.** An `HTTP_CALL` step's panel picks a connector operation, its credential, each declared input and the process variable each output goes to:
+  - Inputs show their type, a `*` when required, a default placeholder, a missing-required list, and struck-through undeclared keys.
+  - A TRANSFORM step's panel edits its `set` entries and `unset` list.
+  - Every value has a picker that inserts `${variable}` from the variables the definition writes or reads.
+- **`GET /api/workflow-connectors`** (integration-connectors): the editor's connector catalogue (operations, inputs, outputs; no base URLs, headers or credentials), same-origin under the consoles' access rule.
+- **IDE plugins**: the VS Code extension and the IntelliJ plugin ship the connector pack and add the project's `*.ecconnector` files to the editor's catalogue.
 - **Connector pack, wave 2**: ten more connectors, each with an example definition (none cancels a booking on its own):
   - HubSpot (CRM v3)
   - Salesforce (REST v62.0)

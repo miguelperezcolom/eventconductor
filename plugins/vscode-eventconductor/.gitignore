@@ -10,3 +10,4 @@ schema/events.schema.json
 schema/form-schema.json
 schema/rule.schema.json
 schema/task.schema.json
+connectors/

@@ -53,4 +53,17 @@ for (const { from, to } of assets) {
   const kb = (fs.statSync(to).size / 1024).toFixed(0);
   console.log(`[sync-assets] ${path.relative(root, to)} (${kb} kB)`);
 }
+// The connector pack, for the graph editor's data mapping (operations, inputs, outputs).
+const packFrom = path.join(repo, "modules/connectors/src/main/resources/connectors");
+const packTo = path.join(root, "connectors");
+if (fs.existsSync(packFrom)) {
+  fs.rmSync(packTo, { recursive: true, force: true });
+  fs.mkdirSync(packTo, { recursive: true });
+  const files = fs.readdirSync(packFrom).filter(f => f.endsWith(".ecconnector"));
+  for (const f of files) fs.copyFileSync(path.join(packFrom, f), path.join(packTo, f));
+  console.log(`[sync-assets] connectors/ (${files.length} connectors)`);
+} else {
+  console.error(`[sync-assets] MISSING source: ${packFrom}`);
+  ok = false;
+}
 if (!ok) process.exit(1);

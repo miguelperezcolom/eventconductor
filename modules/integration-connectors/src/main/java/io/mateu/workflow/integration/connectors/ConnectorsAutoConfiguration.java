@@ -62,5 +62,14 @@ public class ConnectorsAutoConfiguration {
         ConnectorRestController connectorRestController(ConnectorCatalog catalog, MessageApiProperties apiProperties) {
             return new ConnectorRestController(catalog, apiProperties);
         }
+
+        /** The workflow editor's connector catalogue (operations, inputs, outputs), under the console's rule. */
+        @Bean
+        @ConditionalOnMissingBean(ConnectorEditorCatalogueController.class)
+        ConnectorEditorCatalogueController connectorEditorCatalogueController(ConnectorRegistry registry,
+                org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.console.ConsoleAccess> access,
+                org.springframework.core.env.Environment environment) {
+            return new ConnectorEditorCatalogueController(registry, access, environment);
+        }
     }
 }

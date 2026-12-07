@@ -50,6 +50,11 @@ opening a file shows the graph by default, backed by the underlying text documen
   line, click a node to select it and filter the graph to what it is connected to, wheel to zoom,
   drag the background to pan, plus fit-to-view and a minimap. A token-flow **simulation** animates
   the paths (and pauses on an AND-join to show it synchronising on all its branches).
+- **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
+  and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
+  value. The operations come from the connector pack the extension ships and the workspace's own
+  `*.ecconnector` files (a workspace file replaces a pack one with the same id and version). See
+  [Connectors](/guides/connectors/#in-the-graph-editor).
 - **Loops and multi-instance** — a `forEach` step is drawn as a stack of cards with what it runs
   over (`∥ rooms`, `⇣` when sequential), a `repeat` step carries a `↻ until …` chip, and a
   `loopBack` is a dashed violet back-edge with its condition. The step panel edits all three
@@ -113,7 +118,8 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   try, and shows what was sent beside what came back. Every trigger with `poll:` gets the run icon
   too: it tries the poll's call (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a
   first poll) or the cursor the last executed poll left. See [Trying a Step](/guides/trying-a-step/).
-- **Same graph editor** as VS Code, inline PROCESS bodies, `onIterationFailure`/`label` and the
+- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
+  files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included. The plugin has no execution view, so there are no runs to expand
   or child runs to open.
 - **Schema validation** — `*.ec.yaml` (and `.ec`, parsed as YAML, a JSON superset) is validated

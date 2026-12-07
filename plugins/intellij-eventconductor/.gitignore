@@ -14,3 +14,4 @@ src/main/resources/schema/task.schema.json
 
 # IntelliJ Platform Gradle Plugin cache
 .intellijPlatform/
+src/main/resources/connectors/

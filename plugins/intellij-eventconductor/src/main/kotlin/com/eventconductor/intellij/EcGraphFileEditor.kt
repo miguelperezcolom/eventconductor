@@ -11,7 +11,11 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorLocation
 import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.psi.search.FilenameIndex
+import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
@@ -153,18 +157,32 @@ class EcGraphFileEditor(
         val yamlEdit = readResource("/webview/ec-yaml-edit.js")
         val bundle = readResource("/webview/workflow-graph.js")
         val main = readResource("/webview/ec-main.js")
+        val connectors = ConnectorCatalogue.toScriptJson(ConnectorCatalogue.read(ConnectorCatalogue.packSources() + projectConnectors()))
         return """
             <!DOCTYPE html><html><head><meta charset="UTF-8"/>
             <style>html,body{height:100%;margin:0}body{display:flex}
             eventconductor-workflow-graph{flex:1 1 auto;min-height:0}</style></head>
             <body>
             <!-- no-expand: this editor pane is already the whole surface the graph can have -->
-            <eventconductor-workflow-graph no-expand></eventconductor-workflow-graph>
+            <eventconductor-workflow-graph no-expand host-connector-catalogue></eventconductor-workflow-graph>
             <script>$yamlEdit</script>
             <script type="module">$bundle</script>
+            <script>customElements.whenDefined('eventconductor-workflow-graph').then(function(){
+              document.querySelector('eventconductor-workflow-graph').setConnectorCatalogue($connectors);
+            });</script>
             <script>$main</script>
             </body></html>
         """.trimIndent()
+    }
+
+    /** The project's own .ecconnector files; none while the index is not ready. */
+    private fun projectConnectors(): List<Pair<String, String>> = try {
+        runReadAction {
+            FilenameIndex.getAllFilesByExt(project, "ecconnector", GlobalSearchScope.projectScope(project))
+                .take(500).map { it.path to VfsUtilCore.loadText(it) }
+        }
+    } catch (e: Exception) {
+        emptyList()
     }
 
     private fun readResource(path: String): String =
