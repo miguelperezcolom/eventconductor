@@ -201,6 +201,17 @@ Every credential lists the hosts it may be sent to — exact names or `*.suffix`
 
 ## Managing credentials
 
+In the console, **Integrations → Credentials** (the administration console and the standalone orchestrator; see
+[The Integrations menu](/guides/integrations/#the-integrations-menu)): the list with each credential's status — a
+*Needs re-authorisation* badge is a person's job — and how many definitions use it. **New** creates one: fill the
+fields your type uses (the help under each says which) and leave the rest empty. **Edit** changes description,
+hosts and settings; the secret fields come up empty, a secret left empty keeps its value, and one typed is a
+rotation. A credential's page shows where it may go, who uses it and its audit, with **Disable**, **Enable**,
+**Delete** and, for an OAuth2 consent, **Re-authorise**. Creating one of type `oauth2_authorization_code` (an app
+and, optionally, scopes) lands on a link to the provider's consent page; the credential appears once the provider
+has sent the browser back. **Integrations → OAuth2 apps** lists the apps, registers new ones and shows the
+credentials granted through each.
+
 Over REST, under the same access rule as the rest of `/workflow/api/**`:
 
 ```bash

@@ -63,6 +63,35 @@ More complete ones are in the [example gallery](/guides/integration-examples/).
 | **`errorWhen` and named errors** | An API's own failures by name (`channel_not_found`, `card_declined`), retried only when the rule says so | engine + `worker-http` | [HTTP Calls](/guides/http-calls/#responses-failures-and-retries) |
 | **Try a step** | Render or execute one step — or a poll's call — of the definition you are editing, from a ▶ in the IDE | engine (+ IDE plugins) | [Trying a Step](/guides/trying-a-step/) |
 
+## The Integrations menu
+
+The modules bring their pages to the console as one more top-level menu, **Integrations**: *Credentials*,
+*OAuth2 apps*, *Connectors* and *Polling*, each present when its module is. The administration console
+(`/_workflow-admin`) and the standalone orchestrator show it; with none of the modules it is not there.
+
+An application that embeds the engine's menu (`@Menu WorkflowMenu workflow`) adds it beside it:
+
+```java
+@UI("")
+@Service
+public class Home {
+
+    @Menu
+    WorkflowMenu workflow;
+
+    @Menu
+    Menu integrations;   // io.mateu.uidl.data.Menu
+
+    public Home(ObjectProvider<ConsoleMenuEntry> entries) {
+        integrations = ContributedMenus.integrations(entries);
+    }
+}
+```
+
+Beside, not inside: a menu three levels deep makes Mateu draw the application as tiles instead of a menu bar. A
+module of your own adds a page the same way the iPaaS modules do: declare the page on a field of a small class, and
+publish a `ConsoleMenuEntry` bean (`ConsoleMenuEntry.integration(order, label, holderClass, fieldName)`).
+
 ## Engine below, integration layer on top
 
 The engine only gained **generic primitives** any workflow benefits from: `TRANSFORM` and the function library, a credential-resolution port, `errorWhen` / named errors on `HTTP_CALL`, an import hook that expands definitions (`WorkflowDefinitionExpander`), the hooks a poll feeds (detached tasks, `receiveForTrigger`, trigger health), and the try-a-step endpoint. Everything that makes it an integration platform is an **opt-in module** — nothing on the classpath, nothing changes:

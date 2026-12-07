@@ -50,7 +50,7 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
 
     static final String CREATE = "create";
     static final String REAUTHORIZE = "reauthorize";
-    static final String CALLBACK_PATH = "/workflow/oauth2/callback";
+    public static final String CALLBACK_PATH = "/workflow/oauth2/callback";
     private static final Duration SKEW = Duration.ofSeconds(60);
     private static final String NEVER = "never";
     private static final String APP_AUDIT_PREFIX = "oauth2-app/";

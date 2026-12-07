@@ -328,6 +328,10 @@
                          own package root rather than sharing io.mateu.workflow.infra with the
                          engine, so the pattern above does not reach it. -->
                     <exclude>io/mateu/testworker/infra/in/ui/**</exclude>
+                    <!-- Same rule for the Integrations menu's pages, which the iPaaS modules declare in a
+                         console package of their own (exercised by workflow-ui-e2e). What they compute —
+                         rows, forms, pending consents — has unit tests anyway. -->
+                    <exclude>io/mateu/workflow/integration/*/console/**</exclude>
                 </excludes>
             </configuration>
             <executions>

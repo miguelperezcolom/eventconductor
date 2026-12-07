@@ -98,6 +98,26 @@ public class PollingAutoConfiguration {
     }
 
     /** The polling tables, applied by their own Flyway over their own history table, as the engine's are. */
+    /** The Polling page of the console's Integrations menu. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(name = "io.mateu.core.infra.declarative.orchestrators.crud.Crud")
+    static class Console {
+
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.polling.console.PollingTriggers pollingPage(PollTriggers polls) {
+            return new io.mateu.workflow.integration.polling.console.PollingTriggers(polls);
+        }
+
+        @Bean
+        io.mateu.workflow.infra.in.ui.ConsoleMenuEntry pollingMenuEntry() {
+            return io.mateu.workflow.infra.in.ui.ConsoleMenuEntry.integration(40, "Polling",
+                    io.mateu.workflow.integration.polling.console.PollingPages.class, "polling");
+        }
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.flywaydb.core.Flyway")
     static class Schema {

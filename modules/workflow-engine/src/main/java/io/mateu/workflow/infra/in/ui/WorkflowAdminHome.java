@@ -52,6 +52,14 @@ public class WorkflowAdminHome {
     @Menu
     WorkflowAdminMenu workflow;
 
+    /** Credentials, connectors, polling: the pages the iPaaS modules contribute; hidden without them. */
+    @Menu
+    io.mateu.uidl.data.Menu integrations;
+
+    public WorkflowAdminHome(org.springframework.beans.factory.ObjectProvider<ConsoleMenuEntry> entries) {
+        this.integrations = ContributedMenus.integrations(entries);
+    }
+
     @Stereotype(FieldStereotype.html)
     String message = "<p>Administration of the event driven orchestrator.</p>" +
             "<p>The definitions this engine imported, and how it has been behaving.</p>";

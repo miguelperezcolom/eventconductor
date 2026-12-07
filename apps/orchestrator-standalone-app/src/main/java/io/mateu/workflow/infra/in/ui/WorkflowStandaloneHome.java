@@ -17,8 +17,10 @@ import org.springframework.stereotype.Service;
 @UI("")
 @Service
 public class WorkflowStandaloneHome extends WorkflowHome {
-    public WorkflowStandaloneHome(WorkflowHomeAdapter adapter) {
+    public WorkflowStandaloneHome(WorkflowHomeAdapter adapter,
+                                  org.springframework.beans.factory.ObjectProvider<ConsoleMenuEntry> entries) {
         super(adapter);
+        this.integrations = ContributedMenus.integrations(entries);
     }
 
     // Routes under this group are /administration/*, not /workflow/*, because Mateu derives them
@@ -27,4 +29,11 @@ public class WorkflowStandaloneHome extends WorkflowHome {
     // base URLs and both keep their /workflow/* routes.
     @Menu
     WorkflowAdminMenu administration;
+
+    /**
+     * Credentials, connectors, polling: the pages the iPaaS modules contribute, as a third top-level group
+     * (routes /integrations/*). Hidden when this app has none of those modules.
+     */
+    @Menu
+    io.mateu.uidl.data.Menu integrations;
 }

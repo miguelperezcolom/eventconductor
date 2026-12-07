@@ -196,6 +196,72 @@ public class CredentialsAutoConfiguration {
         }
     }
 
+    /**
+     * The Credentials and OAuth2 apps pages of the console's Integrations menu. Not component-scanned (no
+     * stereotype on the classes), so an app that scans io.mateu.workflow does not get them twice.
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    @ConditionalOnClass(name = "io.mateu.core.infra.declarative.orchestrators.crud.Crud")
+    static class Console {
+
+        @Bean
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.credentials.console.PendingConsents pendingConsents() {
+            return new io.mateu.workflow.integration.credentials.console.PendingConsents(Clock.systemUTC());
+        }
+
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.credentials.console.Credentials credentialsPage(CredentialService service,
+                ObjectProvider<io.mateu.workflow.integration.credentials.console.CredentialDetailView> detailView,
+                ObjectProvider<CallerResolver> callerResolver, ObjectProvider<OAuth2Service> oauth2,
+                io.mateu.workflow.integration.credentials.console.PendingConsents pendingConsents) {
+            return new io.mateu.workflow.integration.credentials.console.Credentials(service, detailView,
+                    callerResolver, oauth2, pendingConsents);
+        }
+
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.credentials.console.CredentialDetailView credentialDetailView(
+                CredentialService service, ObjectProvider<OAuth2Service> oauth2,
+                ObjectProvider<CallerResolver> callerResolver) {
+            return new io.mateu.workflow.integration.credentials.console.CredentialDetailView(service, oauth2,
+                    callerResolver);
+        }
+
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.credentials.console.OAuth2Apps oauth2AppsPage(OAuth2Service oauth2,
+                ObjectProvider<io.mateu.workflow.integration.credentials.console.OAuth2AppDetailView> detailView,
+                ObjectProvider<CallerResolver> callerResolver) {
+            return new io.mateu.workflow.integration.credentials.console.OAuth2Apps(oauth2, detailView, callerResolver);
+        }
+
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.credentials.console.OAuth2AppDetailView oauth2AppDetailView(OAuth2Service oauth2,
+                ObjectProvider<CallerResolver> callerResolver) {
+            return new io.mateu.workflow.integration.credentials.console.OAuth2AppDetailView(oauth2, callerResolver);
+        }
+
+        @Bean
+        io.mateu.workflow.infra.in.ui.ConsoleMenuEntry credentialsMenuEntry() {
+            return io.mateu.workflow.infra.in.ui.ConsoleMenuEntry.integration(10, "Credentials",
+                    io.mateu.workflow.integration.credentials.console.CredentialPages.class, "credentials");
+        }
+
+        @Bean
+        io.mateu.workflow.infra.in.ui.ConsoleMenuEntry oauth2AppsMenuEntry() {
+            return io.mateu.workflow.infra.in.ui.ConsoleMenuEntry.integration(20, "OAuth2 apps",
+                    io.mateu.workflow.integration.credentials.console.CredentialPages.class, "oauth2Apps");
+        }
+    }
+
     /** The store's tables, applied by its own Flyway over its own history table, as the engine's are. */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "org.flywaydb.core.Flyway")
