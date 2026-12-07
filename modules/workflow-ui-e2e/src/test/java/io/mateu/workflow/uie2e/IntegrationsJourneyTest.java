@@ -20,7 +20,7 @@ class IntegrationsJourneyTest extends AbstractUiE2eTest {
         page.getByRole(AriaRole.MENUITEM, new Page.GetByRoleOptions().setName("Connectors")).click();
 
         assertThat(page).hasURL(java.util.regex.Pattern.compile(".*/integrations/connectors$"));
-        assertThat(cell("Slack")).isVisible();
+        assertThat(cell("GitHub")).isVisible();
     }
 
     @Test
