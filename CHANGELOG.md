@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   See the [Connector Pack](doc/src/content/docs/guides/connector-pack.md) guide. Telegram (bot token in the URL path) and PagerDuty Events (routing key in the body) wait for a credential that can be placed there.
 
+- **The console's Integrations menu.** The iPaaS modules bring their pages to the console as a top-level menu, beside "Workflow": **Credentials** (status with a *Needs re-authorisation* badge, who uses each, create, edit — a secret typed is a rotation, secrets never shown — disable, enable, delete, re-authorise; creating an `oauth2_authorization_code` credential lands on the provider's consent link), **OAuth2 apps** (list, register, delete, the credentials granted through each), **Connectors** (every connector loaded, each operation as the `operation:` a step writes, files that failed to load) and **Polling** (each poll trigger's state, *Run now*). Shown by the administration console and the standalone orchestrator, each page only when its module is present, and absent without them. A module adds a page by publishing a `ConsoleMenuEntry` bean; an application embedding `WorkflowMenu` adds the menu beside it with `ContributedMenus.integrations(entries)` (see [Integrations](doc/src/content/docs/guides/integrations.md#the-integrations-menu)).
+
 ## [2.46.0] - 2026-12-07
 
 ### Added

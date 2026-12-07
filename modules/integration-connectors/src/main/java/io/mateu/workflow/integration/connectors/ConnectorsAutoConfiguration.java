@@ -71,5 +71,19 @@ public class ConnectorsAutoConfiguration {
                 org.springframework.core.env.Environment environment) {
             return new ConnectorEditorCatalogueController(registry, access, environment);
         }
+
+        /** The Connectors page of the console's Integrations menu. */
+        @Bean
+        @org.springframework.context.annotation.Scope("prototype")
+        @ConditionalOnMissingBean
+        io.mateu.workflow.integration.connectors.console.Connectors connectorsPage(ConnectorCatalog catalog) {
+            return new io.mateu.workflow.integration.connectors.console.Connectors(catalog);
+        }
+
+        @Bean
+        io.mateu.workflow.infra.in.ui.ConsoleMenuEntry connectorsMenuEntry() {
+            return io.mateu.workflow.infra.in.ui.ConsoleMenuEntry.integration(30, "Connectors",
+                    io.mateu.workflow.integration.connectors.console.ConnectorPages.class, "connectors");
+        }
     }
 }

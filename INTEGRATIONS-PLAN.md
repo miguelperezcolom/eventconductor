@@ -430,18 +430,26 @@ merged into the sample.
   poll triggers in both IDE plugins (`/try/poll`, render and execute, a sample `cursor`); form bodies in declared
   order (JEXL map literals are `LinkedHashMap`s, `formEncode` keeps insertion order).
   *Deferred:* see the status table below.
+- [x] **After P9 — the console's Integrations menu.** A top-level menu the modules contribute to
+  (`ConsoleMenuEntry` beans, `ContributedMenus`), shown by the administration console and the standalone
+  orchestrator, hidden without the modules: Credentials (create, edit/rotate, disable/enable, delete,
+  re-authorise; an `oauth2_authorization_code` creation lands on the consent link), OAuth2 apps (list, register,
+  delete), Connectors (with each operation's `operation:`), Polling (state, run now). Top-level rather than inside
+  "Workflow": a three-level menu makes Mateu draw the whole application as tiles. No Mateu `MenuSupplier` change
+  was needed — a `Menu`-typed field holding `FieldLink`s routes like declared fields. UI e2e
+  `IntegrationsJourneyTest`.
 
 ### Final status
 
 | Phase | Status | Deferred (each a follow-up) |
 |---|---|---|
 | P0+P1 — TRANSFORM, function library | Done | — |
-| P2 — Credential store | Done | Console page (with the Integrations menu) |
-| P3 — OAuth2 authorization code | Done | Console page; dropping a cached token on an early 401; signed browser-binding cookie for console-started flows |
-| P4 — Connectors | Done | Console "Integrations" menu (needs Mateu `MenuSupplier`); connectors from git import; IDE completion of `operation:` / `input:` |
+| P2 — Credential store | Done | — (console page: Integrations → Credentials, done after P9) |
+| P3 — OAuth2 authorization code | Done | — console page done after P9 (OAuth2 apps, consent from New credential, Re-authorise); dropping a cached token on an early 401; signed browser-binding cookie for console-started flows |
+| P4 — Connectors | Done | — console page done after P9 (Integrations → Connectors); connectors from git import; IDE completion of `operation:` / `input:` |
 | P5 — OpenAPI generator | Done | Multipart/binary bodies; query arrays as one value; Swagger 2.0; merging a regenerated file into an edited one (form encoding: done in P9) |
 | P6 — Connector pack | Done | Second wave of connectors (wiring into dev-app/compose: done in P9) |
-| P7 — Polling triggers | Done | Poll incidents on the process Incidents page; MCP tools and a "poll now" console button; passing seen ids to the worker (`operation:` polls: done in P9) |
+| P7 — Polling triggers | Done | Poll incidents on the process Incidents page; MCP tools (the "Run now" console button: done after P9, Integrations → Polling); passing seen ids to the worker (`operation:` polls: done in P9) |
 | P8 — Try a step | Done | Capturing samples from a real process run (trying a poll over REST and a ▶ for poll triggers in the IDE plugins: done in P9) |
 | P9 — Docs, examples, integration | Done | — |
 

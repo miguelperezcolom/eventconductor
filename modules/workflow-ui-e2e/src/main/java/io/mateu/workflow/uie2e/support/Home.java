@@ -13,6 +13,7 @@ import io.mateu.workflow.infra.in.ui.WorkflowMenu;
  * shows up as a blank page rather than as an error.
  */
 @UI("")
+@org.springframework.stereotype.Service
 public class Home {
 
     @Menu
@@ -26,4 +27,15 @@ public class Home {
      */
     @Menu
     TestWorkerMenu testWorker;
+
+    /**
+     * The Integrations group, mounted the way an application embedding the engine mounts it: a top-level
+     * menu built from the pages the modules on the classpath contribute.
+     */
+    @Menu
+    io.mateu.uidl.data.Menu integrations;
+
+    public Home(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.in.ui.ConsoleMenuEntry> entries) {
+        this.integrations = io.mateu.workflow.infra.in.ui.ContributedMenus.integrations(entries);
+    }
 }

@@ -281,6 +281,8 @@ The definition schema describes `http.operation` and `http.input`; `connector-sc
 
 ## Listing connectors
 
+- **Console**: **Integrations → Connectors** lists every connector loaded (the latest version of each, or all), with
+  its operations — each as the `operation:` a step writes — and the files that failed to load.
 - **MCP**: `listConnectors` (id, version, title, base URL, accepted credential types, operations) and `describeConnectorOperation` (inputs, outputs, named errors, and an example step) — so an assistant writes the step.
 - **REST** (read-only, behind the engine API key): `GET /workflow/api/connectors`, `/workflow/api/connectors/{id}`, `/workflow/api/connectors/{id}/operations/{operation}`, and `/workflow/api/connectors/failures` for files that did not load.
 

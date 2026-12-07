@@ -35,6 +35,27 @@
             <artifactId>test-worker</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- The iPaaS layer's pages, contributed to the Integrations menu (ConsoleMenuEntry). -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-connectors</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>connectors</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-credentials</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>integration-polling</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- The UI is a web application and reads the JPA entity repositories directly, so it
              only runs on the jpa persistence path. H2 keeps that a real database with nothing
              to install. -->

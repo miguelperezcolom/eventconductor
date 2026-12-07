@@ -69,8 +69,9 @@ jobs:
 
       # test-worker too: the browser journeys drive the worker's own pages, so the module has to
       # be in the local repository before the suite resolves its dependencies.
-      - name: Build the engine and the test worker (unit tests already run in the build job)
-        run: mvn -B -ntp -pl modules/workflow-engine,modules/test-worker -am -DskipTests -Djacoco.skip=true install
+      # The integration modules too: the suite mounts their pages in the Integrations menu.
+      - name: Build the engine, the test worker and the integration modules (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/test-worker,modules/integration-credentials,modules/integration-connectors,modules/connectors,modules/integration-polling -am -DskipTests -Djacoco.skip=true install
 
       - name: Run the browser journeys
         run: mvn -B -ntp -Pui-e2e -pl modules/workflow-ui-e2e -Djacoco.skip=true verify

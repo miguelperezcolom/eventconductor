@@ -151,6 +151,7 @@ Any number of engine nodes can run the module: a node **claims** a due poll with
 
 - **Pause / resume**: the Events page, as for any trigger. A paused poll trigger is not polled.
 - **Poll now**: `POST /workflow/api/poll-triggers/{workflowId}/{triggerId}/run` makes it due immediately; `GET /workflow/api/poll-triggers` lists every poll trigger's state (cursor, last outcome, failures, next run).
+- **In the console**: **Integrations → Polling** shows the same state per trigger — status, last and next poll, what the last one found, its cursor and last error — and **Run now** on the selected ones.
 - **Change the definition**: the state is kept by trigger id. Changing `itemId` means previously seen items are no longer recognised — give the trigger a new id with `initial: skip` instead.
 
 ## A loop in a process instead
