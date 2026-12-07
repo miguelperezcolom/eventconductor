@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A corporate booking is confirmed: the company's Account is looked up in Salesforce by its corporate rate code;
+# when no account has the code, sales links one by hand. The booking is then upserted as a Booking__c record keyed
+# by the booking id (Booking_Id__c, an External ID field), so a re-sent confirmation updates the same record.
+# Connector: salesforce (bundled pack). Credential: salesforce-sales (OAuth2 client credentials of a connected app,
+# bound to acme-hotels.my.salesforce.com).
+id: corporate-booking-salesforce
+name: Record a corporate booking in Salesforce
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Corporate booking confirmed
+  - id: find-account
+    type: HTTP_CALL
+    name: Find the company's account
+    preconditionStepId: start
+    http:
+      operation: salesforce/query
+      auth: { credential: salesforce-sales }
+      input:
+        instance: acme-hotels
+        soql: "SELECT Id, Name FROM Account WHERE Corporate_Rate_Code__c = '${corporateCode}' LIMIT 1"
+      output:
+        accountsFound: totalSize
+        accountId: firstId
+  - id: known
+    type: CHOICE
+    name: Account found?
+    preconditionStepId: find-account
+  - id: link-account
+    type: USER_TASK
+    name: Link the booking to an account
+    formId: corporate-account-link
+    preconditions:
+      - stepId: known
+        expression: "accountsFound == 0"
+    assignment:
+      candidateGroups: [corporate-sales]
+      priority: 60
+      dueDate: P1D
+  - id: account-ready
+    type: JOIN
+    name: Account known
+    joinType: XOR
+    preconditionStepIds: [known, link-account]
+  - id: record
+    type: HTTP_CALL
+    name: Upsert the booking record
+    preconditionStepId: account-ready
+    http:
+      operation: salesforce/sobjects.upsert
+      auth: { credential: salesforce-sales }
+      input:
+        instance: acme-hotels
+        sobject: Booking__c
+        externalIdField: Booking_Id__c
+        externalId: "${bookingId}"
+        fields:
+          Account__c: "${accountId}"
+          Guest_Name__c: "${guestName}"
+          Arrival__c: "${arrivalDate}"
+          Departure__c: "${departureDate}"
+          Room_Nights__c: "${roomNights}"
+          Rate_Code__c: "${corporateCode}"
+          Status__c: Confirmed
+      output:
+        bookingRecordId: recordId
+  - id: end
+    type: END
+    name: Booking recorded
+    preconditionStepId: record

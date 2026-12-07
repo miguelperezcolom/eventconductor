@@ -1,0 +1,139 @@
+# Salesforce REST API v62.0 — https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/
+# The org is an input: its My Domain name (acme-hotels → https://acme-hotels.my.salesforce.com; anything but
+# letters, digits and '-' is dropped, so an input cannot point the call at another host). A sandbox
+# (acme-hotels--uat.sandbox.my.salesforce.com) or an Experience Cloud site: give the step a connection with
+# https://<host>/services/data/v62.0 as its base URL. The API version is pinned in the base URL (v62.0, Winter '25).
+# Credential: an OAuth2 connected (or external client) app — authorization code (a user's consent, scope api +
+# refresh_token), or client credentials (the app's run-as user; token URI https://<domain>.my.salesforce.com/
+# services/oauth2/token), or a bearer access token minted elsewhere.
+#
+# sobjects.create is not idempotent (no idempotency key): it is not retried blindly. sobjects.upsert is the safe way
+# to create — keyed by an external id field (Booking_Id__c), repeating it updates the same record.
+# Errors: a list [{ "message", "errorCode", "fields" }] — 400 (REQUIRED_FIELD_MISSING, INVALID_FIELD,
+# MALFORMED_QUERY, FIELD_CUSTOM_VALIDATION_EXCEPTION, DUPLICATES_DETECTED…), 401 INVALID_SESSION_ID, 403
+# REQUEST_LIMIT_EXCEEDED (the org's rolling 24-hour API limit — not retried: it does not clear in seconds) or
+# insufficient access, 404 NOT_FOUND, 300 for an external id that matches several records.
+id: salesforce
+version: 1
+title: Salesforce
+description: Create, upsert, update and read records of any sObject, and run SOQL queries (Salesforce REST API v62.0).
+docs: https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_list.htm
+icon: salesforce
+baseUrl: https://${regexReplace(instance, '[^A-Za-z0-9-]', '')}.my.salesforce.com/services/data/v62.0
+auth:
+  types: [oauth2-authorization-code, oauth2-client-credentials, bearer]
+  scopes: [api, refresh_token]
+operations:
+  sobjects.create:
+    title: Create a record
+    description: Creates a record of an sObject (Lead, Contact, Case, Opportunity, a custom Booking__c…).
+    method: POST
+    path: /sobjects/${sobject}
+    input:
+      instance: { type: string, required: true, description: "The org's My Domain name: acme-hotels for acme-hotels.my.salesforce.com" }
+      sobject: { type: string, required: true, description: "API name: Lead, Contact, Case, Booking__c…" }
+      fields: { type: object, required: true, description: "Field API names to values, e.g. { LastName: Ruiz, Email: ana@example.com }" }
+    body: "${fields}"
+    successStatus: [201]
+    output:
+      recordId: { type: string, from: "body.id", description: "The 18-character id" }
+    # Not idempotent: a 5xx or a lost answer may have created the record, so it is not retried blindly (use
+    # sobjects.upsert with an external id to make creation repeatable).
+    retryOn: []
+    errors:
+      duplicates_detected: { when: "status == 400 && body[0].errorCode == 'DUPLICATES_DETECTED'" }
+      invalid_record: { when: "status == 400" }
+      session_invalid: { when: "status == 401" }
+      api_limit_exceeded: { when: "status == 403 && body[0].errorCode == 'REQUEST_LIMIT_EXCEEDED'" }
+      forbidden: { when: "status == 403" }
+      sobject_not_found: { when: "status == 404" }
+  sobjects.upsert:
+    title: Create or update a record by external id
+    description: >-
+      Creates the record whose external id field has this value, or updates the one that has it (only the fields
+      given change). Safe to repeat.
+    method: PATCH
+    path: /sobjects/${sobject}/${externalIdField}/${urlEncode(externalId)}
+    input:
+      instance: { type: string, required: true }
+      sobject: { type: string, required: true }
+      externalIdField: { type: string, required: true, description: "An External ID field's API name, e.g. Booking_Id__c" }
+      externalId: { type: string, required: true, description: "Its value, e.g. the booking id" }
+      fields: { type: object, required: true, description: "Fields to set (not the external id field itself)" }
+    body: "${fields}"
+    successStatus: [200, 201]
+    output:
+      recordId: { type: string, from: "body.id" }
+      created: { type: boolean, from: "body.created", description: "true when the record did not exist" }
+    retryOn: [5xx, io]
+    errors:
+      several_matches: { when: "status == 300" }
+      invalid_record: { when: "status == 400" }
+      session_invalid: { when: "status == 401" }
+      api_limit_exceeded: { when: "status == 403 && body[0].errorCode == 'REQUEST_LIMIT_EXCEEDED'" }
+      forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }
+  sobjects.update:
+    title: Update a record
+    description: Changes the given fields of a record (a Case's Status, a Lead's rating…).
+    method: PATCH
+    path: /sobjects/${sobject}/${recordId}
+    input:
+      instance: { type: string, required: true }
+      sobject: { type: string, required: true }
+      recordId: { type: string, required: true }
+      fields: { type: object, required: true, description: "Field API names to new values" }
+    body: "${fields}"
+    successStatus: [204]
+    retryOn: [5xx, io]
+    errors:
+      invalid_record: { when: "status == 400" }
+      session_invalid: { when: "status == 401" }
+      api_limit_exceeded: { when: "status == 403 && body[0].errorCode == 'REQUEST_LIMIT_EXCEEDED'" }
+      forbidden: { when: "status == 403" }
+      record_not_found: { when: "status == 404" }
+  sobjects.get:
+    title: Read a record
+    method: GET
+    path: /sobjects/${sobject}/${recordId}
+    query:
+      fields: "${fields}"
+    input:
+      instance: { type: string, required: true }
+      sobject: { type: string, required: true }
+      recordId: { type: string, required: true }
+      fields: { type: string, description: "Comma-separated field API names (all fields when not given)" }
+    output:
+      record: { type: object, from: "body", description: "The record's fields by API name" }
+      recordId: { type: string, from: "body.Id" }
+    retryOn: [5xx, io]
+    errors:
+      invalid_field: { when: "status == 400" }
+      session_invalid: { when: "status == 401" }
+      api_limit_exceeded: { when: "status == 403 && body[0].errorCode == 'REQUEST_LIMIT_EXCEEDED'" }
+      forbidden: { when: "status == 403" }
+      record_not_found: { when: "status == 404" }
+  query:
+    title: Run a SOQL query
+    description: >-
+      The first batch of records a SOQL query finds (up to 2,000; nextRecordsUrl when there are more). Put values
+      from process variables in quotes and keep them to ids and e-mails — SOQL has no parameters.
+    method: GET
+    path: /query
+    query:
+      q: "${soql}"
+    input:
+      instance: { type: string, required: true }
+      soql: { type: string, required: true, description: "e.g. SELECT Id, Name FROM Contact WHERE Email = 'ana@example.com' LIMIT 1" }
+    output:
+      records: { type: array, from: "body.records" }
+      totalSize: { type: integer, from: "body.totalSize" }
+      done: { type: boolean, from: "body.done", description: "false when there are more records" }
+      nextRecordsUrl: { type: string, from: "body.nextRecordsUrl" }
+      firstId: { type: string, from: "body.records[0].Id", description: "The first record's id, when there is one" }
+    retryOn: [5xx, io]
+    errors:
+      malformed_query: { when: "status == 400" }
+      session_invalid: { when: "status == 401" }
+      api_limit_exceeded: { when: "status == 403 && body[0].errorCode == 'REQUEST_LIMIT_EXCEEDED'" }
+      forbidden: { when: "status == 403" }

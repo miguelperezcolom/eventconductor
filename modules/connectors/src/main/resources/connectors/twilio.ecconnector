@@ -1,0 +1,115 @@
+# Twilio Programmable Messaging (REST API 2010-04-01) — https://www.twilio.com/docs/messaging/api/message-resource
+# A basic credential: the Account SID (AC…) + Auth Token, or — better, revocable on its own — an API key's SID
+# (SK…) + secret. accountSid is an input because it is part of every path (/Accounts/AC…/…); with an API key it is
+# still the account's AC… SID, not the key's.
+# Requests are form-encoded (application/x-www-form-urlencoded) with Twilio's capitalised names (To, From, Body) —
+# formEncode does that and leaves out the inputs a step does not give.
+#
+# SMS and WhatsApp go through the same Messages resource: a WhatsApp address is the number prefixed with
+# "whatsapp:" (the operation adds it). Outside WhatsApp's 24-hour customer-service window only an approved
+# template may be sent: contentSid (HX…) + contentVariables.
+#
+# Creating a message is accepted (201, status queued/accepted) before it is delivered: delivery failures (an
+# unreachable handset, 63016 outside the WhatsApp window, 30007 carrier filtering) come later — read them with
+# messages.get (errorCode) or a statusCallback. The Messages API has no idempotency key, so sends are not retried
+# blindly. Errors: { "code", "message", "more_info", "status" } — 400 with a Twilio code (21211 invalid To,
+# 21610 recipient replied STOP, 21408 region not enabled, 21606/63007 the From cannot send), 401 (20003) bad
+# credentials, 404 (20404) unknown resource, 429 (20429) too many requests (retried).
+id: twilio
+version: 1
+title: Twilio
+description: Send SMS and WhatsApp messages and read their delivery status (Twilio Programmable Messaging).
+docs: https://www.twilio.com/docs/messaging/api/message-resource
+icon: twilio
+baseUrl: https://api.twilio.com/2010-04-01
+auth:
+  types: [basic]
+operations:
+  messages.sendSms:
+    title: Send an SMS
+    description: >-
+      Sends an SMS (or MMS with mediaUrl) from one of the account's numbers or through a Messaging Service, which
+      picks the sender, handles opt-outs and can schedule. Give from or messagingServiceSid.
+    method: POST
+    path: /Accounts/${accountSid}/Messages.json
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      accountSid: { type: string, required: true, description: "The account's SID (AC…), also with an API key credential" }
+      to: { type: string, required: true, description: "E.164 number: +34600111222" }
+      from: { type: string, description: "A Twilio number of the account (E.164) or an alphanumeric sender id" }
+      messagingServiceSid: { type: string, description: "MG… — instead of from" }
+      body: { type: string, required: true, description: "The text (up to 1600 characters; longer is refused)" }
+      mediaUrl: { type: string, description: "A public URL of an image or PDF (MMS, US/Canada numbers)" }
+      statusCallback: { type: string, description: "A URL Twilio posts each status change to" }
+    bodyTemplate: "${formEncode({'To': to, 'From': from, 'MessagingServiceSid': messagingServiceSid, 'Body': body, 'MediaUrl': mediaUrl, 'StatusCallback': statusCallback})}"
+    successStatus: [201]
+    output:
+      messageSid: { type: string, from: "body.sid", description: "SM… (or MM…)" }
+      status: { type: string, from: "body.status", description: "queued, accepted, scheduled…" }
+    # Not idempotent: after a 5xx or a lost answer the SMS may be on its way, so it is not retried blindly (it
+    # becomes an incident to look at). A 429 was refused before anything was sent: retried.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_recipient: { when: "status == 400 && (body.code == 21211 || body.code == 21614 || body.code == 21408)" }
+      recipient_opted_out: { when: "status == 400 && body.code == 21610" }
+      invalid_sender: { when: "status == 400 && (body.code == 21606 || body.code == 21659 || body.code == 21212)" }
+      invalid_request: { when: "status == 400" }
+      authentication_failed: { when: "status == 401" }
+      not_found: { when: "status == 404" }
+  messages.sendWhatsApp:
+    title: Send a WhatsApp message
+    description: >-
+      Sends a WhatsApp message from a WhatsApp-enabled sender. Inside the 24-hour window after the guest last wrote,
+      body is free text; outside it, give an approved template — contentSid and its contentVariables.
+    method: POST
+    path: /Accounts/${accountSid}/Messages.json
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      accountSid: { type: string, required: true, description: "The account's SID (AC…)" }
+      to: { type: string, required: true, description: "E.164 number, without the whatsapp: prefix: +34600111222" }
+      from: { type: string, description: "The WhatsApp sender (E.164, without the prefix)" }
+      messagingServiceSid: { type: string, description: "MG… with a WhatsApp sender — instead of from" }
+      body: { type: string, description: "Free text — only inside the 24-hour window" }
+      contentSid: { type: string, description: "HX… — an approved template (Content API)" }
+      contentVariables: { type: object, description: "The template's variables: { \"1\": \"Ana\", \"2\": \"15:00\" }" }
+      mediaUrl: { type: string, description: "A public URL of an image or PDF" }
+      statusCallback: { type: string }
+    bodyTemplate: "${formEncode({'To': 'whatsapp:' + to, 'From': from == null ? null : 'whatsapp:' + from, 'MessagingServiceSid': messagingServiceSid, 'Body': body, 'ContentSid': contentSid, 'ContentVariables': contentVariables == null ? null : jsonStringify(contentVariables), 'MediaUrl': mediaUrl, 'StatusCallback': statusCallback})}"
+    successStatus: [201]
+    output:
+      messageSid: { type: string, from: "body.sid" }
+      status: { type: string, from: "body.status" }
+    # As messages.sendSms: not idempotent, not retried blindly; a 429 is.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_recipient: { when: "status == 400 && (body.code == 21211 || body.code == 21614 || body.code == 63024)" }
+      recipient_opted_out: { when: "status == 400 && body.code == 21610" }
+      invalid_sender: { when: "status == 400 && (body.code == 63007 || body.code == 21606)" }
+      invalid_template: { when: "status == 400 && (body.code == 21656 || body.code == 63027 || body.code == 21655)" }
+      invalid_request: { when: "status == 400" }
+      authentication_failed: { when: "status == 401" }
+  messages.get:
+    title: Read a message's status
+    description: >-
+      Where a message is now — queued, sent, delivered, read (WhatsApp), undelivered or failed — and, when it failed,
+      Twilio's error code (30003 unreachable, 30007 filtered, 63016 outside the WhatsApp window…).
+    method: GET
+    path: /Accounts/${accountSid}/Messages/${messageSid}.json
+    input:
+      accountSid: { type: string, required: true }
+      messageSid: { type: string, required: true, description: "SM… / MM…" }
+    output:
+      status: { type: string, from: "body.status" }
+      errorCode: { type: integer, from: "body.error_code", description: "null unless failed or undelivered" }
+      errorMessage: { type: string, from: "body.error_message" }
+      dateSent: { type: string, from: "body.date_sent", description: "RFC 2822" }
+      price: { type: string, from: "body.price" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      not_found: { when: "status == 404" }
+      authentication_failed: { when: "status == 401" }

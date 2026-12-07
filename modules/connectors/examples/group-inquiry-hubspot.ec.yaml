@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A group or event inquiry arrives from the website: the organiser becomes (or stays) one HubSpot contact, a deal
+# opens in the groups pipeline, and the inquiry's details go on the contact's timeline. The sales team prepares an
+# offer; what they sent is logged on the contact too.
+# Connector: hubspot (bundled pack). Credential: hubspot-sales (a private app's token, bearer, bound to
+# api.hubapi.com).
+id: group-inquiry-hubspot
+name: Take a group inquiry into the CRM
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Group inquiry received
+  - id: contact
+    type: HTTP_CALL
+    name: Create or update the organiser
+    preconditionStepId: start
+    http:
+      operation: hubspot/contacts.upsert
+      auth: { credential: hubspot-sales }
+      input:
+        email: "${organiserEmail}"
+        properties:
+          firstname: "${organiserFirstName}"
+          lastname: "${organiserLastName}"
+          phone: "${organiserPhone}"
+          company: "${organiserCompany}"
+      output:
+        contactId: contactId
+  - id: deal
+    type: HTTP_CALL
+    name: Open a group deal
+    preconditionStepId: contact
+    http:
+      operation: hubspot/deals.create
+      auth: { credential: hubspot-sales }
+      input:
+        contactId: "${contactId}"
+        dealname: "${organiserCompany} — ${rooms} rooms, ${arrivalDate}"
+        pipeline: "${groupsPipelineId}"
+        dealstage: "${newInquiryStageId}"
+        amount: "${estimatedAmount}"
+        closedate: "${arrivalDate}"
+      output:
+        dealId: dealId
+  - id: note
+    type: HTTP_CALL
+    name: Log the inquiry
+    preconditionStepId: deal
+    http:
+      operation: hubspot/notes.create
+      auth: { credential: hubspot-sales }
+      input:
+        contactId: "${contactId}"
+        timestamp: "${receivedAt}"
+        text: "Group inquiry: ${rooms} rooms from ${arrivalDate} to ${departureDate}, ${guests} guests. Meeting room: ${meetingRoom}. Notes: ${message}"
+  - id: offer
+    type: USER_TASK
+    name: Prepare and send the offer
+    formId: group-offer
+    preconditionStepId: note
+    assignment:
+      candidateGroups: [group-sales]
+      priority: 70
+      dueDate: P1D
+  - id: log-offer
+    type: HTTP_CALL
+    name: Log the offer sent
+    preconditionStepId: offer
+    http:
+      operation: hubspot/notes.create
+      auth: { credential: hubspot-sales }
+      input:
+        contactId: "${contactId}"
+        timestamp: "${offerSentAt}"
+        text: "Offer sent by ${offerSentBy}: ${offerSummary}"
+  - id: end
+    type: END
+    name: Offer sent
+    preconditionStepId: log-offer

@@ -1,6 +1,6 @@
 ---
 title: Connector Pack
-description: The bundled connectors — Slack, Microsoft Teams, Google Sheets, Gmail, Jira, GitHub and Stripe — their operations, inputs, outputs and named errors, with an example definition for each.
+description: The bundled connectors — Slack, Microsoft Teams, Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot, Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion and Airtable — their operations, inputs, outputs and named errors, with an example definition for each.
 ---
 
 The **connector pack** is the opt-in module `connectors`: a jar of [`.ecconnector`](/guides/connectors/) files for the APIs integrations use most, released with the engine. It holds data only — no code — so with it on the classpath beside `integration-connectors`, a step names an operation and the engine expands it on import into a plain `HTTP_CALL`:
@@ -43,7 +43,7 @@ Each operation is the most useful slice of its API, not all of it. For anything 
 
 To have `eventconductor:validate` check steps against the pack at build time, add `connectors` to the plugin's `<dependencies>` as well (see [Validation](/guides/connectors/#validation)).
 
-Every call needs a [stored credential](/guides/credentials/) of a type the connector accepts, **bound to the API's host** (`slack.com`, `graph.microsoft.com`, `sheets.googleapis.com`, `gmail.googleapis.com`, `<site>.atlassian.net`, `api.github.com`, `api.stripe.com`).
+Every call needs a [stored credential](/guides/credentials/) of a type the connector accepts, **bound to the API's host** (`slack.com`, `graph.microsoft.com`, `sheets.googleapis.com`, `gmail.googleapis.com`, `<site>.atlassian.net`, `api.github.com`, `api.stripe.com`, `api.hubapi.com`, `<instance>.my.salesforce.com`, `<shop>.myshopify.com`, `<subdomain>.zendesk.com`, `api.twilio.com`, `api.sendgrid.com`, `api.notion.com`, `api.airtable.com`, `www.googleapis.com`).
 
 ## Credentials for each connector
 
@@ -55,6 +55,16 @@ Every call needs a [stored credential](/guides/credentials/) of a type the conne
 | Jira | `basic` — an account's e-mail + API token | Or OAuth 2.0 (3LO) with a `connection` to `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3` |
 | GitHub | `bearer` — a fine-grained personal access token or an app installation token | |
 | Stripe | `bearer` — a restricted key (`rk_…`) | Grant only the resources the processes use |
+| HubSpot | `bearer` — a private app's access token (`pat-…`) | Or an OAuth2 app (`oauth2-authorization-code`; HubSpot's access tokens last 30 minutes, the engine refreshes them). Grant `crm.objects.contacts.read/write` and `crm.objects.deals.write` |
+| Salesforce | `oauth2-client-credentials` — a connected (or external client) app's run-as user | Or `oauth2-authorization-code` (a user's consent, scopes `api refresh_token`). Token URI `https://<domain>.my.salesforce.com/services/oauth2/token`; a sandbox needs a `connection` to its host |
+| Shopify | `api-key` — header `X-Shopify-Access-Token`, the app's Admin API token (`shpat_…`) | Shopify does not take `Authorization: Bearer`. Grant `read_customers`, `write_customers`, `read_orders`, `write_orders`, `write_gift_cards` as needed |
+| Zendesk | `basic` — an agent's e-mail + `/token` as the user, an API token as the password | Or an OAuth2 app (`oauth2-authorization-code`, scopes `tickets:read tickets:write users:read`) |
+| Twilio | `basic` — an API key's SID (`SK…`) + secret, or the Account SID + Auth Token | `accountSid` (`AC…`) is an input of every operation — it is in the path — also with an API key |
+| SendGrid | `bearer` — an API key (`SG.…`) | Restricted to Mail Send and Marketing; the `from` must be a verified sender or on an authenticated domain |
+| Microsoft Outlook | `oauth2-authorization-code` (a mailbox user's consent, acts on `/me`) or `oauth2-client-credentials` (application `Mail.Send`, `Mail.Read`, `Calendars.ReadWrite`) | With application credentials give `mailbox` (a UPN) and restrict the app to the hotel's mailboxes with an Exchange application access policy |
+| Notion | `bearer` — an internal integration's secret (`ntn_…`) | Share each database with the integration (⋯ → Connections), or it answers `object_not_found`. A public integration uses `oauth2-authorization-code` (Notion has no scopes) |
+| Airtable | `bearer` — a personal access token (`pat…`) with `data.records:read` / `data.records:write` on the base | Or an Airtable OAuth integration (`oauth2-authorization-code`, same scopes) |
+| Google Calendar | `oauth2-authorization-code` | The same Google OAuth client as Sheets and Gmail, scope `https://www.googleapis.com/auth/calendar.events`, host `www.googleapis.com` |
 
 A connector that lists `oauth2-authorization-code` also accepts a `bearer` credential holding a token you obtained elsewhere — fine for a test, but nobody refreshes it.
 
@@ -102,6 +112,16 @@ Microsoft rotates refresh tokens at every refresh: the engine keeps the new one 
 - **Jira**: `site` is an input (`acme` → `https://acme.atlassian.net`); only letters, digits and `-` of it reach the host name. Descriptions and comments are plain text, wrapped in the one-paragraph Atlassian Document Format v3 expects. An OAuth 2.0 (3LO) app calls `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3` instead: give the step a `connection` with that base URL.
 - **Google Sheets**: the A1 range goes into the path percent-encoded, so sheet names with spaces work (`Group register 2026!A:G`); `values` is a list of rows.
 - **Stripe**: bodies are form-encoded with `formEncode` (nested members in brackets, inputs not given left out); amounts are integers in the smallest currency unit. `paymentIntents.cancel` releases a hold — it is not a refund, and it is not a booking cancellation.
+- **HubSpot**: `contacts.upsert` goes through the batch upsert endpoint keyed by e-mail, so repeating it never makes a second contact — it is retried like a read; `deals.create` and `notes.create` are not idempotent and have `retryOn: []`. Properties go by their internal names (`firstname`, `lifecyclestage`, `dealstage`…); a deal is associated with its contact (type 3), a note with its contact (type 202).
+- **Salesforce**: `instance` is an input — the org's My Domain name (`acme-hotels` → `https://acme-hotels.my.salesforce.com`); only letters, digits and `-` of it reach the host name. The API version is pinned (`v62.0`). A sandbox (`…--uat.sandbox.my.salesforce.com`) takes a `connection` with `https://<host>/services/data/v62.0`. `sobjects.create` has `retryOn: []`; `sobjects.upsert` keyed by an External ID field is the repeatable way to create. `REQUEST_LIMIT_EXCEEDED` (the org's 24-hour API limit) is the named error `api_limit_exceeded`, not retried. SOQL has no parameters: keep values put into `soql` to ids and e-mails.
+- **Shopify**: the Admin GraphQL API, version pinned (`2026-07`); `shop` is an input (`acme-hotels` → `https://acme-hotels.myshopify.com`), only letters, digits and `-` of it reach the host name. GraphQL answers `200` even when it fails: `errorWhen` fails the step on top-level `errors` (the `THROTTLED` cost limit is `throttled`, retried) and on the mutation's `userErrors` (`user_errors`). Values go as GraphQL variables, never into the query text. Ids are global ids (`gid://shopify/Order/…`). `giftCards.create` has `retryOn: []` — a second card is money; its full code is only in that answer.
+- **Zendesk**: `subdomain` is an input (`acme-hotels` → `https://acme-hotels.zendesk.com`); only letters, digits and `-` of it reach the host name. `tickets.create` is retried safely — Zendesk honours the `Idempotency-Key` every attempt carries; `tickets.update` usually adds a comment and has `retryOn: []`, except a `409` (another update won, nothing written), which is `update_conflict` and retried. Comments are plain text; `publicComment: false` makes an internal note.
+- **Twilio**: SMS and WhatsApp share the Messages resource and are form-encoded with `formEncode`; `messages.sendWhatsApp` adds the `whatsapp:` prefix itself. Outside WhatsApp's 24-hour window only an approved template goes (`contentSid` + `contentVariables`). A `201` means *accepted*, not delivered: read `twilio/messages.get` (`status`, `errorCode`) or set a `statusCallback`. Sends have `retryOn: []` — the Messages API has no idempotency key.
+- **SendGrid**: `mail.send` sends to one recipient, from a dynamic template (`templateId` `d-…` + `templateData`) or from `subject` + `text`/`html`; it answers `202` with no body, and `messageId` comes from the `X-Message-Id` header. Accepted is not delivered (bounces arrive through the Event Webhook, with your `customArgs`). It has `retryOn: []`; `contacts.upsert` is keyed by e-mail, so it is retried, and is asynchronous (`contacts.importStatus`).
+- **Microsoft Outlook**: every operation takes an optional `mailbox` — without it the call is on `/me` (delegated), with it on `/users/<mailbox>` (application credentials, where `/me` does not exist). `to`, `cc` and `attendees` are comma-separated addresses. `mail.send` answers `202` with no message id and has `retryOn: []`; `events.create` requires a `transactionId`, with which Graph does not create the same event twice, so it is retried. `messages.list` filters with OData `$filter`; with `orderBy` too, Graph wants that property first in the filter (`InefficientFilter`).
+- **Notion**: every request carries `Notion-Version: 2022-06-28` — the database endpoints (`parent.database_id`, `/databases/{id}/query`). Properties, filters and blocks are Notion's own JSON shapes, given as objects (`Status: { status: { name: Resolved } }`). `pages.create` and `blocks.children.append` have `retryOn: []` (Notion takes no idempotency key); a `409 conflict_error` (a concurrent edit) and a `429` are retried.
+- **Airtable**: `baseId` (`app…`) and `table` (name or `tbl…` id) are inputs, percent-encoded into the path, so table names with spaces work (`Function rooms`). `records.list` filters with an Airtable formula (`filterByFormula: "AND({Status} = 'Pending', {Guests} >= 40)"`); `typecast: true` lets Airtable turn strings into select options and dates. Airtable allows 5 requests a second per base: a `429` is retried (`rate_limited`); `records.create` has `retryOn: []`.
+- **Google Calendar**: the calendar id goes into the path percent-encoded (`primary`, `spa@acme.example`, `…@group.calendar.google.com`); times are RFC 3339 with an optional IANA `timeZone`. `events.insert` has `retryOn: []` — give it an `eventId` of your own (5–1024 of `a-v`, `0-9`) and a repeat answers `409` (`already_exists`) instead of booking twice. `events.delete` treats `410 Gone` (deleted already) as success. `sendUpdates` defaults to `none`: Google e-mails nobody unless the step asks.
 
 ## Example definitions
 
@@ -116,6 +136,16 @@ Each connector has a complete example in [`modules/connectors/examples`](https:/
 | `room-maintenance-jira.ec.yaml` | Jira | Opens a maintenance ticket; if it is not done in two hours, guest relations offer the guest a room move. |
 | `website-incident-github.ec.yaml` | GitHub | Opens an incident issue, runs a diagnostics workflow, closes the issue once the fix is confirmed. |
 | `deposit-hold-stripe.ec.yaml` | Stripe | Holds an incidentals deposit at check-in; at check-out captures the extras or releases the hold. |
+| `group-inquiry-hubspot.ec.yaml` | HubSpot | Upserts the organiser of a group inquiry, opens a deal, logs the inquiry and the offer sales sent on the contact. |
+| `corporate-booking-salesforce.ec.yaml` | Salesforce | Finds the company's account by its corporate rate code (sales links one when none has it) and upserts the booking as a `Booking__c` record. |
+| `goodwill-voucher-shopify.ec.yaml` | Shopify | After a disrupted stay, the duty manager decides on a voucher; the guest is found (or created) as a shop customer and gets a gift card. |
+| `lost-property-zendesk.ec.yaml` | Zendesk | Opens a ticket for a guest's lost item, housekeeping searches, the result is replied on the ticket. |
+| `arrival-message-twilio.ec.yaml` | Twilio | On the arrival day sends the check-in details on WhatsApp (a template); if WhatsApp could not deliver them, sends them by SMS. |
+| `returning-guest-sendgrid.ec.yaml` | SendGrid | At check-out adds a guest who opted in to the returning-guests list and sends a thank-you e-mail from a dynamic template. |
+| `group-proposal-outlook.ec.yaml` | Microsoft Outlook | Sends a group proposal from the groups mailbox, books a call with the organiser, and two days later looks for a reply: a sales agent answers it, or a reminder goes out — the rooms stay on option. |
+| `guest-complaint-notion.ec.yaml` | Notion | Logs a guest complaint in the guest-relations database, records what the duty manager agreed with the guest on the page, marks the case resolved. |
+| `event-enquiry-airtable.ec.yaml` | Airtable | Adds a website event enquiry to the sales base, lists the function rooms that seat the party, records the proposal sales prepared. |
+| `spa-appointment-google-calendar.ec.yaml` | Google Calendar | Puts a spa treatment in the therapist's calendar; the spa desk confirms with the guest, and the appointment is moved, or removed only when the guest decides to drop it. |
 
 The Stripe one, whole:
 
@@ -274,6 +304,116 @@ Inputs in **bold** are required; `= value` is the default when a step does not g
 | `stripe/paymentIntents.cancel` — Release a hold | `POST /payment_intents/${paymentIntentId}/cancel` | **paymentIntentId**, reason | status | rate_limited (retried), invalid_request, not_found |
 | `stripe/paymentIntents.retrieve` — Read a payment intent | `GET /payment_intents/${paymentIntentId}` | **paymentIntentId** | status, amount, amountReceived | rate_limited (retried), not_found |
 | `stripe/refunds.create` — Refund a payment | `POST /refunds` | **paymentIntentId**, amount, reason, metadata | refundId, status | rate_limited (retried), already_refunded, invalid_request, not_found |
+
+### HubSpot
+
+`hubspot@1` — Upsert, update and find contacts, open deals and log notes in HubSpot CRM (CRM API v3). Base URL `https://api.hubapi.com`; credentials: `bearer`, `oauth2-authorization-code`; [API reference](https://developers.hubspot.com/docs/api-reference/crm-contacts-v3/guide).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `hubspot/contacts.upsert` — Create or update a contact by e-mail | `POST /crm/v3/objects/contacts/batch/upsert` | **email**, properties | contactId, created | rate_limited (retried), validation_error, unauthorized |
+| `hubspot/contacts.update` — Update a contact | `PATCH /crm/v3/objects/contacts/${urlEncode(contactId)}` | **contactId**, idProperty, **properties** | contactId | rate_limited (retried), contact_not_found, email_conflict, validation_error, unauthorized |
+| `hubspot/contacts.searchByEmail` — Find a contact by e-mail | `POST /crm/v3/objects/contacts/search` | **email**, properties = [email, firstname, lastname, phone, lifecyclestage] | found, contactId, contact | rate_limited (retried), validation_error, unauthorized |
+| `hubspot/deals.create` — Open a deal | `POST /crm/v3/objects/deals` | **contactId**, **dealname**, amount, pipeline = default, **dealstage**, closedate, description | dealId | rate_limited (retried), validation_error, contact_not_found, unauthorized |
+| `hubspot/notes.create` — Log a note on a contact | `POST /crm/v3/objects/notes` | **contactId**, **text**, **timestamp** | noteId | rate_limited (retried), validation_error, contact_not_found, unauthorized |
+
+### Salesforce
+
+`salesforce@1` — Create, upsert, update and read records of any sObject, and run SOQL queries (Salesforce REST API v62.0). Base URL `https://${regexReplace(instance, '[^A-Za-z0-9-]', '')}.my.salesforce.com/services/data/v62.0`; credentials: `oauth2-authorization-code`, `oauth2-client-credentials`, `bearer`; [API reference](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_list.htm).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `salesforce/sobjects.create` — Create a record | `POST /sobjects/${sobject}` | **instance**, **sobject**, **fields** | recordId | duplicates_detected, invalid_record, session_invalid, api_limit_exceeded, forbidden, sobject_not_found |
+| `salesforce/sobjects.upsert` — Create or update a record by external id | `PATCH /sobjects/${sobject}/${externalIdField}/${urlEncode(externalId)}` | **instance**, **sobject**, **externalIdField**, **externalId**, **fields** | recordId, created | several_matches, invalid_record, session_invalid, api_limit_exceeded, forbidden, not_found |
+| `salesforce/sobjects.update` — Update a record | `PATCH /sobjects/${sobject}/${recordId}` | **instance**, **sobject**, **recordId**, **fields** | — | invalid_record, session_invalid, api_limit_exceeded, forbidden, record_not_found |
+| `salesforce/sobjects.get` — Read a record | `GET /sobjects/${sobject}/${recordId}` | **instance**, **sobject**, **recordId**, fields | record, recordId | invalid_field, session_invalid, api_limit_exceeded, forbidden, record_not_found |
+| `salesforce/query` — Run a SOQL query | `GET /query` | **instance**, **soql** | records, totalSize, done, nextRecordsUrl, firstId | malformed_query, session_invalid, api_limit_exceeded, forbidden |
+
+### Shopify
+
+`shopify@1` — Find and create customers, read and tag orders, and issue gift cards in a Shopify store (Admin GraphQL API 2026-07). Base URL `https://${regexReplace(shop, '[^A-Za-z0-9-]', '')}.myshopify.com/admin/api/2026-07`; credentials: `api-key`; [API reference](https://shopify.dev/docs/api/admin-graphql).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `shopify/customers.findByEmail` — Find a customer by e-mail | `POST /graphql.json` | **shop**, **email** | found, customerId, firstName, lastName, numberOfOrders | throttled (retried), invalid_query, unauthorized, shop_unavailable |
+| `shopify/customers.create` — Create a customer | `POST /graphql.json` | **shop**, **email**, firstName, lastName, phone, tags, note | customerId | throttled (retried), invalid_query, user_errors, unauthorized, shop_unavailable |
+| `shopify/orders.get` — Read an order | `POST /graphql.json` | **shop**, **orderId** | found, name, email, financialStatus, fulfillmentStatus, totalAmount, currency, customerId | throttled (retried), invalid_query, unauthorized, shop_unavailable |
+| `shopify/orders.addTags` — Tag an order | `POST /graphql.json` | **shop**, **id**, **tags** | — | throttled (retried), invalid_query, user_errors, unauthorized, shop_unavailable |
+| `shopify/giftCards.create` — Issue a gift card | `POST /graphql.json` | **shop**, **amount**, customerId, note, expiresOn | giftCardId, giftCardCode, lastCharacters | throttled (retried), invalid_query, user_errors, unauthorized, shop_unavailable |
+
+### Zendesk
+
+`zendesk@1` — Open, update and read Zendesk Support tickets, and find a user by e-mail (Ticketing API v2). Base URL `https://${regexReplace(subdomain, '[^A-Za-z0-9-]', '')}.zendesk.com/api/v2`; credentials: `basic`, `bearer`, `oauth2-authorization-code`; [API reference](https://developer.zendesk.com/api-reference/ticketing/tickets/tickets/).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `zendesk/tickets.create` — Open a ticket | `POST /tickets` | **subdomain**, **subject**, **comment**, publicComment = true, requesterEmail, requesterName, priority, type, tags, externalId, groupId | ticketId, status, requesterId | rate_limited (retried), invalid_ticket, unauthorized |
+| `zendesk/tickets.update` — Update a ticket | `PUT /tickets/${ticketId}` | **subdomain**, **ticketId**, comment, publicComment = true, status, priority, assigneeId, additionalTags | status | rate_limited (retried), update_conflict (retried), ticket_not_found, invalid_update, unauthorized |
+| `zendesk/tickets.get` — Read a ticket | `GET /tickets/${ticketId}` | **subdomain**, **ticketId** | status, subject, priority, assigneeId, updatedAt | rate_limited (retried), ticket_not_found, unauthorized |
+| `zendesk/users.searchByEmail` — Find a user by e-mail | `GET /users/search` | **subdomain**, **email** | found, userId, name, role | rate_limited (retried), invalid_query, unauthorized |
+
+### Twilio
+
+`twilio@1` — Send SMS and WhatsApp messages and read their delivery status (Twilio Programmable Messaging). Base URL `https://api.twilio.com/2010-04-01`; credentials: `basic`; [API reference](https://www.twilio.com/docs/messaging/api/message-resource).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `twilio/messages.sendSms` — Send an SMS | `POST /Accounts/${accountSid}/Messages.json` | **accountSid**, **to**, from, messagingServiceSid, **body**, mediaUrl, statusCallback | messageSid, status | rate_limited (retried), invalid_recipient, recipient_opted_out, invalid_sender, invalid_request, authentication_failed, not_found |
+| `twilio/messages.sendWhatsApp` — Send a WhatsApp message | `POST /Accounts/${accountSid}/Messages.json` | **accountSid**, **to**, from, messagingServiceSid, body, contentSid, contentVariables, mediaUrl, statusCallback | messageSid, status | rate_limited (retried), invalid_recipient, recipient_opted_out, invalid_sender, invalid_template, invalid_request, authentication_failed |
+| `twilio/messages.get` — Read a message's status | `GET /Accounts/${accountSid}/Messages/${messageSid}.json` | **accountSid**, **messageSid** | status, errorCode, errorMessage, dateSent, price | rate_limited (retried), not_found, authentication_failed |
+
+### SendGrid
+
+`sendgrid@1` — Send transactional e-mail (with dynamic templates) and keep marketing contacts up to date (Twilio SendGrid v3). Base URL `https://api.sendgrid.com/v3`; credentials: `bearer`; [API reference](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `sendgrid/mail.send` — Send an e-mail | `POST /mail/send` | **to**, toName, **from**, fromName, replyTo, subject, text, html, templateId, templateData, categories, customArgs, sendAt | messageId | rate_limited (retried), invalid_recipient, invalid_sender, invalid_request, unauthorized, forbidden, payload_too_large |
+| `sendgrid/contacts.upsert` — Add or update a marketing contact | `PUT /marketing/contacts` | **email**, firstName, lastName, phoneNumber, city, country, customFields, listIds | jobId | rate_limited (retried), invalid_request, unauthorized, forbidden |
+| `sendgrid/contacts.importStatus` — Check a contacts job | `GET /marketing/contacts/imports/${jobId}` | **jobId** | status, createdCount, updatedCount, erroredCount | rate_limited (retried), not_found, unauthorized |
+
+### Microsoft Outlook
+
+`microsoft-outlook@1` — Send e-mail, create calendar events and list messages in an Outlook / Exchange Online mailbox (Microsoft Graph v1.0). Base URL `https://graph.microsoft.com/v1.0`; credentials: `oauth2-authorization-code`, `bearer`, `oauth2-client-credentials`; [API reference](https://learn.microsoft.com/graph/api/user-sendmail).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `microsoft-outlook/mail.send` — Send an e-mail | `POST /me/sendMail` or `/users/${mailbox}/sendMail` | mailbox, **to**, **subject**, **content**, contentType = html, cc, replyTo, importance, saveToSentItems = true | — | throttled (retried), invalid_recipients, invalid_request, unauthorized, forbidden, mailbox_not_found |
+| `microsoft-outlook/events.create` — Create a calendar event | `POST /me/events` or `/users/${mailbox}/events` | mailbox, **transactionId**, **subject**, **start**, **end**, timeZone = UTC, content, location, attendees, isOnlineMeeting, showAs | eventId, webLink, iCalUId, joinUrl | throttled (retried), invalid_request, unauthorized, forbidden, mailbox_not_found |
+| `microsoft-outlook/messages.list` — List messages | `GET /me/mailFolders/${folder}/messages` or `/users/${mailbox}/mailFolders/${folder}/messages` | mailbox, folder = inbox, filter, orderBy, select = id,subject,from,receivedDateTime,isRead,bodyPreview,conversationId,webLink, top = 25 | messages, nextLink | throttled (retried), inefficient_filter, invalid_request, unauthorized, forbidden, mailbox_not_found |
+
+### Notion
+
+`notion@1` — Create and update pages in a Notion database, query a database, append blocks to a page (Notion API). Base URL `https://api.notion.com/v1`; credentials: `bearer`, `oauth2-authorization-code`; [API reference](https://developers.notion.com/reference/intro).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `notion/pages.create` — Add a page to a database | `POST /pages` | **databaseId**, **properties**, children | pageId, url | rate_limited (retried), conflict (retried), validation_failed, unauthorized, database_not_found |
+| `notion/pages.update` — Update page properties | `PATCH /pages/${pageId}` | **pageId**, properties, archived | pageId, lastEditedTime | rate_limited (retried), conflict (retried), validation_failed, unauthorized, page_not_found |
+| `notion/databases.query` — Query a database | `POST /databases/${databaseId}/query` | **databaseId**, filter, sorts, pageSize = 100, startCursor | results, nextCursor, hasMore | rate_limited (retried), invalid_filter, unauthorized, database_not_found |
+| `notion/blocks.children.append` — Append content to a page | `PATCH /blocks/${blockId}/children` | **blockId**, **children** | results | rate_limited (retried), conflict (retried), validation_failed, unauthorized, block_not_found |
+
+### Airtable
+
+`airtable@1` — Create, update, list (with a formula filter) and read records of an Airtable base (Web API v0). Base URL `https://api.airtable.com/v0`; credentials: `bearer`, `oauth2-authorization-code`; [API reference](https://airtable.com/developers/web/api/introduction).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `airtable/records.create` — Create records | `POST /${urlEncode(baseId)}/${urlEncode(table)}` | **baseId**, **table**, **records**, typecast = false | records, recordId | rate_limited (retried), invalid_request, authentication_failed, table_not_found_or_forbidden, not_found |
+| `airtable/records.update` — Update a record | `PATCH /${urlEncode(baseId)}/${urlEncode(table)}/${urlEncode(recordId)}` | **baseId**, **table**, **recordId**, **fields**, typecast = false | recordId, fields | rate_limited (retried), invalid_request, authentication_failed, table_not_found_or_forbidden, record_not_found |
+| `airtable/records.list` — List records | `GET /${urlEncode(baseId)}/${urlEncode(table)}` | **baseId**, **table**, filterByFormula, view, maxRecords, pageSize = 100, offset | records, offset | rate_limited (retried), invalid_formula, authentication_failed, table_not_found_or_forbidden, not_found |
+| `airtable/records.get` — Read a record | `GET /${urlEncode(baseId)}/${urlEncode(table)}/${urlEncode(recordId)}` | **baseId**, **table**, **recordId** | recordId, fields, createdTime | rate_limited (retried), authentication_failed, table_not_found_or_forbidden, record_not_found |
+
+### Google Calendar
+
+`google-calendar@1` — Create, change, delete and list events of a Google calendar (Calendar API v3). Base URL `https://www.googleapis.com/calendar/v3`; credentials: `oauth2-authorization-code`, `bearer`; [API reference](https://developers.google.com/workspace/calendar/api/v3/reference/events).
+
+| Operation | Request | Inputs (**required**) | Outputs | Named errors |
+|---|---|---|---|---|
+| `google-calendar/events.insert` — Create an event | `POST /calendars/${urlEncode(calendarId)}/events` | **calendarId**, **summary**, **start**, **end**, timeZone, description, location, attendees, eventId, sendUpdates = none | eventId, htmlLink | rate_limited (retried), already_exists, invalid_event, forbidden, calendar_not_found |
+| `google-calendar/events.patch` — Change an event | `PATCH /calendars/${urlEncode(calendarId)}/events/${urlEncode(eventId)}` | **calendarId**, **eventId**, summary, start, end, timeZone, description, location, attendees, sendUpdates = none | eventId, updated, htmlLink | rate_limited (retried), invalid_event, forbidden, event_not_found, event_deleted |
+| `google-calendar/events.delete` — Delete an event | `DELETE /calendars/${urlEncode(calendarId)}/events/${urlEncode(eventId)}` | **calendarId**, **eventId**, sendUpdates = none | — | rate_limited (retried), forbidden, event_not_found |
+| `google-calendar/events.list` — List events in a time window | `GET /calendars/${urlEncode(calendarId)}/events` | **calendarId**, **timeMin**, **timeMax**, q, maxResults = 250, pageToken, timeZone | events, nextPageToken | rate_limited (retried), invalid_time_range, forbidden, calendar_not_found |
 
 ## Versions
 

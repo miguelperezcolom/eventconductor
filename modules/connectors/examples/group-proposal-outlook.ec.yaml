@@ -1,0 +1,103 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A tour operator asks for a group block. Sales send the proposal from the groups mailbox and book a call with the
+# organiser in the sales manager's calendar. Two days later the groups inbox is checked for the organiser's reply:
+# with one, a sales agent takes it from there; without one, a friendly reminder goes out. The rooms stay on option
+# either way — releasing them is a person's decision, agreed with the organiser, never the process's.
+# Connector: microsoft-outlook (bundled pack). Credential: outlook-groups (oauth2-client-credentials: an Entra ID
+# app with Mail.Send, Mail.Read and Calendars.ReadWrite, restricted to the sales mailboxes, bound to
+# graph.microsoft.com) — so each call names its mailbox.
+id: group-proposal-outlook
+name: Send a group proposal and follow it up
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Group request received
+  - id: proposal
+    type: HTTP_CALL
+    name: Send the proposal
+    preconditionStepId: start
+    http:
+      operation: microsoft-outlook/mail.send
+      auth: { credential: outlook-groups }
+      input:
+        mailbox: groups@acme-hotels.example
+        to: "${organiserEmail}"
+        cc: "${salesManagerEmail}"
+        subject: "${hotelName} — proposal for ${groupName}, ${arrival} to ${departure}"
+        content: "<p>Dear ${organiserName},</p><p>Thank you for considering ${hotelName}. We hold ${rooms} rooms on option for ${groupName} at ${groupRate} per night until ${optionDate}.</p><p>Shall we go through the details on a call?</p>"
+  - id: call
+    type: HTTP_CALL
+    name: Book a call with the organiser
+    preconditionStepId: proposal
+    http:
+      operation: microsoft-outlook/events.create
+      auth: { credential: outlook-groups }
+      input:
+        mailbox: "${salesManagerEmail}"
+        transactionId: "${groupRequestId}-proposal-call"
+        subject: "Call: ${groupName} at ${hotelName}"
+        start: "${callStart}"
+        end: "${callEnd}"
+        timeZone: Europe/Madrid
+        attendees: "${organiserEmail}"
+        isOnlineMeeting: true
+        content: "<p>Proposal for ${rooms} rooms, ${arrival} to ${departure}.</p>"
+      output:
+        callEventId: eventId
+  - id: wait
+    type: TIMER
+    name: Give the organiser two days
+    preconditionStepId: call
+    duration: P2D
+  - id: replies
+    type: HTTP_CALL
+    name: Look for the organiser's reply
+    preconditionStepId: wait
+    http:
+      operation: microsoft-outlook/messages.list
+      auth: { credential: outlook-groups }
+      input:
+        mailbox: groups@acme-hotels.example
+        filter: "receivedDateTime ge ${requestedAt} and from/emailAddress/address eq '${organiserEmail}'"
+        select: "id,subject,receivedDateTime,bodyPreview,webLink"
+        top: 10
+      output:
+        organiserReplies: messages
+  - id: replied
+    type: CHOICE
+    name: Has the organiser replied?
+    preconditionStepId: replies
+  - id: follow-up
+    type: USER_TASK
+    name: Answer the organiser
+    formId: group-proposal-follow-up
+    preconditions:
+      - stepId: replied
+        expression: "count(organiserReplies) > 0"
+    assignment:
+      candidateGroups: [group-sales]
+      priority: 70
+      dueDate: PT4H
+  - id: reminder
+    type: HTTP_CALL
+    name: Send a friendly reminder
+    preconditions:
+      - stepId: replied
+    http:
+      operation: microsoft-outlook/mail.send
+      auth: { credential: outlook-groups }
+      input:
+        mailbox: groups@acme-hotels.example
+        to: "${organiserEmail}"
+        subject: "${groupName}: your rooms are on option until ${optionDate}"
+        content: "<p>Dear ${organiserName},</p><p>Just a reminder: the ${rooms} rooms for ${groupName} remain on option until ${optionDate}. Reply to this e-mail with any question — or if you need more time.</p>"
+  - id: followed-up
+    type: JOIN
+    name: Followed up
+    joinType: XOR
+    preconditionStepIds: [follow-up, reminder]
+  - id: end
+    type: END
+    name: Proposal followed up
+    preconditionStepId: followed-up

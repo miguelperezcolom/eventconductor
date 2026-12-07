@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A guest's stay was disrupted (the spa closed for a day, a noisy room): the duty manager decides on a goodwill
+# gift card for the hotel shop. The guest is found among the store's customers by e-mail, or created, and the card
+# is issued to them; the front desk hands over the code. The booking itself is never touched.
+# Connector: shopify (bundled pack). Credential: shopify-shop (api-key, header X-Shopify-Access-Token, a custom
+# app's Admin API token, bound to acme-hotels.myshopify.com).
+id: goodwill-voucher-shopify
+name: Give a disrupted guest a goodwill voucher
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Stay disruption reported
+  - id: approve
+    type: USER_TASK
+    name: Decide on a goodwill voucher
+    formId: goodwill-voucher
+    preconditionStepId: start
+    assignment:
+      candidateGroups: [duty-managers]
+      priority: 70
+      dueDate: PT4H
+  - id: find
+    type: HTTP_CALL
+    name: Find the guest in the shop
+    preconditionStepId: approve
+    http:
+      operation: shopify/customers.findByEmail
+      auth: { credential: shopify-shop }
+      input:
+        shop: acme-hotels
+        email: "${guestEmail}"
+      output:
+        shopCustomerFound: found
+        shopCustomerId: customerId
+  - id: known
+    type: CHOICE
+    name: Already a customer?
+    preconditionStepId: find
+  - id: create
+    type: HTTP_CALL
+    name: Create the guest as a customer
+    preconditions:
+      - stepId: known
+        expression: "shopCustomerFound != true"
+    http:
+      operation: shopify/customers.create
+      auth: { credential: shopify-shop }
+      input:
+        shop: acme-hotels
+        email: "${guestEmail}"
+        firstName: "${guestFirstName}"
+        lastName: "${guestLastName}"
+        tags: [hotel-guest]
+      output:
+        shopCustomerId: customerId
+  - id: customer-ready
+    type: JOIN
+    name: Customer known
+    joinType: XOR
+    preconditionStepIds: [known, create]
+  - id: issue
+    type: HTTP_CALL
+    name: Issue the gift card
+    preconditionStepId: customer-ready
+    http:
+      operation: shopify/giftCards.create
+      auth: { credential: shopify-shop }
+      input:
+        shop: acme-hotels
+        amount: "${voucherAmount}"
+        customerId: "${shopCustomerId}"
+        note: "Goodwill for booking ${bookingId}: ${disruption} (approved by ${approvedBy})"
+        expiresOn: "${voucherExpiresOn}"
+      output:
+        giftCardId: giftCardId
+        voucherCode: giftCardCode
+  - id: hand-over
+    type: USER_TASK
+    name: Give the voucher to the guest
+    formId: voucher-hand-over
+    preconditionStepId: issue
+    assignment:
+      candidateGroups: [front-desk]
+  - id: end
+    type: END
+    name: Guest compensated
+    preconditionStepId: hand-over

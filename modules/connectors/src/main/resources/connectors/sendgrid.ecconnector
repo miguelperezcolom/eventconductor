@@ -1,0 +1,125 @@
+# Twilio SendGrid Web API v3 — https://www.twilio.com/docs/sendgrid/api-reference
+# An API key (SG.…) as a bearer credential, with only the permissions the processes use: Mail Send (full) for
+# mail.send, Marketing (full) for contacts.
+#
+# mail.send answers 202 Accepted with an empty body: the message id is the X-Message-Id header. Accepted is not
+# delivered — bounces, blocks and spam reports arrive later (Event Webhook). A dynamic template (d-…) takes its
+# subject and content from the template, filled with templateData; without one, give subject and text and/or html.
+# One recipient per call (one personalization), so a guest never sees the other recipients' addresses.
+# Errors: { "errors": [ { "message", "field", "help" } ] } — 400 invalid request (an invalid address is field
+# personalizations.0.to.0.email, or from.email), 401 bad key, 403 the key lacks the permission or the sender is
+# not a verified Sender Identity, 413 too large, 429 rate limited (retried).
+id: sendgrid
+version: 1
+title: SendGrid
+description: Send transactional e-mail (with dynamic templates) and keep marketing contacts up to date (Twilio SendGrid v3).
+docs: https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send
+icon: sendgrid
+baseUrl: https://api.sendgrid.com/v3
+auth:
+  types: [bearer]
+operations:
+  mail.send:
+    title: Send an e-mail
+    description: >-
+      Sends one e-mail to one recipient — from a dynamic template (templateId d-… + templateData) or from subject and
+      text/html. customArgs come back in every event of the Event Webhook (put the booking id there).
+    method: POST
+    path: /mail/send
+    input:
+      to: { type: string, required: true, description: "The recipient's address" }
+      toName: { type: string }
+      from: { type: string, required: true, description: "A verified sender or an address of an authenticated domain" }
+      fromName: { type: string }
+      replyTo: { type: string }
+      subject: { type: string, description: "Required without a template (a template has its own)" }
+      text: { type: string, description: "Plain-text body (without a template)" }
+      html: { type: string, description: "HTML body (without a template)" }
+      templateId: { type: string, description: "A dynamic template: d-…" }
+      templateData: { type: object, description: "The template's handlebars data: { guestName: Ana, checkIn: … }" }
+      categories: { type: array, description: "Up to 10 strings, for statistics" }
+      customArgs: { type: object, description: "String values, echoed in Event Webhook events: { bookingId: B-1 }" }
+      sendAt: { type: integer, description: "A UNIX timestamp up to 72 hours ahead, to schedule the send" }
+    body:
+      personalizations:
+        - to:
+            - email: "${to}"
+              name: "${toName}"
+          dynamic_template_data: "${templateData}"
+      from:
+        email: "${from}"
+        name: "${fromName}"
+      reply_to: "${replyTo == null ? null : {'email': replyTo}}"
+      subject: "${subject}"
+      content: "${text == null && html == null ? null : filter([text == null ? null : {'type': 'text/plain', 'value': text}, html == null ? null : {'type': 'text/html', 'value': html}], c -> c != null)}"
+      template_id: "${templateId}"
+      categories: "${categories}"
+      custom_args: "${customArgs}"
+      send_at: "${sendAt}"
+    successStatus: [202]
+    output:
+      messageId: { type: string, from: "headers['x-message-id']", description: "SendGrid's id; Event Webhook events carry it as sg_message_id" }
+    # Not idempotent (mail/send takes no idempotency key): after a 5xx or a lost answer the e-mail may have gone,
+    # so it is not retried blindly (it becomes an incident to look at). A 429 was refused: retried.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_recipient: { when: "status == 400 && body.errors[0].field =^ 'personalizations.0.to'" }
+      invalid_sender: { when: "status == 400 && body.errors[0].field =^ 'from'" }
+      invalid_request: { when: "status == 400" }
+      unauthorized: { when: "status == 401" }
+      forbidden: { when: "status == 403" }
+      payload_too_large: { when: "status == 413" }
+  contacts.upsert:
+    title: Add or update a marketing contact
+    description: >-
+      Adds a contact, or updates the one with that e-mail, optionally into lists. Asynchronous: SendGrid answers 202
+      with a job id (contacts.importStatus) and the contact appears within minutes. Repeating it is harmless.
+    method: PUT
+    path: /marketing/contacts
+    input:
+      email: { type: string, required: true }
+      firstName: { type: string }
+      lastName: { type: string }
+      phoneNumber: { type: string }
+      city: { type: string }
+      country: { type: string }
+      customFields: { type: object, description: "By custom field id: { e1_T: Gold } (GET /marketing/field_definitions)" }
+      listIds: { type: array, description: "List ids (UUIDs) to add the contact to" }
+    body:
+      list_ids: "${listIds}"
+      contacts:
+        - email: "${email}"
+          first_name: "${firstName}"
+          last_name: "${lastName}"
+          phone_number: "${phoneNumber}"
+          city: "${city}"
+          country: "${country}"
+          custom_fields: "${customFields}"
+    successStatus: [202]
+    output:
+      jobId: { type: string, from: "body.job_id" }
+    # An upsert keyed by e-mail: sending it twice leaves the same contact, so 5xx and lost answers are retried.
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 400" }
+      unauthorized: { when: "status == 401" }
+      forbidden: { when: "status == 403" }
+  contacts.importStatus:
+    title: Check a contacts job
+    description: Whether an upsert's job has finished — pending, completed, errored or failed.
+    method: GET
+    path: /marketing/contacts/imports/${jobId}
+    input:
+      jobId: { type: string, required: true }
+    output:
+      status: { type: string, from: "body.status" }
+      createdCount: { type: integer, from: "body.results.created_count" }
+      updatedCount: { type: integer, from: "body.results.updated_count" }
+      erroredCount: { type: integer, from: "body.results.errored_count" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      not_found: { when: "status == 404" }
+      unauthorized: { when: "status == 401" }

@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A guest books a spa treatment: the therapist's Google calendar gets the appointment (with an id of our own, so
+# it is never booked twice). The day before, the spa desk calls the guest to confirm. If the guest asks for
+# another time, the appointment is moved; only if the guest decides to drop it is it removed from the calendar.
+# Connector: google-calendar (bundled pack). Credential: calendar-spa (OAuth2 consent of the spa's Workspace
+# account, scope calendar.events, bound to www.googleapis.com).
+id: spa-appointment-google-calendar
+name: Book and confirm a spa appointment
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Spa treatment booked
+  - id: book
+    type: HTTP_CALL
+    name: Put it in the therapist's calendar
+    preconditionStepId: start
+    http:
+      operation: google-calendar/events.insert
+      auth: { credential: calendar-spa }
+      input:
+        calendarId: "${therapistCalendar}"
+        eventId: "spa${appointmentNumber}"
+        summary: "${treatment} — room ${roomNumber}"
+        description: "Guest of booking ${bookingId}. Notes: ${guestNotes}"
+        location: Spa, treatment room ${treatmentRoom}
+        start: "${startsAt}"
+        end: "${endsAt}"
+        timeZone: Europe/Madrid
+      output:
+        appointmentEventId: eventId
+  - id: confirm
+    type: USER_TASK
+    name: Confirm the appointment with the guest
+    formId: spa-confirmation
+    preconditionStepId: book
+    assignment:
+      candidateGroups: [spa-desk]
+  - id: decision
+    type: CHOICE
+    name: What did the guest say?
+    preconditionStepId: confirm
+  - id: move
+    type: HTTP_CALL
+    name: Move the appointment
+    preconditions:
+      - stepId: decision
+        expression: "guestDecision == 'reschedule'"
+    http:
+      operation: google-calendar/events.patch
+      auth: { credential: calendar-spa }
+      input:
+        calendarId: "${therapistCalendar}"
+        eventId: "${appointmentEventId}"
+        start: "${newStartsAt}"
+        end: "${newEndsAt}"
+        timeZone: Europe/Madrid
+  - id: drop
+    type: HTTP_CALL
+    name: Remove the appointment, as the guest asked
+    preconditions:
+      - stepId: decision
+        expression: "guestDecision == 'cancel'"
+    http:
+      operation: google-calendar/events.delete
+      auth: { credential: calendar-spa }
+      input:
+        calendarId: "${therapistCalendar}"
+        eventId: "${appointmentEventId}"
+  - id: settled
+    type: JOIN
+    name: Settled
+    joinType: XOR
+    preconditionStepIds: [decision, move, drop]
+  - id: end
+    type: END
+    name: Appointment settled
+    preconditionStepId: settled

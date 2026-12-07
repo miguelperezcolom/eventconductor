@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Connector pack, wave 2**: ten more connectors, each with an example definition (none cancels a booking on its own):
+  - HubSpot (CRM v3)
+  - Salesforce (REST v62.0)
+  - Shopify (Admin GraphQL)
+  - Zendesk (Ticketing v2)
+  - Twilio (SMS and WhatsApp)
+  - SendGrid (mail and marketing contacts)
+  - Microsoft Outlook (Graph mail and calendar)
+  - Notion
+  - Airtable
+  - Google Calendar
+
+  See the [Connector Pack](doc/src/content/docs/guides/connector-pack.md) guide. Telegram (bot token in the URL path) and PagerDuty Events (routing key in the body) wait for a credential that can be placed there.
+
+### Added
+
 - **An integration layer (iPaaS) on top of the engine** (INTEGRATIONS-PLAN, phases P1–P9): stored credentials with OAuth2, connectors expanded into `HTTP_CALL` on import with an OpenAPI generator and a bundled pack, polling triggers, `TRANSFORM` and the function library, and trying a step from the IDE. The engine gains only generic primitives; everything else is opt-in modules (`integration-credentials`, `integration-connectors`, `connectors`, `integration-polling`). New guides [Integrations](doc/src/content/docs/guides/integrations.md), [Coming from n8n](doc/src/content/docs/guides/coming-from-n8n.md) and [Integration Examples](doc/src/content/docs/guides/integration-examples.md) (polling trigger → `TRANSFORM` → connector calls → a person decides), a sidebar group *Integrations (iPaaS)*; the pieces below.
 - **`TRANSFORM` step: reshape data without a worker.** `set:` (variable name → payload template) and `unset:` (names to remove) compute process variables from the process's state in the step-over that reaches the step — no dispatch, no worker, on the synchronous fast path, like `REPLY`. All or nothing: a value that fails, or renders to `null` (almost always a misspelt variable), fails the step and writes nothing. Lists and maps are stored as JSON text, as a worker's output would be. Names are identifiers, not `__*`, `process`, `step`, `now` or `businessKey`; no `forEach` on a `TRANSFORM`. Validated on import and by `eventconductor:validate` (shared `TransformRules`), in the JSON schema, and drawn in the graph (amber `{ }` node). See [Transforming Data](doc/src/content/docs/guides/transforming-data.md).
 - **A function library in every template and guard.** Without a prefix: `map`, `filter`, `find`, `count`, `sum` (exact decimals), `min`, `max`, `sortBy`, `groupBy`, `distinct`, `flatten`, `chunk`, `join`, `keys`, `values`, `pick`, `omit`, `merge`, `formatDate`, `parseDate`, `addDuration`, `lower`, `upper`, `trim`, `split`, `regexReplace` (RE2, linear time), `jsonParse`, `jsonStringify`, `uuid`. A variable that holds a JSON array or object is read as a list or map where one is expected: `${sum(items, i -> i.price * i.qty)}` works on what a worker reported.
