@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.47.0] - 2026-12-07
+
 ### Added
 
 - **Data mapping in the graph editor.** An `HTTP_CALL` step's panel picks a connector operation, its credential, each declared input and the process variable each output goes to:
