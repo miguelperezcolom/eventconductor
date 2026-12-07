@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.46.0] - 2026-12-07
+
 ### Added
 
 - **An integration layer (iPaaS) on top of the engine** (INTEGRATIONS-PLAN, phases P1–P9): stored credentials with OAuth2, connectors expanded into `HTTP_CALL` on import with an OpenAPI generator and a bundled pack, polling triggers, `TRANSFORM` and the function library, and trying a step from the IDE. The engine gains only generic primitives; everything else is opt-in modules (`integration-credentials`, `integration-connectors`, `connectors`, `integration-polling`). New guides [Integrations](doc/src/content/docs/guides/integrations.md), [Coming from n8n](doc/src/content/docs/guides/coming-from-n8n.md) and [Integration Examples](doc/src/content/docs/guides/integration-examples.md) (polling trigger → `TRANSFORM` → connector calls → a person decides), a sidebar group *Integrations (iPaaS)*; the pieces below.
