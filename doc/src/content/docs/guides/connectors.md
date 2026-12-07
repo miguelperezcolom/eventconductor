@@ -141,6 +141,17 @@ http:
 
 `input` is a generic `HTTP_CALL` field: when present, the inputs are rendered from the process first and the request's templates see **only** them. `accepts` limits the material a stored credential may be (`basic`, `bearer`, `api-key`; an OAuth2 credential is `bearer`).
 
+### In the graph editor
+
+Select an `HTTP_CALL` step and its panel maps the data for you, from the connector catalogue:
+
+- **Connector operation**: every operation of every connector the engine has loaded, grouped by connector. Choosing one turns a plain HTTP call into a connector step. It keeps the inputs the new operation also declares, and drops what the old request said about itself (URL, method, body, errors).
+- **Credential**: the stored credential the call uses (`auth.credential`), with the material the connector accepts as a hint.
+- **Inputs**: one row per declared input, with its type, `*` when required and its default as a placeholder. A value is a template over the process. **＋ var** inserts `${name}` at the caret, from the variables the definition writes (TRANSFORM `set`, HTTP outputs, agent and child-process outputs, forEach items) or already reads. A required input left empty is listed under the table. An input the step gives but the operation does not declare is struck through, with a button to remove it. A non-string input takes JSON (`true`, `3`, `["arrivals"]`); a template stays text.
+- **Outputs → process variables**: the process variable each output is written to. Left empty, it is written under the output's own name, as without `output:`.
+
+The editor reads the catalogue from `GET /api/workflow-connectors`, on its own origin and under the [consoles' access rule](/guides/security-defaults/). That response has each connector's operations, inputs and outputs, and no base URL, header or credential. An engine without `integration-connectors` answers 404, and the panel then shows the step as before. The [IDE plugins](/guides/ide-plugins/) read the bundled pack and the project's own `*.ecconnector` files instead.
+
 ## Where connectors come from
 
 The engine loads, at start:

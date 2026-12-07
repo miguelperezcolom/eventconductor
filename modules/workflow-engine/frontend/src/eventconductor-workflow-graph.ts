@@ -1,7 +1,12 @@
 import {customElement, property, state} from "lit/decorators.js";
 import {css, html, LitElement, nothing, svg} from "lit";
+import {ref} from "lit/directives/ref.js";
 import type {ELK, ElkNode, ElkExtendedEdge} from "elkjs/lib/elk.bundled.js";
 import {neutralButtonStyles, iconCog, iconSitemap, iconFit, iconDownload, iconMinimap} from "./neutralChrome";
+import {
+    type ConnectorCatalogueEntry, findOperation, inputRows, insertVariable, knownVariables, latestConnectors,
+    missingRequired, outputRows, parseConnectorCatalogue, withInput, withOutput, withSetEntry,
+} from "./dataMapping";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
 //
@@ -100,7 +105,10 @@ interface WorkflowStep {
     /** HTTP_CALL only: the request to make. */
     http?: { connection?: string; url?: string; method?: string; path?: string;
         /** A connector operation (<connector>@<version>/<operation>), and its title — set on import. */
-        operation?: string; operationTitle?: string };
+        operation?: string; operationTitle?: string;
+        /** Connector steps: the operation's inputs (templates), its outputs → process variables, the credential. */
+        input?: Record<string, unknown>; output?: Record<string, unknown>; auth?: unknown;
+        [key: string]: unknown };
     agent?: {ref: string; taskPrompt?: string; input?: unknown; mcp?: string[]; rag?: string[]; peers?: string[]; outputVariable: string;
         /** Lets taskPrompt/input read the definition's sensitive variables; task context, kept when the agent changes. */
         allowSensitiveVariables?: boolean};
@@ -1519,6 +1527,43 @@ export class MateuWorkflowElk extends LitElement {
     @state() private agentCatalogue: AgentCatalogueEntry[] = [];
     @state() private agentCatalogueError = "";
 
+    /** Same-origin endpoint with the connectors' operations, inputs and outputs (no secrets). */
+    @property() connectorCatalogueUrl = "/api/workflow-connectors";
+    /** IDE hosts supply the connectors (the pack and the workspace's .ecconnector files) through events. */
+    @property({type: Boolean, attribute: "host-connector-catalogue"}) hostConnectorCatalogue = false;
+    @state() private connectorCatalogue: ConnectorCatalogueEntry[] = [];
+    @state() private connectorCatalogueError = "";
+
+    /** Connectors as a host parsed them (.ecconnector files) or as the engine projects them. */
+    public setConnectorCatalogue(entries: unknown, error = "") {
+        this.connectorCatalogue = error ? [] : parseConnectorCatalogue(entries);
+        this.connectorCatalogueError = error || (Array.isArray(entries) ? "" : "Invalid connector catalogue");
+    }
+
+    private async loadConnectorCatalogue() {
+        if (this.hostConnectorCatalogue) {
+            this.connectorCatalogueError = "";
+            this.dispatchEvent(new CustomEvent("ec-connector-catalogue-request", {bubbles: true, composed: true}));
+            return;
+        }
+        try {
+            const endpoint = new URL(this.connectorCatalogueUrl, window.location.href);
+            // As for the agent catalogue: this origin only, and Mateu's token only to it.
+            if (endpoint.origin !== window.location.origin || !["http:", "https:"].includes(endpoint.protocol))
+                throw new Error("The connector catalogue must use the editor's own origin");
+            const headers: Record<string, string> = {};
+            const token = window.localStorage.getItem("__mateu_auth_token");
+            if (token) headers.Authorization = "Bearer " + token;
+            const response = await fetch(endpoint.href, {credentials: "same-origin", headers});
+            // 404: no integration-connectors on this engine — no catalogue, and nothing to complain about.
+            if (response.status === 404) { this.setConnectorCatalogue([]); return; }
+            if (!response.ok) throw new Error("Connector catalogue unavailable (" + response.status + ")");
+            this.setConnectorCatalogue(await response.json());
+        } catch (error) {
+            this.setConnectorCatalogue([], error instanceof Error ? error.message : String(error));
+        }
+    }
+
     /** Accept only the catalogue projection shared by the web app and editor hosts. */
     public setAgentCatalogue(entries: AgentCatalogueEntry[], error = "") {
         if (error) {
@@ -1934,7 +1979,7 @@ export class MateuWorkflowElk extends LitElement {
 
     connectedCallback() {
         super.connectedCallback();
-        if (!this.readOnly) void this.loadAgentCatalogue();
+        if (!this.readOnly) { void this.loadAgentCatalogue(); void this.loadConnectorCatalogue(); }
         this.syncThemeFromHost();
         this.themeObs = new MutationObserver(() => this.syncThemeFromHost());
         this.themeObs.observe(document.documentElement, {attributes: true, attributeFilter: ["theme", "class"]});
@@ -4966,6 +5011,177 @@ export class MateuWorkflowElk extends LitElement {
         this.updateStep(step.id, {agent});
     }
 
+    /** A field's datalist of the variables a value can be built from (see knownVariables). */
+    private variablesDatalist(id: string) {
+        return html`<datalist id="${id}">${knownVariables(this.wf as never).map(v => html`<option value="${v}"></option>`)}</datalist>`;
+    }
+
+    /** "＋ variable": inserts `${name}` into the value at the caret of `input`, then hands the new text on. */
+    private variablePicker(ro: boolean, current: () => HTMLInputElement | null, onText: (text: string) => void) {
+        if (ro) return nothing;
+        const vars = knownVariables(this.wf as never);
+        return html`<select class="var-pick" title="Insert a process variable"
+                @change="${(e: Event) => {
+                    const select = e.target as HTMLSelectElement;
+                    const name = select.value;
+                    select.value = "";
+                    if (!name) return;
+                    const input = current();
+                    const text = input?.value ?? "";
+                    onText(insertVariable(text, name, input?.selectionStart ?? null));
+                }}">
+            <option value="" selected>＋ var</option>
+            ${vars.map(v => html`<option value="${v}">${v}</option>`)}
+        </select>`;
+    }
+
+    /**
+     * HTTP_CALL: a connector operation's mapping — which operation, the credential, each declared input (a
+     * template over the process variables) and where each output goes. A step without an operation is a plain
+     * HTTP call: it is shown as it is, and choosing an operation turns it into a connector step.
+     */
+    private renderHttpMapping(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const http = step.http ?? {};
+        const found = findOperation(this.connectorCatalogue, http.operation);
+        const connectors = latestConnectors(this.connectorCatalogue);
+        const plain = (http.method || "GET") + " " + (http.connection ? http.connection + (http.path || "") : (http.url || ""));
+        const setHttp = (patch: Record<string, unknown>) => {
+            const next: Record<string, unknown> = {...http, ...patch};
+            for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
+            this.updateStep(step.id, {http: next as WorkflowStep["http"]});
+        };
+        const chooseOperation = (ref: string) => {
+            if (!ref) return;
+            const chosen = findOperation(this.connectorCatalogue, ref);
+            const keep: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(http.input ?? {})) if (chosen && k in chosen.operation.input) keep[k] = v;
+            // The request is the operation's from now on: what the old one (or a plain call) said about it goes.
+            setHttp({operation: ref, operationTitle: undefined, url: undefined, method: undefined, path: undefined,
+                connection: undefined, headers: undefined, query: undefined, body: undefined, bodyTemplate: undefined,
+                errorWhen: undefined, errors: undefined, successStatus: undefined,
+                input: Object.keys(keep).length ? keep : undefined, output: undefined});
+        };
+        const credential = typeof http.auth === "object" && http.auth !== null
+            ? String((http.auth as Record<string, unknown>).credential ?? "") : "";
+        const inputs = inputRows(found?.operation ?? null, http.input);
+        const missing = missingRequired(found?.operation ?? null, http.input);
+        const outputs = outputRows(found?.operation ?? null, http.output);
+        const listId = "ec-vars-" + step.id;
+        const selectedRef = found ? found.connector.id + "/" + found.operation.name : (http.operation ?? "");
+        return html`
+            ${field("Connector operation", html`
+                ${connectors.length && !ro ? html`<select class="inp" data-operation-select="${step.id}"
+                        @change="${(e: Event) => chooseOperation((e.target as HTMLSelectElement).value)}">
+                    <option value="" ?selected="${!http.operation}" disabled>${http.operation ? http.operation : "Plain HTTP call — choose an operation"}</option>
+                    ${connectors.map(c => html`<optgroup label="${c.title ?? c.id}">
+                        ${c.operations.map(op => html`<option value="${c.id}/${op.name}"
+                            ?selected="${selectedRef === c.id + "/" + op.name}">${op.title ?? op.name} — ${c.id}/${op.name}</option>`)}
+                    </optgroup>`)}
+                </select>` : html`<input class="inp" readonly title="Edit the http block in the YAML"
+                        .value="${http.operation ? (http.operationTitle ? http.operationTitle + " — " : "") + http.operation : plain}"/>`}
+                ${http.operation && !found && this.connectorCatalogue.length
+                    ? html`<small class="field-problem">${http.operation} is not in the connector catalogue.</small>` : nothing}
+                ${!ro && this.connectorCatalogueError
+                    ? html`<small role="status">${this.connectorCatalogueError}</small>
+                        <button type="button" @click="${() => this.loadConnectorCatalogue()}">Reload connectors</button>` : nothing}
+                ${found?.operation.description ? html`<small class="map-help">${found.operation.description}</small>` : nothing}`)}
+            ${http.operation ? html`
+                ${field("Credential", html`<input class="inp" ?readonly="${ro}" data-credential="${step.id}"
+                    placeholder="${found?.connector.authTypes?.length ? "a stored " + found.connector.authTypes.join(" / ") + " credential" : "stored credential name"}"
+                    .value="${credential}"
+                    @change="${ro ? nothing : (e: Event) => {
+                        const name = (e.target as HTMLInputElement).value.trim();
+                        const auth = typeof http.auth === "object" && http.auth !== null ? {...(http.auth as Record<string, unknown>)} : {};
+                        if (name) auth.credential = name; else delete auth.credential;
+                        setHttp({auth: Object.keys(auth).length ? auth : undefined});
+                    }}"/>`)}
+                <div class="field">
+                    <label class="field-label">Inputs</label>
+                    ${this.variablesDatalist(listId)}
+                    <div class="map-table">
+                        ${inputs.length ? inputs.map(row => {
+                            let inputEl: HTMLInputElement | null = null;
+                            const write = (text: string) => setHttp({input: withInput(http.input, row.name, text, row.field.type)});
+                            return html`<div class="map-row ${row.declared ? "" : "unknown"}" data-input-row="${row.name}">
+                                <span class="map-name" title="${row.field.description ?? (row.declared ? "" : "Not an input of this operation")}">
+                                    ${row.name}${row.field.required ? html`<span class="req">*</span>` : nothing}
+                                    ${row.field.type ? html`<span class="map-type">${row.field.type}</span>` : nothing}
+                                </span>
+                                <input class="inp map-value" ?readonly="${ro}" data-input="${row.name}"
+                                       placeholder="${row.field.default !== undefined ? "default: " + JSON.stringify(row.field.default) : row.field.description ?? ""}"
+                                       .value="${row.value}"
+                                       ${ref(el => { inputEl = el as HTMLInputElement; })}
+                                       @change="${ro ? nothing : (e: Event) => write((e.target as HTMLInputElement).value)}"/>
+                                ${this.variablePicker(ro, () => inputEl, write)}
+                                ${!row.declared && !ro ? html`<button type="button" class="map-del" title="Remove"
+                                    @click="${() => write("")}">✕</button>` : nothing}
+                            </div>`;
+                        }) : html`<small class="map-help">${found ? "This operation takes no inputs." : "Inputs appear once the connector catalogue is loaded."}</small>`}
+                    </div>
+                    ${missing.length ? html`<small class="field-problem">Required: ${missing.join(", ")}</small>` : nothing}
+                </div>
+                ${outputs.length ? html`<div class="field">
+                    <label class="field-label">Outputs → process variables</label>
+                    <div class="map-table">
+                        ${outputs.map(row => html`<div class="map-row" data-output-row="${row.name}">
+                            <span class="map-name" title="${row.field.description ?? ""}">${row.name}
+                                ${row.field.type ? html`<span class="map-type">${row.field.type}</span>` : nothing}</span>
+                            <span class="map-arrow">→</span>
+                            <input class="inp" ?readonly="${ro}" list="${listId}" data-output="${row.name}"
+                                   placeholder="${row.name}" .value="${row.variable}"
+                                   @change="${ro ? nothing : (e: Event) => setHttp({output: withOutput(http.output, row.name, (e.target as HTMLInputElement).value, row.field.from)})}"/>
+                        </div>`)}
+                    </div>
+                    <small class="map-help">Empty: written under the output's own name.</small>
+                </div>` : nothing}` : nothing}`;
+    }
+
+    /** TRANSFORM: each variable it writes and the template that computes it, and the variables it removes. */
+    private renderTransformMapping(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const entries = Object.entries(step.set ?? {});
+        const listId = "ec-vars-" + step.id;
+        const setSet = (next: Record<string, unknown> | undefined) => this.updateStep(step.id, {set: next});
+        return html`
+            <div class="field">
+                <label class="field-label">Set</label>
+                ${this.variablesDatalist(listId)}
+                <div class="map-table">
+                    ${entries.map(([name, value]) => {
+                        let inputEl: HTMLInputElement | null = null;
+                        const write = (text: string) => setSet(withSetEntry(step.set, name, name, text));
+                        return html`<div class="map-row" data-set-row="${name}">
+                            <input class="inp map-key" ?readonly="${ro}" list="${listId}" .value="${name}" data-set-name="${name}"
+                                   @change="${ro ? nothing : (e: Event) => setSet(withSetEntry(step.set, name,
+                                       (e.target as HTMLInputElement).value, typeof value === "string" ? value : JSON.stringify(value)))}"/>
+                            <span class="map-arrow">=</span>
+                            <input class="inp map-value" ?readonly="${ro || typeof value !== "string"}" data-set-value="${name}"
+                                   title="${typeof value === "string" ? "A template over the process variables" : "A structured value: edit it in the YAML"}"
+                                   .value="${typeof value === "string" ? value : JSON.stringify(value)}"
+                                   ${ref(el => { inputEl = el as HTMLInputElement; })}
+                                   @change="${ro ? nothing : (e: Event) => write((e.target as HTMLInputElement).value)}"/>
+                            ${typeof value === "string" ? this.variablePicker(ro, () => inputEl, write) : nothing}
+                            ${!ro ? html`<button type="button" class="map-del" title="Remove"
+                                @click="${() => setSet(withSetEntry(step.set, name, "", ""))}">✕</button>` : nothing}
+                        </div>`;
+                    })}
+                    ${!ro ? html`<div class="map-row">
+                        <input class="inp map-key" list="${listId}" placeholder="new variable" data-set-new
+                               @change="${(e: Event) => {
+                                   const input = e.target as HTMLInputElement;
+                                   const name = input.value.trim();
+                                   input.value = "";
+                                   if (name) setSet(withSetEntry(step.set, null, name, ""));
+                               }}"/>
+                    </div>` : nothing}
+                </div>
+            </div>
+            ${field("Unset", html`<input class="inp" ?readonly="${ro}" placeholder="raw, tmp" .value="${(step.unset ?? []).join(", ")}"
+                @change="${ro ? nothing : (e: Event) => {
+                    const names = (e.target as HTMLInputElement).value.split(",").map(n => n.trim()).filter(Boolean);
+                    this.updateStep(step.id, {unset: names.length ? names : undefined});
+                }}"/>`)}`;
+    }
+
     private renderPanel() {
         const step = this.wf.steps.find(s => s.id === this.selectedId);
         if (!step) return "";
@@ -5113,11 +5329,8 @@ export class MateuWorkflowElk extends LitElement {
                                    .value="${step.lockKey ?? ""}"
                                    @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {lockKey: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`)}
                     ` : nothing}
-                    ${step.type === "HTTP_CALL" ? field("HTTP", html`
-                        <input class="inp" readonly title="Edit the http block in the YAML"
-                               .value="${step.http?.operation ? (step.http.operationTitle ? step.http.operationTitle + " — " : "")
-                                   + step.http.operation : (step.http?.method || "GET") + " " + (step.http?.connection
-                                   ? step.http.connection + (step.http.path || "") : (step.http?.url || ""))}"/>`) : ""}
+                    ${step.type === "HTTP_CALL" ? this.renderHttpMapping(step, ro, field) : ""}
+                    ${step.type === "TRANSFORM" ? this.renderTransformMapping(step, ro, field) : ""}
                     ${step.type === "AGENT" ? html`
                         ${field("Published agent", html`<select class="inp" ?disabled="${ro || !this.agentCatalogue.length}"
                             @change="${ro ? nothing : (e: Event) => {
@@ -6100,6 +6313,20 @@ export class MateuWorkflowElk extends LitElement {
         .body-crumbs .crumb-sep {color: var(--ec-text-faint);}
         .body-crumbs .crumb-back {margin-left: 6px;}
         .field-problem {font-size: .75rem; color: var(--ec-danger); margin: -2px 0 6px;}
+        .map-table {display: flex; flex-direction: column; gap: .45rem;}
+        .map-row {display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem;}
+        .map-row .inp {flex: 1; min-width: 0;}
+        /* The value a mapping writes gets the panel's whole width, on a line of its own under its name. */
+        .map-row .map-value {flex: 1 1 100%; order: 3;}
+        .map-row.unknown .map-name {color: var(--ec-danger); text-decoration: line-through dotted;}
+        .map-name {flex: 1; font-size: .75rem; color: var(--ec-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+        .map-key {flex: 1 !important;}
+        .map-type {margin-left: .3rem; font-size: .65rem; color: var(--ec-text-faint);}
+        .map-arrow {font-size: .75rem; color: var(--ec-text-faint);}
+        .req {color: var(--ec-danger); margin-left: 1px;}
+        .map-help {font-size: .7rem; color: var(--ec-text-faint);}
+        .var-pick, .map-del {font: inherit; font-size: .7rem; padding: 1px 3px; border: 1px solid var(--ec-border, #ccc);
+            border-radius: 4px; background: var(--ec-surface, transparent); color: var(--ec-text-dim); cursor: pointer; max-width: 6.5rem;}
     `];
 }
 

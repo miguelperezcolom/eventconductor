@@ -51,6 +51,8 @@ TRANSFORM step Shape: set.greeting rendered to null — is a variable it reads m
 - no `forEach` on a `TRANSFORM` — an iteration never writes the process; map over the list inside `set` instead (`${map(items, i -> …)}`);
 - `set` and `unset` belong to `TRANSFORM` only.
 
+In the graph editor, a TRANSFORM step's panel lists its `set` entries as rows: the variable on the left, its template on the right. **＋ var** inserts a known process variable at the caret. A last empty row adds an entry, ✕ removes one, and **Unset** takes a comma-separated list. A structured value (a map or a list) is shown read-only; edit it in the YAML.
+
 ## The function library
 
 Called without a prefix, from any `${…}` in a definition — `TRANSFORM`, `REPLY`, `HTTP_CALL` bodies, `PUBLISH_EVENT` payloads, `LLM_CALL` prompts, trigger variables — and from guards and link conditions.

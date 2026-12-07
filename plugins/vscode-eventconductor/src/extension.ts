@@ -3,6 +3,7 @@ import * as yaml from "js-yaml";
 import { registerWorkflowExecution, GraphExecutionController, executionMarkup } from "./execution";
 import { registerTryStep } from "./tryStep";
 import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
+import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
 import {
   applicationYaml,
@@ -407,6 +408,29 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
       }
     };
 
+    // Connectors: the pack shipped in the extension, then the workspace's *.ecconnector files. Read, never run.
+    const pushConnectorCatalogue = async () => {
+      let entries: Record<string, unknown>[] = [];
+      let error = "";
+      try {
+        const decoder = new TextDecoder();
+        const packDir = vscode.Uri.joinPath(this.context.extensionUri, "connectors");
+        const pack = [];
+        for (const [name] of await vscode.workspace.fs.readDirectory(packDir).then(e => e, () => [] as [string, vscode.FileType][])) {
+          if (name.endsWith(".ecconnector"))
+            pack.push({ name, text: decoder.decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(packDir, name))) });
+        }
+        const workspace = [];
+        for (const uri of await vscode.workspace.findFiles("**/*.ecconnector", "**/{node_modules,target,build,out}/**", 500)) {
+          workspace.push({ name: vscode.workspace.asRelativePath(uri), text: decoder.decode(await vscode.workspace.fs.readFile(uri)) });
+        }
+        const read = readConnectors(pack, workspace);
+        entries = read.entries;
+        if (read.problems.length) error = "Some connectors could not be read: " + read.problems.join("; ");
+      } catch (cause) { error = cause instanceof Error ? cause.message : "Connector catalogue unavailable."; }
+      if (!disposed) webview.postMessage({ type: "connectorCatalogue", entries, error: entries.length ? "" : error });
+    };
+
     const pushToWebview = () => {
       const text = document.getText();
       try {
@@ -447,6 +471,8 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
         }
       } else if (msg?.type === "requestAgentCatalogue" && this.config.tag === GRAPH_CONFIG.tag) {
         await pushAgentCatalogue();
+      } else if (msg?.type === "requestConnectorCatalogue" && this.config.tag === GRAPH_CONFIG.tag) {
+        await pushConnectorCatalogue();
       } else if (msg?.type === "edit") {
         const apply = pendingDocumentEdit.catch(() => {}).then(async () => {
           if (disposed) return;
@@ -534,7 +560,7 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
 <body>
   <div id="error"></div>
   <!-- no-expand: the custom editor already fills the pane, so expanding it means nothing -->
-  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-execution" : ""}></${tag}>
+  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution" : ""}></${tag}>
   <script nonce="${nonce}" type="module" src="${bundle}"></script>
   ${graph ? executionMarkup() + `<script nonce="${nonce}" src="${media("graph-state.js")}"></script><script nonce="${nonce}" src="${media("execution.js")}"></script>` : ""}
   <script nonce="${nonce}" src="${main}"></script>

@@ -61,6 +61,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
           return fetch ? fetch(...args) : [{ id: 'workflow-case-assessor', name: 'Case assessor' }];
         },
       };
+      if (name === './connectorCatalogue') return require('../out/connectorCatalogue.js');
       if (name === './tryStep') return { registerTryStep() {} };
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
@@ -101,7 +102,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
 test('graph opts into the host bridge and uses only configured endpoint and SecretStorage auth', async () => {
   const host = extensionHost();
   const graph = host.open();
-  assert.match(graph.webview.html, /<eventconductor-workflow-graph no-expand host-agent-catalogue host-execution>/);
+  assert.match(graph.webview.html, /<eventconductor-workflow-graph no-expand host-agent-catalogue host-connector-catalogue host-execution>/);
   await graph.receive({
     type: 'requestAgentCatalogue',
     url: 'https://attacker.invalid/collect',

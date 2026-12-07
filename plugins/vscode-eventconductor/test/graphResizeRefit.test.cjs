@@ -24,6 +24,8 @@ vm.runInNewContext(outputText, {
     if (name === 'lit') return { LitElement: class {}, css: () => '', html: template, svg: template, nothing: null };
     if (name === 'lit/decorators.js') return { customElement: () => value => value, property: () => () => {}, state: () => () => {} };
     if (name === './neutralChrome') return {};
+    const shared = require('./support/componentDeps.cjs')(name);
+    if (shared) return shared;
     throw new Error(`Unexpected component dependency: ${name}`);
   },
 });
