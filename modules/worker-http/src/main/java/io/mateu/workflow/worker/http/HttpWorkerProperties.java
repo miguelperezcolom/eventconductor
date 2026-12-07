@@ -73,6 +73,23 @@ public class HttpWorkerProperties {
     /** Largest response body read, in bytes; a larger one fails the step. */
     private long maxResponseBytes = 1_048_576;
 
+    /**
+     * Where {@code auth: { credential: NAME }} is resolved when no credential store runs in this process
+     * (a standalone HTTP worker): the engine's internal endpoint.
+     */
+    private Credentials credentials = new Credentials();
+
+    @Getter
+    @Setter
+    public static class Credentials {
+        /** The engine's base URL, e.g. {@code http://orchestrator:8080}; empty = no remote credentials. */
+        private String engineUrl;
+        /** Sent as {@code X-Service-Key}; must match the engine's {@code workflow.credentials.service-key}. */
+        private String serviceKey;
+        /** Longest a fetched credential is kept before asking again (a token's expiry shortens it). */
+        private Duration cacheTtl = Duration.ofMinutes(5);
+    }
+
     /** Timeouts for absolute URLs (a connection has its own). */
     private Duration connectTimeout = Duration.ofSeconds(5);
     private Duration readTimeout = Duration.ofSeconds(30);

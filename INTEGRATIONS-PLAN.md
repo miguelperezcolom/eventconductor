@@ -1,8 +1,30 @@
 # Plan: integrations — credentials, connectors, polling triggers, transforms and trying a step
 
-> Status: **DRAFT (2026-10-19)** — written to answer "could EventConductor cover n8n's use cases?".
-> §7 lists the open decisions with a recommendation each; nothing is implemented. One PR per phase;
-> each phase compiles and tests green on its own.
+> Status: **ACCEPTED (2026-12-06), ALL PHASES DONE (P1–P9, see §5 Final status)** — written 2026-10-19 to answer "could EventConductor cover n8n's use
+> cases?"; accepted as the roadmap of an **iPaaS built on top of EventConductor** (§0). Every §7
+> decision is resolved as recommended. One PR per phase; each phase compiles and tests green on its own.
+> Progress in §5.
+
+## 0. Layering — an iPaaS on top, the engine stays an engine
+
+EventConductor remains a general-purpose workflow engine. The integration platform is a layer above it,
+and the line between the two decides where each phase's code goes:
+
+- **Engine (`workflow-engine`, `shared`, `definition-analysis`)** gets only *generic primitives* that any
+  workflow benefits from and that need the step-over or the definition model: the `TRANSFORM` step and
+  the function library (P1), a credential-resolution **port** (P2), `errorWhen` / named errors on
+  `HTTP_CALL` (P4), the import hook that expands a connector operation into an `HTTP_CALL` (P4), the
+  trigger hook a poll feeds (P7), the try-a-step endpoint (P8).
+- **iPaaS layer (opt-in modules, nothing on the classpath = nothing changes)**: the credential store and
+  its OAuth2 flows (`integration-credentials`), the connector model, resolver and generator
+  (`integration-connectors`, Maven goal), the bundled connector pack (`connectors`), polling
+  (`http-poll@1` in `worker-http`, scheduler module), their admin pages, REST and MCP. Same pattern as
+  `worker-camel`, `worker-sql`, `trigger-files`: "the engine does not change" is the default answer.
+- **Already covered since this plan was written** (2.44–2.45): `worker-mail` (SMTP, so P6 no longer needs
+  one), `worker-sql`, `worker-files` + `trigger-files`, `worker-camel` + `trigger-camel` (Camel's
+  components as tasks and starting sources — the long tail of protocols a connector pack does not reach:
+  SFTP, JMS, AMQP, MQTT, SOAP…). Connectors (P4) stay the answer for *HTTP APIs* with typed operations;
+  Camel endpoints for everything that is not HTTP.
 
 ## 1. Goal
 
@@ -296,23 +318,132 @@ merged into the sample.
 
 ## 5. Phases (one PR each)
 
-- [ ] **P0 — Plan & decisions.** This document reviewed; §7 resolved.
-- [ ] **P1 — `TRANSFORM` + function library.** Small, independent, immediately useful; makes every later
-  phase's examples readable.
-- [ ] **P2 — Credential store.** Model, encryption, `CredentialKeyProvider`, jpa/memory, `{ credential }`
+- [x] **P0 — Plan & decisions.** This document reviewed; §7 resolved (2026-12-06); §0 layering added.
+- [x] **P1 — `TRANSFORM` + function library.** Small, independent, immediately useful; makes every later
+  phase's examples readable. *Done:* `TemplateFunctions` (shared), `LambdaGuard` + `FunctionLibrary` +
+  `TransformRules` (definition-analysis, shared with the Maven plugin), TRANSFORM resolved in the
+  step-over (`TransformResolver`), schema, graph, guide *Transforming Data*.
+- [x] **P2 — Credential store.** Model, encryption, `CredentialKeyProvider`, jpa/memory, `{ credential }`
   in auth, resolver chain, internal endpoint for kafka workers, admin UI page, REST, audit.
-- [ ] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
+  *Done:* module `integration-credentials` (envelope AES-256-GCM, master key / key rotation, JDBC with its
+  own migrations + memory, REST, audit, read-only MCP, store-fetched client-credentials tokens),
+  `CredentialResolver` port in `worker-api`, `auth: { credential }` in `worker-http` (always host-bound,
+  `HTTP_CREDENTIAL`), `RemoteCredentialResolver` for standalone workers, guide *Stored Credentials*.
+  *Deferred:* the console page — the console menu is static; it is built with P4's connector page, as one
+  opt-in "Integrations" menu contributed by the modules.
+- [x] **P3 — OAuth2 authorization code.** OAuth2 apps, consent flow and callback, engine-owned refresh,
   `NEEDS_REAUTH`, incidents.
-- [ ] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
+  *Done:* in `integration-credentials`: `OAuth2App` (configuration or store, client sealed), credential type
+  `oauth2-authorization-code` (also importable from an existing refresh token), `OAuth2Service` (consent start /
+  re-authorise, callback with hashed single-use expiring state bound to its starter, PKCE S256, code exchange),
+  engine-owned refresh under `CredentialRepository.locked` (JDBC: `SELECT … FOR UPDATE` in a REQUIRES_NEW
+  transaction; plus a per-node single flight), refresh-token rotation, short-lived tokens refreshed half-way,
+  `NEEDS_REAUTH` on `invalid_grant`/`invalid_client` with an incident-friendly `HTTP_CREDENTIAL` message, audit,
+  Micrometer counter + gauge, REST + read-only MCP, migration `V2__oauth2.sql`; unit tests against a local fake
+  provider (state/PKCE, rotation, 16-thread and two-node JDBC single refresh, reauth), e2e `OAuth2CredentialE2eTest`.
+  *Deferred:* the console page (with P4's "Integrations" menu: list, *New → app*, re-authorise button, NEEDS_REAUTH
+  badge); invalidating a cached access token when an API answers 401 before its expiry (today: used until
+  `refreshAt`); a signed browser-binding cookie for the callback when the console starts the flow from the browser.
+- [x] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
   named errors on `HTTP_CALL`, validation (engine + Maven plugin), graph, admin page, MCP.
-- [ ] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
-- [ ] **P6 — Bundled connector pack + `worker-mail`.** First wave (§3.2), each with an example definition.
-- [ ] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
+  *Done:* module `integration-connectors` (model, parser, versioned in-memory registry loaded from
+  `classpath*:connectors/**/*.ecconnector` — where P6's pack contributes — and `workflow.connectors.directories`;
+  `ConnectorResolver`; MCP `listConnectors` / `describeConnectorOperation`; read-only REST; `connector-schema.json`;
+  Slack and GitHub fixtures). Engine: `WorkflowDefinitionExpander` SPI run by `TaskReferenceResolver` on every import
+  path and by IDE test runs; `http.operation` / `operationTitle` / `input` (inputs rendered first, request templates
+  over them only, an input not given left out). `HTTP_CALL` `errorWhen` + named `errors` (worker-http) and
+  `auth: { credential, accepts }`. `ConnectorRules` in definition-analysis on the generic form, shared with
+  `eventconductor:validate` (`connectorsDirectory` + the plugin's classpath). Graph shows "Slack · Post a message".
+  Guide *Connectors*. *Deferred:* the console "Integrations" menu (Connectors + Credentials pages) — the menus are
+  annotation-built fields (`WorkflowAdminMenu`); making them contributable means moving them to Mateu's
+  `MenuSupplier`, which changes how the console shell routes and hydrates the engine's app (a UI change with its
+  own UI e2e), so it is its own PR; REST and MCP cover listing meanwhile. Connectors from git import (point
+  `workflow.connectors.directories` at a checkout meanwhile); IDE completion of `operation:` / `input:` keys.
+- [x] **P5 — OpenAPI generator.** Maven goal + CLI; fixtures.
+  *Done:* module `connector-generator` (Jackson + `definition-analysis`, no Spring): `OpenApiConnectorGenerator`
+  (operations from operationIds or method + path; inputs from path/query/header parameters and the JSON body's
+  top-level properties, form/text bodies as `bodyTemplate`; `baseUrl` from servers; `auth.types` + scopes from the
+  security schemes the kept operations require; outputs from the 2xx response, capped; named errors from 4xx;
+  filters by operation, tag, path; result checked by `ConnectorRules`), `SpecLoader` (file or URL; https and public
+  hosts only by default, manual redirects re-checked, size/time caps, local `$ref`s only), the `-cli` jar
+  (`connector import --spec … --id …`) and the Maven goal `eventconductor:generate-connector` (never overwrites
+  without `force`). Fixtures: petstore-style, OAuth2 (3.1) and API-key (JSON) documents with golden files; round
+  trip through `ConnectorParser` / `ConnectorResolver` / `HttpRequestRenderer`; an e2e importing a definition over
+  a generated connector and running it with a stored bearer credential. Guide section in *Connectors*, Maven
+  plugin reference. *Deferred:* a `urlEncode` function (or form-encoded `body` in `HTTP_CALL`) so form operations
+  encode values themselves — today the generated `bodyTemplate` sends them as given and the file says so;
+  multipart/binary bodies (left out, with a note); query arrays sent as one value (noted); Swagger 2.0 (refused:
+  convert first); merging a regenerated file into an edited one (regenerate elsewhere and diff).
+- [x] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
+  shipped in 2.44.0.)
+  *Done:* module `connectors` (resources only, `connectors/*.ecconnector`): Slack, Microsoft Teams (Graph),
+  Google Sheets, Gmail send, Jira Cloud, GitHub, Stripe — hand-written against each API (vendor error shapes as named
+  errors, rate limits retryable, Gmail send / Sheets append `retryOn: []`, Stripe form-encoded and made retry-safe
+  by the step's `Idempotency-Key`). An example definition per connector (`modules/connectors/examples`). Tests: every
+  file loads from the classpath as the engine loads it, passes `ConnectorRules`, `connector-schema.json` and
+  `eventconductor:validate`, unique `id@version`; every response rule evaluates on JSON/HTML/empty answers; every
+  example validates and expands through `ConnectorResolver`; rendered requests checked per vendor; e2e
+  `ConnectorPackE2eTest` (Stripe against a local stub; `workflow-e2e` now uses the pack's Slack instead of a
+  fixture). Generic additions: `urlEncode`, `formEncode`, `base64` in the function library (form bodies, path
+  segments, MIME encoded words). Guide *Connector Pack*; doc examples are checked against the pack.
+  *Deferred:* wiring into `dev-app` / the docker-compose orchestrator — neither has `integration-connectors` yet,
+  so it is not a one-line change (add both modules together when the Integrations menu lands). OAuth2-only setups
+  (Teams, Gmail, Sheets) wait for P3; a `bearer` credential with a token works meanwhile.
+- [x] **P7 — Polling triggers.** Model and rules, scheduler, `http-poll@1` in `worker-http`, state,
   back-off, incidents, Events page; dist test.
-- [ ] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
-- [ ] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
+  *Done:* `PollTrigger` on `EventTrigger` + `PollTriggerRules` (definition-analysis, shared with the Maven
+  plugin) + schema; `http-poll@1` (`HttpPollHandler`, reusing `HttpCallHandler.exchange`: guards, auth,
+  `{ credential }`); module `integration-polling` (scheduler as a `SchedulerPass`, claim + lease per trigger
+  row, cursor, hashed seen-items with retention, back-off, incident after `failure-threshold`, JDBC with its
+  own migrations + memory, REST list/run-now, gauge/counter); generic engine hooks: detached tasks
+  (`DetachedTasks`/`DetachedTaskHandler`, routed before any step lookup), `InboundEventService.receiveForTrigger`,
+  `TriggerHealthProvider` (Events page: status *Failing*, last poll summary); e2e embedded (memory + jpa
+  restart) and DIST-40 over Kafka; guide *Polling Triggers*.
+  *Deferred:* `operation:` polls against a connector (needs P4); a poll incident is on the Events page, log and
+  gauge, not on the process Incidents page (those are process-bound); MCP tools and a "poll now" button in the
+  console (REST only); passing the seen ids to the worker, so an API without a cursor that answers more than
+  `maxItems` still reaches the rest (today they are reached only as the cursor moves).
+- [x] **P8 — Try a step.** Endpoint and guards; IntelliJ and VS Code actions; samples sidecar.
+  *Done:* `POST /workflow/api/try/step` (`TryStepService`, engine) with render for HTTP_CALL / LLM_CALL /
+  PUBLISH_EVENT / TRANSFORM / RULE and execute for all but PUBLISH_EVENT; `TaskTrialRunner` port in `shared`,
+  served by `worker-api` (any registered task handler, through a `TaskDispatcher` whose sink keeps the answer)
+  and `rule-runtime`; `TaskContext.observe` for the request/response a handler exchanged (`worker-http`,
+  `worker-llm`); guards `workflow.try.enabled` / `required-roles` / `allow-unidentified` /
+  `rate-limit-per-minute`; on in `dev-app` and the compose demo; VS Code CodeLens + command and IntelliJ gutter
+  action + *Configure Test Engine*, samples sidecar `<name>.ec.samples.yaml` (created on demand), chain mode;
+  guide *Trying a Step*. *Deferred:* trying a poll trigger's call — P7 adds an entry point next to `tryStep`
+  that renders the poll request and runs `http-poll@1` through the same `TaskTrialRunner`; capturing a sample
+  from a real process run (*"the variables this step saw in process X"*) in the plugins.
+- [x] **P9 — Docs & examples.** Guides (*Credentials*, *Connectors*, *Polling*, *Transforming data*,
   *Trying a step*), "coming from n8n" page mapping nodes to steps, a gallery of example definitions,
   configuration and AI reference files, skill, CHANGELOG.
+  *Done:* integration branch with P1–P8 merged (conflicts resolved; `HttpCallHandler.exchange` now applies named
+  errors and `errorWhen` for calls and polls alike); full reactor + plugin suites green. Cross-phase seams: poll
+  triggers naming a connector `operation` (P7 × P4 — `ConnectorResolver` expands `poll.http`, shared
+  `HttpRequestRenderer.request`, plugin validation); trying a poll's call `POST /workflow/api/try/poll` and connector
+  expansion in try-a-step (P8 × P7/P4; `PollTaskRenderer` moved into the engine); generated form bodies through
+  `formEncode` (P5 × P6); the four modules in `dev-app` and the standalone orchestrator / compose demo (store off
+  without a master key; OAuth2 controllers guarded against component-scan double registration). Docs: guides
+  *Integrations* (overview), *Coming from n8n*, *Integration Examples* (three end-to-end definitions, validated),
+  sidebar group *Integrations (iPaaS)*, OAuth2 per connector in *Connector Pack*, poll-over-operation and try-poll
+  sections, configuration and AI reference files, skill, CHANGELOG consolidated. Owner decisions applied: a ▶ for
+  poll triggers in both IDE plugins (`/try/poll`, render and execute, a sample `cursor`); form bodies in declared
+  order (JEXL map literals are `LinkedHashMap`s, `formEncode` keeps insertion order).
+  *Deferred:* see the status table below.
+
+### Final status
+
+| Phase | Status | Deferred (each a follow-up) |
+|---|---|---|
+| P0+P1 — TRANSFORM, function library | Done | — |
+| P2 — Credential store | Done | Console page (with the Integrations menu) |
+| P3 — OAuth2 authorization code | Done | Console page; dropping a cached token on an early 401; signed browser-binding cookie for console-started flows |
+| P4 — Connectors | Done | Console "Integrations" menu (needs Mateu `MenuSupplier`); connectors from git import; IDE completion of `operation:` / `input:` |
+| P5 — OpenAPI generator | Done | Multipart/binary bodies; query arrays as one value; Swagger 2.0; merging a regenerated file into an edited one (form encoding: done in P9) |
+| P6 — Connector pack | Done | Second wave of connectors (wiring into dev-app/compose: done in P9) |
+| P7 — Polling triggers | Done | Poll incidents on the process Incidents page; MCP tools and a "poll now" console button; passing seen ids to the worker (`operation:` polls: done in P9) |
+| P8 — Try a step | Done | Capturing samples from a real process run (trying a poll over REST and a ▶ for poll triggers in the IDE plugins: done in P9) |
+| P9 — Docs, examples, integration | Done | — |
 
 MVP for a demo against n8n: P1, P2, P4 (with two or three hand-written connectors), P7, P8.
 
@@ -331,7 +462,7 @@ MVP for a demo against n8n: P1, P2, P4 (with two or three hand-written connector
 - **Multi-tenant credential sharing / RBAC per credential**: credentials are engine-wide, admin-managed
   in this plan.
 
-## 7. Decisions — OPEN (recommendation first)
+## 7. Decisions — RESOLVED 2026-12-06 (each as recommended, the first option)
 
 1. **Who refreshes OAuth2 tokens** — **the engine** (single refresher, row lock; workers receive access
    tokens only). *Alternative:* each worker refreshes — simpler in embedded, broken by refresh-token

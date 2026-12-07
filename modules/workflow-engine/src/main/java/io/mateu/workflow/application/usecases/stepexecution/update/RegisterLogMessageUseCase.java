@@ -20,7 +20,21 @@ public class RegisterLogMessageUseCase {
     final LogMessageRepository logMessageRepository;
     final ProcessRepository processRepository;
 
+    /** Optional (field-injected): a detached task's log line goes to its owner, not to a process log. */
+    io.mateu.workflow.application.detached.DetachedTaskReplies detachedTaskReplies;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDetachedTaskReplies(io.mateu.workflow.application.detached.DetachedTaskReplies detachedTaskReplies) {
+        this.detachedTaskReplies = detachedTaskReplies;
+    }
+
     public void handle(RegisterLogMessageCommand command) {
+        if (io.mateu.workflow.application.detached.DetachedTasks.isDetached(command.stepId())) {
+            if (detachedTaskReplies != null) {
+                detachedTaskReplies.routeLog(command.stepId(), command.messageType(), command.message());
+            }
+            return;
+        }
         var execution = repository.findById(command.stepId()).orElseThrow();
 
         logMessageRepository.save(new LogMessage(

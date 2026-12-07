@@ -1,0 +1,33 @@
+id: http-connector-stripe
+name: Hold an incidentals deposit through the bundled Stripe connector
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest checks in
+  - id: hold
+    type: HTTP_CALL
+    name: Hold the deposit
+    preconditionStepId: start
+    http:
+      operation: stripe/paymentIntents.create
+      # The connector's baseUrl is Stripe's; this connection points it at the test's local server.
+      connection: stripe-local
+      auth:
+        credential: stripe-hotel
+      input:
+        amount: "${depositCents}"
+        currency: eur
+        customer: "${customerId}"
+        paymentMethod: "${paymentMethodId}"
+        captureMethod: manual
+        description: "Incidentals deposit, booking ${bookingId}"
+        metadata:
+          bookingId: "${bookingId}"
+      output:
+        depositIntentId: paymentIntentId
+        depositStatus: status
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: hold

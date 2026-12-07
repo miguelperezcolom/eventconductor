@@ -1,5 +1,6 @@
 import * as http from "node:http";
 import * as https from "node:https";
+import type { TryPollRequest, TryStepRequest, TryStepResult } from "./trySteps";
 
 export interface EngineCredentials { authorization?: string; apiKey?: string; }
 export interface ProcessView {
@@ -95,6 +96,19 @@ export class EngineClient {
     return result;
   }
 
+  /**
+   * POST /workflow/api/try/step — render or execute one step outside any process; or, for a polling trigger's
+   * request (it names a `triggerId`), POST /workflow/api/try/poll — its call, starting nothing.
+   */
+  async tryStep(request: TryStepRequest | TryPollRequest, signal?: AbortSignal): Promise<TryStepResult> {
+    const poll = "triggerId" in request;
+    const result = await this.request<TryStepResult>("POST", poll ? "try/poll" : "try/step", request, signal);
+    if (typeof result?.outcome !== "string" || result.stepId !== (poll ? request.triggerId : request.stepId)) {
+      throw new EngineError("The engine returned an invalid try result.");
+    }
+    return result;
+  }
+
   private request<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const endpoint = new URL(`workflow/api/${path}`, this.endpoint);
     const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
@@ -136,6 +150,13 @@ export class EngineClient {
           try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* non-JSON errors remain generic */ }
           if (status === 403 && path === "test-runs") {
             finish(new EngineError("The engine refused the test run. The connection's identity needs a role listed in workflow.test-runs.required-roles.", status));
+          } else if (status === 403 && (path === "try/step" || path === "try/poll")) {
+            finish(new EngineError(typeof result?.detail === "string" ? result.detail
+              : "The engine refused the try. The connection's identity needs a role listed in workflow.try.required-roles.", status));
+          } else if (status === 404 && (path === "try/step" || path === "try/poll")) {
+            finish(new EngineError("Trying a step is unavailable. Update the engine and enable workflow.try.enabled=true on a development engine.", status));
+          } else if (status === 429) {
+            finish(new EngineError(typeof result?.detail === "string" ? result.detail : "Too many requests: wait a minute and try again.", status));
           } else if (status === 401 || status === 403) {
             finish(new EngineError("Engine access denied. Check the connection credentials and workflow permissions.", status));
           } else if (status === 404 && path === "test-runs") {

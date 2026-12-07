@@ -1,0 +1,138 @@
+# Stripe API — https://docs.stripe.com/api
+# A secret or restricted key (sk_… / rk_…) as a bearer credential. Requests are form-encoded
+# (application/x-www-form-urlencoded, nested members in brackets: metadata[bookingId]) — formEncode does that and
+# leaves out the inputs a step does not give. Amounts are integers in the currency's smallest unit (12000 = 120.00 EUR).
+#
+# Retries are safe: HTTP_CALL sends an Idempotency-Key header (the step execution's id) on every attempt, and
+# Stripe answers a repeated key with the first result instead of charging twice.
+# Errors: { "error": { "type", "code", "decline_code", "message" } } — 402 card errors (declined), 400 invalid
+# requests, 401 bad key, 404 unknown object, 409 idempotency conflicts, 429 rate limits (retried).
+id: stripe
+version: 1
+title: Stripe
+description: Customers, payment intents (charge or hold a card), captures, releases and refunds (Stripe API v1).
+docs: https://docs.stripe.com/api
+icon: stripe
+baseUrl: https://api.stripe.com/v1
+auth:
+  types: [bearer, basic]
+operations:
+  customers.create:
+    title: Create a customer
+    method: POST
+    path: /customers
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      email: { type: string }
+      name: { type: string }
+      phone: { type: string }
+      description: { type: string }
+      metadata: { type: object, description: "Your own keys, e.g. { guestId: G-42 }" }
+    bodyTemplate: "${formEncode({'email': email, 'name': name, 'phone': phone, 'description': description, 'metadata': metadata})}"
+    output:
+      customerId: { type: string, from: "body.id", description: "cus_…" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 400" }
+      authentication_failed: { when: "status == 401" }
+  paymentIntents.create:
+    title: Charge or hold a card
+    description: >-
+      Creates and confirms a payment intent for a saved payment method. With captureMethod manual the amount is
+      only held (a deposit, a pre-authorization) until paymentIntents.capture — or released by Stripe after 7 days.
+    method: POST
+    path: /payment_intents
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      amount: { type: integer, required: true, description: "In the smallest currency unit (cents)" }
+      currency: { type: string, required: true, description: "Three-letter ISO code, lower case: eur" }
+      customer: { type: string, description: "cus_…" }
+      paymentMethod: { type: string, description: "pm_… saved for the customer; with it, the intent is confirmed off-session" }
+      captureMethod: { type: string, default: automatic, description: "automatic (charge now) or manual (hold)" }
+      description: { type: string }
+      receiptEmail: { type: string }
+      metadata: { type: object }
+    bodyTemplate: "${formEncode({'amount': amount, 'currency': currency, 'customer': customer, 'payment_method': paymentMethod, 'confirm': paymentMethod == null ? null : true, 'off_session': paymentMethod == null ? null : true, 'capture_method': captureMethod, 'description': description, 'receipt_email': receiptEmail, 'metadata': metadata})}"
+    output:
+      paymentIntentId: { type: string, from: "body.id", description: "pi_…" }
+      status: { type: string, from: "body.status", description: "succeeded, requires_capture, requires_action, requires_payment_method…" }
+      clientSecret: { type: string, from: "body.client_secret", description: "For the customer's browser when status is requires_action" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      card_declined: { when: "status == 402" }
+      invalid_request: { when: "status == 400" }
+      authentication_failed: { when: "status == 401" }
+      idempotency_conflict: { when: "status == 409" }
+  paymentIntents.capture:
+    title: Capture a held amount
+    description: Charges a payment intent created with captureMethod manual — all of it, or less (the rest is released).
+    method: POST
+    path: /payment_intents/${paymentIntentId}/capture
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      paymentIntentId: { type: string, required: true }
+      amountToCapture: { type: integer, description: "Less than the hold; the whole hold when not given" }
+    bodyTemplate: "${formEncode({'amount_to_capture': amountToCapture})}"
+    output:
+      status: { type: string, from: "body.status" }
+      amountReceived: { type: integer, from: "body.amount_received" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 400" }
+      not_found: { when: "status == 404" }
+  paymentIntents.cancel:
+    title: Release a hold
+    description: >-
+      Cancels a payment intent that has not been captured — for a hold, the amount is released on the card at once
+      instead of after 7 days. Not a refund: a captured payment is refunded with refunds.create.
+    method: POST
+    path: /payment_intents/${paymentIntentId}/cancel
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      paymentIntentId: { type: string, required: true }
+      reason: { type: string, description: "duplicate, fraudulent, requested_by_customer or abandoned" }
+    bodyTemplate: "${formEncode({'cancellation_reason': reason})}"
+    output:
+      status: { type: string, from: "body.status", description: "canceled" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 400" }
+      not_found: { when: "status == 404" }
+  paymentIntents.retrieve:
+    title: Read a payment intent
+    method: GET
+    path: /payment_intents/${paymentIntentId}
+    input:
+      paymentIntentId: { type: string, required: true }
+    output:
+      status: { type: string, from: "body.status" }
+      amount: { type: integer, from: "body.amount" }
+      amountReceived: { type: integer, from: "body.amount_received" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      not_found: { when: "status == 404" }
+  refunds.create:
+    title: Refund a payment
+    description: Refunds a payment intent, in full or in part.
+    method: POST
+    path: /refunds
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      paymentIntentId: { type: string, required: true }
+      amount: { type: integer, description: "Part of the payment; all of it when not given" }
+      reason: { type: string, description: "duplicate, fraudulent or requested_by_customer" }
+      metadata: { type: object }
+    bodyTemplate: "${formEncode({'payment_intent': paymentIntentId, 'amount': amount, 'reason': reason, 'metadata': metadata})}"
+    output:
+      refundId: { type: string, from: "body.id", description: "re_…" }
+      status: { type: string, from: "body.status", description: "pending, succeeded, failed…" }
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      already_refunded: { when: "status == 400 && body.error.code == 'charge_already_refunded'" }
+      invalid_request: { when: "status == 400" }
+      not_found: { when: "status == 404" }

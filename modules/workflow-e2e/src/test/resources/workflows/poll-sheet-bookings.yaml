@@ -1,0 +1,34 @@
+id: poll-sheet-bookings
+name: Welcome the guests a partner adds to its Google Sheet
+version: 1
+triggers:
+  # A polling trigger over a connector operation: expanded on import into the plain request, like a step's.
+  - id: sheet-rows
+    poll:
+      every: PT5M
+      http:
+        operation: google-sheets/values.get
+        connection: partner-sheet
+        auth:
+          credential: partner-sheet
+        input:
+          spreadsheetId: partner-bookings
+          range: "Bookings!A2:C"
+      items: body.values
+      itemId: "${item[0]}"
+    businessKey: "sheet-booking-${data[0]}"
+    variables:
+      bookingId: "${data[0]}"
+      guest: "${data[1]}"
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: welcome
+    type: ACTION
+    name: Send the guest a welcome note
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: welcome

@@ -1,0 +1,79 @@
+# Generated from messaging-apikey.json (Guest Messaging 3.2, OpenAPI 3.0.1) by the EventConductor connector generator.
+# A starting point: this file is now the source of truth. Review it, keep the operations and
+# outputs your processes use, and give it a new version when a request or an output changes.
+#
+# Credentials (a step's auth: { credential: NAME } names one):
+#   - ApiKeyAuth: an api-key credential with header: X-Api-Key.
+#
+# Notes:
+#   - Operation OPTIONS /health is left out: HTTP_CALL does not send OPTIONS.
+#   - Operation 'getMessage': cookie parameter 'session' is left out (cookie parameters are not supported; it is required, so add it to headers by hand).
+#   - The reference 'common.yaml#/components/schemas/Message' points outside the document and is not followed: what it describes is left untyped.
+#   - Operation 'uploadAttachment' is left out: its request body (multipart/form-data) is not one HTTP_CALL sends — JSON, form and text bodies are; send it with a worker.
+
+id: guest-messaging
+version: 1
+title: Guest Messaging
+description: Send SMS and e-mail to guests. Keys are per property.
+baseUrl: https://messaging.example.net/api/v3
+auth:
+  types:
+    - api-key
+operations:
+  sendMessage:
+    title: Send a message
+    method: POST
+    path: /messages
+    headers:
+      Content-Type: application/x-www-form-urlencoded
+    input:
+      To:
+        type: string
+        required: true
+        description: "The guest's phone number, E.164."
+      Body:
+        type: string
+        required: true
+      StatusCallback:
+        type: string
+      ValidityPeriod:
+        type: integer
+    bodyTemplate: "${formEncode({'To': To, 'Body': Body, 'StatusCallback': StatusCallback, 'ValidityPeriod': ValidityPeriod})}"
+    output:
+      sid:
+        type: string
+        from: body.sid
+      status:
+        type: string
+        from: body.status
+      dateCreated:
+        type: string
+        from: "body['date-created']"
+    errors:
+      bad_request:
+        when: status == 400
+      rate_limited:
+        when: status == 429
+        retryable: true
+  getMessage:
+    method: GET
+    path: "/messages/${sid}"
+    input:
+      sid:
+        type: string
+        required: true
+    output:
+      result:
+        from: body
+        description: The response body.
+  sendEmail:
+    title: Send an e-mail
+    method: POST
+    path: /emails
+    input:
+      body:
+        description: The request body.
+    body: "${body}"
+  health:
+    method: GET
+    path: /health

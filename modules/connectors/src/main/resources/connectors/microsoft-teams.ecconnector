@@ -1,0 +1,89 @@
+# Microsoft Teams through Microsoft Graph v1.0 — https://learn.microsoft.com/graph/api/resources/teams-api-overview
+# Sending channel and chat messages needs DELEGATED permissions (ChannelMessage.Send, ChatMessage.Send): Graph
+# accepts application permissions on these endpoints only for migration. So the credential is a user's token —
+# an OAuth2 authorization-code credential (integrations P3), or a bearer token obtained for a service account.
+# Errors: { "error": { "code", "message" } } with 4xx/5xx; 429 and 503 carry Retry-After (throttling).
+id: microsoft-teams
+version: 1
+title: Microsoft Teams
+description: Post to Teams channels and chats, and reply in a channel thread (Microsoft Graph v1.0).
+docs: https://learn.microsoft.com/graph/api/channel-post-messages
+icon: microsoft-teams
+baseUrl: https://graph.microsoft.com/v1.0
+auth:
+  types: [oauth2-authorization-code, bearer]
+  scopes: [ChannelMessage.Send, ChatMessage.Send]
+operations:
+  channels.postMessage:
+    title: Post to a channel
+    description: Starts a new conversation in a channel.
+    method: POST
+    path: /teams/${teamId}/channels/${channelId}/messages
+    input:
+      teamId: { type: string, required: true, description: "The team's id (a GUID)" }
+      channelId: { type: string, required: true, description: "The channel's id (19:…@thread.tacv2)" }
+      content: { type: string, required: true, description: "The message; HTML when contentType is html" }
+      contentType: { type: string, default: html, description: "html or text" }
+      subject: { type: string, description: "A subject line for the conversation" }
+      importance: { type: string, description: "normal, high or urgent" }
+    body:
+      subject: "${subject}"
+      importance: "${importance}"
+      body:
+        contentType: "${contentType}"
+        content: "${content}"
+    successStatus: [201]
+    output:
+      messageId: { type: string, from: "body.id" }
+      webUrl: { type: string, from: "body.webUrl" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }
+  channels.replyToMessage:
+    title: Reply in a channel thread
+    method: POST
+    path: /teams/${teamId}/channels/${channelId}/messages/${messageId}/replies
+    input:
+      teamId: { type: string, required: true }
+      channelId: { type: string, required: true }
+      messageId: { type: string, required: true, description: "The id of the conversation's first message" }
+      content: { type: string, required: true }
+      contentType: { type: string, default: html, description: "html or text" }
+    body:
+      body:
+        contentType: "${contentType}"
+        content: "${content}"
+    successStatus: [201]
+    output:
+      messageId: { type: string, from: "body.id" }
+      webUrl: { type: string, from: "body.webUrl" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }
+  chats.postMessage:
+    title: Post to a chat
+    description: Sends a message to a one-on-one or group chat the signed-in user is a member of.
+    method: POST
+    path: /chats/${chatId}/messages
+    input:
+      chatId: { type: string, required: true, description: "The chat's id (19:…@thread.v2 or …@unq.gbl.spaces)" }
+      content: { type: string, required: true }
+      contentType: { type: string, default: html, description: "html or text" }
+      importance: { type: string, description: "normal, high or urgent" }
+    body:
+      importance: "${importance}"
+      body:
+        contentType: "${contentType}"
+        content: "${content}"
+    successStatus: [201]
+    output:
+      messageId: { type: string, from: "body.id" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }

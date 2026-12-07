@@ -35,6 +35,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Anything else fails it with code {@code HTTP_<status>} and the start of the body as the reason;
  *       an I/O error or timeout fails it with {@code HTTP_IO}. Whether the step's {@code retries} apply
  *       is {@code retryOn} (default {@code [5xx, io]}): a failure outside it is final.</li>
+ *   <li>Named {@code errors} are checked first, on any status, in order: the first whose {@code when} holds
+ *       fails the step with its name as the code (retried only with {@code retryable: true}). Then
+ *       {@code errorWhen}, on a response the status accepted, fails it with {@code HTTP_ERROR}, final.</li>
  *   <li>The step execution id goes out as {@code Idempotency-Key}, the same on every retry of the step,
  *       so a server that honours it applies a retried call once.</li>
  * </ul>
@@ -59,9 +62,22 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     private final OAuth2TokenCache tokens;
     private final HttpCallMetrics metrics;
     private final Map<String, HttpClient> clients = new ConcurrentHashMap<>();
+    /** Where {@code auth: { credential: NAME }} is resolved; null when no credential store is reachable. */
+    private final java.util.function.Supplier<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentials;
 
     public HttpCallHandler(HttpWorkerProperties properties, SecretResolver secrets, HostGuard hostGuard,
                            HttpCallMetrics metrics) {
+        this(properties, secrets, hostGuard, metrics, () -> null);
+    }
+
+    /**
+     * @param credentials the credential store's resolver — looked up at each call, so it may be registered
+     *                    after this handler; returning null means steps naming a credential fail
+     */
+    public HttpCallHandler(HttpWorkerProperties properties, SecretResolver secrets, HostGuard hostGuard,
+                           HttpCallMetrics metrics,
+                           java.util.function.Supplier<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentials) {
+        this.credentials = credentials == null ? () -> null : credentials;
         this.properties = properties;
         this.secrets = secrets;
         this.hostGuard = hostGuard;
@@ -76,6 +92,39 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (request == null || !request.isObject()) {
             throw new TaskFailure("HTTP_REQUEST", "the task carries no rendered HTTP request", false);
         }
+        var response = exchange(request, context, "HTTP_CALL");
+        return outputs(request.path("output"), response.context());
+    }
+
+    /**
+     * A response whose status is a success: the status, the headers as received, and the (capped) body.
+     */
+    public record Response(int status, Map<String, List<String>> headers, String body) {
+
+        /** {@code {status, headers, body}} — headers flattened to their first value, lower-case; body parsed when JSON. */
+        public Map<String, Object> context() {
+            var context = new LinkedHashMap<String, Object>();
+            context.put("status", status);
+            var flatHeaders = new LinkedHashMap<String, String>();
+            headers.forEach((name, values) -> flatHeaders.put(name.toLowerCase(), values.isEmpty() ? null : values.getFirst()));
+            context.put("headers", flatHeaders);
+            context.put("body", parsed(body));
+            return context;
+        }
+    }
+
+    /**
+     * Makes a rendered request — the host guard, the connection, the auth (profile, inline or stored credential,
+     * always bound to its hosts), the timeouts and the response cap — and returns the response when its status
+     * is a success ({@code successStatus}, default any 2xx) and no response rule fails it (named {@code errors},
+     * checked first on any status, and {@code errorWhen}). Every other outcome is a {@link TaskFailure}:
+     * a named error, {@code HTTP_ERROR}, {@code HTTP_<status>}, {@code HTTP_IO}, {@code HTTP_FORBIDDEN_HOST}, {@code HTTP_FORBIDDEN_AUTH},
+     * {@code HTTP_CREDENTIAL}, {@code HTTP_CONFIG} or {@code HTTP_REQUEST}. Shared by {@code http-call} and
+     * {@code http-poll}, so a poll goes through exactly the egress rules a call does.
+     *
+     * @param kind what is calling, for the log line ({@code HTTP_CALL}, {@code POLL})
+     */
+    public Response exchange(JsonNode request, TaskContext context, String kind) throws Exception {
         var retryOn = new ArrayList<String>();
         request.path("retryOn").forEach(node -> retryOn.add(node.asText()));
         if (retryOn.isEmpty() && request.path("retryOn").isMissingNode()) {
@@ -112,12 +161,19 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
 
         var started = System.nanoTime();
         HttpResponse<String> response;
+        var sent = new LinkedHashMap<String, Object>();
         try {
-            response = send(client, build(request, connection, uri, method, auth, timeout), timeout);
-            if (response.statusCode() == 401 && auth != null && "oauth2-client-credentials".equals(auth.profile().getType())) {
-                // The cached token may have been revoked or rotated: fetch a fresh one, once.
-                tokens.invalidate(auth.name());
-                response = send(client, build(request, connection, uri, method, auth, timeout), timeout);
+            try {
+                response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                if (response.statusCode() == 401 && auth != null && "oauth2-client-credentials".equals(auth.profile().getType())) {
+                    // The cached token may have been revoked or rotated: fetch a fresh one, once.
+                    tokens.invalidate(auth.name());
+                    response = send(client, build(request, connection, uri, method, auth, timeout, sent), timeout);
+                }
+            } finally {
+                if (context != null && !sent.isEmpty()) {
+                    context.observe("request", sent);
+                }
             }
         } catch (HttpTimeoutException e) {
             metrics.call(label, "timeout", System.nanoTime() - started);
@@ -129,15 +185,49 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var status = response.statusCode();
         var body = response.body();
         metrics.call(label, String.valueOf(status), System.nanoTime() - started);
-        log.info("HTTP_CALL {} {} → {} in {} ms (step {})", method, redacted(uri), status,
+        if (context != null) {
+            context.observe("response", observedResponse(status, response.headers().map(), body));
+        }
+        log.info("{} {} {} → {} in {} ms (step {})", kind, method, redacted(uri), status,
                 (System.nanoTime() - started) / 1_000_000, context == null ? null : context.stepId());
 
-        if (!isSuccess(status, request.path("successStatus"))) {
-            var excerpt = body.length() > REASON_BODY_CHARS ? body.substring(0, REASON_BODY_CHARS) + "…" : body;
-            throw failure("HTTP_" + status, method + " " + redacted(uri) + " answered " + status
-                    + (excerpt.isBlank() ? "" : ": " + excerpt), retryable(status, retryOn));
+        var excerpt = body.length() > REASON_BODY_CHARS ? body.substring(0, REASON_BODY_CHARS) + "…" : body;
+        var answered = method + " " + redacted(uri) + " answered " + status;
+        var responseContext = responseContext(status, response.headers().map(), body);
+        // Named errors first, on any status: an API's own error, told apart by name (a catch or an incident
+        // can tell channel_not_found from a 500), retried only when the rule says so.
+        var errors = request.path("errors");
+        if (errors.isObject()) {
+            for (var entry : errors.properties()) {
+                if (holds(entry.getValue().path("when").asText(null), responseContext, "errors." + entry.getKey() + ".when")) {
+                    throw failure(entry.getKey(), answered + ", which is error '" + entry.getKey() + "'"
+                            + (excerpt.isBlank() ? "" : ": " + excerpt), entry.getValue().path("retryable").asBoolean(false));
+                }
+            }
         }
-        return outputs(request.path("output"), status, response.headers().map(), body);
+        if (!isSuccess(status, request.path("successStatus"))) {
+            throw failure("HTTP_" + status, answered + (excerpt.isBlank() ? "" : ": " + excerpt), retryable(status, retryOn));
+        }
+        var errorWhen = text(request, "errorWhen");
+        if (errorWhen != null && holds(errorWhen, responseContext, "errorWhen")) {
+            throw failure("HTTP_ERROR", answered + " but errorWhen (" + errorWhen + ") holds"
+                    + (excerpt.isBlank() ? "" : ": " + excerpt), false);
+        }
+        return new Response(status, response.headers().map(), body);
+    }
+
+    /** Whether a response rule holds; a rule that cannot be evaluated is a definition error, final. */
+    private static boolean holds(String expression, Map<String, Object> context, String where) {
+        if (expression == null || expression.isBlank()) {
+            return false;
+        }
+        Object value;
+        try {
+            value = Templates.render("${" + expression + "}", context);
+        } catch (Templates.TemplateException e) {
+            throw new TaskFailure("HTTP_OUTPUT", where + ": " + e.getMessage(), false);
+        }
+        return Boolean.TRUE.equals(value) || "true".equals(value);
     }
 
     /** Sends the request and reads its (capped) body within {@code timeout} — headers and body. */
@@ -148,7 +238,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     }
 
     private HttpRequest build(JsonNode request, HttpWorkerProperties.Connection connection, URI uri, String method,
-                              ResolvedAuth auth, Duration timeout) throws IOException {
+                              ResolvedAuth auth, Duration timeout, Map<String, Object> sent) throws IOException {
         var builder = HttpRequest.newBuilder().timeout(timeout);
         var headers = new LinkedHashMap<String, String>();
         if (connection != null) {
@@ -165,10 +255,22 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             headers.put("Content-Type", "json".equals(text(request, "bodyKind")) ? "application/json" : "text/plain; charset=utf-8");
         }
         var target = uri;
+        var beforeAuth = new LinkedHashMap<>(headers);
         if (auth != null) {
             target = auth.apply(headers, uri);
         }
         headers.forEach(builder::header);
+        sent.clear();
+        sent.put("method", method);
+        // Query values may carry personal data, and an api-key profile may have put a key there.
+        sent.put("url", target.equals(uri) ? uri.toString() : redacted(target));
+        sent.put("headers", redactedHeaders(headers, beforeAuth));
+        if (auth != null) {
+            sent.put("auth", auth.name().startsWith("inline:") ? "inline" : auth.name());
+        }
+        if (body != null) {
+            sent.put("body", body);
+        }
         builder.uri(target);
         builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
@@ -208,6 +310,11 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (node.isTextual()) {
             return profile(node.asText());
         }
+        if (node.isObject() && node.has("credential")) {
+            var accepts = new java.util.ArrayList<String>();
+            node.path("accepts").forEach(type -> accepts.add(type.asText()));
+            return stored(node.path("credential").asText(), accepts);
+        }
         if (node.isObject()) {
             var inline = JSON.convertValue(node, HttpWorkerProperties.AuthProfile.class);
             return new ResolvedAuth("inline:" + node, inline, true);
@@ -232,10 +339,17 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
      * {@code workflow.http.credentials-to-any-host=true} lifts these limits.
      */
     String credentialRefusal(ResolvedAuth auth, HttpWorkerProperties.Connection connection, URI uri) {
+        var host = uri.getHost() == null ? "" : uri.getHost();
+        if (auth.stored != null) {
+            // A stored credential is bound to the hosts its owner listed, whatever the switches below say:
+            // through a connection or to an absolute URL, it goes to those hosts or nowhere.
+            return auth.stored.hosts().stream().anyMatch(pattern -> HostGuard.matches(pattern, host)) ? null
+                    : "credential '" + auth.stored.name() + "' may not be sent to host '" + host
+                            + "': it is bound to " + auth.stored.hosts();
+        }
         if (properties.isCredentialsToAnyHost()) {
             return null;
         }
-        var host = uri.getHost() == null ? "" : uri.getHost();
         var allowedHostsSet = hostGuard.restricted();
         var profile = auth.profile();
         if (!auth.fromDefinition) {
@@ -265,6 +379,48 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                 .anyMatch(value -> value != null && value.contains("${secret:"));
     }
 
+    /**
+     * A credential from the store, as headers-ready material. A missing, disabled or not-yet-authorised one
+     * is final (a person has to act); a store that cannot be reached is retried.
+     */
+    private ResolvedAuth stored(String name, List<String> accepts) {
+        var resolver = credentials.get();
+        if (resolver == null) {
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' cannot be resolved: no credential store"
+                    + " is configured (add integration-credentials beside the engine, or set"
+                    + " workflow.http.credentials.engine-url on a standalone worker)", false);
+        }
+        io.mateu.workflow.worker.api.credentials.CredentialAccess access;
+        try {
+            access = resolver.access(name);
+        } catch (io.mateu.workflow.worker.api.credentials.CredentialUnavailableException e) {
+            throw new TaskFailure("HTTP_CREDENTIAL", e.getMessage(), e.retryable());
+        }
+        if (!java.util.Set.of("basic", "bearer", "api-key").contains(access.type())) {
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' came back as '" + access.type()
+                    + "', which is not headers-ready material (basic, bearer, api-key)", false);
+        }
+        if (!accepts.isEmpty() && !accepts.contains(access.type())) {
+            // A connector says which credential types its API takes: an api-key sent to an OAuth2 API is refused here
+            // rather than by the API, and the operator sees which credential is the wrong kind.
+            throw new TaskFailure("HTTP_CREDENTIAL", "credential '" + name + "' is " + access.type()
+                    + " material, but this call accepts " + accepts, false);
+        }
+        var profile = new HttpWorkerProperties.AuthProfile();
+        profile.setType(access.type());
+        profile.setUsername(access.username());
+        profile.setPassword(access.password());
+        profile.setToken(access.token());
+        if (access.header() != null) {
+            profile.setHeader(access.header());
+        }
+        profile.setValue(access.value());
+        if (access.in() != null) {
+            profile.setIn(access.in());
+        }
+        return new ResolvedAuth("credential:" + name, profile, false, access);
+    }
+
     private ResolvedAuth profile(String name) {
         var profile = properties.getAuth().get(name);
         if (profile == null) {
@@ -280,11 +436,24 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         private final HttpWorkerProperties.AuthProfile profile;
         /** An inline block from the definition: its token endpoint is untrusted, like a URL. */
         private final boolean fromDefinition;
+        /** A credential from the store: its values are the material itself, never {@code ${secret:…}} references. */
+        private final io.mateu.workflow.worker.api.credentials.CredentialAccess stored;
 
         ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition) {
+            this(name, profile, fromDefinition, null);
+        }
+
+        ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition,
+                     io.mateu.workflow.worker.api.credentials.CredentialAccess stored) {
             this.name = name;
             this.profile = profile;
             this.fromDefinition = fromDefinition;
+            this.stored = stored;
+        }
+
+        /** A configured value through the secret resolver; a stored credential's value as it is. */
+        private String secret(String value) {
+            return stored != null ? value : secrets.resolve(value);
         }
 
         String name() {
@@ -300,11 +469,11 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                 switch (profile.getType() == null ? "none" : profile.getType()) {
                     case "none" -> { }
                     case "basic" -> headers.put("Authorization", "Basic " + java.util.Base64.getEncoder().encodeToString(
-                            (secrets.resolve(profile.getUsername()) + ":" + secrets.resolve(profile.getPassword()))
+                            (secret(profile.getUsername()) + ":" + secret(profile.getPassword()))
                                     .getBytes(StandardCharsets.UTF_8)));
-                    case "bearer" -> headers.put("Authorization", "Bearer " + secrets.resolve(profile.getToken()));
+                    case "bearer" -> headers.put("Authorization", "Bearer " + secret(profile.getToken()));
                     case "api-key" -> {
-                        var value = secrets.resolve(profile.getValue());
+                        var value = secret(profile.getValue());
                         if ("query".equals(profile.getIn())) {
                             var separator = uri.getRawQuery() == null ? "?" : "&";
                             return URI.create(uri + separator + URLEncoder.encode(profile.getHeader(), StandardCharsets.UTF_8)
@@ -313,8 +482,8 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                         headers.put(profile.getHeader(), value);
                     }
                     case "oauth2-client-credentials" -> headers.put("Authorization", "Bearer " + tokens.token(name,
-                            profile.getTokenUri(), secrets.resolve(profile.getClientId()),
-                            secrets.resolve(profile.getClientSecret()), profile.getScope(),
+                            profile.getTokenUri(), secret(profile.getClientId()),
+                            secret(profile.getClientSecret()), profile.getScope(),
                             fromDefinition ? hostGuard : null));
                     default -> throw new TaskFailure("HTTP_CONFIG", "unknown auth type '" + profile.getType() + "'", false);
                 }
@@ -357,17 +526,16 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         return new TaskFailure(code, reason, retryable);
     }
 
-    private Map<String, Object> outputs(JsonNode output, int status, Map<String, List<String>> headers, String body) {
+    /** What output and error rules read: {@code {status, headers, body}}, the body parsed when it is JSON. */
+    private static Map<String, Object> responseContext(int status, Map<String, List<String>> headers, String body) {
+        return new Response(status, headers, body).context();
+    }
+
+    private Map<String, Object> outputs(JsonNode output, Map<String, Object> context) {
         var result = new LinkedHashMap<String, Object>();
         if (!output.isObject()) {
             return result;
         }
-        var context = new LinkedHashMap<String, Object>();
-        context.put("status", status);
-        var flatHeaders = new LinkedHashMap<String, String>();
-        headers.forEach((name, values) -> flatHeaders.put(name.toLowerCase(), values.isEmpty() ? null : values.getFirst()));
-        context.put("headers", flatHeaders);
-        context.put("body", parsed(body));
         output.properties().forEach(entry -> {
             try {
                 result.put(entry.getKey(), Templates.render("${" + entry.getValue().asText() + "}", context));
@@ -378,7 +546,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         return result;
     }
 
-    private static Object parsed(String body) {
+    static Object parsed(String body) {
         var trimmed = body == null ? "" : body.strip();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
@@ -393,6 +561,43 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
     private static String text(JsonNode node, String field) {
         var value = node.path(field);
         return value.isMissingNode() || value.isNull() ? null : value.asText();
+    }
+
+    /** The value a trial shows instead of a credential. */
+    static final String REDACTED = "••••";
+
+    /**
+     * The headers as sent, for a trial run to show: every header the auth step added or changed, and every
+     * header whose name says it carries a credential, redacted.
+     */
+    static Map<String, String> redactedHeaders(Map<String, String> sent, Map<String, String> beforeAuth) {
+        var shown = new LinkedHashMap<String, String>();
+        sent.forEach((name, value) -> shown.put(name,
+                !java.util.Objects.equals(beforeAuth.get(name), value) || sensitiveHeader(name) ? REDACTED : value));
+        return shown;
+    }
+
+    static boolean sensitiveHeader(String name) {
+        var lower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("authorization") || lower.equals("proxy-authorization") || lower.equals("cookie")
+                || lower.contains("api-key") || lower.contains("apikey") || lower.contains("token")
+                || lower.contains("secret") || lower.contains("password") || lower.contains("signature");
+    }
+
+    /** The response as received, for a trial run to show: status, headers (no cookies) and the body, parsed when JSON. */
+    private static Map<String, Object> observedResponse(int status, Map<String, List<String>> headers, String body) {
+        var shown = new LinkedHashMap<String, Object>();
+        shown.put("status", status);
+        var flat = new LinkedHashMap<String, String>();
+        headers.forEach((name, values) -> {
+            if (name != null && !name.startsWith(":")) {
+                flat.put(name.toLowerCase(java.util.Locale.ROOT), name.equalsIgnoreCase("set-cookie") || sensitiveHeader(name)
+                        ? REDACTED : values.isEmpty() ? null : values.getFirst());
+            }
+        });
+        shown.put("headers", flat);
+        shown.put("body", parsed(body));
+        return shown;
     }
 
     /** The URL for logs and reasons, without its query string (which may carry personal data or keys). */

@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       definition and checked against the schema (its references may point at steps it does not show);</li>
  *   <li>an object whose keys are all top-level definition fields — merged into a minimal definition
  *       and fully checked;</li>
- *   <li>a list of {@code cron.yaml} / {@code events.yaml} entries, a form, a rule, a task contract —
+ *   <li>a list of {@code cron.yaml} / {@code events.yaml} entries, a form, a rule, a task contract, a connector —
  *       validated as that kind;</li>
  *   <li>anything else (application properties, REST bodies, ...) is not a definition and is skipped.</li>
  * </ul>
@@ -53,11 +53,30 @@ class AiReferenceExamplesTest {
             Pattern.DOTALL);
     private static final String SKIP_MARKER = "<!-- ec-example: skip -->";
 
-    private final SpecValidator validator = new SpecValidator();
+    private final SpecValidator validator = withThePack(new SpecValidator());
     private final ObjectMapper json = new ObjectMapper();
     private final YAMLMapper yaml = new YAMLMapper();
     private final Set<String> stepTypes = stepTypes();
     private final Set<String> topLevelFields = topLevelFields();
+
+    /**
+     * The bundled connector pack (modules/connectors), read from the repository — it cannot be a dependency of the
+     * plugin, whose tests it uses — so the docs can show its operations (stripe/paymentIntents.create) and have
+     * them checked.
+     */
+    private static SpecValidator withThePack(SpecValidator validator) {
+        var pack = REPO.resolve("modules/connectors/src/main/resources/connectors");
+        if (Files.isDirectory(pack)) {
+            try (Stream<Path> files = Files.list(pack)) {
+                for (Path file : files.filter(f -> f.toString().endsWith(".ecconnector")).sorted().toList()) {
+                    validator.addConnector(new YAMLMapper().readTree(file.toFile()));
+                }
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        return validator;
+    }
 
     record Example(Path file, int line, String lang, String body) {
         @Override
@@ -115,6 +134,7 @@ class AiReferenceExamplesTest {
             case FORM -> validator.validate(SpecValidator.Kind.FORM, node);
             case RULE -> validator.validate(SpecValidator.Kind.RULE, node);
             case TASK -> validator.validate(SpecValidator.Kind.TASK, node);
+            case CONNECTOR -> validator.validate(SpecValidator.Kind.CONNECTOR, node);
             case OTHER -> List.of();
         };
         assertThat(violations).as("violations of the example at " + example + ":\n" + example.body()).isEmpty();
@@ -133,7 +153,7 @@ class AiReferenceExamplesTest {
         }
     }
 
-    enum Kind { WORKFLOW, STEPS, DEFINITION_FIELDS, CRON, EVENTS, FORM, RULE, TASK, OTHER }
+    enum Kind { WORKFLOW, STEPS, DEFINITION_FIELDS, CRON, EVENTS, FORM, RULE, TASK, CONNECTOR, OTHER }
 
     private Kind classify(JsonNode node) {
         if (node.isObject()) {
@@ -148,6 +168,9 @@ class AiReferenceExamplesTest {
             }
             if (node.has("group") && node.has("id") && node.has("version")) {
                 return Kind.TASK;
+            }
+            if (node.has("operations") && node.has("baseUrl")) {
+                return Kind.CONNECTOR;
             }
             if (node.has("type") && (node.has("when") || node.has("rows"))) {
                 return Kind.RULE;
@@ -237,6 +260,14 @@ class AiReferenceExamplesTest {
     /** Doc pages whose examples are checked too (the ones the AI material leans on most). */
     static final List<String> DOC_PAGES = List.of(
             "doc/src/content/docs/guides/http-calls.md",
+            "doc/src/content/docs/guides/credentials.md",
+            "doc/src/content/docs/guides/connectors.md",
+            "doc/src/content/docs/guides/connector-pack.md",
+            "doc/src/content/docs/guides/integrations.md",
+            "doc/src/content/docs/guides/coming-from-n8n.md",
+            "doc/src/content/docs/guides/integration-examples.md",
+            "doc/src/content/docs/guides/polling-triggers.md",
+            "doc/src/content/docs/guides/trying-a-step.md",
             "doc/src/content/docs/guides/llm-calls.md",
             "doc/src/content/docs/guides/workflow-agents.md",
             "doc/src/content/docs/guides/ai-usage-and-cost.md",
@@ -247,6 +278,7 @@ class AiReferenceExamplesTest {
             "doc/src/content/docs/guides/request-response.md",
             "doc/src/content/docs/guides/why-a-process-engine.mdx",
             "doc/src/content/docs/guides/loops-and-multi-instance.md",
+            "doc/src/content/docs/guides/transforming-data.md",
             "doc/src/content/docs/workshop/00-setup.md",
             "doc/src/content/docs/workshop/01-first-flow.md",
             "doc/src/content/docs/workshop/02-one-booking-per-room.md",

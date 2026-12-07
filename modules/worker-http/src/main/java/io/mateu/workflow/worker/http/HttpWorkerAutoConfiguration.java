@@ -13,7 +13,7 @@ import java.net.InetAddress;
 import java.util.Map;
 
 /**
- * Registers the built-in {@code http-call@1} task wherever this module is on the classpath: the
+ * Registers the built-in {@code http-call@1} and {@code http-poll@1} tasks wherever this module is on the classpath: the
  * transport (worker-embedded in the engine's pod, worker-kafka in a worker deployment) collects it
  * like any task. {@code workflow.http.enabled=false} leaves it out.
  */
@@ -27,7 +27,8 @@ public class HttpWorkerAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public HttpCallHandler httpCallHandler(HttpWorkerProperties properties, Environment environment,
-                                           ObjectProvider<io.micrometer.core.instrument.MeterRegistry> registry) {
+                                           ObjectProvider<io.micrometer.core.instrument.MeterRegistry> registry,
+                                           ObjectProvider<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentialResolvers) {
         var secrets = new SecretResolver(secretLookup(properties, environment), properties.isSecretsFromEnvironment());
         var guard = new HostGuard(properties.getAllowedHosts(), InetAddress::getAllByName);
         var connectionOnly = connectionOnlyProfiles(properties);
@@ -36,7 +37,16 @@ public class HttpWorkerAutoConfiguration {
                     + " applied only through a connection; a step using one on an absolute url fails with"
                     + " HTTP_FORBIDDEN_AUTH. List where each may go in workflow.http.auth.<name>.hosts.", connectionOnly);
         }
-        return new HttpCallHandler(properties, secrets, guard, metricsFor(registry));
+        // A credential store in this process (integration-credentials) wins; otherwise the engine's endpoint,
+        // when one is configured. Looked up per call: the store may register after this handler.
+        var engineUrl = properties.getCredentials().getEngineUrl();
+        var remote = engineUrl == null || engineUrl.isBlank() ? null : new RemoteCredentialResolver(engineUrl,
+                properties.getCredentials().getServiceKey(), properties.getCredentials().getCacheTtl());
+        java.util.function.Supplier<io.mateu.workflow.worker.api.credentials.CredentialResolver> credentials = () -> {
+            var local = credentialResolvers.getIfAvailable();
+            return local != null ? local : remote;
+        };
+        return new HttpCallHandler(properties, secrets, guard, metricsFor(registry), credentials);
     }
 
     /** The named profiles that, as configured, can only be used through a connection. */
@@ -77,6 +87,20 @@ public class HttpWorkerAutoConfiguration {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public TaskRegistration httpCallTaskRegistration(HttpCallHandler handler, HttpWorkerProperties properties) {
         return new TaskRegistration<>("http-call", 1, properties.getTopic(), HttpCallHandler.Input.class,
+                (Class<Map<String, Object>>) (Class) Map.class, handler);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public HttpPollHandler httpPollHandler(HttpCallHandler http) {
+        return new HttpPollHandler(http);
+    }
+
+    /** {@code http-poll@1}: one run of a polling trigger, served beside {@code http-call@1}, on the same topic. */
+    @Bean
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public TaskRegistration httpPollTaskRegistration(HttpPollHandler handler, HttpWorkerProperties properties) {
+        return new TaskRegistration<>(HttpPollHandler.TASK, 1, properties.getTopic(), HttpPollHandler.Input.class,
                 (Class<Map<String, Object>>) (Class) Map.class, handler);
     }
 

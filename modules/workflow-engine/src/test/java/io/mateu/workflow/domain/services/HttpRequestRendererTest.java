@@ -49,4 +49,42 @@ class HttpRequestRendererTest {
                 Map.of("type", "bearer", "token", "${secret:T}"))))).isEmpty();
         assertThatThrownBy(() -> HttpRequestRenderer.render(STEP, PROCESS, "se")).hasMessageContaining("no http block");
     }
+
+    @Test
+    void withInputsTheRequestSeesOnlyThemAndAnInputNotGivenIsLeftOut() throws Exception {
+        // As a connector operation expands: templates over the inputs; the inputs over the process.
+        var process = Process.builder().id("p").businessKey("BK").variables(List.of(new Variable("id", "7"),
+                new Variable("thread_ts", "from-the-process"), new Variable("tags", "[\"vip\",\"late\"]"))).build();
+        var http = new HttpCall(null, "POST", "https://chat.example.com/rooms/${room}/messages", null,
+                Map.of("thread", "${thread_ts}", "lang", "${lang}"), Map.of("X-Room", "${room}"),
+                Map.of("text", "${text}", "thread_ts", "${thread_ts}", "tags", "${tags}", "meta", Map.of("by", "${author}")),
+                null, null, Map.of("ts", "body.ts"), null, null, "body.ok == false",
+                Map.of("gone", new HttpCall.NamedError("status == 410", false)), "chat@1/post", "Chat · Post",
+                Map.of("room", "R-${id}", "text", "Booking ${id} confirmed", "tags", "${tags}", "lang", "en"));
+
+        var rendered = JSON.readTree(HttpRequestRenderer.render(STEP.withHttp(http), process, "se-1"));
+
+        assertThat(rendered.path("url").asText()).isEqualTo("https://chat.example.com/rooms/R-7/messages");
+        assertThat(rendered.path("query").toString()).isEqualTo("{\"lang\":\"en\"}");
+        assertThat(rendered.path("headers").path("X-Room").asText()).isEqualTo("R-7");
+        assertThat(JSON.readTree(rendered.path("body").asText()))
+                .isEqualTo(JSON.readTree("{\"text\":\"Booking 7 confirmed\",\"tags\":[\"vip\",\"late\"],\"meta\":{}}"));
+        assertThat(rendered.path("errorWhen").asText()).isEqualTo("body.ok == false");
+        assertThat(rendered.path("errors").path("gone").path("when").asText()).isEqualTo("status == 410");
+        assertThat(rendered.path("operation").asText()).isEqualTo("chat@1/post");
+        assertThat(rendered.has("input")).isFalse();
+    }
+
+    @Test
+    void problemsCoverInputsAndErrorRules() {
+        var http = new HttpCall(null, null, "https://x", null, null, null, null, null, null, null, null, null,
+                "body.ok ==", Map.of("e", new HttpCall.NamedError("status ==", null)), null, null, Map.of("a", "${id +}"));
+        assertThat(HttpRequestRenderer.problems(STEP.withHttp(http)))
+                .anyMatch(p -> p.contains("http.input.a"))
+                .anyMatch(p -> p.contains("http.errorWhen"))
+                .anyMatch(p -> p.contains("http.errors.e.when"));
+        var unexpanded = new HttpCall(null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, "slack/chat.postMessage", null, Map.of());
+        assertThat(HttpRequestRenderer.problems(STEP.withHttp(unexpanded))).anyMatch(p -> p.contains("was not expanded"));
+    }
 }

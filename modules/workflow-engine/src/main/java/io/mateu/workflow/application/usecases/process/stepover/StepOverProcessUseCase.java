@@ -65,6 +65,10 @@ public class StepOverProcessUseCase {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     io.mateu.workflow.infra.config.EventDestinationsProperties eventDestinations;
 
+    /** Re-keys message waits after a TRANSFORM writes variables; optional so hand-built instances (tests) still work. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.MessageSubscriptionService messageSubscriptionService;
+
     @org.springframework.beans.factory.annotation.Value("${workflow.mode:embedded}")
     String mode = "embedded";
 
@@ -158,6 +162,9 @@ public class StepOverProcessUseCase {
         // Resolve any REPLY step that just started: its payload is computed from the process as it
         // stands and recorded on it, in this same transaction, so the reply commits with the
         // transition that produced it.
+        // Any TRANSFORM that just started: its variables are rendered and written to the process here,
+        // in this same transaction, before anything that reads them.
+        boolean transformed = resolveTransformSteps(result.getUpdatedProcess(), result.getStepsToSave());
         boolean replied = resolveReplySteps(result.getUpdatedProcess(), result.getStepsToSave());
         // And any PUBLISH_EVENT: its event is rendered here and its publish-event task rides this
         // transaction into the outbox — dispatched if and only if the step started.
@@ -176,7 +183,7 @@ public class StepOverProcessUseCase {
         // memory mode a save acts on its events at once, and an embedded worker answering inline would
         // otherwise drive the process on between two of these saves and have the second overwrite it.
         final var outcome = result;
-        final boolean repliedNow = replied;
+        final boolean repliedNow = replied || transformed;
         io.mateu.workflow.application.services.DeferredEvents.batch(() -> {
             if (outcome.getUpdatedProcess() != process || repliedNow || continuation != null) {
                 processRepository.save(outcome.getUpdatedProcess());
@@ -207,6 +214,10 @@ public class StepOverProcessUseCase {
             // or only cancelled is read off the parent's state (an END with compensateAbandoned that
             // completed in this very pass, a sibling iteration that failed), which must be complete.
             outcome.getStepsToSave().forEach(cancelChildProcessService::stepReachedTerminalStatus);
+            // The variables a TRANSFORM just wrote may be the ones a waiting WAIT_FOR_MESSAGE correlates on.
+            if (transformed && messageSubscriptionService != null) {
+                messageSubscriptionService.rearm(outcome.getUpdatedProcess());
+            }
         });
 
         // The UNLOCK steps above are persisted now; wake whoever they handed the lock to.
@@ -409,6 +420,42 @@ public class StepOverProcessUseCase {
             stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
         }
         return recorded;
+    }
+
+    /**
+     * Completes each TRANSFORM step that {@code start()} just moved to PENDING this pass: renders its
+     * {@code set}, writes the variables and removes the {@code unset} ones, all or nothing. A value that
+     * cannot be rendered fails the step (retries, compensation and incidents apply as to any failure).
+     *
+     * @return whether the process's variables changed (it must then be saved)
+     */
+    private boolean resolveTransformSteps(Process process, List<StepExecution> stepsToSave) {
+        boolean changed = false;
+        for (var stepExecution : stepsToSave) {
+            if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
+                continue;
+            }
+            var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+            if (!StepType.TRANSFORM.equals(step.type())) {
+                continue;
+            }
+            var result = io.mateu.workflow.domain.services.TransformResolver.resolve(step, process, stepExecution.id());
+            if (result.error() != null) {
+                log.warn("TRANSFORM step {} of process {} failed: {}", step.id(), process.getId(), result.error());
+                stepExecution.logError("TRANSFORM step " + step.name() + ": " + result.error());
+                stepExecution.updateStatus(StepExecutionStatus.ERROR);
+                continue;
+            }
+            process.updateVariables(result.written());
+            process.removeVariables(result.removed());
+            stepExecution.logInfo("TRANSFORM step " + step.name() + " wrote "
+                    + (result.written().isEmpty() ? "no variables" : String.join(", ",
+                    result.written().stream().map(io.mateu.workflow.domain.aggregates.Variable::name).toList()))
+                    + (result.removed().isEmpty() ? "" : " and removed " + String.join(", ", result.removed())) + ".");
+            stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
+            changed = true;
+        }
+        return changed;
     }
 
     /**

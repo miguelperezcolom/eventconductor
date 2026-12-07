@@ -867,6 +867,31 @@ Semantics:
 
 ---
 
+## TRANSFORM
+
+Computes process variables from the process's state, with no worker: the step completes in the step-over that reaches it, like `REPLY`. See [Transforming Data](/guides/transforming-data/).
+
+```yaml
+- id: shape
+  type: TRANSFORM
+  name: Prepare the summary
+  preconditionStepId: fetch
+  set:
+    total: "${sum(items, i -> i.price * i.qty)}"
+    title: "Order ${orderId} · ${formatDate(placedAt, 'dd MMM yyyy')}"
+  unset: [rawResponse]
+```
+
+**Fields** (at least one): `set` — variable name → [payload template](/guides/payload-templates/), with the [function library](/guides/transforming-data/#the-function-library); `unset` — variables to remove, after `set`.
+
+Semantics:
+
+- **All or nothing.** Every value is rendered before any is written. A value that fails or renders to `null` fails the step (`ERROR`) and writes nothing.
+- Lists and maps are stored as JSON text, numbers and booleans as their text — as a worker's output would be.
+- Names are identifiers, not `__*`, `process`, `step`, `now` or `businessKey`; not both set and unset. No `forEach` (map over the list inside `set`). Checked on import and by the Maven plugin.
+
+---
+
 ## PUBLISH_EVENT
 
 Publish a domain event from the process's state, without a worker. See [Publishing Domain Events](/guides/publishing-events/).

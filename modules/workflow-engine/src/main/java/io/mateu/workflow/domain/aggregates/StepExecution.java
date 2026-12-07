@@ -936,6 +936,11 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // No worker: the orchestration ends the process here as an END does, and the step-over starts
             // the next run of the chain in the same transaction (StepOverProcessUseCase#continueAsNew).
             send(new TaskLogEmitted(id, MessageType.Info, "CONTINUE_AS_NEW step " + step.name() + " reached."));
+        } else if (StepType.TRANSFORM.equals(step.type())) {
+            // No worker, as for a REPLY: the step stays PENDING and the step-over use case, which holds
+            // the process, renders `set`, writes the variables and completes the step in the same
+            // transaction (StepOverProcessUseCase#resolveTransformSteps).
+            send(new TaskLogEmitted(id, MessageType.Info, "TRANSFORM step " + step.name() + " reached."));
         } else if (StepType.REPLY.equals(step.type())) {
             // A reply involves no worker: the step stays PENDING and the step-over use case, which
             // holds the process as well as the step, computes the payload, records it on the

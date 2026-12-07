@@ -59,6 +59,10 @@ public class EventTriggerService {
     @org.springframework.beans.factory.annotation.Value("${workflow.security.flow-authorization.enabled:false}")
     boolean flowAuthorizationEnabled;
 
+    /** How the triggers that run on their own (polls) are doing; optional, field-injected. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.TriggerHealthProvider> healthProviders;
+
     /** The same service judging callers as {@code enabled} says — for tests. */
     public EventTriggerService withFlowAuthorization(boolean enabled) {
         this.flowAuthorizationEnabled = enabled;
@@ -127,13 +131,17 @@ public class EventTriggerService {
      * @param declaredIn   exactly where
      * @param duplicateOf  where the owner of its id is declared, for a file entry that never fires; null otherwise
      * @param editable     whether it can be edited and deleted here (only what was created here)
+     * @param poll         a polling trigger's poll; null for an event trigger
+     * @param health       how a trigger that runs on its own (a poll) is doing; null when nothing reports it
      */
     public record TriggerView(String workflowId, String workflowName, String triggerId, String destination,
                               String topic, String type, String filter, String businessKey,
                               Map<String, Object> variables, String workflowStatus, boolean workflowPaused,
                               boolean paused, Instant pausedAt, String pausedBy, TriggerState state,
                               String origin, String source, String sourceLabel, String declaredIn, String duplicateOf,
-                              boolean editable, io.mateu.workflow.domain.aggregates.StartPolicy startPolicy) {
+                              boolean editable, io.mateu.workflow.domain.aggregates.StartPolicy startPolicy,
+                              io.mateu.workflow.domain.aggregates.PollTrigger poll,
+                              io.mateu.workflow.application.out.TriggerHealthProvider.TriggerHealth health) {
 
         /** The key the trigger's pause is kept under: {@code <workflow>/<trigger>}. */
         public String key() {
@@ -254,6 +262,10 @@ public class EventTriggerService {
         var entry = EventTriggerCatalog.owner(catalog(), workflowId, triggerId)
                 .orElseThrow(() -> new UnknownTriggerException(workflowId, triggerId));
         var trigger = entry.trigger();
+        if (trigger.polls()) {
+            return "# Polling trigger '" + trigger.id() + "' is declared in the definition of '" + workflowId
+                    + "' (an events.yaml holds event triggers only).\n";
+        }
         var yaml = new StringBuilder()
                 .append("# events.yaml next to the workflow definitions. Once imported, this entry owns trigger '")
                 .append(trigger.id()).append("' of workflow '").append(workflowId).append("'.\n")
@@ -416,7 +428,17 @@ public class EventTriggerService {
                 definition.status().name(), definition.paused(), pause != null,
                 pause == null ? null : pause.pausedAt(), pause == null ? null : pause.pausedBy(), state,
                 entry.origin().name(), entry.source(), entry.sourceLabel(), entry.declaredIn(), entry.duplicateOf(),
-                entry.editable(), trigger.startPolicy());
+                entry.editable(), trigger.startPolicy(), trigger.poll(), healthOf(definition.id(), trigger.id()));
+    }
+
+    private io.mateu.workflow.application.out.TriggerHealthProvider.TriggerHealth healthOf(String workflowId, String triggerId) {
+        if (healthProviders == null) {
+            return null;
+        }
+        return healthProviders.orderedStream()
+                .map(provider -> provider.health(workflowId, triggerId))
+                .flatMap(java.util.Optional::stream)
+                .findFirst().orElse(null);
     }
 
     private List<WorkflowDefinition> definitions() {

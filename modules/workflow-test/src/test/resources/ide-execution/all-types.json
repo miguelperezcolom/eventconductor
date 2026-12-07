@@ -148,11 +148,12 @@
         "bookingId"
       ]
     },
+    {"id":"shape","type":"TRANSFORM","name":"Shape","preconditionStepId":"reply","set":{"itemCount":"${count(items)}"}},
     {
       "id": "unlock",
       "type": "UNLOCK",
       "name": "unlock",
-      "preconditionStepId": "reply",
+      "preconditionStepId": "shape",
       "lockName": "synthetic-test",
       "lockKey": "bookingId"
     },

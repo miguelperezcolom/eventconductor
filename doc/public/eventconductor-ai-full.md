@@ -216,6 +216,7 @@ host (`--ec-*` tokens).
 | send a request AND wait for its reply | `awaitReply` on `HTTP_CALL` / `PUBLISH_EVENT` (never request → separate WAIT_FOR_MESSAGE) |
 | emit a domain event | `PUBLISH_EVENT` (`event: {destination, type, payload}`) |
 | start on a domain event / webhook | definition `triggers` (or `events.yaml`) |
+| start once per new row/record of an API that cannot push | a trigger with `id` + `poll: {every (≥PT10S), http (an HTTP_CALL http block, no output/retryOn — or a connector `operation` + `input`, expanded on import like a step's), items? (JEXL over {status,headers,body,cursor}), itemId (template over `item`), cursor? (template over `items`/`status`/`headers`/`body`/`cursor`), initial?: skip\|start, maxItems?}` — no destination/type; the item is `data`; module `integration-polling`, executed by the HTTP worker as `http-poll@1` (the engine never calls out); each item once (seen-items table + receipts), back-off and an incident after `workflow.poll.failure-threshold` failures. Guide: guides/polling-triggers |
 | start on a schedule | `schedules` / `cronExpression` (or `cron.yaml`) |
 | caller waits for the answer over HTTP | `syncInvocation.enabled` + a `REPLY` step |
 | change a running process with validation and an answer | definition `updates` (+ update-with-start) |
@@ -445,6 +446,15 @@ No worker. `LOCK` takes the named per-key lock — `lockName` (the domain, defau
 ```
 No worker. Records the process's reply — `replyVariables` (a JSON object of those variables) or `replyExpression` (a JEXL value, e.g. `{'bookingId': bookingId, 'status': 'CONFIRMED'}`); neither = `{}` — on the process, in the same transaction, and completes; the flow carries on (an early REPLY answers while the saga continues). **At most one per run**: two REPLY steps must be on different branches of a dominating `CHOICE` (or a step's normal vs timeout route); validated on import and by the Maven plugin. Not allowed as a compensation step or injected by DYNAMIC. A reply that cannot be computed, or exceeds `workflow.sync.max-reply-bytes`, fails the step. Used with the definition-level `syncInvocation` (§3) and the invocation API: `POST /workflow/api/definitions/{id}/invocations` (`Idempotency-Key` required, `Prefer: wait=N`) → 200 reply / 202 + `Location` / 502 failure outcome; `Accept: text/event-stream` for progress events. See guides/synchronous-invocation.
 
+### TRANSFORM — compute variables, no worker
+```json
+{ "id": "shape", "type": "TRANSFORM", "name": "Prepare the summary", "preconditionStepId": "fetch",
+  "set": { "total": "${sum(items, i -> i.price * i.qty)}", "vipItems": "${filter(items, i -> i.price > 100)}",
+           "title": "Order ${orderId} · ${formatDate(placedAt, 'dd MMM yyyy')}" },
+  "unset": ["rawResponse"] }
+```
+No worker. `set` is variable name → payload template (a leaf that is one `${…}` keeps its type; lists/maps are stored as JSON text); `unset` removes variables after `set`; at least one. Completes in the step-over that reaches it (like REPLY), all or nothing: a value that fails or renders to `null` fails the step and writes nothing. Names: identifiers, not `__*`, `process`, `step`, `now`, `businessKey`; not in both; no `forEach` (map inside `set`). **Function library**, in every template and guard, no prefix: `map filter find count sum min max sortBy groupBy distinct flatten chunk join keys values pick omit merge formatDate parseDate addDuration lower upper trim split regexReplace jsonParse jsonStringify urlEncode formEncode base64 uuid`; a variable holding JSON text is read as a list/map. Lambdas (`i -> …`) only as arguments of these functions — anywhere else refused on import and by the Maven plugin. See guides/transforming-data.
+
 ### PUBLISH_EVENT — publish a domain event
 ```json
 { "id": "announce", "type": "PUBLISH_EVENT", "name": "Booking confirmed", "preconditionStepId": "confirm",
@@ -461,7 +471,7 @@ No worker to write. The engine renders and checks the event when the step starts
   "http": { "connection": "payments", "method": "POST", "path": "/charges/${bookingId}",
             "body": { "amount": "${amount * 1}" }, "output": { "chargeId": "body.id" } } }
 ```
-The engine renders the request (templates in url/path, query, headers, body) and dispatches the built-in task `http-call@1` (library `worker-http`: embedded in the engine's pod, or topic `http-calls` served by the orchestrator itself — optionally by `http-worker-standalone-app` instead). `successStatus` (default 2xx) completes and maps `output` (JEXL over `{status, headers, body}`) into variables; otherwise `HTTP_<status>` / `HTTP_IO`, retried only if `retryOn` (default `[5xx, io]`) covers it — a 4xx is final and compensation runs. `Idempotency-Key` = step execution id, the same on every retry of the step (a connection renames it or turns it off with `idempotency-header: none`); a step `headers` entry with the **exact same name** replaces it — use a business key (`"${businessKey}-${room.number}"`) to also cover retry-from-step, restarts and the same request arriving as a new process. Without key support in the target: look up first (`GET` with `successStatus: [200, 404]` → `CHOICE`; racy only under concurrent attempts). Compensations must be idempotent too: address the resource by the business key and accept `404`. Guide: guides/http-calls (Not creating duplicates in the target system). Auth: named profile (`workflow.http.auth.<name>`) or inline with `${secret:NAME}` credentials only; absolute URLs subject to `workflow.http.allowed-hosts` and never internal addresses. Credentials are bound to hosts: a named profile reaches an absolute URL only when its host is in the profile's `hosts` (or `allowed-hosts` is set), else only through a connection; inline `${secret:…}` credentials reach an absolute URL only when `allowed-hosts` is set; otherwise `HTTP_FORBIDDEN_AUTH` (`workflow.http.credentials-to-any-host=true` lifts it).
+The engine renders the request (templates in url/path, query, headers, body) and dispatches the built-in task `http-call@1` (library `worker-http`: embedded in the engine's pod, or topic `http-calls` served by the orchestrator itself — optionally by `http-worker-standalone-app` instead). `successStatus` (default 2xx) completes and maps `output` (JEXL over `{status, headers, body}`) into variables; otherwise `HTTP_<status>` / `HTTP_IO`, retried only if `retryOn` (default `[5xx, io]`) covers it — a 4xx is final and compensation runs. `Idempotency-Key` = step execution id, the same on every retry of the step (a connection renames it or turns it off with `idempotency-header: none`); a step `headers` entry with the **exact same name** replaces it — use a business key (`"${businessKey}-${room.number}"`) to also cover retry-from-step, restarts and the same request arriving as a new process. Without key support in the target: look up first (`GET` with `successStatus: [200, 404]` → `CHOICE`; racy only under concurrent attempts). Compensations must be idempotent too: address the resource by the business key and accept `404`. Guide: guides/http-calls (Not creating duplicates in the target system). `errorWhen` (a JEXL over `{status, headers, body}`) fails a response the status accepted (`HTTP_ERROR`, final); named `errors: { channel_not_found: { when: "body.error == 'channel_not_found'", retryable: false } }` are checked first on any status and fail the step with the name as the code. Auth: named profile (`workflow.http.auth.<name>`) or inline with `${secret:NAME}` credentials only; absolute URLs subject to `workflow.http.allowed-hosts` and never internal addresses. Credentials are bound to hosts: a named profile reaches an absolute URL only when its host is in the profile's `hosts` (or `allowed-hosts` is set), else only through a connection; inline `${secret:…}` credentials reach an absolute URL only when `allowed-hosts` is set; otherwise `HTTP_FORBIDDEN_AUTH` (`workflow.http.credentials-to-any-host=true` lifts it).
 
 ### LLM_CALL — ask a language model
 ```json
@@ -1177,6 +1187,51 @@ and rate-limit permits.
   `url` only when the host is in `workflow.http.auth.<name>.hosts` (or `workflow.http.allowed-hosts` is set);
   inline `${secret:…}` on an absolute URL needs `allowed-hosts`; else the step fails `HTTP_FORBIDDEN_AUTH`
   (non-retryable). Internal addresses are always refused for absolute URLs (`HTTP_FORBIDDEN_HOST`).
+  **Stored credentials** (module `integration-credentials`): `auth: { credential: NAME }` names a credential an
+  operator created at runtime (`/workflow/api/credentials`; MCP `listCredentials` is read-only) — encrypted under
+  `workflow.credentials.master-key`, always bound to its `hosts`, audited, rotated without a redeploy. Missing,
+  disabled or no store → `HTTP_CREDENTIAL` (non-retryable; an unreachable store is retried).
+  **OAuth2 authorization code** (same module): an OAuth2 app (`/workflow/api/oauth2/apps` or
+  `workflow.credentials.oauth2.apps.<name>`) plus a person's consent (`POST /workflow/api/oauth2/authorizations`
+  → open `authorizationUrl`; callback `GET /workflow/oauth2/callback`; state single-use + PKCE) make an
+  `oauth2-authorization-code` credential, named like any other. The engine refreshes it (one node at a time,
+  rotated refresh tokens kept); workers receive only the access token. A refused refresh → `NEEDS_REAUTH`: steps
+  fail final with `HTTP_CREDENTIAL` until `POST /workflow/api/credentials/{name}/reauthorize`, then retry.
+  **Connectors** (module `integration-connectors`): an `.ecconnector` file (id, version, `baseUrl`, `auth.types`,
+  `operations` with typed `input`, request templates over the inputs only, `output: { name: { from } }`, `errorWhen`,
+  `errors`) loaded from classpath `connectors/**` and `workflow.connectors.directories`. A step names
+  `http.operation: <connector>[@<version>]/<operation>` with `input` (templates over the process), optional `auth`,
+  `connection` (replaces the base URL), `output` (`var: <output name>` or a JEXL); it is expanded on import into the
+  plain request, pinned (`slack@1/...`), and `auth: { credential }` gains `accepts` (the connector's credential
+  types). Required/unknown inputs are checked at import and by `eventconductor:validate`. MCP `listConnectors`,
+  `describeConnectorOperation`; REST `GET /workflow/api/connectors`. Guide: guides/connectors.
+  Generate one from OpenAPI 3.x: `mvn io.mateu.workflow:workflow-maven-plugin:generate-connector
+  -Deventconductor.connector.spec=openapi.yaml -Deventconductor.connector.id=acme
+  -Deventconductor.connector.operations=a,b` (or `java -jar connector-generator-<v>-cli.jar --spec … --id …`) writes an
+  editable `src/main/resources/connectors/<id>.ecconnector` (operations from operationIds, inputs from parameters and
+  the JSON body's properties, `baseUrl` from servers, `auth.types` from security schemes, outputs from the 2xx
+  response, named errors from 4xx); never overwrites without `force`; URLs: https and public hosts only by default.
+  **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
+  users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
+  user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),
+  `jira` (issues.create/get/comment/transition/search; `site` input), `github` (issues.create/comment/update,
+  actions.dispatchWorkflow), `stripe` (customers.create, paymentIntents.create/capture/cancel/retrieve,
+  refunds.create; form-encoded, `Idempotency-Key` makes retries safe). Gmail send and Sheets append are not retried
+  blindly (`retryOn: []`). Guide: guides/connector-pack.
+  **Try a step** (`workflow.try.enabled`, default off; `workflow.try.required-roles`, falling back to
+  `workflow.security.operations.required-roles`; `workflow.try.rate-limit-per-minute`, 30):
+  `POST /workflow/api/try/step {definition (text or object), stepId, variables, mode: render|execute}` validates
+  the definition and renders the step (HTTP request with credential headers redacted, LLM prompt, event, TRANSFORM
+  result, rule inputs) or executes an HTTP_CALL / LLM_CALL / TRANSFORM / RULE synchronously through the same
+  handler (SSRF and credential host rules apply) outside any process — no process, outbox, retry or compensation.
+  The definition is expanded first (connector operations become their requests). `POST /workflow/api/try/poll
+  {definition, triggerId, cursor, mode}` renders or executes a polling trigger's call through `http-poll@1` and
+  answers `__pollResult` (items `{id, data}`, next cursor, truncated) — nothing marked seen, no process started.
+  The IDE plugins put a ▶ on each step and on each trigger with `poll:` (a sample `cursor` instead of variables),
+  with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
+  **Integrations overview**: the iPaaS layer (credentials + OAuth2, connectors + generator + pack, polling,
+  TRANSFORM, try a step) — guides/integrations; n8n nodes mapped to EC — guides/coming-from-n8n; complete
+  examples (poll → TRANSFORM → connector calls → USER_TASK) — guides/integration-examples.
   ```yaml
   workflow:
     http:

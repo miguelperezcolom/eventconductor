@@ -1,0 +1,29 @@
+id: transform-order
+name: Shape an order with a TRANSFORM, then answer
+version: 1
+syncInvocation: { enabled: true }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fetch, type: ACTION, name: Fetch the order, topic: fetch, preconditionStepId: start }
+  - id: shape
+    type: TRANSFORM
+    name: Prepare the summary
+    preconditionStepId: fetch
+    set:
+      total: "${sum(items, i -> i.price * i.qty)}"
+      vipSkus: "${map(filter(items, i -> i.price > threshold), i -> i.sku)}"
+      byCountry: "${map(values(groupBy(guests, g -> g.country)), g -> count(g))}"
+      countries: "${keys(groupBy(guests, g -> g.country))}"
+      title: "Order ${orderId} · ${formatDate(placedAt, 'dd MMM yyyy')}"
+      lines: "${count(items)}"
+    unset: [rawResponse]
+  - id: reply
+    type: REPLY
+    name: Answer
+    preconditionStepId: shape
+    replyTemplate:
+      title: "${title}"
+      total: "${total * 1}"
+      vip: "${vipSkus}"
+      countries: "${countries}"
+  - { id: end, type: END, name: End, preconditionStepId: reply }

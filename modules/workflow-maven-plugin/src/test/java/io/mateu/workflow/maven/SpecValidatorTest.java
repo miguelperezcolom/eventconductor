@@ -366,6 +366,67 @@ class SpecValidatorTest {
     }
 
     @Test
+    void pollingTriggersAreValidatedWithTheEnginesRules() throws Exception {
+        var valid = new YAMLMapper().readTree("""
+                name: New guest rows
+                triggers:
+                  - id: new-rows
+                    poll:
+                      every: PT5M
+                      http:
+                        connection: sheets
+                        path: /values/Bookings
+                        query: { since: "${cursor}" }
+                        auth: { credential: sheets-acme }
+                      items: body.values
+                      itemId: "${item[0]}"
+                      cursor: "${max(map(items, i -> i[5]))}"
+                    variables:
+                      bookingId: "${data[0]}"
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, valid)).isEmpty();
+
+        var invalid = new YAMLMapper().readTree("""
+                name: Bad polls
+                triggers:
+                  - poll:
+                      every: PT1S
+                      http:
+                        url: https://sheets.example.com/rows
+                        output: { x: body }
+                      itemId: "${item.id"
+                      items: "body.values >"
+                  - id: both
+                    destination: bookings
+                    type: com.acme.x
+                    poll:
+                      every: PT5M
+                      http: { url: "https://a.example.com" }
+                      itemId: "${item.id}"
+                  - id: no-http
+                    poll:
+                      every: PT5M
+                      itemId: "${item.id}"
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, invalid))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0]: a polling trigger needs an id"))
+                .anySatisfy(v -> assertThat(v).contains("shorter than PT10S"))
+                .anySatisfy(v -> assertThat(v).contains("poll.http.output is not read by a poll"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0] poll.itemId"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[0] poll.items"))
+                .anySatisfy(v -> assertThat(v).contains("triggers[1]: a polling trigger takes no destination or type"))
+                .anySatisfy(v -> assertThat(v).contains("http"));
+    }
+
+    @Test
     void aTriggerWithoutATypeFailsTheSchema() throws Exception {
         var doc = new YAMLMapper().readTree("""
                 name: No type
@@ -1004,6 +1065,91 @@ class SpecValidatorTest {
     }
 
     @Test
+    void aConnectorOperationIsCheckedAgainstTheConnectorsOnTheClasspath() throws Exception {
+        // connectors/slack.ecconnector and github.ecconnector are on the test classpath, as a pack would be.
+        var good = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "notify", "type": "HTTP_CALL", "name": "Notify", "preconditionStepId": "start",
+                   "http": {"operation": "slack/chat.postMessage", "auth": {"credential": "slack-acme"},
+                            "input": {"channel": "#bookings", "text": "Booking ${bookingId} confirmed"},
+                            "output": {"messageTs": "ts"},
+                            "errors": {"archived": {"when": "body.error == 'is_archived'"}}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "a", "type": "HTTP_CALL", "name": "A", "preconditionStepId": "start",
+                   "http": {"operation": "slack/chat.postMessage", "method": "GET",
+                            "input": {"channel": "${room +}", "colour": "red"}, "errorWhen": "body.ok =="}},
+                  {"id": "b", "type": "HTTP_CALL", "name": "B", "preconditionStepId": "a",
+                   "http": {"operation": "jira/issues.create"}},
+                  {"id": "c", "type": "HTTP_CALL", "name": "C", "preconditionStepId": "b",
+                   "http": {"operation": "github@1/issues.close"}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("which defines method"))
+                .anyMatch(v -> v.contains("must give input 'text'"))
+                .anyMatch(v -> v.contains("gives input 'colour'"))
+                .anyMatch(v -> v.contains("http.input.channel"))
+                .anyMatch(v -> v.contains("http.errorWhen"))
+                .anyMatch(v -> v.contains("connector 'jira'"))
+                .anyMatch(v -> v.contains("'issues.close'"));
+    }
+
+    @Test
+    void aConnectorFileIsValidatedAndThenNameable() throws Exception {
+        var mapper = new YAMLMapper();
+        var connector = mapper.readTree("""
+                id: frontdesk
+                version: 2
+                title: Front desk
+                baseUrl: https://frontdesk.example.com/api
+                auth: { types: [api-key] }
+                operations:
+                  guests.notify:
+                    title: Notify a guest
+                    method: POST
+                    path: /guests/${guestId}/notifications
+                    input:
+                      guestId: { type: string, required: true }
+                      message: { type: string, required: true }
+                    body: { message: "${message}" }
+                    output:
+                      notificationId: { from: body.id }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CONNECTOR, connector)).isEmpty();
+        var step = json("""
+                {"id": "c", "name": "C", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "tell", "type": "HTTP_CALL", "name": "Tell the guest", "preconditionStepId": "start",
+                   "http": {"operation": "frontdesk/guests.notify", "input": {"guestId": "${guestId}", "message": "Hi"}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, step)).anyMatch(v -> v.contains("'frontdesk'"));
+        validator.addConnector(connector);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, step)).isEmpty();
+
+        var broken = mapper.readTree("""
+                id: frontdesk
+                version: 3
+                baseUrl: https://frontdesk.example.com/api
+                operations:
+                  guests.notify:
+                    path: /guests/${guest}
+                    colour: red
+                    errorWhen: "status =="
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CONNECTOR, broken))
+                .anyMatch(v -> v.contains("colour"))
+                .anyMatch(v -> v.contains("references 'guest'"))
+                .anyMatch(v -> v.contains("errorWhen"));
+    }
+
+    @Test
     void llmCallsAreCheckedByTheSharedRulesAndTheirTemplatesParsed() throws Exception {
         var good = json("""
                 {"id": "l", "name": "L", "version": 1, "steps": [
@@ -1111,5 +1257,55 @@ class SpecValidatorTest {
         var violations = validator.validate(SpecValidator.Kind.WORKFLOW, bad);
         assertThat(violations).anyMatch(v -> v.contains("startPolicy.key reads the sensitive variable(s) cardNumber"));
         assertThat(violations).anyMatch(v -> v.contains("triggers[0].businessKey reads the event field(s)"));
+    }
+
+    private List<String> transform(String shapeStep) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree("""
+                id: shape-order
+                name: Shape an order
+                version: 1
+                steps:
+                  - { id: start, type: START, name: Start }
+                %s
+                  - { id: end, type: END, name: End, preconditionStepId: shape }
+                """.formatted(shapeStep.indent(2).stripTrailing())));
+    }
+
+    @Test
+    void aTransformIsValidatedAsTheEngineDoes() throws Exception {
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set:
+                    total: "${sum(items, i -> i.price * i.qty)}"
+                    title: "Order ${orderId}"
+                  unset: [raw]
+                """)).isEmpty();
+        assertThat(transform("""
+                - { id: shape, type: TRANSFORM, name: Shape, preconditionStepId: start }
+                """)).anyMatch(v -> v.contains("must set or unset at least one variable"));
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set: { total: "${(x -> x)(1)}" }
+                """)).anyMatch(v -> v.contains("step 'shape' set.total") && v.contains("library function"));
+        assertThat(transform("""
+                - id: shape
+                  type: TRANSFORM
+                  name: Shape
+                  preconditionStepId: start
+                  set: { process: "${1}" }
+                """)).anyMatch(v -> v.contains("'process' is a name every template already reads"));
+        assertThat(transform("""
+                - id: shape
+                  type: ACTION
+                  name: Shape
+                  preconditionStepId: start
+                  set: { total: "${1}" }
+                """)).anyMatch(v -> v.contains("set applies only to TRANSFORM steps"));
     }
 }

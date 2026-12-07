@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A guest reports that the air conditioning in their room does not work: maintenance gets a Jira ticket at once.
+# Two hours later the ticket is checked; if it is not done, the guest relations team calls the guest and offers a
+# room move — the guest decides, and the decision is recorded on the ticket.
+# Connector: jira (bundled pack). Credential: jira-maintenance (basic: a service account's e-mail + API token,
+# bound to acme-hotels.atlassian.net).
+id: room-maintenance-jira
+name: Fix a room problem a guest reported
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest reports a problem
+  - id: ticket
+    type: HTTP_CALL
+    name: Open a maintenance ticket
+    preconditionStepId: start
+    http:
+      operation: jira/issues.create
+      auth: { credential: jira-maintenance }
+      input:
+        site: acme-hotels
+        project: MAINT
+        issueType: Task
+        priority: High
+        summary: "Room ${roomNumber}: ${problem}"
+        description: "Reported by the guest of booking ${bookingId} at ${reportedAt}: ${details}"
+        labels: ["guest-reported", "room-${roomNumber}"]
+      output:
+        ticket: issueKey
+  - id: wait
+    type: TIMER
+    name: Give maintenance two hours
+    preconditionStepId: ticket
+    duration: PT2H
+  - id: check
+    type: HTTP_CALL
+    name: Check the ticket
+    preconditionStepId: wait
+    http:
+      operation: jira/issues.get
+      auth: { credential: jira-maintenance }
+      input:
+        site: acme-hotels
+        issueKey: "${ticket}"
+      output:
+        ticketStatusCategory: statusCategory
+  - id: fixed
+    type: CHOICE
+    name: Fixed?
+    preconditionStepId: check
+  - id: offer-move
+    type: USER_TASK
+    name: Call the guest and offer a room move
+    formId: room-move-offer
+    preconditions:
+      - stepId: fixed
+        expression: "ticketStatusCategory != 'done'"
+    assignment:
+      candidateGroups: [guest-relations]
+      priority: 80
+      dueDate: PT1H
+  - id: record
+    type: HTTP_CALL
+    name: Record the guest's decision
+    preconditionStepId: offer-move
+    http:
+      operation: jira/issues.comment
+      auth: { credential: jira-maintenance }
+      input:
+        site: acme-hotels
+        issueKey: "${ticket}"
+        text: "Guest relations (${handledBy}) spoke to the guest: ${guestDecision}."
+  - id: done
+    type: JOIN
+    name: Done
+    joinType: XOR
+    preconditionStepIds: [fixed, record]
+  - id: end
+    type: END
+    name: Guest looked after
+    preconditionStepId: done

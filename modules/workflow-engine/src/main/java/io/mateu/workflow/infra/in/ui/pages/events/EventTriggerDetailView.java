@@ -99,7 +99,7 @@ public class EventTriggerDetailView implements VisibilitySupplier {
         this.triggerId = view.triggerId();
         this.editable = view.editable();
         this.paused = view.paused();
-        this.status = EventFormats.status(view.state());
+        this.status = EventFormats.status(view);
         this.workflow = view.workflowName() == null || view.workflowName().equals(view.workflowId())
                 ? view.workflowId() : view.workflowName() + " (" + view.workflowId() + ")";
         this.destination = EventFormats.destination(view);

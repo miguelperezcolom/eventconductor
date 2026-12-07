@@ -28,6 +28,13 @@ same document.
   The write-back is the VS Code extension's `src/yamlEdit.ts`, bundled for the webviews as
   `src/main/resources/webview/ec-yaml-edit.js` (`npm run bundle-intellij` in
   `plugins/vscode-eventconductor`); the document receives only the span that changed.
+- **Try a step**: a run icon in the gutter of every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE` and
+  `PUBLISH_EVENT` step renders or executes it on the test engine (*Tools → EventConductor: Configure Test
+  Engine*; the engine needs `workflow.try.enabled=true`) against a sample from `<name>.ec.samples.yaml`
+  (created on demand) or chained after the last try, and shows what was sent beside what came back.
+  Every trigger with `poll:` gets the run icon too: it renders or executes the poll's call
+  (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a first poll) or the cursor the last
+  executed poll of it left; nothing is marked seen and no process starts.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
   `.ec`, `.ecform`, `.ecrule` and `.ectask` are an **EventConductor** file type of their own whose

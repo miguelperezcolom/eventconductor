@@ -19,8 +19,10 @@ import java.util.Map;
 /**
  * Payload templates: a process's state rendered into the body of a call, the data of an event or a
  * reply. JEXL expressions in {@code ${…}}, evaluated in the same sandbox as every other expression
- * in a definition (RESTRICTED permissions, no loops, lambdas or side effects, bounded size and
- * nesting) — a template comes from a definition, which may come from git.
+ * in a definition (RESTRICTED permissions, no loops or side effects, lambdas only as arguments of the
+ * function library, bounded size and nesting) — a template comes from a definition, which may come
+ * from git. The function library ({@link io.mateu.workflow.template.functions.TemplateFunctions}) is
+ * available without a prefix: {@code ${sum(items, i -> i.price)}}.
  *
  * <p><b>Structured</b> ({@link #render}): maps and lists are walked; a string leaf that is exactly one
  * expression keeps the expression's type (a number stays a number, a list a list — and a variable
@@ -35,7 +37,7 @@ import java.util.Map;
 public final class Templates {
 
     private static final JexlFeatures FEATURES = new JexlFeatures()
-            .loops(false).lambda(false).newInstance(false).script(false)
+            .loops(false).lambda(true).newInstance(false).script(false)
             .annotation(false).pragma(false).sideEffectGlobal(false).sideEffect(false);
 
     private static final JexlEngine JEXL = new JexlBuilder()
@@ -176,9 +178,9 @@ public final class Templates {
             if (context != null) {
                 context.forEach(jexlContext::set);
             }
-            return JEXL.createExpression(expression).evaluate(jexlContext);
+            return ExpressionGuard.failClosed("template", () -> JEXL.createExpression(expression).evaluate(jexlContext));
         } catch (RuntimeException e) {
-            throw new TemplateException("${" + expression + "} could not be evaluated: " + firstLine(e.getMessage()), e);
+            throw new TemplateException("${" + expression + "} could not be evaluated: " + reason(e), e);
         }
     }
 
@@ -199,6 +201,22 @@ public final class Templates {
             }
         }
         return String.valueOf(value);
+    }
+
+    /**
+     * What went wrong, in words: a library function's own complaint ("sum: expected a list, …") rather
+     * than JEXL's wrapper around it ("JEXL error : sum").
+     */
+    private static String reason(Throwable error) {
+        for (var cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof IllegalArgumentException && !(cause instanceof org.apache.commons.jexl3.JexlException)) {
+                return firstLine(cause.getMessage());
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return firstLine(error.getMessage());
     }
 
     private static String firstLine(String message) {

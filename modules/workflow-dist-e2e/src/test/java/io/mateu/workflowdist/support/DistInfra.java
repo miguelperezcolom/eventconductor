@@ -149,6 +149,8 @@ public final class DistInfra {
         props.put("spring.autoconfigure.exclude",
                 "io.mateu.workflow.autoconfigure.WorkflowMetricsAutoConfiguration");
         props.put("logging.level.io.mateu.workflow", "WARN");
+        // dist-poll-trigger.json polls only where a test turns polling on (DIST-40).
+        props.put("workflow.poll.enabled", "false");
         props.putAll(overrides);
         return new SpringApplicationBuilder(DistOrchestratorApp.class)
                 .web(WebApplicationType.NONE)

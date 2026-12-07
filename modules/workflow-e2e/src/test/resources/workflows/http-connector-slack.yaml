@@ -1,0 +1,26 @@
+id: http-connector-slack
+name: Tell the front desk about a booking through the Slack connector
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: notify
+    type: HTTP_CALL
+    name: Tell the front desk
+    preconditionStepId: start
+    http:
+      operation: slack/chat.postMessage
+      # The connector's baseUrl is Slack's; this connection points it at the test's local server.
+      connection: slack-local
+      auth:
+        credential: slack-frontdesk
+      input:
+        channel: "${channel}"
+        text: "New booking ${bookingId} for ${guestName}"
+      output:
+        messageTs: ts
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: notify

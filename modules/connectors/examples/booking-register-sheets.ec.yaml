@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# Every confirmed group booking is added to the sales team's register spreadsheet, priced from the rate sheet
+# the revenue manager maintains, and its row is marked "deposit received" when the deposit arrives.
+# Connector: google-sheets (bundled pack). Credential: sheets-sales (OAuth2 token with the spreadsheets scope,
+# bound to sheets.googleapis.com).
+id: booking-register-sheets
+name: Keep the group-booking register
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Group booking confirmed
+  - id: read-rates
+    type: HTTP_CALL
+    name: Read the group rates
+    preconditionStepId: start
+    http:
+      operation: google-sheets/values.get
+      auth: { credential: sheets-sales }
+      input:
+        spreadsheetId: "${rateSheetId}"
+        range: "Group rates 2026!A2:C"
+        valueRenderOption: UNFORMATTED_VALUE
+      output:
+        rates: values
+  - id: price
+    type: TRANSFORM
+    name: Price the booking
+    preconditionStepId: read-rates
+    set:
+      nightlyRate: "${find(rates, r -> r[0] == roomType)[2]}"
+  - id: register
+    type: HTTP_CALL
+    name: Add the booking to the register
+    preconditionStepId: price
+    http:
+      operation: google-sheets/values.append
+      auth: { credential: sheets-sales }
+      input:
+        spreadsheetId: "${registerSheetId}"
+        range: "Register!A:G"
+        values:
+          - ["${bookingId}", "${groupName}", "${checkIn}", "${nights}", "${rooms}", "${nightlyRate}", "awaiting deposit"]
+      output:
+        registerRange: updatedRange
+  - id: deposit
+    type: WAIT_FOR_MESSAGE
+    name: Deposit received
+    preconditionStepId: register
+    messageName: deposit-received
+    correlationExpression: businessKey
+  - id: mark-paid
+    type: HTTP_CALL
+    name: Mark the deposit received
+    preconditionStepId: deposit
+    http:
+      operation: google-sheets/values.update
+      auth: { credential: sheets-sales }
+      input:
+        spreadsheetId: "${registerSheetId}"
+        range: "${regexReplace(registerRange, '!A(\\\\d+):G\\\\d+$', '!G$1')}"
+        values: [["deposit received"]]
+  - id: end
+    type: END
+    name: Registered
+    preconditionStepId: mark-paid

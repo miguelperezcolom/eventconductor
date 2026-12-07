@@ -1,0 +1,19 @@
+id: transform-fast-path
+name: A TRANSFORM straight into a REPLY — no worker anywhere
+version: 1
+syncInvocation: { enabled: true }
+steps:
+  - { id: start, type: START, name: Start }
+  - id: quote
+    type: TRANSFORM
+    name: Quote
+    preconditionStepId: start
+    set:
+      nights: "${count(split(dates, ','))}"
+      checkOut: "${addDuration(checkIn, 'P' + count(split(dates, ',')) + 'D')}"
+  - id: reply
+    type: REPLY
+    name: Answer
+    preconditionStepId: quote
+    replyTemplate: { nights: "${nights * 1}", checkOut: "${checkOut}" }
+  - { id: end, type: END, name: End, preconditionStepId: reply }

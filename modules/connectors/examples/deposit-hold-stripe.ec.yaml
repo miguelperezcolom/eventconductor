@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A deposit for incidentals is held on the guest's saved card at check-in (nothing is charged yet). At check-out
+# the front desk reviews the stay: what the guest owes is captured (any part of the hold, the rest is released);
+# a stay with no extras releases the whole hold at once. A declined card fails the hold step with card_declined:
+# the incident tells the front desk to ask the guest for another card — the booking itself is untouched.
+# Connector: stripe (bundled pack). Credential: stripe-hotel (a restricted key, bearer, bound to api.stripe.com).
+id: deposit-hold-stripe
+name: Hold and settle an incidentals deposit
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest checks in
+  - id: hold
+    type: HTTP_CALL
+    name: Hold the deposit
+    preconditionStepId: start
+    http:
+      operation: stripe/paymentIntents.create
+      auth: { credential: stripe-hotel }
+      input:
+        amount: "${depositCents}"
+        currency: eur
+        customer: "${stripeCustomerId}"
+        paymentMethod: "${stripePaymentMethodId}"
+        captureMethod: manual
+        description: "Incidentals deposit, booking ${bookingId}"
+        metadata:
+          bookingId: "${bookingId}"
+          room: "${roomNumber}"
+      output:
+        depositIntentId: paymentIntentId
+        depositStatus: status
+  - id: checkout-review
+    type: USER_TASK
+    name: Review the stay at check-out
+    formId: checkout-extras
+    preconditionStepId: hold
+    assignment:
+      candidateGroups: [front-desk]
+  - id: owes
+    type: CHOICE
+    name: Extras to charge?
+    preconditionStepId: checkout-review
+  - id: capture
+    type: HTTP_CALL
+    name: Charge the extras
+    preconditions:
+      - stepId: owes
+        expression: "extrasCents > 0"
+    http:
+      operation: stripe/paymentIntents.capture
+      auth: { credential: stripe-hotel }
+      input:
+        paymentIntentId: "${depositIntentId}"
+        amountToCapture: "${extrasCents}"
+      output:
+        chargedCents: amountReceived
+  - id: release
+    type: HTTP_CALL
+    name: Release the hold
+    preconditions:
+      - stepId: owes                   # no extras: the default branch
+    http:
+      operation: stripe/paymentIntents.cancel
+      auth: { credential: stripe-hotel }
+      input:
+        paymentIntentId: "${depositIntentId}"
+        reason: requested_by_customer
+  - id: settled
+    type: JOIN
+    name: Settled
+    joinType: XOR
+    preconditionStepIds: [capture, release]
+  - id: end
+    type: END
+    name: Stay settled
+    preconditionStepId: settled

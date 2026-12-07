@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# The booking website's checkout error rate crossed its threshold: open an issue for the web team, start the
+# diagnostics workflow in GitHub Actions, and close the issue once an engineer has confirmed the fix.
+# Connector: github (bundled pack). Credential: github-webteam (a fine-grained token, bearer, bound to api.github.com).
+id: website-incident-github
+name: Track a checkout incident on GitHub
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Checkout error rate alert
+  - id: open-issue
+    type: HTTP_CALL
+    name: Open an incident issue
+    preconditionStepId: start
+    http:
+      operation: github/issues.create
+      auth: { credential: github-webteam }
+      input:
+        owner: acme-hotels
+        repo: booking-website
+        title: "Checkout errors at ${errorRate}% since ${since}"
+        body: "The checkout error rate crossed ${threshold}% at ${since}. Dashboard: ${dashboardUrl}"
+        labels: ["incident", "checkout"]
+      output:
+        issueNumber: issueNumber
+        issueUrl: issueUrl
+  - id: diagnostics
+    type: HTTP_CALL
+    name: Run the diagnostics workflow
+    preconditionStepId: open-issue
+    http:
+      operation: github/actions.dispatchWorkflow
+      auth: { credential: github-webteam }
+      input:
+        owner: acme-hotels
+        repo: booking-website
+        workflow: checkout-diagnostics.yml
+        ref: main
+        inputs:
+          issue: "${issueNumber}"
+  - id: fix-confirmed
+    type: USER_TASK
+    name: Confirm the fix
+    formId: incident-fix-confirmation
+    preconditionStepId: diagnostics
+    assignment:
+      candidateGroups: [web-oncall]
+  - id: comment
+    type: HTTP_CALL
+    name: Record the resolution
+    preconditionStepId: fix-confirmed
+    http:
+      operation: github/issues.comment
+      auth: { credential: github-webteam }
+      input:
+        owner: acme-hotels
+        repo: booking-website
+        number: "${issueNumber}"
+        body: "Fixed by ${resolvedBy}: ${resolution}"
+  - id: close
+    type: HTTP_CALL
+    name: Close the issue
+    preconditionStepId: comment
+    http:
+      operation: github/issues.update
+      auth: { credential: github-webteam }
+      input:
+        owner: acme-hotels
+        repo: booking-website
+        number: "${issueNumber}"
+        state: closed
+        state_reason: completed
+  - id: end
+    type: END
+    name: Incident closed
+    preconditionStepId: close

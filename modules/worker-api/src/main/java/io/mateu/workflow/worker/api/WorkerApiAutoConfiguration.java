@@ -30,4 +30,14 @@ public class WorkerApiAutoConfiguration {
                 .map(r -> (TaskRegistration<?, ?>) r)
                 .toList());
     }
+
+    /**
+     * Trial runs of the registered tasks, for the engine's "try a step" endpoint when it runs in this JVM
+     * ({@code workflow.try.enabled}); unused otherwise.
+     */
+    @Bean("eventconductorTaskTrialRunner")
+    @ConditionalOnMissingBean(RegistryTaskTrialRunner.class)
+    public RegistryTaskTrialRunner registryTaskTrialRunner(TaskRegistry registry) {
+        return new RegistryTaskTrialRunner(registry);
+    }
 }

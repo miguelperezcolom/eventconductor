@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# Tonight is overbooked: the duty managers' Teams channel is told, a manager decides with the guest — an upgrade,
+# or a room at a partner hotel the guest accepts — and the decision is posted in the same thread. No booking is
+# cancelled by the process: the guest keeps theirs until a person agrees another option with them.
+# Connector: microsoft-teams (bundled pack). Credential: teams-ops (a user's delegated token — Graph does not let
+# an application post channel messages — bound to graph.microsoft.com).
+id: overbooking-teams
+name: Resolve an overbooking with the duty managers
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Overbooking detected
+  - id: alert
+    type: HTTP_CALL
+    name: Alert the duty managers
+    preconditionStepId: start
+    http:
+      operation: microsoft-teams/channels.postMessage
+      auth: { credential: teams-ops }
+      input:
+        teamId: "${opsTeamId}"
+        channelId: "${dutyChannelId}"
+        subject: "Overbooking on ${date}"
+        importance: high
+        content: "<p><b>${hotelName}</b> is ${overbookedRooms} room(s) over for ${date}.</p><p>Affected booking: ${bookingId} (${guestName}). Upgrade available: ${upgradeAvailable}.</p>"
+      output:
+        alertMessageId: messageId
+  - id: decide
+    type: USER_TASK
+    name: Agree an option with the guest
+    formId: overbooking-resolution
+    preconditionStepId: alert
+    assignment:
+      candidateGroups: [duty-managers]
+      priority: 90
+      dueDate: PT2H
+  - id: report
+    type: HTTP_CALL
+    name: Post the decision in the thread
+    preconditionStepId: decide
+    http:
+      operation: microsoft-teams/channels.replyToMessage
+      auth: { credential: teams-ops }
+      input:
+        teamId: "${opsTeamId}"
+        channelId: "${dutyChannelId}"
+        messageId: "${alertMessageId}"
+        content: "<p>${decidedBy}: ${resolution} — agreed with ${guestName}.</p>"
+  - id: end
+    type: END
+    name: Resolved
+    preconditionStepId: report

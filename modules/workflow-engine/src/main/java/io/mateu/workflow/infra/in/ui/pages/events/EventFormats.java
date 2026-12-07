@@ -33,6 +33,14 @@ public final class EventFormats {
         };
     }
 
+    /** The state as a badge — a polling trigger failing beyond its threshold shows as an incident. */
+    public static Status status(TriggerView view) {
+        if (view.health() != null && view.health().failing() && view.state() == TriggerState.ACTIVE) {
+            return new Status(StatusType.DANGER, "Failing");
+        }
+        return status(view.state());
+    }
+
     /** The outcome as a badge. */
     public static Status outcome(EventReceipt.Outcome outcome) {
         return switch (outcome) {
@@ -49,6 +57,11 @@ public final class EventFormats {
 
     /** "destination → topic", saying so when the destination has no topic configured. */
     public static String destination(TriggerView view) {
+        if (view.poll() != null) {
+            var poll = "poll every " + view.poll().every();
+            return view.health() == null ? poll + " (runs where integration-polling is installed)"
+                    : poll + " — " + view.health().summary();
+        }
         return view.destination() + " → " + (view.topic() == null ? "(no topic configured)" : view.topic());
     }
 

@@ -1,0 +1,66 @@
+package io.mateu.workflow.integration.connectors;
+
+import io.mateu.workflow.infra.config.MessageApiProperties;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Connectors, wherever {@code integration-connectors} is on the classpath beside the engine: the registry (loaded
+ * from {@code classpath*:connectors/**}{@code /*.ecconnector} and {@code workflow.connectors.directories}), the
+ * {@link ConnectorResolver} every import path runs, read-only MCP tools and REST.
+ * {@code workflow.connectors.enabled=false} leaves it all out — a definition that names an operation then fails
+ * its import, loudly.
+ */
+@AutoConfiguration
+@ConditionalOnProperty(name = "workflow.connectors.enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties(ConnectorsProperties.class)
+@Slf4j
+public class ConnectorsAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectorRegistry connectorRegistry(ConnectorsProperties properties) {
+        var registry = new ConnectorRegistry();
+        int loaded = new ConnectorLoader(registry).load(ConnectorsAutoConfiguration.class.getClassLoader(),
+                properties.getDirectories());
+        log.info("Connectors: {} loaded{}", loaded, registry.failures().isEmpty() ? ""
+                : ", " + registry.failures().size() + " failed (see above)");
+        return registry;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectorResolver connectorResolver(ConnectorRegistry registry) {
+        return new ConnectorResolver(registry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectorCatalog connectorCatalog(ConnectorRegistry registry) {
+        return new ConnectorCatalog(registry);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectorMcpTools connectorMcpTools(ConnectorCatalog catalog) {
+        return new ConnectorMcpTools(catalog);
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    static class Web {
+
+        @Bean
+        @ConditionalOnBean(MessageApiProperties.class)
+        ConnectorRestController connectorRestController(ConnectorCatalog catalog, MessageApiProperties apiProperties) {
+            return new ConnectorRestController(catalog, apiProperties);
+        }
+    }
+}

@@ -37,4 +37,17 @@ public interface TaskContext {
     default io.mateu.workflow.dtos.TraceContext traceContext() {
         return null;
     }
+
+    /**
+     * Reports something the task exchanged — the request it sent, the response it got — for whoever is
+     * watching this run. Only a <em>trial</em> run watches ("try a step", see
+     * {@link io.mateu.workflow.trial.TaskTrialRunner}): it shows these to the developer next to the mapped
+     * outputs. In a real run this is a no-op, so a handler may call it unconditionally. Never pass a
+     * credential: redact it first, as a log line would.
+     *
+     * @param what  what it is: {@code request}, {@code response}
+     * @param value a JSON-friendly value (maps, lists, strings, numbers)
+     */
+    default void observe(String what, Object value) {
+    }
 }

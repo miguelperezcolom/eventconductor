@@ -9,6 +9,10 @@ description: Complete reference for all EventConductor configuration properties.
 |---|---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` | Event dispatch mode |
 | `workflow.test-runs.enabled` | boolean | `false` | Enable manual IDE test runs from embedded definitions at `POST /workflow/api/test-runs`. Calls real workers; use a test environment. Does not publish definitions or register triggers/schedules. Each run executes under a private definition id (`vscode-<id>-<runId>`), so it never mixes with a published definition's instances, analytics or migrations. Normal REST and flow authorization still apply |
+| `workflow.try.enabled` | boolean | `false` | Enable *try a step* at `POST /workflow/api/try/step`: render one step of a definition the caller sends against sample variables, or execute an `HTTP_CALL`, `LLM_CALL`, `TRANSFORM` or `RULE` step through its handler, outside any process; and `POST /workflow/api/try/poll` for a polling trigger's call. Development and test engines only. See [Trying a Step](/guides/trying-a-step/) |
+| `workflow.try.required-roles` | list | `${workflow.security.operations.required-roles}` | Roles a caller must hold to try a step. None configured refuses every try with 403; an `X-Api-Key` alone identifies no caller and is refused |
+| `workflow.try.allow-unidentified` | boolean | `false` | Let callers with no identity try steps — for a local engine without login only (the `dev-app`) |
+| `workflow.try.rate-limit-per-minute` | integer | `30` | Tries per caller per minute, per engine instance; `0` means no limit. Over it: 429 with `Retry-After` |
 | `workflow.test-runs.required-roles` | list | `${workflow.security.operations.required-roles}` | Roles a caller must hold to start a test run, enforced even when flow authorization is off. With no role configured here or in the fallback, every test run is refused with 403. An engine that authenticates only with `X-Api-Key` has no caller and therefore no roles, so it refuses every test run: configure an identity provider (for example JWT) whose callers carry the role. Metrics tag every test run with the single `workflowDefinitionId` value `vscode-test-run`, so runs never open series of their own |
 | `workflow.persistence` | `jpa` \| `memory` | `memory` | Workflow state persistence mode |
 | `workflow.projection.enabled` | `true` \| `false` | `false` | Turn on the [process-index read model](/guides/process-index/): emit `ProcessStatusChanged` from `ProcessRepository.save` and run the projector that maintains the `process_index` table. Off = no prior-status read, no event, no projector bean; the write path is unchanged |
@@ -523,6 +527,61 @@ In kafka mode that is the orchestrator itself (`orchestrator-standalone-app` run
 | `workflow.http.allowed-hosts` | *(any public host)* | Hosts absolute URLs — and the `token-uri` of an inline OAuth2 block — may target (`api.x.com`, `*.partner.com`). Internal addresses are always refused for them; a host that does not resolve is refused too (a retryable `HTTP_IO`). |
 | `workflow.http.connect-timeout` / `read-timeout` | `PT5S` / `PT30S` | Timeouts for absolute URLs. |
 | `workflow.http.max-response-bytes` | `1048576` | Largest response read; larger fails the step. |
+| `workflow.http.credentials.engine-url` | — | A standalone worker: the engine that resolves `auth: { credential }` (its internal endpoint). Not needed beside the engine. |
+| `workflow.http.credentials.service-key` | — | Sent as `X-Service-Key`; must match the engine's `workflow.credentials.service-key`. |
+| `workflow.http.credentials.cache-ttl` | `5m` | How long a fetched credential is kept (a token's expiry shortens it). |
+
+### Integrations (iPaaS modules)
+
+The opt-in modules of the [integration layer](/guides/integrations/). The standalone orchestrator image and the `dev-app` include all four; the credential store stays off until `workflow.credentials.master-key` is set (`WORKFLOW_CREDENTIALS_MASTER_KEY`).
+
+### Stored credentials (`workflow.credentials.*`, in the engine with `integration-credentials`)
+
+See [Stored Credentials](/guides/credentials/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.credentials.enabled` | `true` | Create the store's beans at all. |
+| `workflow.credentials.master-key` | — | 32 random bytes, base64 (`openssl rand -base64 32`). Without it the store is disabled — never in clear. |
+| `workflow.credentials.keys.<id>` | — | Several master keys, for rotation; old ones stay readable. |
+| `workflow.credentials.active-key` | — | The key id that wraps new data keys (required with several `keys`). |
+| `workflow.credentials.service-key` | — | What standalone HTTP workers send to `/workflow/internal/credentials/{name}/access`; empty, the endpoint answers 404. |
+| `workflow.credentials.persistence` | `auto` | `auto` (the database when there is a data source), `jdbc` or `memory`. |
+| `workflow.credentials.oauth2.redirect-uri` | *(from the request)* | The callback as the provider redirects to it: the engine's public URL + `/workflow/oauth2/callback`, registered with every app. Set it behind a proxy or an ingress. |
+| `workflow.credentials.oauth2.completion-url` | — | Where the callback sends the browser afterwards (`?result=authorized&credential=…` or `result=failed&error=…`); empty, it answers a small page. |
+| `workflow.credentials.oauth2.authorization-ttl` | `10m` | How long a started consent flow can be completed (its `state` is single-use). |
+| `workflow.credentials.oauth2.apps.<name>.authorization-uri` / `.token-uri` | — | An OAuth2 app defined in configuration (read-only over the API); both https. |
+| `workflow.credentials.oauth2.apps.<name>.client-id` / `.client-secret` | — | Its client; omit the secret for a public client (PKCE required). |
+| `workflow.credentials.oauth2.apps.<name>.scopes` | — | Scopes asked for when an authorization names none. |
+| `workflow.credentials.oauth2.apps.<name>.pkce` | `true` | Send a PKCE S256 challenge. |
+| `workflow.credentials.oauth2.apps.<name>.client-authentication` | `basic` | `basic` (client_secret_basic) or `post` (client_secret_post). |
+| `workflow.credentials.oauth2.apps.<name>.authorization-parameters.<param>` | — | Extra consent-page parameters (Google: `access_type: offline`, `prompt: consent`). |
+| `workflow.credentials.oauth2.apps.<name>.hosts` | — | Hosts its credentials are bound to when an authorization lists none. |
+
+### Connectors (`workflow.connectors.*`, in the engine with `integration-connectors`)
+
+See [Connectors](/guides/connectors/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
+| `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
+
+### Polling triggers (`workflow.poll.*`, in the engine with `integration-polling`)
+
+See [Polling Triggers](/guides/polling-triggers/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.poll.enabled` | `true` | Create the scheduler's beans at all. |
+| `workflow.poll.tick` | `1s` | How often the scheduler looks for due polls (`workflow.schedulers.background=false` stops the loop). |
+| `workflow.poll.max-items` | `500` | Items read per poll when a trigger sets no `maxItems`. |
+| `workflow.poll.reply-timeout` | `PT2M` | How long a claimed poll waits for the HTTP worker; past it, the poll counts as failed and another node may claim it. |
+| `workflow.poll.failure-threshold` | `5` | Failures in a row that raise an incident (Events page, `ERROR` log, `eventconductor.poll.incidents`). |
+| `workflow.poll.max-backoff-factor` | `8` | Back-off after failures: `every` × 2, × 4… up to this factor. |
+| `workflow.poll.seen-retention` | `P30D` | Item ids not seen again for this long are forgotten. |
+| `workflow.poll.topic` | `http-calls` | The topic `http-poll@1` is dispatched on (kafka mode). |
+| `workflow.poll.persistence` | `auto` | `auto` (the database with `workflow.persistence=jpa`), `jdbc` or `memory`. |
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 

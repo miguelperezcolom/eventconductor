@@ -171,6 +171,23 @@ your deployed workers or external services. See [validation evidence](EXECUTION-
   draft never grant access; with flow authorization on they are required too, and the draft's
   frozen requirements protect reads of the run.
 
+## Try a step
+
+A **▶ Try step** CodeLens sits above every `HTTP_CALL`, `LLM_CALL`, `TRANSFORM`, `RULE` and
+`PUBLISH_EVENT` step of a definition open as text (and **EventConductor: Try Step** is in the graph
+editor's toolbar). It picks a sample from the sidecar `<name>.ec.samples.yaml` — offering to create it
+with the variables the step reads — or **chains** the last try (its variables with what that step wrote
+laid over them), asks **Render** or **Execute**, and opens what was sent and what came back beside the
+definition. It uses the test engine of **Configure Test Engine**, which must have
+`workflow.try.enabled=true` and give your identity `workflow.try.required-roles`. Execute calls the step
+for real, outside any process: no retries, no compensation. See the guide *Trying a Step*.
+
+A trigger with `poll:` gets a **▶ Try poll** on its `id`: instead of variables it takes a sample's
+`cursor` (`samples: [{ name, cursor }]` in the same sidecar), **No cursor** (a first poll), or — after an
+executed poll of that trigger — **Continue from cursor '…'**, the next cursor it left. Render shows the
+poll's request; Execute makes it through `POST /workflow/api/try/poll` and shows the items it found
+(`variables.__pollResult`). Nothing is marked seen and no process starts.
+
 ## Develop
 
 ```bash

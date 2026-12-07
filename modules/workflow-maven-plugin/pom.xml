@@ -67,6 +67,12 @@
             <artifactId>worker-codegen</artifactId>
             <version>1.0-SNAPSHOT</version>
         </dependency>
+        <!-- OpenAPI → .ecconnector (generate-connector): Jackson and definition-analysis only, no Spring. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>connector-generator</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
         <!-- Graph analysis shared with the Maven plugin (REPLY path rules), JDK-only. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>
@@ -139,6 +145,12 @@
                                     <directory>${project.basedir}/../shared/src/main/resources</directory>
                                     <includes>
                                         <include>task-contract-schema.json</include>
+                                    </includes>
+                                </resource>
+                                <resource>
+                                    <directory>${project.basedir}/../integration-connectors/src/main/resources</directory>
+                                    <includes>
+                                        <include>connector-schema.json</include>
                                     </includes>
                                 </resource>
                             </resources>

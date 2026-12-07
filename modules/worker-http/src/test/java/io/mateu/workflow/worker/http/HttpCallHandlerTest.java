@@ -152,6 +152,42 @@ class HttpCallHandlerTest {
     }
 
     @Test
+    void errorWhenFailsAnAcceptedResponseAndNamedErrorsComeFirstUnderTheirName() throws Exception {
+        routes.put("/api/post", (e, b) -> reply(e, 200, b.contains("ghost")
+                ? "{\"ok\":false,\"error\":\"channel_not_found\"}"
+                : b.contains("busy") ? "{\"ok\":false,\"error\":\"busy\"}" : "{\"ok\":true,\"ts\":\"1.2\"}"));
+        routes.put("/api/limited", (e, b) -> reply(e, 429, "{\"ok\":false,\"error\":\"ratelimited\"}"));
+        var rules = "\"errorWhen\":\"body.ok == false\",\"errors\":{"
+                + "\"channel_not_found\":{\"when\":\"body.error == 'channel_not_found'\"},"
+                + "\"ratelimited\":{\"when\":\"status == 429\",\"retryable\":true}},\"output\":{\"ts\":\"body.ts\"}";
+
+        assertThat(call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\",\"body\":\"{}\"," + rules + "}"))
+                .containsEntry("ts", "1.2");
+        assertThatThrownBy(() -> call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\","
+                + "\"body\":\"{\\\"channel\\\":\\\"ghost\\\"}\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("channel_not_found");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("error 'channel_not_found'");
+                });
+        assertThatThrownBy(() -> call("{\"method\":\"POST\",\"connection\":\"local\",\"path\":\"/post\","
+                + "\"body\":\"{\\\"channel\\\":\\\"busy\\\"}\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_ERROR");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("errorWhen").contains("busy");
+                });
+        // A named error applies on any status: a 429 is told apart, and retried because the rule says so.
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/limited\"," + rules + "}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("ratelimited");
+                    assertThat(f.retryable()).isTrue();
+                });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/post\",\"errorWhen\":\"body.ok ==\"}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_OUTPUT"));
+    }
+
+    @Test
     void successStatusDecidesWhatCompletes() throws Exception {
         routes.put("/api/gone", (e, b) -> reply(e, 404, ""));
         assertThat(call("{\"connection\":\"local\",\"path\":\"/gone\",\"successStatus\":[404],\"output\":{\"s\":\"status\"}}"))
@@ -198,6 +234,36 @@ class HttpCallHandlerTest {
 
         assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"type\":\"bearer\",\"token\":\"${secret:MISSING}\"}}"))
                 .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_CONFIG"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aWatchedRunReportsWhatWasSentAndReceivedWithCredentialsRedacted() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{\"ok\":true}"));
+        var observed = new java.util.LinkedHashMap<String, Object>();
+        var context = new io.mateu.workflow.worker.api.TaskContext() {
+            public String taskExecutionId() { return "try-1"; }
+            public String processId() { return null; }
+            public String workflowDefinitionId() { return "wd"; }
+            public String stepId() { return "call"; }
+            public boolean isCancelled() { return false; }
+            public void progress(String message) { }
+            public void observe(String what, Object value) { observed.put(what, value); }
+        };
+
+        handler.handle(new HttpCallHandler.Input(request(
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Tenant\":\"acme\",\"X-Session-Token\":\"abc\"},"
+                        + "\"auth\":{\"type\":\"bearer\",\"token\":\"${secret:TOKEN}\"}}")), context);
+
+        var sent = (Map<String, Object>) observed.get("request");
+        assertThat(sent).containsEntry("method", "GET").containsEntry("url", base + "/api/x").containsEntry("auth", "inline");
+        assertThat((Map<String, String>) sent.get("headers")).containsEntry("X-Tenant", "acme").containsEntry("X-Client", "ec")
+                .containsEntry("Authorization", "••••").containsEntry("X-Session-Token", "••••");
+        var received = (Map<String, Object>) observed.get("response");
+        assertThat(received).containsEntry("status", 200).containsEntry("body", Map.of("ok", true));
+        assertThat((Map<String, String>) received.get("headers")).containsEntry("x-trace", "abc");
+        assertThat(observed.toString()).doesNotContain("t0k3n");
+        assertThat(lastHeaders().get("Authorization")).containsExactly("Bearer t0k3n");
     }
 
     @Test
@@ -287,6 +353,82 @@ class HttpCallHandlerTest {
                     assertThat(f.reason()).contains("could not be resolved");
                     assertThat(f.retryable()).isTrue();
                 });
+    }
+
+    private HttpCallHandler storedCredentialsHandler(io.mateu.workflow.worker.api.credentials.CredentialResolver resolver) {
+        return new HttpCallHandler(properties, new SecretResolver(properties.getSecrets()::get),
+                new HostGuard(List.of(), InetAddress::getAllByName), null, () -> resolver);
+    }
+
+    @Test
+    void aStoredCredentialIsSentAsItIsAndOnlyToItsHosts() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{}"));
+        var store = new java.util.HashMap<String, io.mateu.workflow.worker.api.credentials.CredentialAccess>();
+        // A value that looks like a secret reference is not resolved: a stored value is used as it is.
+        store.put("local-bot", io.mateu.workflow.worker.api.credentials.CredentialAccess.bearer("local-bot",
+                "${secret:TOKEN}", List.of("127.0.0.1"), null));
+        store.put("elsewhere", io.mateu.workflow.worker.api.credentials.CredentialAccess.apiKey("elsewhere",
+                "X-Key", "k", null, List.of("api.partner.test")));
+        handler = storedCredentialsHandler(name -> {
+            var access = store.get(name);
+            if (access == null) {
+                throw new io.mateu.workflow.worker.api.credentials.CredentialUnavailableException("UNKNOWN",
+                        "credential '" + name + "' does not exist");
+            }
+            return access;
+        });
+
+        call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"local-bot\"}}");
+        assertThat(lastHeaders().get("Authorization")).containsExactly("Bearer ${secret:TOKEN}");
+
+        properties.setCredentialsToAnyHost(true);
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"elsewhere\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_FORBIDDEN_AUTH");
+                    assertThat(f.reason()).contains("api.partner.test").doesNotContain("\"k\"");
+                });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"nope\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isFalse();
+                });
+        assertThat(seen).hasSize(1);
+    }
+
+    @Test
+    void aCredentialOfATypeTheCallDoesNotAcceptIsRefusedBeforeTheCall() throws Exception {
+        routes.put("/api/x", (e, b) -> reply(e, 200, "{}"));
+        handler = storedCredentialsHandler(name -> io.mateu.workflow.worker.api.credentials.CredentialAccess.apiKey(name,
+                "X-Key", "k", null, List.of("127.0.0.1")));
+
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"key\",\"accepts\":[\"bearer\"]}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isFalse();
+                    assertThat(f.reason()).contains("api-key").contains("[bearer]");
+                });
+        assertThat(seen).isEmpty();
+        call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"key\",\"accepts\":[\"bearer\",\"api-key\"]}}");
+        assertThat(lastHeaders().get("X-key")).containsExactly("k");
+    }
+
+    @Test
+    void anUnreachableStoreIsRetryableAndNoStoreIsAConfigurationProblem() throws Exception {
+        handler = storedCredentialsHandler(name -> {
+            throw new io.mateu.workflow.worker.api.credentials.CredentialUnavailableException("UNREACHABLE", "down");
+        });
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"a\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.retryable()).isTrue();
+                });
+        handler = storedCredentialsHandler(null);
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"auth\":{\"credential\":\"a\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_CREDENTIAL");
+                    assertThat(f.reason()).contains("integration-credentials");
+                });
+        assertThat(seen).isEmpty();
     }
 
     /** A handler whose guard sees {@code *.partner.test} / {@code attacker.test} as public hosts (that never answer). */

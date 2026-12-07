@@ -42,7 +42,10 @@ Or with an absolute URL:
     url: "https://api.partner.com/orders/${orderId}"
     auth: partner-key                                  # a named auth profile
     # auth: { type: bearer, token: "${secret:PARTNER_TOKEN}" }   # or inline, secrets by reference only
+    # auth: { credential: partner-api }              # or a stored credential (integration-credentials)
 ```
+
+For a known API, a [connector](/guides/connectors/) writes the request for you: `http: { operation: slack/chat.postMessage, input: {...} }`.
 
 ## How it runs
 
@@ -56,6 +59,20 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 - A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name.
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.
+- **`errorWhen`** fails a response the status accepted — for the APIs that answer `200` with `{"ok": false}`. It is a JEXL over the same `{status, headers, body}`, and the failure (`HTTP_ERROR`) is final.
+- **Named `errors`** tell an API's own errors apart: checked in order on every response, before the status, the first whose `when` holds fails the step with **its name as the error code** — so the Errors tab, incidents and alerts say `channel_not_found`, not `HTTP_200`. It is retried only with `retryable: true`.
+
+  ```yaml
+  http:
+    connection: chat
+    method: POST
+    path: /chat.postMessage
+    body: { channel: "#bookings", text: "Booking ${bookingId} confirmed" }
+    errorWhen: "body.ok == false"
+    errors:
+      channel_not_found: { when: "body.error == 'channel_not_found'" }
+      ratelimited: { when: "status == 429", retryable: true }
+  ```
 - Every retry of a step sends the same **`Idempotency-Key`** (the step execution id), so a server that honours it applies a retried charge once. A connection can rename the header or turn it off (`idempotency-header: none`).
 
 ## Not creating duplicates in the target system
@@ -210,6 +227,7 @@ workflow:
     max-response-bytes: 1048576
 ```
 
+- **Stored credentials**: `auth: { credential: NAME }` names a credential an operator created at runtime — encrypted, bound to hosts, rotated without a redeploy. See [Stored Credentials](/guides/credentials/).
 - **Auth types**: `none`, `basic`, `bearer`, `api-key` (`in: header` or `query`), `oauth2-client-credentials` (token cached until it expires, refreshed once on a 401).
 - **No secret literal in a definition.** Definitions live in git. In an inline `auth` block, credential fields (`token`, `password`, `value`, `clientSecret`) accept only `${secret:NAME}`, resolved **in the worker, at call time**, from `workflow.http.secrets.NAME` or the `NAME` property/environment variable. A literal fails the build; a `${secret:…}` anywhere else (a header, the body) fails it too — it would end up in a task variable.
 - **Which values a definition can reach.** Only what is listed under `workflow.http.secrets` (map environment variables into it explicitly: `PARTNER_TOKEN: "${PARTNER_TOKEN}"`). Since 2.27.0 that is the default; before, `${secret:NAME}` fell back to *any* property or environment variable of the worker, so a definition author could send a database password or a cloud credential to a host of their choosing. `workflow.http.secrets-from-environment: true` restores that fallback — then restrict `allowed-hosts`; the worker logs a WARN at startup while the fallback is on and `allowed-hosts` is empty.

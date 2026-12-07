@@ -3,7 +3,7 @@ title: Payload Templates
 description: Build JSON (or any text) from a process's state — for REPLY, PUBLISH_EVENT, HTTP_CALL and LLM_CALL — with sandboxed JEXL expressions.
 ---
 
-A **payload template** turns the process's state into a payload: the reply a `REPLY` step gives, the data of an event a `PUBLISH_EVENT` step publishes, the body (and URL, query and headers) of an `HTTP_CALL`, the prompts of an `LLM_CALL`. Expressions go in `${…}` and are JEXL, evaluated in the same sandbox as every other expression in a definition — no loops, lambdas, side effects or reflection, bounded size — because a definition may come from git.
+A **payload template** turns the process's state into a payload: the reply a `REPLY` step gives, the data of an event a `PUBLISH_EVENT` step publishes, the body (and URL, query and headers) of an `HTTP_CALL`, the prompts of an `LLM_CALL`. Expressions go in `${…}` and are JEXL, evaluated in the same sandbox as every other expression in a definition — no loops, side effects or reflection, bounded size — because a definition may come from git. The [function library](/guides/transforming-data/#the-function-library) (`sum`, `filter`, `groupBy`, `formatDate`…) is available in every template; lambdas are allowed only as its arguments: `${sum(items, i -> i.price * i.qty)}`. To compute variables rather than a payload, use a [`TRANSFORM`](/guides/transforming-data/) step.
 
 ## Structured templates — JSON with typed leaves
 

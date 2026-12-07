@@ -1,0 +1,55 @@
+# Gmail API — https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send
+# Sends as the account the OAuth2 token belongs to (scope gmail.send) — authorization code (integrations P3), or a
+# bearer token. For SMTP (any provider, no OAuth), use the built-in send-email@1 task of worker-mail instead.
+#
+# The message goes as a raw RFC 822 document through the media-upload endpoint (uploadType=media,
+# Content-Type: message/rfc822), so no base64url step is needed. Header values have line breaks removed (no
+# header injection from a process variable: a guest name cannot add a Bcc:), the subject is an RFC 2047 encoded
+# word (accents and emoji survive), the body is UTF-8 text or HTML.
+id: gmail
+version: 1
+title: Gmail
+description: Send an e-mail from a Gmail or Google Workspace mailbox (Gmail API).
+docs: https://developers.google.com/workspace/gmail/api/guides/sending
+icon: gmail
+baseUrl: https://gmail.googleapis.com
+auth:
+  types: [oauth2-authorization-code, bearer]
+  scopes: [https://www.googleapis.com/auth/gmail.send]
+operations:
+  messages.send:
+    title: Send an e-mail
+    method: POST
+    path: /upload/gmail/v1/users/me/messages/send
+    query:
+      uploadType: media
+    headers:
+      Content-Type: message/rfc822
+    input:
+      to: { type: string, required: true, description: "Recipients, comma-separated (Ana Ruiz <ana@example.com>)" }
+      subject: { type: string, required: true }
+      text: { type: string, required: true, description: "The body" }
+      html: { type: boolean, default: false, description: "true: the body is HTML" }
+      cc: { type: string }
+      replyTo: { type: string, description: "Where replies go (e.g. the front desk's shared mailbox)" }
+    bodyTemplate: |
+      To: ${regexReplace(to, '[\r\n]+', ' ')}
+      ${cc == null ? '' : 'Cc: ' + regexReplace(cc, '[\r\n]+', ' ') + '\n'}${replyTo == null ? '' : 'Reply-To: ' + regexReplace(replyTo, '[\r\n]+', ' ') + '\n'}Subject: =?UTF-8?B?${base64(regexReplace(subject, '[\r\n]+', ' '))}?=
+      MIME-Version: 1.0
+      Content-Type: ${html == true || html == 'true' ? 'text/html' : 'text/plain'}; charset=UTF-8
+      Content-Transfer-Encoding: 8bit
+
+      ${text}
+    output:
+      messageId: { type: string, from: "body.id" }
+      threadId: { type: string, from: "body.threadId" }
+    # Sending is not idempotent: a 5xx or a lost answer may have sent the e-mail already, so it is not retried
+    # blindly (it becomes an incident to look at). A 429 was refused before anything was sent: retried.
+    retryOn: []
+    errors:
+      # Gmail says "rate limit" as a 429, or as a 403 whose reason is (user)RateLimitExceeded.
+      rate_limited:
+        when: "status == 429 || (status == 403 && (body.error.errors[0].reason == 'userRateLimitExceeded' || body.error.errors[0].reason == 'rateLimitExceeded'))"
+        retryable: true
+      invalid_message: { when: "status == 400" }
+      permission_denied: { when: "status == 403" }

@@ -24,6 +24,18 @@ import java.util.Set;
  *                      credentials are {@code ${secret:NAME}} references only
  * @param retryOn       which failures the step's {@code retries} apply to: {@code 5xx}, {@code 4xx},
  *                      {@code io}, or specific codes; default {@code [5xx, io]}
+ * @param errorWhen     a JEXL over {@code {status, headers, body}} that fails a response the status accepted
+ *                      (an API that answers {@code 200} with {@code ok: false}); final, code {@code HTTP_ERROR}
+ * @param errors        named errors, checked in order on every response before the status: the first whose
+ *                      {@code when} holds fails the step with its name as the error code, retried only when it
+ *                      says {@code retryable: true}
+ * @param operation     a connector operation ({@code <connector>[@<version>]/<operation>}): expanded at import by
+ *                      the connectors module into the fields above, and pinned to a version; kept for display
+ * @param operationTitle set by that expansion: {@code "<connector title> · <operation title>"}, for the graph
+ * @param input         named values rendered from the process first; when present the request's templates
+ *                      ({@code url}, {@code path}, query, headers, body) are rendered over them <em>only</em> —
+ *                      the shape a connector operation expands to. An input that renders to null leaves its
+ *                      body member, query parameter or header out of the request.
  */
 public record HttpCall(
         String connection,
@@ -37,8 +49,34 @@ public record HttpCall(
         List<Integer> successStatus,
         Map<String, String> output,
         Object auth,
-        List<String> retryOn
+        List<String> retryOn,
+        String errorWhen,
+        Map<String, NamedError> errors,
+        String operation,
+        String operationTitle,
+        Map<String, Object> input
 ) {
+
+    @com.fasterxml.jackson.annotation.JsonCreator
+    public HttpCall {
+    }
+
+    /** The request as it was before connectors and named errors existed. */
+    public HttpCall(String connection, String method, String url, String path, Map<String, String> query,
+                    Map<String, String> headers, Object body, String bodyTemplate, List<Integer> successStatus,
+                    Map<String, String> output, Object auth, List<String> retryOn) {
+        this(connection, method, url, path, query, headers, body, bodyTemplate, successStatus, output, auth, retryOn,
+                null, null, null, null, null);
+    }
+
+    /**
+     * A response that fails the step under its own name.
+     *
+     * @param when      JEXL over {@code {status, headers, body}}
+     * @param retryable whether the step's {@code retries} apply; default no
+     */
+    public record NamedError(String when, Boolean retryable) {
+    }
 
     public static final Set<String> METHODS = io.mateu.workflow.analysis.HttpCallRules.METHODS;
 }

@@ -107,6 +107,7 @@ src/main/resources/workflows/order.ec.yaml:
 | `formsDirectory` | | `${basedir}/src/main/resources/forms` | Form definitions directory (validated only; forms ship via forms directory/git import). |
 | `rulesDirectory` | | `${basedir}/src/main/resources/rules` | Rule definitions directory. |
 | `tasksDirectory` | | `${basedir}/src/main/resources/tasks` | Task contracts directory. |
+| `connectorsDirectory` | | `${basedir}/src/main/resources/connectors` | Connectors (`.ecconnector`): validated, and what an `HTTP_CALL` step's `operation` is checked against — with the connectors on the plugin's own classpath (add a connector pack to the plugin's `<dependencies>`). See [Connectors](/guides/connectors/). |
 | `validateWorkflows` | `eventconductor.validate.workflows` | `true` | Validate workflows. |
 | `validateForms` | `eventconductor.validate.forms` | `true` | Validate forms. |
 | `validateRules` | `eventconductor.validate.rules` | `true` | Validate rules. |
@@ -225,3 +226,36 @@ subset with `group` or `tasks`.
 | `tasks` | `eventconductor.generate.tasks` | | Generate only these tasks (`id` or `id@version`, comma-separated). |
 | `applicationClass` | `eventconductor.generate.applicationClass` | | Also generate this `@SpringBootApplication` class (a standalone service). |
 | `skip` | `eventconductor.generate.skip` | `false` | Skip generation entirely. |
+
+## Generating a connector: the `generate-connector` goal
+
+Turns an OpenAPI 3.x document (a file or an `https` URL, JSON or YAML) into an editable
+[connector](/guides/connectors/#generating-a-connector-from-openapi) in
+`src/main/resources/connectors/<id>.ecconnector`. A one-off you run by hand — it has no default phase and
+needs no project — and it never replaces an existing file unless `force`, because the file is yours to edit
+from then on.
+
+```bash
+mvn io.mateu.workflow:workflow-maven-plugin:generate-connector \
+    -Deventconductor.connector.spec=openapi.yaml -Deventconductor.connector.id=stripe \
+    -Deventconductor.connector.operations=PostCustomers,PostPaymentIntents
+```
+
+| Parameter | Property | Default | Description |
+|---|---|---|---|
+| `spec` | `eventconductor.connector.spec` | (required) | The OpenAPI document: a file path or an `https` URL. |
+| `id` | `eventconductor.connector.id` | from the document's title | The connector id (lower-case). |
+| `connectorVersion` | `eventconductor.connector.version` | `1` | The connector version. |
+| `title` | `eventconductor.connector.title` | the document's | The connector title. |
+| `baseUrl` | `eventconductor.connector.baseUrl` | the first server | The API's base URL. |
+| `operations` | `eventconductor.connector.operations` | | Only these operations (operationIds or generated names, comma-separated). |
+| `tags` | `eventconductor.connector.tags` | | Only operations with one of these tags. |
+| `paths` | `eventconductor.connector.paths` | | Only operations under these paths (globs, `*` matches anything). |
+| `includeDeprecated` | `eventconductor.connector.includeDeprecated` | `false` | Keep deprecated operations. |
+| `maxOutputs` | `eventconductor.connector.maxOutputs` | `12` | At most this many outputs per operation. |
+| `outputDirectory` | `eventconductor.connector.outputDirectory` | `${basedir}/src/main/resources/connectors` | Where the file is written. |
+| `force` | `eventconductor.connector.force` | `false` | Replace an existing file. |
+| `allowHttp` | `eventconductor.connector.allowHttp` | `false` | Fetch a plain-http URL. |
+| `allowInternalHosts` | `eventconductor.connector.allowInternalHosts` | `false` | Fetch from a host on a loopback, private or link-local address. |
+
+The same generator is a command line, `connector-generator-<version>-cli.jar` (`java -jar … --help`).

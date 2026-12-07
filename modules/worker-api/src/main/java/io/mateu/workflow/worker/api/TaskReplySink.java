@@ -25,4 +25,11 @@ public interface TaskReplySink {
 
     /** Report failure with a reason. */
     void failed(TaskExecutionRequested task, List<Variable> variables, String reason);
+
+    /**
+     * What a handler reported it exchanged ({@link TaskContext#observe}). Only a trial run's sink keeps it;
+     * the transports ignore it.
+     */
+    default void observed(TaskExecutionRequested task, String what, Object value) {
+    }
 }
