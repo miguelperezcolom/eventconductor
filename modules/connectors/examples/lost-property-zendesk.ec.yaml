@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A guest who has checked out writes that they left something in the room: a Zendesk ticket opens for them (they
+# get the usual acknowledgement), housekeeping searches the room and lost property, and the result is replied on
+# the ticket — found items are held for the guest to collect or have sent, at their choice.
+# Connector: zendesk (bundled pack). Credential: zendesk-guest-care (basic: an agent's e-mail/token + API token,
+# bound to acme-hotels.zendesk.com).
+id: lost-property-zendesk
+name: Handle a lost property report
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest reports a lost item
+  - id: ticket
+    type: HTTP_CALL
+    name: Open a ticket for the guest
+    preconditionStepId: start
+    http:
+      operation: zendesk/tickets.create
+      auth: { credential: zendesk-guest-care }
+      input:
+        subdomain: acme-hotels
+        subject: "Lost property — room ${roomNumber}, ${itemDescription}"
+        comment: "${guestMessage}"
+        requesterEmail: "${guestEmail}"
+        requesterName: "${guestName}"
+        type: task
+        priority: normal
+        tags: ["lost-property", "room-${roomNumber}"]
+        externalId: "${bookingId}"
+      output:
+        ticketId: ticketId
+  - id: search
+    type: USER_TASK
+    name: Search the room and lost property
+    formId: lost-property-search
+    preconditionStepId: ticket
+    assignment:
+      candidateGroups: [housekeeping]
+      priority: 60
+      dueDate: PT4H
+  - id: reply
+    type: HTTP_CALL
+    name: Tell the guest what was found
+    preconditionStepId: search
+    http:
+      operation: zendesk/tickets.update
+      auth: { credential: zendesk-guest-care }
+      input:
+        subdomain: acme-hotels
+        ticketId: "${ticketId}"
+        comment: "${searchResultMessage}"
+        status: pending
+  - id: end
+    type: END
+    name: Guest answered
+    preconditionStepId: reply

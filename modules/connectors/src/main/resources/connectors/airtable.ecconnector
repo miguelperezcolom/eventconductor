@@ -1,0 +1,118 @@
+# Airtable Web API — https://airtable.com/developers/web/api/introduction
+# A personal access token (pat…) as a bearer credential, with the scopes data.records:read / data.records:write
+# and access to the base; or an OAuth integration's token (authorization code, same scopes).
+# The base is its id (app…); the table its name or id (tbl…), percent-encoded into the path (urlEncode), so a
+# table name with spaces works: "Function rooms". Field values are keyed by field name (or id); typecast true lets
+# Airtable convert strings to select options, dates, numbers.
+# Errors: { "error": { "type", "message" } } — 401 AUTHENTICATION_REQUIRED, 403 INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND
+# (also an unknown base or table the token cannot see), 404 NOT_FOUND (a record, or { "error": "NOT_FOUND" }),
+# 422 INVALID_REQUEST_UNKNOWN / UNKNOWN_FIELD_NAME / INVALID_VALUE_FOR_COLUMN / INVALID_FILTER_BY_FORMULA,
+# 429 rate limit (5 requests a second per base; Airtable asks for 30 s before the next one — retried).
+id: airtable
+version: 1
+title: Airtable
+description: Create, update, list (with a formula filter) and read records of an Airtable base (Web API v0).
+docs: https://airtable.com/developers/web/api/introduction
+icon: airtable
+baseUrl: https://api.airtable.com/v0
+auth:
+  types: [bearer, oauth2-authorization-code]
+  scopes: [data.records:read, data.records:write]
+operations:
+  records.create:
+    title: Create records
+    description: Creates up to 10 records in a table.
+    method: POST
+    path: /${urlEncode(baseId)}/${urlEncode(table)}
+    input:
+      baseId: { type: string, required: true, description: "The base's id, app… (in its URL)" }
+      table: { type: string, required: true, description: "Table name or id (tbl…)" }
+      records: { type: array, required: true, description: "At most 10, each { fields: { 'Field name': value } }" }
+      typecast: { type: boolean, default: false, description: "true: convert strings to the field's type (new select options are created)" }
+    body:
+      records: "${records}"
+      typecast: "${typecast}"
+    output:
+      records: { type: array, from: "body.records", description: "The records created, each with id, createdTime and fields" }
+      recordId: { type: string, from: "body.records[0].id", description: "The first record's id (rec…)" }
+    # Creating is not idempotent (Airtable takes no idempotency key): after a 5xx or a lost answer the records may
+    # exist already — not retried blindly. A 429 was refused before anything was written: retried.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 422 || status == 400" }
+      authentication_failed: { when: "status == 401" }
+      table_not_found_or_forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }
+  records.update:
+    title: Update a record
+    description: Sets the given fields of a record (PATCH); the other fields are left as they are.
+    method: PATCH
+    path: /${urlEncode(baseId)}/${urlEncode(table)}/${urlEncode(recordId)}
+    input:
+      baseId: { type: string, required: true }
+      table: { type: string, required: true }
+      recordId: { type: string, required: true, description: "rec…" }
+      fields: { type: object, required: true, description: "{ 'Field name': value }" }
+      typecast: { type: boolean, default: false }
+    body:
+      fields: "${fields}"
+      typecast: "${typecast}"
+    output:
+      recordId: { type: string, from: "body.id" }
+      fields: { type: object, from: "body.fields" }
+    # Setting the same fields again gives the same record: retried.
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 422 || status == 400" }
+      authentication_failed: { when: "status == 401" }
+      table_not_found_or_forbidden: { when: "status == 403" }
+      record_not_found: { when: "status == 404" }
+  records.list:
+    title: List records
+    description: One page of a table's records, filtered by a formula (give offset for the next page).
+    method: GET
+    path: /${urlEncode(baseId)}/${urlEncode(table)}
+    query:
+      filterByFormula: "${filterByFormula}"
+      view: "${view}"
+      maxRecords: "${maxRecords}"
+      pageSize: "${pageSize}"
+      offset: "${offset}"
+    input:
+      baseId: { type: string, required: true }
+      table: { type: string, required: true }
+      filterByFormula: { type: string, description: "An Airtable formula a record must make true, e.g. AND({Status} = 'Pending', {Group} = 'WED-0612')" }
+      view: { type: string, description: "A view's name or id: its filters and order apply" }
+      maxRecords: { type: integer, description: "At most this many records in all" }
+      pageSize: { type: integer, default: 100, description: "At most 100" }
+      offset: { type: string, description: "offset of the previous page" }
+    output:
+      records: { type: array, from: "body.records", description: "Each with id, createdTime and fields (empty fields are left out)" }
+      offset: { type: string, from: "body.offset", description: "Present when there are more records" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_formula: { when: "status == 422 || status == 400" }
+      authentication_failed: { when: "status == 401" }
+      table_not_found_or_forbidden: { when: "status == 403" }
+      not_found: { when: "status == 404" }
+  records.get:
+    title: Read a record
+    method: GET
+    path: /${urlEncode(baseId)}/${urlEncode(table)}/${urlEncode(recordId)}
+    input:
+      baseId: { type: string, required: true }
+      table: { type: string, required: true }
+      recordId: { type: string, required: true }
+    output:
+      recordId: { type: string, from: "body.id" }
+      fields: { type: object, from: "body.fields", description: "Empty fields are left out" }
+      createdTime: { type: string, from: "body.createdTime" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      authentication_failed: { when: "status == 401" }
+      table_not_found_or_forbidden: { when: "status == 403" }
+      record_not_found: { when: "status == 404" }

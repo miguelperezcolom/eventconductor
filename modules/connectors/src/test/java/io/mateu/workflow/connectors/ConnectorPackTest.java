@@ -55,6 +55,17 @@ class ConnectorPackTest {
     static final Set<String> FIRST_WAVE = Set.of("slack", "microsoft-teams", "google-sheets", "gmail", "jira",
             "github", "stripe");
 
+    static final Set<String> SECOND_WAVE = Set.of("hubspot", "salesforce", "shopify", "twilio", "sendgrid",
+            "microsoft-outlook", "notion", "airtable", "google-calendar", "zendesk");
+
+    static final Set<String> PACK_IDS = union(FIRST_WAVE, SECOND_WAVE);
+
+    private static Set<String> union(Set<String> a, Set<String> b) {
+        var all = new java.util.TreeSet<>(a);
+        all.addAll(b);
+        return Set.copyOf(all);
+    }
+
     static ConnectorRegistry registry;
     static ConnectorResolver resolver;
     static SpecValidator specValidator;
@@ -90,8 +101,8 @@ class ConnectorPackTest {
     // ------------------------------------------------------------------------------------------- connectors
 
     @Test
-    void thePackHasTheFirstWaveOncePerIdAndVersionEachInAFileNamedAfterIt() {
-        assertThat(registry.latest()).extracting(Connector::id).containsExactlyInAnyOrderElementsOf(FIRST_WAVE);
+    void thePackHasBothWavesOncePerIdAndVersionEachInAFileNamedAfterIt() {
+        assertThat(registry.latest()).extracting(Connector::id).containsExactlyInAnyOrderElementsOf(PACK_IDS);
         var refs = new HashSet<String>();
         packFiles().forEach(file -> {
             var connector = parse(file);
@@ -198,7 +209,7 @@ class ConnectorPackTest {
         var used = new HashSet<String>();
         examples().forEach(file -> operations(read(file).steps()).forEach(operation ->
                 used.add(ConnectorRules.reference(operation).connector())));
-        assertThat(used).containsExactlyInAnyOrderElementsOf(FIRST_WAVE);
+        assertThat(used).containsExactlyInAnyOrderElementsOf(PACK_IDS);
     }
 
     @ParameterizedTest(name = "{0}")

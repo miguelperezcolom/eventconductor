@@ -1,0 +1,134 @@
+# Zendesk Support (Ticketing) API v2 — https://developer.zendesk.com/api-reference/ticketing/introduction/
+# The account is an input (acme-hotels → https://acme-hotels.zendesk.com; anything but letters, digits and '-' is
+# dropped, so an input cannot point the call at another host). A host-mapped help centre still answers the API on
+# its <subdomain>.zendesk.com name. Credential: basic with an agent's e-mail + "/token" as the user and an API
+# token as the password (ana@acme.example/token : …), or an OAuth2 app (authorization code; or its access token
+# as bearer).
+#
+# tickets.create is retried: HTTP_CALL sends an Idempotency-Key header (the step execution's id) on every attempt,
+# and Zendesk answers a repeated key with the ticket it already created. tickets.update usually adds a comment and
+# has no such key — a retry after a 5xx or a lost answer could post the comment twice, so it is not retried
+# blindly; a 409 (another update won the race, nothing was written) is retried.
+# Errors: { "error": "RecordInvalid", "description", "details": { field: [...] } } with 422; 404
+# { "error": "RecordNotFound" }; 401 (bad credential), 403 (not allowed); 429 with Retry-After — retried.
+id: zendesk
+version: 1
+title: Zendesk
+description: Open, update and read Zendesk Support tickets, and find a user by e-mail (Ticketing API v2).
+docs: https://developer.zendesk.com/api-reference/ticketing/tickets/tickets/
+icon: zendesk
+baseUrl: https://${regexReplace(subdomain, '[^A-Za-z0-9-]', '')}.zendesk.com/api/v2
+auth:
+  types: [basic, bearer, oauth2-authorization-code]
+  scopes: [tickets:read, tickets:write, users:read]
+operations:
+  tickets.create:
+    title: Open a ticket
+    description: Opens a ticket for a requester (found or created by e-mail) with a first comment.
+    method: POST
+    path: /tickets
+    input:
+      subdomain: { type: string, required: true, description: "The Zendesk account: acme-hotels for acme-hotels.zendesk.com" }
+      subject: { type: string, required: true }
+      comment: { type: string, required: true, description: "The first comment (plain text)" }
+      publicComment: { type: boolean, default: true, description: "false: an internal note the requester does not see" }
+      requesterEmail: { type: string, description: "Who the ticket is for; created as an end user when unknown (the caller when not given)" }
+      requesterName: { type: string }
+      priority: { type: string, description: "urgent, high, normal or low" }
+      type: { type: string, description: "problem, incident, question or task" }
+      tags: { type: array, description: "e.g. [guest-complaint, room-204]" }
+      externalId: { type: string, description: "Your own reference, e.g. the booking id" }
+      groupId: { type: integer, description: "The group to assign it to" }
+    body:
+      ticket:
+        subject: "${subject}"
+        comment:
+          body: "${comment}"
+          public: "${publicComment}"
+        requester: "${requesterEmail == null ? null : {'email': requesterEmail, 'name': requesterName}}"
+        priority: "${priority}"
+        type: "${type}"
+        tags: "${tags}"
+        external_id: "${externalId}"
+        group_id: "${groupId}"
+    successStatus: [201]
+    output:
+      ticketId: { type: integer, from: "body.ticket.id" }
+      status: { type: string, from: "body.ticket.status" }
+      requesterId: { type: integer, from: "body.ticket.requester_id" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_ticket: { when: "status == 422 || status == 400" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  tickets.update:
+    title: Update a ticket
+    description: Adds a comment (public reply or internal note) and/or changes status, priority or assignee (only what is given changes).
+    method: PUT
+    path: /tickets/${ticketId}
+    input:
+      subdomain: { type: string, required: true }
+      ticketId: { type: integer, required: true }
+      comment: { type: string, description: "A comment to add (plain text)" }
+      publicComment: { type: boolean, default: true, description: "With comment — false: an internal note" }
+      status: { type: string, description: "new, open, pending, hold or solved (closed is set by Zendesk)" }
+      priority: { type: string, description: "urgent, high, normal or low" }
+      assigneeId: { type: integer }
+      additionalTags: { type: array, description: "Tags to add (the ticket keeps the ones it has)" }
+    body:
+      ticket:
+        comment: "${comment == null ? null : {'body': comment, 'public': publicComment}}"
+        status: "${status}"
+        priority: "${priority}"
+        assignee_id: "${assigneeId}"
+        additional_tags: "${additionalTags}"
+    successStatus: [200]
+    output:
+      status: { type: string, from: "body.ticket.status" }
+    # A comment is not idempotent: a 5xx or a lost answer may have added it, so it is not retried blindly.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      update_conflict: { when: "status == 409", retryable: true }
+      ticket_not_found: { when: "status == 404" }
+      invalid_update: { when: "status == 422 || status == 400" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  tickets.get:
+    title: Read a ticket
+    description: Status, priority and assignee of a ticket — e.g. to see whether it was solved.
+    method: GET
+    path: /tickets/${ticketId}
+    input:
+      subdomain: { type: string, required: true }
+      ticketId: { type: integer, required: true }
+    output:
+      status: { type: string, from: "body.ticket.status", description: "new, open, pending, hold, solved or closed" }
+      subject: { type: string, from: "body.ticket.subject" }
+      priority: { type: string, from: "body.ticket.priority" }
+      assigneeId: { type: integer, from: "body.ticket.assignee_id" }
+      updatedAt: { type: string, from: "body.ticket.updated_at" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      ticket_not_found: { when: "status == 404" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  users.searchByEmail:
+    title: Find a user by e-mail
+    description: The user (end user or agent) with this e-mail, if any (found is false otherwise).
+    method: GET
+    path: /users/search
+    query:
+      query: "email:${email}"
+    input:
+      subdomain: { type: string, required: true }
+      email: { type: string, required: true }
+    output:
+      found: { type: boolean, from: "body.count != null && body.count > 0" }
+      userId: { type: integer, from: "body.users[0].id" }
+      name: { type: string, from: "body.users[0].name" }
+      role: { type: string, from: "body.users[0].role", description: "end-user, agent or admin" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      invalid_query: { when: "status == 400 || status == 422" }
+      unauthorized: { when: "status == 401 || status == 403" }

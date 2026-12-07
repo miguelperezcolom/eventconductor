@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# A guest complaint is logged in the guest-relations Notion database, where the team works it. The duty manager
+# talks to the guest and records what was agreed (a gesture, a room move, nothing); the agreement is appended to
+# the page as the case history, and the case is marked resolved.
+# Connector: notion (bundled pack). Credential: notion-guest-relations (an internal integration's secret, bearer,
+# bound to api.notion.com; the database is shared with the integration).
+id: guest-complaint-notion
+name: Log and follow up a guest complaint
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest complains
+  - id: log
+    type: HTTP_CALL
+    name: Log the complaint
+    preconditionStepId: start
+    http:
+      operation: notion/pages.create
+      auth: { credential: notion-guest-relations }
+      input:
+        databaseId: "${complaintsDatabaseId}"
+        properties:
+          Title:
+            title: [{ text: { content: "Room ${roomNumber}: ${topic}" } }]
+          Booking:
+            rich_text: [{ text: { content: "${bookingId}" } }]
+          Status:
+            status: { name: Open }
+        children:
+          - object: block
+            type: paragraph
+            paragraph:
+              rich_text: [{ text: { content: "Reported at ${reportedAt}: ${details}" } }]
+      output:
+        casePageId: pageId
+        caseUrl: url
+  - id: handle
+    type: USER_TASK
+    name: Talk to the guest and agree what to do
+    formId: complaint-follow-up
+    preconditionStepId: log
+    assignment:
+      candidateGroups: [duty-managers]
+      priority: 70
+      dueDate: PT2H
+  - id: history
+    type: HTTP_CALL
+    name: Record the agreement
+    preconditionStepId: handle
+    http:
+      operation: notion/blocks.children.append
+      auth: { credential: notion-guest-relations }
+      input:
+        blockId: "${casePageId}"
+        children:
+          - object: block
+            type: to_do
+            to_do:
+              rich_text: [{ text: { content: "${handledBy} agreed with the guest: ${agreement}" } }]
+              checked: true
+  - id: resolve
+    type: HTTP_CALL
+    name: Mark the case resolved
+    preconditionStepId: history
+    http:
+      operation: notion/pages.update
+      auth: { credential: notion-guest-relations }
+      input:
+        pageId: "${casePageId}"
+        properties:
+          Status:
+            status: { name: Resolved }
+  - id: end
+    type: END
+    name: Guest looked after
+    preconditionStepId: resolve

@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# On the day of arrival the guest gets a WhatsApp message with the check-in details — an approved template, since
+# the hotel writes first (outside WhatsApp's 24-hour window). A quarter of an hour later its status is read: if
+# WhatsApp could not deliver it (no WhatsApp account, an undeliverable number), the same details go by SMS.
+# Connector: twilio (bundled pack). Credential: twilio-hotel (basic: an API key's SID + secret, bound to
+# api.twilio.com); the account SID is configuration (twilioAccountSid), not a secret.
+id: arrival-message-twilio
+name: Send the check-in details on the day of arrival
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Booking confirmed
+  - id: arrival-day
+    type: TIMER
+    name: Morning of the arrival day
+    preconditionStepId: start
+    until:
+      date: "${checkIn}"
+      at: "09:00"
+      zone: Europe/Madrid
+      ifPast: fire
+  - id: whatsapp
+    type: HTTP_CALL
+    name: Send the check-in details on WhatsApp
+    preconditionStepId: arrival-day
+    http:
+      operation: twilio/messages.sendWhatsApp
+      auth: { credential: twilio-hotel }
+      input:
+        accountSid: "${twilioAccountSid}"
+        to: "${guestPhone}"
+        messagingServiceSid: "${twilioMessagingServiceSid}"
+        contentSid: "${checkInTemplateSid}"
+        contentVariables:
+          "1": "${guestName}"
+          "2": "${hotelName}"
+          "3": "${checkInFrom}"
+        statusCallback: "https://engine.acme-hotels.example/hooks/twilio-status"
+      output:
+        whatsappSid: messageSid
+  - id: give-it-time
+    type: TIMER
+    name: Give WhatsApp fifteen minutes
+    preconditionStepId: whatsapp
+    duration: PT15M
+  - id: check
+    type: HTTP_CALL
+    name: Read the delivery status
+    preconditionStepId: give-it-time
+    http:
+      operation: twilio/messages.get
+      auth: { credential: twilio-hotel }
+      input:
+        accountSid: "${twilioAccountSid}"
+        messageSid: "${whatsappSid}"
+      output:
+        whatsappStatus: status
+        whatsappErrorCode: errorCode
+  - id: delivered
+    type: CHOICE
+    name: Did WhatsApp deliver it?
+    preconditionStepId: check
+  - id: sms
+    type: HTTP_CALL
+    name: Send the details by SMS instead
+    preconditions:
+      - stepId: delivered
+        expression: "whatsappStatus == 'failed' || whatsappStatus == 'undelivered'"
+    http:
+      operation: twilio/messages.sendSms
+      auth: { credential: twilio-hotel }
+      input:
+        accountSid: "${twilioAccountSid}"
+        to: "${guestPhone}"
+        messagingServiceSid: "${twilioMessagingServiceSid}"
+        body: "${hotelName}: welcome, ${guestName}! Check-in from ${checkInFrom}, booking ${bookingId}. Reply to this number for anything you need."
+      output:
+        smsSid: messageSid
+  - id: informed
+    type: JOIN
+    name: Informed
+    joinType: XOR
+    preconditionStepIds: [delivered, sms]
+  - id: end
+    type: END
+    name: Guest has the check-in details
+    preconditionStepId: informed

@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# At check-out a guest who agreed to hear from the hotel is added to the returning-guests list in SendGrid
+# Marketing — their name, country and loyalty tier — and gets a thank-you e-mail from a dynamic template with a
+# returning-guest offer. The booking's own e-mails are not touched; only a guest who opted in is added.
+# Connector: sendgrid (bundled pack). Credential: sendgrid-hotel (bearer: an API key with Mail Send and Marketing
+# permissions, bound to api.sendgrid.com).
+id: returning-guest-sendgrid
+name: Thank a departing guest and keep them as a returning guest
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Guest checked out with marketing consent
+  - id: contact
+    type: HTTP_CALL
+    name: Add the guest to the returning-guests list
+    preconditionStepId: start
+    http:
+      operation: sendgrid/contacts.upsert
+      auth: { credential: sendgrid-hotel }
+      input:
+        email: "${guestEmail}"
+        firstName: "${guestFirstName}"
+        lastName: "${guestLastName}"
+        country: "${guestCountry}"
+        listIds: ["${returningGuestsListId}"]
+        customFields:
+          e1_T: "${loyaltyTier}"
+      output:
+        contactJobId: jobId
+  - id: thank
+    type: HTTP_CALL
+    name: Send the thank-you e-mail
+    preconditionStepId: contact
+    http:
+      operation: sendgrid/mail.send
+      auth: { credential: sendgrid-hotel }
+      input:
+        to: "${guestEmail}"
+        toName: "${guestFirstName} ${guestLastName}"
+        from: stay@acme-hotels.example
+        fromName: "${hotelName}"
+        replyTo: frontdesk@acme-hotels.example
+        templateId: "${thankYouTemplateId}"
+        templateData:
+          guestName: "${guestFirstName}"
+          hotelName: "${hotelName}"
+          nights: "${nights}"
+          offerCode: "${returningGuestCode}"
+        categories: ["post-stay"]
+        customArgs:
+          bookingId: "${bookingId}"
+      output:
+        thankYouMessageId: messageId
+  - id: end
+    type: END
+    name: Guest thanked
+    preconditionStepId: thank

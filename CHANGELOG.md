@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Connector pack, wave 2**: ten more connectors, each with an example definition (none cancels a booking on its own):
+  - HubSpot (CRM v3)
+  - Salesforce (REST v62.0)
+  - Shopify (Admin GraphQL)
+  - Zendesk (Ticketing v2)
+  - Twilio (SMS and WhatsApp)
+  - SendGrid (mail and marketing contacts)
+  - Microsoft Outlook (Graph mail and calendar)
+  - Notion
+  - Airtable
+  - Google Calendar
+
+  See the [Connector Pack](doc/src/content/docs/guides/connector-pack.md) guide. Telegram (bot token in the URL path) and PagerDuty Events (routing key in the body) wait for a credential that can be placed there.
+
 ## [2.46.0] - 2026-12-07
 
 ### Added

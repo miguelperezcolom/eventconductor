@@ -14,7 +14,8 @@
     <name>connectors</name>
     <description>
         The bundled connector pack: .ecconnector files for the APIs integrations use most — Slack, Microsoft Teams
-        (Graph), Google Sheets, Gmail, Jira, GitHub and Stripe — as classpath resources (connectors/*.ecconnector).
+        (Graph), Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot,
+        Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion and Airtable — as classpath resources (connectors/*.ecconnector).
         Data only, no code: on the classpath beside integration-connectors, its operations can be named by an
         HTTP_CALL (http.operation: stripe/paymentIntents.create); added to the workflow-maven-plugin's dependencies,
         eventconductor:validate checks steps against them. Opt-in; released with the engine.

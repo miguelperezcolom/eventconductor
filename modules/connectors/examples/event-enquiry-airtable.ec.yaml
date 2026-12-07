@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/workflow-engine/src/main/resources/workflow-definition-schema.json
+# An event enquiry from the website (a wedding, a company meeting) is added to the sales team's Airtable base,
+# with the function rooms that seat the party listed for the sales manager. The manager prepares a proposal; the
+# enquiry's record is updated with the room offered and the status.
+# Connector: airtable (bundled pack). Credential: airtable-sales (a personal access token with
+# data.records:read/write on the Events base, bearer, bound to api.airtable.com).
+id: event-enquiry-airtable
+name: Register an event enquiry and prepare a proposal
+version: 1
+steps:
+  - id: start
+    type: START
+    name: Event enquiry received
+  - id: register
+    type: HTTP_CALL
+    name: Add the enquiry
+    preconditionStepId: start
+    http:
+      operation: airtable/records.create
+      auth: { credential: airtable-sales }
+      input:
+        baseId: "${eventsBaseId}"
+        table: Enquiries
+        typecast: true
+        records:
+          - fields:
+              Contact: "${contactName}"
+              Email: "${contactEmail}"
+              Event type: "${eventType}"
+              Date: "${eventDate}"
+              Guests: "${guestCount}"
+              Status: New
+      output:
+        enquiryRecordId: recordId
+  - id: rooms
+    type: HTTP_CALL
+    name: Find rooms that seat the party
+    preconditionStepId: register
+    http:
+      operation: airtable/records.list
+      auth: { credential: airtable-sales }
+      input:
+        baseId: "${eventsBaseId}"
+        table: Function rooms
+        filterByFormula: "AND({Capacity} >= ${guestCount}, {Bookable} = TRUE())"
+        pageSize: 20
+      output:
+        candidateRooms: records
+  - id: propose
+    type: USER_TASK
+    name: Prepare the proposal
+    formId: event-proposal
+    preconditionStepId: rooms
+    assignment:
+      candidateGroups: [sales]
+      dueDate: P1D
+  - id: record
+    type: HTTP_CALL
+    name: Record the proposal
+    preconditionStepId: propose
+    http:
+      operation: airtable/records.update
+      auth: { credential: airtable-sales }
+      input:
+        baseId: "${eventsBaseId}"
+        table: Enquiries
+        recordId: "${enquiryRecordId}"
+        typecast: true
+        fields:
+          Status: Proposal sent
+          Room offered: "${roomOffered}"
+          Quote (EUR): "${quoteEur}"
+          Sales manager: "${proposedBy}"
+  - id: end
+    type: END
+    name: Proposal sent
+    preconditionStepId: record

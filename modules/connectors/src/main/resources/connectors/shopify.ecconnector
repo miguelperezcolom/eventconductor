@@ -1,0 +1,179 @@
+# Shopify Admin GraphQL API, version 2026-07 — https://shopify.dev/docs/api/admin-graphql
+# The shop is an input (acme-hotels → https://acme-hotels.myshopify.com; anything but letters, digits and '-' is
+# dropped, so an input cannot point the call at another host). The API version is pinned in the base URL; Shopify
+# supports each quarterly version for at least 12 months — a new version of this connector moves it.
+# Credential: an api-key credential with header X-Shopify-Access-Token holding the app's Admin API access token
+# (shpat_…: a custom app's token, or one an OAuth install obtained). Shopify does not take Authorization: Bearer.
+#
+# GraphQL answers 200 even when a call fails: errorWhen fails the step on top-level "errors" (a bad query, the
+# THROTTLED cost limit — named throttled and retried) and on the mutation's "userErrors" (validation: named
+# user_errors, its messages in body.data.<mutation>.userErrors). Ids are global ids: gid://shopify/Order/450789469.
+# Values from process variables go as GraphQL variables, never into the query text.
+# HTTP errors: 401 (bad token), 402 (shop frozen for payment), 403 (missing access scope), 404 (no such shop),
+# 423 (shop locked), 429 — retried.
+id: shopify
+version: 1
+title: Shopify
+description: Find and create customers, read and tag orders, and issue gift cards in a Shopify store (Admin GraphQL API 2026-07).
+docs: https://shopify.dev/docs/api/admin-graphql
+icon: shopify
+baseUrl: https://${regexReplace(shop, '[^A-Za-z0-9-]', '')}.myshopify.com/admin/api/2026-07
+auth:
+  types: [api-key]
+  scopes: [read_customers, write_customers, read_orders, write_orders, write_gift_cards]
+operations:
+  customers.findByEmail:
+    title: Find a customer by e-mail
+    description: The store's customer with this e-mail, if any (found is false otherwise).
+    method: POST
+    path: /graphql.json
+    input:
+      shop: { type: string, required: true, description: "The store's myshopify name: acme-hotels for acme-hotels.myshopify.com" }
+      email: { type: string, required: true }
+    body:
+      query: >-
+        query FindCustomer($q: String!) { customers(first: 1, query: $q) { nodes { id email firstName lastName
+        numberOfOrders tags } } }
+      variables:
+        q: "email:${regexReplace(email, '[^A-Za-z0-9@._+-]', '')}"
+    errorWhen: "body.errors != null"
+    output:
+      found: { type: boolean, from: "body.data.customers.nodes[0] != null" }
+      customerId: { type: string, from: "body.data.customers.nodes[0].id", description: "gid://shopify/Customer/…" }
+      firstName: { type: string, from: "body.data.customers.nodes[0].firstName" }
+      lastName: { type: string, from: "body.data.customers.nodes[0].lastName" }
+      numberOfOrders: { type: string, from: "body.data.customers.nodes[0].numberOfOrders" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
+      invalid_query: { when: "status == 200 && body.errors != null" }
+      unauthorized: { when: "status == 401 || status == 403" }
+      shop_unavailable: { when: "status == 402 || status == 404 || status == 423" }
+  customers.create:
+    title: Create a customer
+    description: Creates a customer (a guest who buys in the store or receives a gift card).
+    method: POST
+    path: /graphql.json
+    input:
+      shop: { type: string, required: true }
+      email: { type: string, required: true }
+      firstName: { type: string }
+      lastName: { type: string }
+      phone: { type: string, description: "E.164, e.g. +34600111222" }
+      tags: { type: array, description: "e.g. [hotel-guest]" }
+      note: { type: string }
+    body:
+      query: >-
+        mutation CreateCustomer($input: CustomerInput!) { customerCreate(input: $input) { customer { id }
+        userErrors { field message } } }
+      variables:
+        input:
+          email: "${email}"
+          firstName: "${firstName}"
+          lastName: "${lastName}"
+          phone: "${phone}"
+          tags: "${tags}"
+          note: "${note}"
+    errorWhen: "body.errors != null || !empty(body.data.customerCreate.userErrors)"
+    output:
+      customerId: { type: string, from: "body.data.customerCreate.customer.id", description: "gid://shopify/Customer/…" }
+    # The e-mail is unique in a store: a retry after a lost answer is refused ("Email has already been taken",
+    # user_errors) instead of creating a second customer — so 5xx and I/O failures are retried.
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
+      invalid_query: { when: "status == 200 && body.errors != null" }
+      user_errors: { when: "status == 200 && !empty(body.data.customerCreate.userErrors)" }
+      unauthorized: { when: "status == 401 || status == 403" }
+      shop_unavailable: { when: "status == 402 || status == 404 || status == 423" }
+  orders.get:
+    title: Read an order
+    description: Number, payment and fulfilment status, total and customer of an order.
+    method: POST
+    path: /graphql.json
+    input:
+      shop: { type: string, required: true }
+      orderId: { type: string, required: true, description: "gid://shopify/Order/…" }
+    body:
+      query: >-
+        query GetOrder($id: ID!) { order(id: $id) { id name email displayFinancialStatus displayFulfillmentStatus
+        cancelledAt tags totalPriceSet { shopMoney { amount currencyCode } } customer { id } } }
+      variables:
+        id: "${orderId}"
+    errorWhen: "body.errors != null"
+    output:
+      found: { type: boolean, from: "body.data.order != null" }
+      name: { type: string, from: "body.data.order.name", description: "e.g. #1001" }
+      email: { type: string, from: "body.data.order.email" }
+      financialStatus: { type: string, from: "body.data.order.displayFinancialStatus", description: "PAID, PENDING, REFUNDED…" }
+      fulfillmentStatus: { type: string, from: "body.data.order.displayFulfillmentStatus", description: "FULFILLED, UNFULFILLED…" }
+      totalAmount: { type: string, from: "body.data.order.totalPriceSet.shopMoney.amount" }
+      currency: { type: string, from: "body.data.order.totalPriceSet.shopMoney.currencyCode" }
+      customerId: { type: string, from: "body.data.order.customer.id" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
+      invalid_query: { when: "status == 200 && body.errors != null" }
+      unauthorized: { when: "status == 401 || status == 403" }
+      shop_unavailable: { when: "status == 402 || status == 404 || status == 423" }
+  orders.addTags:
+    title: Tag an order
+    description: Adds tags to an order, a customer or another taggable resource (tags it has already are kept). Safe to repeat.
+    method: POST
+    path: /graphql.json
+    input:
+      shop: { type: string, required: true }
+      id: { type: string, required: true, description: "gid://shopify/Order/… (or a Customer, Product… id)" }
+      tags: { type: array, required: true, description: "e.g. [room-delivery, booking-B-1042]" }
+    body:
+      query: >-
+        mutation AddTags($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id }
+        userErrors { field message } } }
+      variables:
+        id: "${id}"
+        tags: "${tags}"
+    errorWhen: "body.errors != null || !empty(body.data.tagsAdd.userErrors)"
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
+      invalid_query: { when: "status == 200 && body.errors != null" }
+      user_errors: { when: "status == 200 && !empty(body.data.tagsAdd.userErrors)" }
+      unauthorized: { when: "status == 401 || status == 403" }
+      shop_unavailable: { when: "status == 402 || status == 404 || status == 423" }
+  giftCards.create:
+    title: Issue a gift card
+    description: >-
+      Issues a gift card (a goodwill voucher), optionally for a customer. Its full code is in this answer only:
+      send it to the guest from the process.
+    method: POST
+    path: /graphql.json
+    input:
+      shop: { type: string, required: true }
+      amount: { type: string, required: true, description: "In the store's currency, e.g. 50.00" }
+      customerId: { type: string, description: "gid://shopify/Customer/…" }
+      note: { type: string, description: "Internal note, e.g. the booking and the reason" }
+      expiresOn: { type: string, description: "ISO 8601 date, e.g. 2027-12-31" }
+    body:
+      query: >-
+        mutation IssueGiftCard($input: GiftCardCreateInput!) { giftCardCreate(input: $input) { giftCard { id
+        lastCharacters expiresOn } giftCardCode userErrors { field message } } }
+      variables:
+        input:
+          initialValue: "${amount}"
+          customerId: "${customerId}"
+          note: "${note}"
+          expiresOn: "${expiresOn}"
+    errorWhen: "body.errors != null || !empty(body.data.giftCardCreate.userErrors)"
+    output:
+      giftCardId: { type: string, from: "body.data.giftCardCreate.giftCard.id" }
+      giftCardCode: { type: string, from: "body.data.giftCardCreate.giftCardCode", description: "The full code (only in this answer)" }
+      lastCharacters: { type: string, from: "body.data.giftCardCreate.giftCard.lastCharacters" }
+    # Not idempotent: a 5xx or a lost answer may have issued the card, so it is not retried blindly (an incident
+    # to look at — a second card is money). A throttled call issued nothing: retried.
+    retryOn: []
+    errors:
+      throttled: { when: "status == 429 || (status == 200 && body.errors != null && body.errors[0].extensions.code == 'THROTTLED')", retryable: true }
+      invalid_query: { when: "status == 200 && body.errors != null" }
+      user_errors: { when: "status == 200 && !empty(body.data.giftCardCreate.userErrors)" }
+      unauthorized: { when: "status == 401 || status == 403" }
+      shop_unavailable: { when: "status == 402 || status == 404 || status == 423" }

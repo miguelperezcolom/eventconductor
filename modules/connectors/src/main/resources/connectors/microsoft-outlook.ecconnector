@@ -1,0 +1,140 @@
+# Microsoft Outlook (Exchange Online mail and calendar) through Microsoft Graph v1.0
+# https://learn.microsoft.com/graph/api/resources/mail-api-overview
+# Two ways to hold a mailbox:
+#   - delegated: a user's (a shared reservations account's) consent — oauth2-authorization-code, or a bearer
+#     token — acting on /me (leave mailbox out);
+#   - application: oauth2-client-credentials with application permissions Mail.Send, Mail.Read,
+#     Calendars.ReadWrite granted by an admin — /me does not exist for an app, so give mailbox (a UPN or user id).
+#     Restrict the app to the hotel's mailboxes with an Exchange application access policy / RBAC for Applications.
+#
+# sendMail answers 202 with no body and no message id; the message lands in Sent Items. Graph has no idempotency
+# key for it, so it is not retried blindly. Creating an event takes a transactionId: Graph answers a repeated
+# one with the event it already created, so events.create is retried safely.
+# Errors: { "error": { "code", "message" } } — 400 (ErrorInvalidRecipients, ErrorInvalidUrlQueryFilter…),
+# 401, 403 (ErrorAccessDenied: no permission, or the app is not allowed the mailbox), 404 (ErrorItemNotFound,
+# MailboxNotEnabledForRESTAPI), 429 / 503 with Retry-After (throttling, retried).
+id: microsoft-outlook
+version: 1
+title: Microsoft Outlook
+description: Send e-mail, create calendar events and list messages in an Outlook / Exchange Online mailbox (Microsoft Graph v1.0).
+docs: https://learn.microsoft.com/graph/api/user-sendmail
+icon: microsoft-outlook
+baseUrl: https://graph.microsoft.com/v1.0
+auth:
+  types: [oauth2-authorization-code, bearer, oauth2-client-credentials]
+  scopes: [Mail.Send, Mail.Read, Calendars.ReadWrite]
+operations:
+  mail.send:
+    title: Send an e-mail
+    description: Sends an e-mail from the mailbox and keeps a copy in its Sent Items.
+    method: POST
+    path: "/${mailbox == null ? 'me' : 'users/' + urlEncode(mailbox)}/sendMail"
+    input:
+      mailbox: { type: string, description: "UPN or id of the mailbox (application credentials); /me when not given" }
+      to: { type: string, required: true, description: "Recipients' addresses, comma-separated" }
+      subject: { type: string, required: true }
+      content: { type: string, required: true, description: "The body; HTML when contentType is html" }
+      contentType: { type: string, default: html, description: "html or text" }
+      cc: { type: string, description: "Addresses, comma-separated" }
+      replyTo: { type: string, description: "Where replies go (the front desk's shared mailbox)" }
+      importance: { type: string, description: "low, normal or high" }
+      saveToSentItems: { type: boolean, default: true }
+    body:
+      message:
+        subject: "${subject}"
+        importance: "${importance}"
+        body:
+          contentType: "${contentType}"
+          content: "${content}"
+        toRecipients: "${map(split(to, ','), a -> ({'emailAddress': {'address': trim(a)}}))}"
+        ccRecipients: "${cc == null ? null : map(split(cc, ','), a -> ({'emailAddress': {'address': trim(a)}}))}"
+        replyTo: "${replyTo == null ? null : [{'emailAddress': {'address': replyTo}}]}"
+      saveToSentItems: "${saveToSentItems}"
+    successStatus: [202]
+    # Not idempotent: after a 5xx or a lost answer the e-mail may have gone, so it is not retried blindly (it
+    # becomes an incident to look at). Throttling (429) refused it before sending: retried.
+    retryOn: []
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      invalid_recipients: { when: "status == 400 && body.error.code == 'ErrorInvalidRecipients'" }
+      invalid_request: { when: "status == 400" }
+      unauthorized: { when: "status == 401" }
+      forbidden: { when: "status == 403" }
+      mailbox_not_found: { when: "status == 404" }
+  events.create:
+    title: Create a calendar event
+    description: >-
+      Creates an event in the mailbox's default calendar and invites the attendees. transactionId makes it safe to
+      retry: Graph does not create a second event for the same one.
+    method: POST
+    path: "/${mailbox == null ? 'me' : 'users/' + urlEncode(mailbox)}/events"
+    input:
+      mailbox: { type: string, description: "UPN or id of the mailbox (application credentials); /me when not given" }
+      transactionId: { type: string, required: true, description: "Your id for this event (e.g. the booking id and purpose): a retry with the same one creates nothing new" }
+      subject: { type: string, required: true }
+      start: { type: string, required: true, description: "Local date-time, no offset: 2026-12-24T15:00:00" }
+      end: { type: string, required: true }
+      timeZone: { type: string, default: UTC, description: "Of start and end: Europe/Madrid (IANA) or a Windows name" }
+      content: { type: string, description: "The event's body (HTML)" }
+      location: { type: string }
+      attendees: { type: string, description: "Attendees' addresses, comma-separated (invited as required)" }
+      isOnlineMeeting: { type: boolean, description: "true: add a Teams meeting link" }
+      showAs: { type: string, description: "free, tentative, busy, oof…" }
+    body:
+      transactionId: "${transactionId}"
+      subject: "${subject}"
+      body: "${content == null ? null : {'contentType': 'html', 'content': content}}"
+      start:
+        dateTime: "${start}"
+        timeZone: "${timeZone}"
+      end:
+        dateTime: "${end}"
+        timeZone: "${timeZone}"
+      location: "${location == null ? null : {'displayName': location}}"
+      attendees: "${attendees == null ? null : map(split(attendees, ','), a -> ({'emailAddress': {'address': trim(a)}, 'type': 'required'}))}"
+      isOnlineMeeting: "${isOnlineMeeting}"
+      showAs: "${showAs}"
+    successStatus: [201]
+    output:
+      eventId: { type: string, from: "body.id" }
+      webLink: { type: string, from: "body.webLink" }
+      iCalUId: { type: string, from: "body.iCalUId" }
+      joinUrl: { type: string, from: "body.onlineMeeting.joinUrl" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      invalid_request: { when: "status == 400" }
+      unauthorized: { when: "status == 401" }
+      forbidden: { when: "status == 403" }
+      mailbox_not_found: { when: "status == 404" }
+  messages.list:
+    title: List messages
+    description: >-
+      Lists messages of a folder (the inbox by default), filtered with OData $filter — e.g. isRead eq false and
+      receivedDateTime ge 2026-12-01T00:00:00Z. With both filter and orderBy, Graph wants the orderBy property
+      first in the filter (receivedDateTime ge … and …), or refuses it as InefficientFilter.
+    method: GET
+    path: "/${mailbox == null ? 'me' : 'users/' + urlEncode(mailbox)}/mailFolders/${urlEncode(folder)}/messages"
+    query:
+      $filter: "${filter}"
+      $orderby: "${orderBy}"
+      $select: "${select}"
+      $top: "${top}"
+    input:
+      mailbox: { type: string, description: "UPN or id of the mailbox (application credentials); /me when not given" }
+      folder: { type: string, default: inbox, description: "A well-known name (inbox, sentitems, drafts…) or a folder id" }
+      filter: { type: string, description: "OData: receivedDateTime ge 2026-12-01T00:00:00Z and from/emailAddress/address eq 'agency@example.com'" }
+      orderBy: { type: string, description: "receivedDateTime desc — see the description's rule when filtering too" }
+      select: { type: string, default: "id,subject,from,receivedDateTime,isRead,bodyPreview,conversationId,webLink" }
+      top: { type: integer, default: 25, description: "Page size, at most 1000" }
+    output:
+      messages: { type: array, from: "body.value", description: "The messages, with the selected properties" }
+      nextLink: { type: string, from: "body['@odata.nextLink']", description: "More pages: null on the last one" }
+    retryOn: [5xx, io]
+    errors:
+      throttled: { when: "status == 429", retryable: true }
+      inefficient_filter: { when: "status == 400 && body.error.code == 'InefficientFilter'" }
+      invalid_request: { when: "status == 400" }
+      unauthorized: { when: "status == 401" }
+      forbidden: { when: "status == 403" }
+      mailbox_not_found: { when: "status == 404" }

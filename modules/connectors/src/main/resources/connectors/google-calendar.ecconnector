@@ -1,0 +1,155 @@
+# Google Calendar API v3 — https://developers.google.com/workspace/calendar/api/v3/reference/events
+# An OAuth2 access token with the calendar.events scope (authorization code, integrations P3; or a bearer token
+# minted for a service account the calendar is shared with). The calendar id goes into the path percent-encoded
+# (urlEncode): primary, an address (spa@acme.example) or a shared calendar's id (…@group.calendar.google.com).
+# Times are RFC 3339 (2026-12-24T10:00:00+01:00); timeZone (IANA, Europe/Madrid) is how a recurring or all-day
+# view shows them. sendUpdates decides whether Google e-mails the attendees (none by default: the process tells
+# the guest itself).
+# Errors: { "error": { "code", "message", "errors": [{ "reason" }] } } — 400 invalid (a bad time range), 401,
+# 403 forbidden / rateLimitExceeded / userRateLimitExceeded (the latter retried), 404 notFound, 409 duplicate (an
+# event id that exists), 410 deleted (an event deleted already), 429 (retried).
+id: google-calendar
+version: 1
+title: Google Calendar
+description: Create, change, delete and list events of a Google calendar (Calendar API v3).
+docs: https://developers.google.com/workspace/calendar/api/v3/reference/events
+icon: google-calendar
+baseUrl: https://www.googleapis.com/calendar/v3
+auth:
+  types: [oauth2-authorization-code, bearer]
+  scopes: [https://www.googleapis.com/auth/calendar.events]
+operations:
+  events.insert:
+    title: Create an event
+    method: POST
+    path: /calendars/${urlEncode(calendarId)}/events
+    query:
+      sendUpdates: "${sendUpdates}"
+    input:
+      calendarId: { type: string, required: true, description: "primary, the calendar's address or its id" }
+      summary: { type: string, required: true, description: "The event's title" }
+      start: { type: string, required: true, description: "RFC 3339 date-time, e.g. 2026-12-24T10:00:00+01:00" }
+      end: { type: string, required: true, description: "RFC 3339 date-time" }
+      timeZone: { type: string, description: "IANA time zone, e.g. Europe/Madrid" }
+      description: { type: string }
+      location: { type: string }
+      attendees: { type: array, description: "e.g. [{ email: ana@example.com, displayName: Ana Ruiz }]" }
+      eventId: { type: string, description: "Your own id (5–1024 of a-v and 0-9): a second insert with it answers 409 duplicate instead of a second event" }
+      sendUpdates: { type: string, default: none, description: "all, externalOnly or none: whether Google e-mails the attendees" }
+    body:
+      id: "${eventId}"
+      summary: "${summary}"
+      description: "${description}"
+      location: "${location}"
+      start: "${timeZone == null ? {'dateTime': start} : {'dateTime': start, 'timeZone': timeZone}}"
+      end: "${timeZone == null ? {'dateTime': end} : {'dateTime': end, 'timeZone': timeZone}}"
+      attendees: "${attendees}"
+    output:
+      eventId: { type: string, from: "body.id" }
+      htmlLink: { type: string, from: "body.htmlLink" }
+    # Creating is not idempotent without eventId: after a 5xx or a lost answer the event may exist already — not
+    # retried blindly. With an eventId a retry is safe (the second answer is 409 duplicate): set the step's retryOn.
+    retryOn: []
+    errors:
+      # Google says "rate limit" as a 429, or as a 403 whose reason is (user)RateLimitExceeded.
+      rate_limited:
+        when: "status == 429 || (status == 403 && (body.error.errors[0].reason == 'userRateLimitExceeded' || body.error.errors[0].reason == 'rateLimitExceeded'))"
+        retryable: true
+      already_exists: { when: "status == 409" }
+      invalid_event: { when: "status == 400" }
+      forbidden: { when: "status == 401 || status == 403" }
+      calendar_not_found: { when: "status == 404" }
+  events.patch:
+    title: Change an event
+    description: Sets the given fields of an event (a new time, a new title); the others are left as they are.
+    method: PATCH
+    path: /calendars/${urlEncode(calendarId)}/events/${urlEncode(eventId)}
+    query:
+      sendUpdates: "${sendUpdates}"
+    input:
+      calendarId: { type: string, required: true }
+      eventId: { type: string, required: true }
+      summary: { type: string }
+      start: { type: string, description: "RFC 3339 date-time; give end too" }
+      end: { type: string, description: "RFC 3339 date-time" }
+      timeZone: { type: string, description: "IANA time zone, for start and end" }
+      description: { type: string }
+      location: { type: string }
+      attendees: { type: array, description: "Replaces the attendee list" }
+      sendUpdates: { type: string, default: none, description: "all, externalOnly or none" }
+    body:
+      summary: "${summary}"
+      description: "${description}"
+      location: "${location}"
+      start: "${start == null ? null : (timeZone == null ? {'dateTime': start} : {'dateTime': start, 'timeZone': timeZone})}"
+      end: "${end == null ? null : (timeZone == null ? {'dateTime': end} : {'dateTime': end, 'timeZone': timeZone})}"
+      attendees: "${attendees}"
+    output:
+      eventId: { type: string, from: "body.id" }
+      updated: { type: string, from: "body.updated" }
+      htmlLink: { type: string, from: "body.htmlLink" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited:
+        when: "status == 429 || (status == 403 && (body.error.errors[0].reason == 'userRateLimitExceeded' || body.error.errors[0].reason == 'rateLimitExceeded'))"
+        retryable: true
+      invalid_event: { when: "status == 400" }
+      forbidden: { when: "status == 401 || status == 403" }
+      event_not_found: { when: "status == 404" }
+      event_deleted: { when: "status == 410" }
+  events.delete:
+    title: Delete an event
+    description: >-
+      Removes an event from the calendar. An event deleted already (410 Gone) counts as done, so a retried delete
+      succeeds.
+    method: DELETE
+    path: /calendars/${urlEncode(calendarId)}/events/${urlEncode(eventId)}
+    query:
+      sendUpdates: "${sendUpdates}"
+    input:
+      calendarId: { type: string, required: true }
+      eventId: { type: string, required: true }
+      sendUpdates: { type: string, default: none, description: "all, externalOnly or none" }
+    successStatus: [204, 410]
+    retryOn: [5xx, io]
+    errors:
+      rate_limited:
+        when: "status == 429 || (status == 403 && (body.error.errors[0].reason == 'userRateLimitExceeded' || body.error.errors[0].reason == 'rateLimitExceeded'))"
+        retryable: true
+      forbidden: { when: "status == 401 || status == 403" }
+      event_not_found: { when: "status == 404" }
+  events.list:
+    title: List events in a time window
+    description: >-
+      One page of the events between two times, recurring ones expanded into their occurrences and ordered by start
+      (give nextPageToken for the next page).
+    method: GET
+    path: /calendars/${urlEncode(calendarId)}/events
+    query:
+      timeMin: "${timeMin}"
+      timeMax: "${timeMax}"
+      q: "${q}"
+      singleEvents: "true"
+      orderBy: startTime
+      maxResults: "${maxResults}"
+      pageToken: "${pageToken}"
+      timeZone: "${timeZone}"
+    input:
+      calendarId: { type: string, required: true }
+      timeMin: { type: string, required: true, description: "RFC 3339: events ending after it" }
+      timeMax: { type: string, required: true, description: "RFC 3339: events starting before it" }
+      q: { type: string, description: "Free text the events must contain (title, description, location, attendees)" }
+      maxResults: { type: integer, default: 250, description: "At most 2500" }
+      pageToken: { type: string, description: "nextPageToken of the previous page" }
+      timeZone: { type: string, description: "The time zone of the answer's times" }
+    output:
+      events: { type: array, from: "body.items", description: "Each with id, summary, start, end, status, attendees…" }
+      nextPageToken: { type: string, from: "body.nextPageToken" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited:
+        when: "status == 429 || (status == 403 && (body.error.errors[0].reason == 'userRateLimitExceeded' || body.error.errors[0].reason == 'rateLimitExceeded'))"
+        retryable: true
+      invalid_time_range: { when: "status == 400" }
+      forbidden: { when: "status == 401 || status == 403" }
+      calendar_not_found: { when: "status == 404" }

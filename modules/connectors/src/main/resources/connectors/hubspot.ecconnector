@@ -1,0 +1,161 @@
+# HubSpot CRM API v3 — https://developers.hubspot.com/docs/api-reference/crm-contacts-v3/guide
+# A private app's access token (pat-…) as a bearer credential, or an OAuth2 app (authorization code; HubSpot's
+# access tokens last 30 minutes, the engine refreshes them). Properties go by their internal names (firstname,
+# lastname, phone, lifecyclestage, dealstage…), all values as strings; dates as ISO 8601 or epoch milliseconds.
+#
+# contacts.upsert goes through the batch upsert endpoint keyed by e-mail: calling it twice leaves one contact, so it
+# is retried like a read. deals.create and notes.create are not idempotent (HubSpot has no idempotency key): a 5xx
+# or a lost answer may have created the record already, so they are not retried blindly (an incident to look at).
+# Associations use HubSpot-defined type ids: deal → contact 3, note → contact 202.
+# Errors: { "status": "error", "message", "correlationId", "category" } — 400 VALIDATION_ERROR, 401 (bad or
+# expired token), 403 MISSING_SCOPES, 404 OBJECT_NOT_FOUND, 409 CONFLICT (an e-mail another contact has), 429
+# RATE_LIMITS (per 10 seconds, and 5 per second for search) — retried.
+id: hubspot
+version: 1
+title: HubSpot
+description: Upsert, update and find contacts, open deals and log notes in HubSpot CRM (CRM API v3).
+docs: https://developers.hubspot.com/docs/api-reference/crm-contacts-v3/guide
+icon: hubspot
+baseUrl: https://api.hubapi.com
+auth:
+  types: [bearer, oauth2-authorization-code]
+  scopes: [crm.objects.contacts.read, crm.objects.contacts.write, crm.objects.deals.write]
+operations:
+  contacts.upsert:
+    title: Create or update a contact by e-mail
+    description: >-
+      Creates the contact with this e-mail, or updates the one that has it (only the properties given change).
+      Safe to repeat: there is never a second contact for the same e-mail.
+    method: POST
+    path: /crm/v3/objects/contacts/batch/upsert
+    input:
+      email: { type: string, required: true, description: "The contact's e-mail: the key the contact is found by" }
+      properties: { type: object, description: "Other properties by internal name, e.g. { firstname: Ana, lastname: Ruiz, phone: '+34…' }" }
+    body:
+      inputs:
+        - idProperty: email
+          id: "${email}"
+          properties: "${merge(properties)}"
+    successStatus: [200]
+    output:
+      contactId: { type: string, from: "body.results[0].id" }
+      created: { type: boolean, from: "body.results[0].new", description: "true when the contact did not exist" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      validation_error: { when: "status == 400" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  contacts.update:
+    title: Update a contact
+    description: Changes the given properties of a contact (by its record id, or by e-mail with idProperty email).
+    method: PATCH
+    path: /crm/v3/objects/contacts/${urlEncode(contactId)}
+    query:
+      idProperty: "${idProperty}"
+    input:
+      contactId: { type: string, required: true, description: "The record id, or the e-mail when idProperty is email" }
+      idProperty: { type: string, description: "email to find the contact by e-mail; the record id when not given" }
+      properties: { type: object, required: true, description: "Properties by internal name, e.g. { lifecyclestage: customer }" }
+    body:
+      properties: "${properties}"
+    successStatus: [200]
+    output:
+      contactId: { type: string, from: "body.id" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      contact_not_found: { when: "status == 404" }
+      email_conflict: { when: "status == 409" }
+      validation_error: { when: "status == 400" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  contacts.searchByEmail:
+    title: Find a contact by e-mail
+    description: The contact with this e-mail, if any (found is false otherwise) — e.g. to see whether a guest is known.
+    method: POST
+    path: /crm/v3/objects/contacts/search
+    input:
+      email: { type: string, required: true }
+      properties: { type: array, default: [email, firstname, lastname, phone, lifecyclestage], description: "Properties to return" }
+    body:
+      filterGroups:
+        - filters:
+            - propertyName: email
+              operator: EQ
+              value: "${email}"
+      properties: "${properties}"
+      limit: 1
+    successStatus: [200]
+    output:
+      found: { type: boolean, from: "body.total != null && body.total > 0" }
+      contactId: { type: string, from: "body.results[0].id" }
+      contact: { type: object, from: "body.results[0].properties", description: "The properties asked for" }
+    retryOn: [5xx, io]
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      validation_error: { when: "status == 400" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  deals.create:
+    title: Open a deal
+    description: Creates a deal associated with a contact (a group booking, an event, a corporate rate).
+    method: POST
+    path: /crm/v3/objects/deals
+    input:
+      contactId: { type: string, required: true, description: "The contact the deal is for" }
+      dealname: { type: string, required: true }
+      amount: { type: string, description: "e.g. 12500.00 (the pipeline's currency unless deal_currency_code is a property)" }
+      pipeline: { type: string, default: default, description: "Pipeline id" }
+      dealstage: { type: string, required: true, description: "Stage id in the pipeline, e.g. appointmentscheduled or a custom one" }
+      closedate: { type: string, description: "ISO 8601 date" }
+      description: { type: string }
+    body:
+      properties:
+        dealname: "${dealname}"
+        amount: "${amount}"
+        pipeline: "${pipeline}"
+        dealstage: "${dealstage}"
+        closedate: "${closedate}"
+        description: "${description}"
+      associations:
+        - to: { id: "${contactId}" }
+          types:
+            - associationCategory: HUBSPOT_DEFINED
+              associationTypeId: 3
+    successStatus: [201]
+    output:
+      dealId: { type: string, from: "body.id" }
+    # Not idempotent: a 5xx or a lost answer may have created the deal, so it is not retried blindly. A 429 was
+    # refused before anything was created: retried.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      validation_error: { when: "status == 400" }
+      contact_not_found: { when: "status == 404" }
+      unauthorized: { when: "status == 401 || status == 403" }
+  notes.create:
+    title: Log a note on a contact
+    description: Adds a note to a contact's timeline (what a guest asked for, what was agreed).
+    method: POST
+    path: /crm/v3/objects/notes
+    input:
+      contactId: { type: string, required: true }
+      text: { type: string, required: true, description: "The note (HTML allowed), up to 65,536 characters" }
+      timestamp: { type: string, required: true, description: "When it happened: ISO 8601 (2026-12-07T10:15:00Z) or epoch milliseconds" }
+    body:
+      properties:
+        hs_note_body: "${text}"
+        hs_timestamp: "${timestamp}"
+      associations:
+        - to: { id: "${contactId}" }
+          types:
+            - associationCategory: HUBSPOT_DEFINED
+              associationTypeId: 202
+    successStatus: [201]
+    output:
+      noteId: { type: string, from: "body.id" }
+    # Not idempotent: a retry after a 5xx or a lost answer could log the note twice.
+    retryOn: []
+    errors:
+      rate_limited: { when: "status == 429", retryable: true }
+      validation_error: { when: "status == 400" }
+      contact_not_found: { when: "status == 404" }
+      unauthorized: { when: "status == 401 || status == 403" }
