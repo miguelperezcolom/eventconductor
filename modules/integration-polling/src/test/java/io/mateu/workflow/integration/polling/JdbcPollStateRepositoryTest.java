@@ -76,6 +76,23 @@ class JdbcPollStateRepositoryTest {
     }
 
     @Test
+    void aTriggerMadeDueNowIsDueAtThatSameInstantWhateverItsNanoseconds() {
+        // Linux clocks carry nanoseconds; a TIMESTAMP keeps microseconds and rounds — sometimes up, which made a
+        // trigger created or made due "now" read back as due later than that same now, and its poll was skipped.
+        var withNanos = now.plusNanos(999); // rounds UP to the next microsecond if left to the database
+        repository.createIfAbsent("wf", "rows", withNanos);
+        assertThat(repository.find("wf", "rows").orElseThrow().nextRunAt()).isBeforeOrEqualTo(withNanos);
+        assertThat(repository.claim("wf", "rows", "run-1", withNanos, withNanos.plusSeconds(60))).isTrue();
+
+        var outcome = new PollState("wf", "rows", null, true, withNanos.plusSeconds(300), withNanos,
+                PollState.Outcome.OK, null, 0, 0, 0, null, null, null);
+        assertThat(repository.finish("run-1", outcome)).isTrue();
+        var later = withNanos.plusNanos(1_499);
+        assertThat(repository.dueNow("wf", "rows", later)).isTrue();
+        assertThat(repository.find("wf", "rows").orElseThrow().nextRunAt()).isBeforeOrEqualTo(later);
+    }
+
+    @Test
     void seenItemsAreRememberedRefreshedAndForgottenAfterTheirRetention() {
         repository.markSeen("wf", "rows", List.of("a", "b"), now);
         repository.markSeen("wf", "rows", List.of("b", "c"), now.plus(Duration.ofDays(10)));

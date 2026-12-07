@@ -153,8 +153,13 @@ public final class JdbcPollStateRepository implements PollStateRepository {
         return jdbc.update("DELETE FROM poll_trigger_seen WHERE last_seen_at < ?", ts(cutoff));
     }
 
+    /**
+     * Truncated to microseconds — what a TIMESTAMP column keeps. Left to the database, nanoseconds (Linux clocks
+     * have them) are ROUNDED, sometimes up: a trigger made due "now" would read back as due a fraction of a
+     * microsecond later than the same {@code now}, and be skipped.
+     */
     private static Timestamp ts(Instant instant) {
-        return instant == null ? null : Timestamp.from(instant);
+        return instant == null ? null : Timestamp.from(instant.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
     }
 
     private static Instant instant(Timestamp timestamp) {
