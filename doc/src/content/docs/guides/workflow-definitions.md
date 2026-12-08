@@ -165,7 +165,8 @@ and imported — they are never edited in the management UI. The UI toggles runt
 
 A definition removed from its Git repository is **archived** by the import prune (hidden, not
 deleted) — see [Importing from Git](#importing-from-git). Archived and disabled definitions do not
-start new instances.
+start new instances. When its file comes back, the next import puts the definition back into
+service. A definition an operator archived while its file stayed in the source stays archived.
 
 Pausing is a different axis from the status and stays a flag of its own: a paused workflow still
 accepts new instances — they are born paused — while a disabled one accepts none. A workflow can
@@ -290,7 +291,8 @@ error rather than passed over in silence — the failure this saves you from is 
 path, an engine that starts clean, and an empty definition list for no stated reason.
 
 Definitions removed from the directory are **pruned** (archived) on the next import, exactly as
-they are for a repository, and tracked separately per directory.
+they are for a repository, and tracked separately per directory. Put the file back and the next
+import reactivates the definition.
 
 ### A file that declares no `id`
 

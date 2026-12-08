@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pruned workflow comes back with its file.** When a definition's file returned to its directory or Git repository after the import had archived the definition, the definition stayed archived until someone unarchived it by hand, including across restarts. The next import now reactivates it. A definition an operator archived while its file stayed in the source keeps the operator's archive.
+
 ## [2.47.0] - 2026-12-07
 
 ### Added
