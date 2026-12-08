@@ -122,9 +122,11 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
         // Every id this import produced. All of them are stable now — declared in the file, or
         // derived from its path — so all of them participate in pruning.
         var importedIds = new LinkedHashSet<String>();
+        var heldBefore = importedDefinitionsRegistry.idsFor(NAMESPACE, pruneKey);
         int errorsBefore = errors.size();
         scanAndImport(root, imported, errors, importedIds);
         int failed = errors.size() - errorsBefore;
+        reactivateReturningDefinitions(pruneKey, heldBefore, importedIds);
         var wouldArchive = new LinkedHashSet<>(importedDefinitionsRegistry.idsFor(NAMESPACE, pruneKey));
         wouldArchive.removeAll(importedIds);
         if (failed > 0 && !wouldArchive.isEmpty()) {
@@ -415,6 +417,31 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
             });
         }
         importedDefinitionsRegistry.replace(NAMESPACE, repositoryUrl, importedIds);
+    }
+
+    /**
+     * Puts back into service a definition whose file is in the source again after pruning archived it.
+     *
+     * <p>Pruning archives what the source no longer has and drops it from the source's record, so a
+     * definition this import brought that the source did not hold last time and that is archived
+     * came back (or arrived over a row archived before): its file is the say-so, as its absence was.
+     * A definition the source kept holding keeps whatever an operator set on it, archived included —
+     * that runtime state is the operator's, not the import's. What the file itself declares
+     * ({@code status: ARCHIVED}) is a separate floor this does not lift.
+     */
+    void reactivateReturningDefinitions(String pruneKey, Set<String> heldBefore, Set<String> importedIds) {
+        for (var id : importedIds) {
+            if (heldBefore.contains(id)) {
+                continue;
+            }
+            workflowDefinitionRepository.findById(id).ifPresent(def -> {
+                if (def.runtimeStatus() == WorkflowStatus.ARCHIVED) {
+                    workflowDefinitionRepository.save(def.withArchived(false));
+                    log.info("Reactivated workflow definition '{}' (id={}) — its file is back in {}",
+                            def.name(), id, io.mateu.workflow.webhook.UrlSanitizer.sanitize(pruneKey));
+                }
+            });
+        }
     }
 
     /** Records what this import added on top of what the source already had, archiving nothing. */

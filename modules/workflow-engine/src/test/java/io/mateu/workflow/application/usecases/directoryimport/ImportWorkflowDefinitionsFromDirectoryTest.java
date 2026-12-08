@@ -252,6 +252,46 @@ class ImportWorkflowDefinitionsFromDirectoryTest {
     }
 
     @Test
+    void aDefinitionWhoseFileComesBackIsReactivated(@TempDir Path dir) throws Exception {
+        write(dir, "foo.ec.yaml", "foo");
+        useCase.handle(List.of(dir.toString()));
+
+        // The file goes: pruning archives the definition.
+        Files.delete(dir.resolve("foo.ec.yaml"));
+        var active = new WorkflowDefinition("foo", "foo", 1, null, false, 0, false, null, 0, List.of());
+        when(repository.findById("foo")).thenReturn(Optional.of(active));
+        assertThat(useCase.handle(List.of(dir.toString())).pruned()).singleElement()
+                .satisfies(p -> assertThat(p).contains("foo"));
+
+        // The same file comes back: the definition is put back into service.
+        write(dir, "foo.ec.yaml", "foo");
+        when(repository.findById("foo")).thenReturn(Optional.of(active.withArchived(true)));
+        var back = useCase.handle(List.of(dir.toString()));
+
+        assertThat(back.pruned()).isEmpty();
+        assertThat(saved()).last().satisfies(d -> {
+            assertThat(d.id()).isEqualTo("foo");
+            assertThat(d.archived()).isFalse();
+        });
+        assertThat(registry.idsFor("workflow", dir.toAbsolutePath().normalize().toString())).containsExactly("foo");
+    }
+
+    @Test
+    void anOperatorsArchiveSurvivesTheImportWhileTheFileStays(@TempDir Path dir) throws Exception {
+        write(dir, "foo.ec.yaml", "foo");
+        useCase.handle(List.of(dir.toString()));
+
+        // Archived by an operator; the file never left.
+        var archived = new WorkflowDefinition("foo", "foo", 1, null, false, 0, false, null, 0, List.of())
+                .withArchived(true);
+        when(repository.findById("foo")).thenReturn(Optional.of(archived));
+        useCase.handle(List.of(dir.toString()));
+
+        // The first import's save, then the re-import's — which keeps the archive, and nothing after it.
+        assertThat(saved()).hasSize(2).last().satisfies(d -> assertThat(d.archived()).isTrue());
+    }
+
+    @Test
     void oneBadFileCostsThatFileAndNothingElse(@TempDir Path dir) throws Exception {
         write(dir, "good.yml.ec", "good");
         Files.writeString(dir.resolve("broken.ec"), "{ this is not json");
