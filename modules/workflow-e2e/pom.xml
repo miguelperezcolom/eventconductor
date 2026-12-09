@@ -167,7 +167,7 @@
         <dependency>
             <groupId>org.apache.camel</groupId>
             <artifactId>camel-mock</artifactId>
-            <version>4.22.3</version>
+            <version>4.24.0</version>
             <scope>test</scope>
         </dependency>
         <!-- The built-in llm-call task, driven through the engine against a stub model. -->
