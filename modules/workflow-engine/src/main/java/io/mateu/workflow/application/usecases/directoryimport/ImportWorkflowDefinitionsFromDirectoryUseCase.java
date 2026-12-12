@@ -264,6 +264,36 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
             return;
         }
 
+        var definition = importDocument(node, fileName, () -> {
+            var derivedId = DerivedIds.forFile(repoRoot, file);
+            DerivedIds.refuseIfTaken(derivedId, declaredIds, importedIds);
+            return derivedId;
+        });
+        // Every definition is prune-tracked now. It used to be only those with an explicit id,
+        // because a generated one changed on every import and could not be reconciled with anything
+        // — which is the same reason they piled up.
+        importedIds.add(definition.id());
+        log.info("Imported workflow definition '{}' (id={}) from {}",
+                definition.name(), definition.id(), repoRoot.relativize(file));
+        imported.add(definition.name() + " [" + definition.id() + "]");
+    }
+
+    /**
+     * Imports one workflow document — what a definition file holds, already parsed — exactly as a
+     * directory or git import does: legacy lifecycle fields, source validation (unknown keys), binding,
+     * an id when the document declares none, the file's status as a declaration over the row's runtime
+     * state, task-contract pinning and connector expansion, then the repository's own validation and
+     * versioning on save. The deployment API ({@code PUT /workflow/api/definitions/{id}}) calls it too,
+     * so a definition deployed over HTTP is checked and versioned the same way as one read off disk.
+     *
+     * @param node       the document; changed in place by the legacy adoption
+     * @param sourceName names the document in messages (a file path, or "deployment of X")
+     * @param idIfMissing supplies the id when the document declares none
+     * @return the definition as saved (re-read, so its version is the engine-assigned one)
+     */
+    public WorkflowDefinition importDocument(JsonNode node, String sourceName,
+                                             java.util.function.Supplier<String> idIfMissing) {
+        String fileName = sourceName;
         adoptLegacyLifecycleFields(node, fileName);
 
         // The document, before it is bound to the record. This is the only place a key the record
@@ -272,15 +302,19 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
         // the legacy adoption above so a file written in the older spellings still validates.
         workflowDefinitionValidator.validateSource(node, fileName);
 
-        var definition = objectMapper.treeToValue(node, WorkflowDefinition.class);
+        WorkflowDefinition definition;
+        try {
+            definition = objectMapper.treeToValue(node, WorkflowDefinition.class);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(sourceName + ": " + e.getMessage(), e);
+        }
 
         boolean hadExplicitId = definition.id() != null && !definition.id().isBlank();
 
         // Assign an id if missing (the schema marks it as optional), derived from the file's path so
         // that the next import of the same file finds the same definition instead of adding one.
         if (!hadExplicitId) {
-            var derivedId = DerivedIds.forFile(repoRoot, file);
-            DerivedIds.refuseIfTaken(derivedId, declaredIds, importedIds);
+            var derivedId = idIfMissing.get();
             definition = new WorkflowDefinition(
                     derivedId,
                     definition.name(),
@@ -327,13 +361,7 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
         // Validation is delegated to WorkflowDefinitionValidator (called inside repository.save()).
         // Any violation will throw WorkflowDefinitionValidationException, caught by the caller.
         workflowDefinitionRepository.save(definition);
-        // Every definition is prune-tracked now. It used to be only those with an explicit id,
-        // because a generated one changed on every import and could not be reconciled with anything
-        // — which is the same reason they piled up.
-        importedIds.add(definition.id());
-        log.info("Imported workflow definition '{}' (id={}) from {}",
-                definition.name(), definition.id(), repoRoot.relativize(file));
-        imported.add(definition.name() + " [" + definition.id() + "]");
+        return workflowDefinitionRepository.findById(definition.id()).orElse(definition);
     }
 
     /**

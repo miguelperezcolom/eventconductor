@@ -118,10 +118,27 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   try, and shows what was sent beside what came back. Every trigger with `poll:` gets the run icon
   too: it tries the poll's call (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a
   first poll) or the cursor the last executed poll left. See [Trying a Step](/guides/trying-a-step/).
+- **Running a workflow** — the graph's **▶ Run workflow** (or *EventConductor: Run Workflow*) opens the
+  same execution dock as VS Code: input variables, a test run of the editor's text, the run live on the
+  graph, Stop execution.
+- **Local or remote** — a run or a try asks where to go, with the project's last choice as the default:
+  **Local**, an engine the IDE starts on the fly (it downloads the release's dev engine jar once, checks its
+  SHA-256 and runs it with the IDE's Java on `127.0.0.1`, in memory, with its output in a Run console), or
+  the **remote** test engine from *Configure Test Engine*. For the local engine, put what your workflows
+  need in an `eventconductor-dev.properties` at the project root:
+
+  ```properties
+  workflow.http.connections.hotel.base-url=http://localhost:8080/fake/hotel
+  workflow.http.connections.hotel.read-timeout=PT5S
+  ```
+- **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)
+  publishes the file as it is in the editor on the local engine or the remote one, through the engine's
+  deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
+  (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
+  [Deploying Definitions over HTTP](/guides/deploying-definitions/).
 - **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
-  branch-cleanup flags included. The plugin has no execution view, so there are no runs to expand
-  or child runs to open.
+  branch-cleanup flags included.
 - **Schema validation** — `*.ec.yaml` (and `.ec`, parsed as YAML, a JSON superset) is validated
   against the workflow-definition schema; the status bar shows the applied schema (**EventConductor**).
   `.ec`, `.ecform`, `.ecrule` and `.ectask` have a file type of their own, **EventConductor**

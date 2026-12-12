@@ -21,6 +21,8 @@ jobs:
     # immutable, so they are still there. An engine tag is `v<version>`; nothing else builds.
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # only to attach the dev engine jar to this release (last step)
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -278,3 +280,18 @@ jobs:
             docker push "${image}:${{ env.RELEASE_VERSION }}"
             docker push "${image}:latest"
           done
+
+      # The local dev engine (apps/dev-app, profile `local`) the IDE plugins download and start on the
+      # fly: one executable jar, in-memory H2, embedded workers, bound to 127.0.0.1. Attached to the
+      # release with its SHA-256, which the plugins check before running it. `verify` above built it.
+      - name: Attach the dev engine jar to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          jar=$(ls apps/dev-app/target/dev-app-*.jar | grep -v -- '-plain\.jar$' | head -1)
+          [ -n "$jar" ] || { echo "::error::apps/dev-app produced no jar"; exit 1; }
+          name="eventconductor-dev-engine-${RELEASE_VERSION}.jar"
+          cp "$jar" "$RUNNER_TEMP/$name"
+          (cd "$RUNNER_TEMP" && sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" --clobber

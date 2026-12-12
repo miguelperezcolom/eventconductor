@@ -71,17 +71,54 @@ class TryStepLineMarkerProvider : LineMarkerProvider {
 internal object TestEngineSettings {
     private const val URL_KEY = "eventconductor.testEngineUrl"
     private const val AUTH_KEY = "eventconductor.testEngineAuth"
+    private const val OAUTH_KEY = "eventconductor.testEngineOAuth"
+    private const val TITLE = "EventConductor Test Engine"
+    private val JSON = com.fasterxml.jackson.databind.ObjectMapper()
 
     private fun attributes(url: String) = CredentialAttributes(generateServiceName("EventConductor test engine", url))
+    private fun refreshAttributes(url: String) = CredentialAttributes(generateServiceName("EventConductor test engine refresh token", url))
+
+    /** The configured remote test engine's URL, or null. */
+    fun url(): String? = PropertiesComponent.getInstance().getValue(URL_KEY)?.takeIf { it.isNotBlank() }
+
+    /** How the IDE authenticates: key, bearer, basic, oauth2-client, oauth2-login or none. */
+    fun auth(): String = PropertiesComponent.getInstance().getValue(AUTH_KEY, "none")
+
+    private fun oauthConfig(): OAuth2.Config {
+        val stored = PropertiesComponent.getInstance().getValue(OAUTH_KEY)
+            ?: throw IllegalStateException("OAuth2 is not configured: run EventConductor: Configure Test Engine.")
+        val node = JSON.readTree(stored)
+        return OAuth2.Config(node.path("tokenUri").asText(), node.path("clientId").asText(),
+            node.path("scope").asText(null), node.path("authorizeUri").asText(null))
+    }
 
     fun client(): TryStepClient {
         val url = PropertiesComponent.getInstance().getValue(URL_KEY)
             ?: throw IllegalStateException("Run EventConductor: Configure Test Engine first.")
         val secret = PasswordSafe.instance.getPassword(attributes(url))
-        return when (PropertiesComponent.getInstance().getValue(AUTH_KEY, "none")) {
+        return when (auth()) {
             "key" -> TryStepClient(url, null, secret)
             "bearer" -> TryStepClient(url, secret?.let { "Bearer $it" }, null)
             "basic" -> TryStepClient(url, secret, null)
+            "oauth2-client" -> {
+                val config = oauthConfig()
+                val clientSecret = secret ?: throw IllegalStateException("The OAuth2 client secret is missing: run EventConductor: Configure Test Engine.")
+                TryStepClient(url, null, null, authorizationSupplier = {
+                    try { "Bearer " + OAuth2.clientCredentials(config, clientSecret) }
+                    catch (e: OAuth2.OAuth2Exception) { throw TryStepClient.EngineException(e.message ?: "OAuth2 failed.") }
+                })
+            }
+            "oauth2-login" -> {
+                val config = oauthConfig()
+                TryStepClient(url, null, null, authorizationSupplier = {
+                    try {
+                        "Bearer " + OAuth2.authorizationCode(config, secret,
+                            PasswordSafe.instance.getPassword(refreshAttributes(url)),
+                            { token -> PasswordSafe.instance.set(refreshAttributes(url), token?.let { Credentials("", it) }) },
+                            { uri -> com.intellij.ide.BrowserUtil.browse(uri) })
+                    } catch (e: OAuth2.OAuth2Exception) { throw TryStepClient.EngineException(e.message ?: "OAuth2 login failed.") }
+                })
+            }
             else -> TryStepClient(url, null, null)
         }
     }
@@ -89,22 +126,40 @@ internal object TestEngineSettings {
     fun configure(project: Project?) {
         val properties = PropertiesComponent.getInstance()
         val url = Messages.showInputDialog(project, "Engine base URL, including its context path if any:",
-            "EventConductor Test Engine", null, properties.getValue(URL_KEY, "http://127.0.0.1:8080"), null) ?: return
+            TITLE, null, properties.getValue(URL_KEY, "http://127.0.0.1:8080"), null) ?: return
         val endpoint = try { TryStepClient.endpoint(url) } catch (e: IllegalArgumentException) {
-            Messages.showErrorDialog(project, e.message, "EventConductor Test Engine"); return
+            Messages.showErrorDialog(project, e.message, TITLE); return
         }
-        val methods = arrayOf("API key", "Bearer token", "HTTP Basic", "No authentication")
-        val choice = Messages.showDialog(project, "How does the IDE authenticate to $endpoint?", "EventConductor Test Engine",
-            methods, 0, null)
+        val methods = arrayOf("API key", "HTTP Basic", "OAuth2 login (browser)", "OAuth2 client credentials", "Bearer token", "No authentication")
+        val choice = Messages.showChooseDialog(project, "How does the IDE authenticate to $endpoint?\n\n" +
+            "Use what the engine is configured for: a deployment or engine API key, a user (HTTP Basic), your own login" +
+            " with the identity provider (OAuth2 login), a service account (OAuth2 client credentials) or a token you paste.",
+            TITLE, null, methods, methods[0])
         if (choice < 0) return
-        val auth = listOf("key", "bearer", "basic", "none")[choice]
+        val auth = listOf("key", "basic", "oauth2-login", "oauth2-client", "bearer", "none")[choice]
+        var oauth: OAuth2.Config? = null
         val secret = when (auth) {
-            "key" -> Messages.showPasswordDialog(project, "X-Api-Key:", "EventConductor Test Engine", null) ?: return
-            "bearer" -> Messages.showPasswordDialog(project, "Access token:", "EventConductor Test Engine", null) ?: return
+            "key" -> Messages.showPasswordDialog(project, "X-Api-Key:", TITLE, null) ?: return
+            "bearer" -> Messages.showPasswordDialog(project, "Access token:", TITLE, null) ?: return
             "basic" -> {
-                val user = Messages.showInputDialog(project, "Username:", "EventConductor Test Engine", null) ?: return
-                val password = Messages.showPasswordDialog(project, "Password:", "EventConductor Test Engine", null) ?: return
+                val user = Messages.showInputDialog(project, "Username:", TITLE, null) ?: return
+                val password = Messages.showPasswordDialog(project, "Password:", TITLE, null) ?: return
                 "Basic " + java.util.Base64.getEncoder().encodeToString("$user:$password".toByteArray())
+            }
+            "oauth2-client", "oauth2-login" -> {
+                val previous = runCatching { oauthConfig() }.getOrNull()
+                val tokenUri = Messages.showInputDialog(project, "Token endpoint (e.g. https://idp.example.com/realms/acme/protocol/openid-connect/token):",
+                    TITLE, null, previous?.tokenUri ?: "", null) ?: return
+                val authorizeUri = if (auth == "oauth2-login") Messages.showInputDialog(project,
+                    "Authorization endpoint (e.g. …/protocol/openid-connect/auth). Register http://127.0.0.1/* as a redirect URI of the client:",
+                    TITLE, null, previous?.authorizeUri ?: tokenUri.replace(Regex("/token$"), "/auth"), null) ?: return else null
+                val clientId = Messages.showInputDialog(project, "Client id:", TITLE, null, previous?.clientId ?: "", null) ?: return
+                val scope = Messages.showInputDialog(project, "Scopes, separated by spaces (e.g. eventconductor.deploy; empty for none):",
+                    TITLE, null, previous?.scope ?: "", null) ?: return
+                oauth = try { OAuth2.Config(tokenUri.trim(), clientId.trim(), scope.trim().ifEmpty { null }, authorizeUri?.trim()) }
+                    catch (e: IllegalArgumentException) { Messages.showErrorDialog(project, e.message, TITLE); return }
+                if (auth == "oauth2-client") Messages.showPasswordDialog(project, "Client secret:", TITLE, null) ?: return
+                else Messages.showPasswordDialog(project, "Client secret (empty for a public client):", TITLE, null)?.ifEmpty { null }
             }
             else -> null
         }
@@ -113,14 +168,21 @@ internal object TestEngineSettings {
             when (auth) {
                 "key" -> TryStepClient(endpoint.toString(), null, secret)
                 "none" -> TryStepClient(endpoint.toString(), null, null)
+                "oauth2-client", "oauth2-login" -> TryStepClient(endpoint.toString(), null, null, authorizationSupplier = { null })
                 else -> TryStepClient(endpoint.toString(), if (auth == "bearer") "Bearer $secret" else secret, null)
             }
         } catch (e: IllegalArgumentException) {
-            Messages.showErrorDialog(project, e.message, "EventConductor Test Engine"); return
+            Messages.showErrorDialog(project, e.message, TITLE); return
         }
         properties.setValue(URL_KEY, endpoint.toString())
         properties.setValue(AUTH_KEY, auth)
+        oauth?.let { config ->
+            properties.setValue(OAUTH_KEY, JSON.writeValueAsString(mapOf("tokenUri" to config.tokenUri, "clientId" to config.clientId,
+                "scope" to config.scope, "authorizeUri" to config.authorizeUri)))
+        }
+        OAuth2.forget()
         PasswordSafe.instance.set(attributes(endpoint.toString()), secret?.let { Credentials("", it) })
+        PasswordSafe.instance.set(refreshAttributes(endpoint.toString()), null)
     }
 }
 
@@ -200,11 +262,12 @@ internal object TryStepFlow {
     private fun run(project: Project, file: VirtualFile, text: String, step: TrySteps.TryableStep, choice: Choice,
                     mode: String, tries: MutableMap<String, LastTry>) {
         val variables = choice.variables ?: emptyMap()
+        val engine = RunTargets.choose(project, "Try '${step.id}'") ?: return
         object : Task.Backgroundable(project, "${if (mode == "execute") "Executing" else "Rendering"} '${step.id}'", true) {
             override fun run(indicator: ProgressIndicator) {
                 val result = try {
                     val (target, body) = TrySteps.request(text, step, variables, choice.cursor, mode)
-                    TestEngineSettings.client().tryStep(body, target)
+                    RunTargets.client(project, engine).tryStep(body, target)
                 } catch (e: Exception) {
                     ApplicationManager.getApplication().invokeLater {
                         Messages.showErrorDialog(project, e.message ?: "Trying the step failed.", "Try Step")

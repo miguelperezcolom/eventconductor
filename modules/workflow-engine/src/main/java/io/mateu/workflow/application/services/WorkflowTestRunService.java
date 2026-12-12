@@ -35,11 +35,25 @@ public final class WorkflowTestRunService {
     private final ProcessSnapshotReader snapshots;
     private final boolean flowAuthorization;
     private final List<String> requiredRoles;
+    private final boolean allowUnidentified;
 
     public WorkflowTestRunService(ProcessRepository processes, WorkflowDefinitionRepository definitions,
                                  CreateProcessUseCase creator, TestRunMutex locks,
                                  ProcessSnapshotReader snapshots, boolean flowAuthorization,
                                  List<String> requiredRoles) {
+        this(processes, definitions, creator, locks, snapshots, flowAuthorization, requiredRoles, false);
+    }
+
+    /**
+     * The same; {@code allowUnidentified} ({@code workflow.test-runs.allow-unidentified}) lets a caller with no
+     * identity at all start test runs: for a local engine without login (the dev engine the IDE plugins start
+     * on 127.0.0.1), never for an engine reachable on a network. An identified caller still needs the role.
+     */
+    public WorkflowTestRunService(ProcessRepository processes, WorkflowDefinitionRepository definitions,
+                                 CreateProcessUseCase creator, TestRunMutex locks,
+                                 ProcessSnapshotReader snapshots, boolean flowAuthorization,
+                                 List<String> requiredRoles, boolean allowUnidentified) {
+        this.allowUnidentified = allowUnidentified;
         this.processes = processes;
         this.definitions = definitions;
         this.creator = creator;
@@ -100,6 +114,7 @@ public final class WorkflowTestRunService {
      */
     private void requireTestRunRole(AuthorizationContext caller) {
         String subject = caller == null ? null : caller.subject();
+        if (subject == null && allowUnidentified) return;
         if (requiredRoles.isEmpty()) throw new FlowAuthorizationDeniedException("Test runs are refused until "
                 + "workflow.test-runs.required-roles (or workflow.security.operations.required-roles) names a role.");
         var decision = FlowAuthorizationService.authorize(caller, List.of(), requiredRoles);
