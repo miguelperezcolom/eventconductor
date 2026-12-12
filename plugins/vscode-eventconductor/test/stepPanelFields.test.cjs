@@ -125,3 +125,39 @@ test('any step can mark its output variables sensitive in the advanced section',
   assert.equal(joinFields['Output variables'], undefined, 'a step that writes nothing has none to declare');
   assert.equal(joinFields['Sensitive outputs'], undefined);
 });
+
+test('a plain HTTP_CALL edits its method, target, body, output and statuses field by field', () => {
+  const step = { id: 'call', type: 'HTTP_CALL', http: { url: 'https://httpbin.org/post', method: 'POST', output: { respuesta: 'body.json' } } };
+  const { changes, component } = panel(step);
+  component.wf = { steps: [step] };
+  component.httpFieldProblems = {};
+  component.variablesDatalist = () => null;
+  component.variablePicker = () => null;
+  const fields = fieldsOf(field => prototype.renderPlainHttpFields.call(component, step, false, field));
+
+  assert.deepEqual(Object.keys(fields), ['Method', 'URL', 'Query', 'Headers', 'Body', 'Output → process variables',
+    'Success statuses', 'Error when', 'Credential'], 'a URL call hides connection and path');
+  const methodChange = fields['Method'].values[fields['Method'].strings.findIndex(p => p.trimEnd().endsWith('@change="'))];
+  methodChange({ target: { value: 'GET' } });
+  methodChange({ target: { value: 'PUT' } });
+  input(fields['Body']).change('{"saludo": "hola ${businessKey}"}');
+  input(fields['Body']).change('{"amount": ${total}}');
+  input(fields['Success statuses']).change('200, 201');
+  input(fields['Error when']).change('body.ok == false');
+  input(fields['Credential']).change('httpbin');
+  const base = { url: 'https://httpbin.org/post', output: { respuesta: 'body.json' } };
+  assert.deepEqual(changes, [
+    ['call', { http: base }],
+    ['call', { http: { ...base, method: 'PUT' } }],
+    ['call', { http: { ...base, method: 'POST', body: { saludo: 'hola ${businessKey}' } } }],
+    ['call', { http: { ...base, method: 'POST', successStatus: [200, 201] } }],
+    ['call', { http: { ...base, method: 'POST', errorWhen: 'body.ok == false' } }],
+    ['call', { http: { ...base, method: 'POST', auth: { credential: 'httpbin' } } }],
+  ], 'GET is the default and is not written; invalid JSON writes nothing');
+  assert.match(component.httpFieldProblems.call.body, /Not valid JSON/);
+
+  const fresh = { id: 'new', type: 'HTTP_CALL' };
+  const freshFields = fieldsOf(field => prototype.renderPlainHttpFields.call({ ...component, httpFieldProblems: {} }, fresh, false, field));
+  assert.deepEqual(Object.keys(freshFields).slice(0, 4), ['Method', 'Connection', 'Path', 'URL'], 'a new call offers both ways');
+  assert.equal(freshFields['Body'], undefined, 'a GET has no body field');
+});

@@ -4,8 +4,8 @@ import {ref} from "lit/directives/ref.js";
 import type {ELK, ElkNode, ElkExtendedEdge} from "elkjs/lib/elk.bundled.js";
 import {neutralButtonStyles, iconCog, iconSitemap, iconFit, iconDownload, iconMinimap} from "./neutralChrome";
 import {
-    type ConnectorCatalogueEntry, findOperation, inputRows, insertVariable, knownVariables, latestConnectors,
-    missingRequired, outputRows, parseConnectorCatalogue, withInput, withOutput, withSetEntry,
+    type ConnectorCatalogueEntry, findOperation, httpBodyText, inputRows, insertVariable, knownVariables, latestConnectors,
+    missingRequired, outputRows, parseConnectorCatalogue, parseHttpBody, parseStatuses, withInput, withOutput, withSetEntry,
 } from "./dataMapping";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
@@ -317,6 +317,10 @@ function describeEscalation(levels: EscalationLevel[]): string {
 }
 
 /** Step types whose task is dispatched to a worker, and so may be routed to a topic of their own. */
+/** The connector-operation select's value for "no operation": a plain HTTP call. */
+const PLAIN_HTTP = "__plain__";
+const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
+
 const WORKER_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT"]);
 
 /** "a, b , c" → ["a", "b", "c"], or undefined when empty — how list fields are typed in the panel. */
@@ -1533,6 +1537,8 @@ export class MateuWorkflowElk extends LitElement {
     @property({type: Boolean, attribute: "host-connector-catalogue"}) hostConnectorCatalogue = false;
     @state() private connectorCatalogue: ConnectorCatalogueEntry[] = [];
     @state() private connectorCatalogueError = "";
+    /** A plain HTTP call's field whose typed text could not be written (invalid body JSON, statuses), by step. */
+    @state() private httpFieldProblems: Record<string, Record<string, string>> = {};
 
     /** Connectors as a host parsed them (.ecconnector files) or as the engine projects them. */
     public setConnectorCatalogue(entries: unknown, error = "") {
@@ -5052,6 +5058,11 @@ export class MateuWorkflowElk extends LitElement {
         };
         const chooseOperation = (ref: string) => {
             if (!ref) return;
+            if (ref === PLAIN_HTTP) {
+                // Back to a plain call: the operation's inputs and its output mapping (output name, not JEXL) go.
+                setHttp({operation: undefined, operationTitle: undefined, input: undefined, output: undefined});
+                return;
+            }
             const chosen = findOperation(this.connectorCatalogue, ref);
             const keep: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(http.input ?? {})) if (chosen && k in chosen.operation.input) keep[k] = v;
@@ -5069,10 +5080,11 @@ export class MateuWorkflowElk extends LitElement {
         const listId = "ec-vars-" + step.id;
         const selectedRef = found ? found.connector.id + "/" + found.operation.name : (http.operation ?? "");
         return html`
-            ${field("Connector operation", html`
+            ${connectors.length || http.operation ? field("Connector operation", html`
                 ${connectors.length && !ro ? html`<select class="inp" data-operation-select="${step.id}"
                         @change="${(e: Event) => chooseOperation((e.target as HTMLSelectElement).value)}">
-                    <option value="" ?selected="${!http.operation}" disabled>${http.operation ? http.operation : "Plain HTTP call — choose an operation"}</option>
+                    <option value="${PLAIN_HTTP}" ?selected="${!http.operation}">Plain HTTP call (no connector)</option>
+                    ${http.operation && !found ? html`<option value="" selected disabled>${http.operation}</option>` : nothing}
                     ${connectors.map(c => html`<optgroup label="${c.title ?? c.id}">
                         ${c.operations.map(op => html`<option value="${c.id}/${op.name}"
                             ?selected="${selectedRef === c.id + "/" + op.name}">${op.title ?? op.name} — ${c.id}/${op.name}</option>`)}
@@ -5084,7 +5096,8 @@ export class MateuWorkflowElk extends LitElement {
                 ${!ro && this.connectorCatalogueError
                     ? html`<small role="status">${this.connectorCatalogueError}</small>
                         <button type="button" @click="${() => this.loadConnectorCatalogue()}">Reload connectors</button>` : nothing}
-                ${found?.operation.description ? html`<small class="map-help">${found.operation.description}</small>` : nothing}`)}
+                ${found?.operation.description ? html`<small class="map-help">${found.operation.description}</small>` : nothing}`) : nothing}
+            ${!http.operation ? this.renderPlainHttpFields(step, ro, field) : nothing}
             ${http.operation ? html`
                 ${field("Credential", html`<input class="inp" ?readonly="${ro}" data-credential="${step.id}"
                     placeholder="${found?.connector.authTypes?.length ? "a stored " + found.connector.authTypes.join(" / ") + " credential" : "stored credential name"}"
@@ -5134,6 +5147,117 @@ export class MateuWorkflowElk extends LitElement {
                     </div>
                     <small class="map-help">Empty: written under the output's own name.</small>
                 </div>` : nothing}` : nothing}`;
+    }
+
+    /**
+     * HTTP_CALL without a connector operation: the request itself — method, a connection and path or a URL,
+     * query and headers, the body, where the response goes, which statuses complete it and when one fails.
+     * Every value is a template over the process variables; the output's are JEXL over {status, headers, body}.
+     */
+    private renderPlainHttpFields(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const http = step.http ?? {};
+        const listId = "ec-vars-" + step.id;
+        const problems = this.httpFieldProblems[step.id] ?? {};
+        const setProblem = (name: string, message: string) => {
+            const next = {...(this.httpFieldProblems[step.id] ?? {})};
+            if (message) next[name] = message; else delete next[name];
+            this.httpFieldProblems = {...this.httpFieldProblems, [step.id]: next};
+        };
+        const setHttp = (patch: Record<string, unknown>) => {
+            const next: Record<string, unknown> = {...http, ...patch};
+            for (const [k, v] of Object.entries(next)) if (v === undefined || v === "") delete next[k];
+            this.updateStep(step.id, {http: next as WorkflowStep["http"]});
+        };
+        const text = (name: string, value: unknown, placeholder: string, title = "") => {
+            let inputEl: HTMLInputElement | null = null;
+            const write = (typed: string) => setHttp({[name]: typed.trim() === "" ? undefined : typed});
+            return html`<div class="map-row"><input class="inp" ?readonly="${ro}" data-http="${name}" placeholder="${placeholder}"
+                    title="${title}" .value="${typeof value === "string" ? value : ""}"
+                    ${ref(el => { inputEl = el as HTMLInputElement; })}
+                    @change="${ro ? nothing : (e: Event) => write((e.target as HTMLInputElement).value)}"/>
+                ${this.variablePicker(ro, () => inputEl, write)}</div>`;
+        };
+        const table = (name: "query" | "headers" | "output", keyHint: string, valueHint: string) => {
+            const map = (http[name] ?? {}) as Record<string, unknown>;
+            const write = (next: Record<string, unknown> | undefined) => setHttp({[name]: next});
+            return html`<div class="map-table">
+                ${Object.entries(map).map(([key, value]) => html`<div class="map-row" data-http-row="${name}:${key}">
+                    <input class="inp map-key" ?readonly="${ro}" .value="${key}" list="${name === "output" ? listId : nothing}"
+                           @change="${ro ? nothing : (e: Event) => write(withSetEntry(map, key, (e.target as HTMLInputElement).value, String(value ?? "")))}"/>
+                    <span class="map-arrow">${name === "output" ? "←" : "="}</span>
+                    <input class="inp" ?readonly="${ro}" .value="${String(value ?? "")}" placeholder="${valueHint}"
+                           @change="${ro ? nothing : (e: Event) => write(withSetEntry(map, key, key, (e.target as HTMLInputElement).value))}"/>
+                    ${!ro ? html`<button type="button" class="map-del" title="Remove"
+                        @click="${() => write(withSetEntry(map, key, "", ""))}">✕</button>` : nothing}
+                </div>`)}
+                ${!ro ? html`<div class="map-row"><input class="inp map-key" placeholder="${keyHint}" data-http-new="${name}"
+                        list="${name === "output" ? listId : nothing}"
+                        @change="${(e: Event) => {
+                            const input = e.target as HTMLInputElement;
+                            const key = input.value.trim();
+                            input.value = "";
+                            if (key) write(withSetEntry(map, null, key, ""));
+                        }}"/></div>` : nothing}
+                ${ro && !Object.keys(map).length ? html`<small class="map-help">None.</small>` : nothing}
+            </div>`;
+        };
+        const method = (http.method || "GET").toUpperCase();
+        const credential = typeof http.auth === "object" && http.auth !== null
+            ? String((http.auth as Record<string, unknown>).credential ?? "") : "";
+        const inlineAuth = typeof http.auth === "string"
+            || (typeof http.auth === "object" && http.auth !== null && Object.keys(http.auth as object).some(k => k !== "credential"));
+        return html`
+            ${this.variablesDatalist(listId)}
+            ${field("Method", html`<select class="inp" ?disabled="${ro}" data-http="method"
+                    @change="${ro ? nothing : (e: Event) => {
+                        const value = (e.target as HTMLSelectElement).value;
+                        setHttp({method: value === "GET" ? undefined : value});
+                    }}">
+                ${HTTP_METHODS.map(m => html`<option value="${m}" ?selected="${m === method}">${m}</option>`)}
+            </select>`)}
+            ${http.connection || http.path || !http.url ? html`
+                ${field("Connection", html`${text("connection", http.connection, "a configured connection (workflow.http.connections.<name>)",
+                    "Base URL, credentials and timeouts live in configuration")}`)}
+                ${field("Path", text("path", http.path, "/bookings/${bookingId}"))}` : nothing}
+            ${http.url || !http.connection && !http.path ? field("URL", html`${text("url", http.url,
+                    "https://api.example.com/items/${id}", "An absolute URL, instead of a connection (workflow.http.allowed-hosts)")}
+                ${!http.url && !http.connection && !http.path ? html`<small class="map-help">A connection and a path, or a URL.</small>` : nothing}
+                ${http.url && http.connection ? html`<small class="field-problem">Give a connection or a URL, not both.</small>` : nothing}`) : nothing}
+            ${field("Query", table("query", "new parameter", "template"))}
+            ${field("Headers", table("headers", "new header", "template — never secrets"))}
+            ${method !== "GET" && method !== "HEAD" || http.body !== undefined || http.bodyTemplate !== undefined
+                ? field("Body", html`<textarea class="inp" rows="5" ?readonly="${ro}" data-http="body" spellcheck="false"
+                        placeholder='{"guest": "\${guestName}"} — JSON, sent as JSON; or text, sent as is'
+                        .value="${httpBodyText(http)}"
+                        @change="${ro ? nothing : (e: Event) => {
+                            const parsed = parseHttpBody((e.target as HTMLTextAreaElement).value);
+                            if ("error" in parsed) { setProblem("body", parsed.error); return; }
+                            setProblem("body", "");
+                            setHttp(parsed);
+                        }}"></textarea>
+                    ${problems.body ? html`<small class="field-problem">${problems.body}</small>` : nothing}`) : nothing}
+            ${field("Output → process variables", html`${table("output", "new variable", "body.id")}
+                <small class="map-help">Each variable ← a JEXL over {status, headers, body}.</small>`)}
+            ${field("Success statuses", html`<input class="inp" ?readonly="${ro}" data-http="successStatus" placeholder="any 2xx"
+                    .value="${(http.successStatus as number[] | undefined)?.join(", ") ?? ""}"
+                    @change="${ro ? nothing : (e: Event) => {
+                        const parsed = parseStatuses((e.target as HTMLInputElement).value);
+                        if ("error" in parsed) { setProblem("successStatus", parsed.error); return; }
+                        setProblem("successStatus", "");
+                        setHttp({successStatus: parsed.statuses});
+                    }}"/>
+                ${problems.successStatus ? html`<small class="field-problem">${problems.successStatus}</small>` : nothing}`)}
+            ${field("Error when", html`<input class="inp" ?readonly="${ro}" data-http="errorWhen" placeholder="body.ok == false"
+                    .value="${typeof http.errorWhen === "string" ? http.errorWhen : ""}"
+                    @change="${ro ? nothing : (e: Event) => setHttp({errorWhen: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`)}
+            ${inlineAuth ? field("Auth", html`<input class="inp" readonly title="Edit the auth block in the YAML"
+                    .value="${typeof http.auth === "string" ? http.auth : JSON.stringify(http.auth)}"/>`)
+                : field("Credential", html`<input class="inp" ?readonly="${ro}" data-http="credential" placeholder="stored credential name (optional)"
+                    .value="${credential}"
+                    @change="${ro ? nothing : (e: Event) => {
+                        const name = (e.target as HTMLInputElement).value.trim();
+                        setHttp({auth: name ? {credential: name} : undefined});
+                    }}"/>`)}`;
     }
 
     /** TRANSFORM: each variable it writes and the template that computes it, and the variables it removes. */
