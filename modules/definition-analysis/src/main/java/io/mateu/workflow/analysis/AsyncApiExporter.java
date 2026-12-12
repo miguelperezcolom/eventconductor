@@ -47,6 +47,7 @@ public final class AsyncApiExporter {
                 if (!(t instanceof Map<?, ?> trigger) || trigger.get("poll") != null || trigger.get("openapi") != null) continue;
                 var destination = text(trigger.get("destination"));
                 var type = text(trigger.get("type"));
+                if ((destination == null || type == null) && builder.external("trigger-" + text(trigger.get("id")), trigger)) continue;
                 if (destination == null || type == null) continue;
                 var schema = trigger.get("messageSchema") instanceof Map<?, ?> m ? cast(m) : null;
                 builder.operation("trigger-" + (text(trigger.get("id")) != null ? text(trigger.get("id")) : type), "receive",
@@ -76,7 +77,10 @@ public final class AsyncApiExporter {
                 if (!(s instanceof Map<?, ?> step)) continue;
                 var id = prefix + text(step.get("id"));
                 var type = text(step.get("type"));
-                if ("PUBLISH_EVENT".equals(type) && step.get("event") instanceof Map<?, ?> event) {
+                if ("PUBLISH_EVENT".equals(type) && step.get("event") instanceof Map<?, ?> event
+                        && (text(event.get("destination")) == null || text(event.get("type")) == null)) {
+                    external(id, event);
+                } else if ("PUBLISH_EVENT".equals(type) && step.get("event") instanceof Map<?, ?> event) {
                     Map<String, Object> reply = null;
                     if (step.get("awaitReply") instanceof Map<?, ?> await && await.get("onEvent") instanceof Map<?, ?> on
                             && text(on.get("destination")) != null && text(on.get("type")) != null) {
@@ -90,7 +94,9 @@ public final class AsyncApiExporter {
                     operation(id, "send", text(event.get("destination")), text(event.get("type")),
                             payload == null ? null : schemaOf(payload), "Published by step '" + id + "'.", reply);
                 }
-                if (step.get("onEvent") instanceof Map<?, ?> on) {
+                if (step.get("onEvent") instanceof Map<?, ?> on && (text(on.get("destination")) == null || text(on.get("type")) == null)) {
+                    external(id, on);
+                } else if (step.get("onEvent") instanceof Map<?, ?> on) {
                     operation(id, "receive", text(on.get("destination")), text(on.get("type")), null,
                             "Awaited by step '" + id + "'.", null);
                 }
@@ -107,6 +113,21 @@ public final class AsyncApiExporter {
                 }
                 steps(step.get("steps"), id + ".");
             }
+        }
+
+        /**
+         * A definition as written may leave destination and type to the AsyncAPI document it names: the operation
+         * is then that document's, by reference (resolve it with the document next to this one, or export the
+         * deployed definition, where they are filled in).
+         */
+        boolean external(String id, Map<?, ?> node) {
+            var document = text(node.get("asyncapi"));
+            var operation = text(node.get("operation"));
+            if (document == null || operation == null) return false;
+            var key = KEY.matcher(id).replaceAll("_");
+            while (operations.containsKey(key)) key = key + "_";
+            operations.put(key, ref(document + "#/operations/" + operation.replace("~", "~0").replace("/", "~1")));
+            return true;
         }
 
         void operation(String id, String action, String destination, String type, Map<String, Object> payload,

@@ -65,4 +65,12 @@ class AsyncApiExporterTest {
         assertThat(task.get("required")).isEqualTo(List.of("bookingId"));
         assertThat(map(map(task.get("properties")).get("arrival"))).containsEntry("type", "string").containsEntry("format", "date-time");
     }
+
+    @Test
+    void anOperationLeftToItsAsyncApiDocumentIsReferenced() {
+        var doc = AsyncApiExporter.export(Map.of("id", "w", "steps", List.of(
+                Map.of("id", "send", "type", "PUBLISH_EVENT", "event", Map.of("asyncapi", "specs/events.yaml", "operation", "requestBooking")))),
+                t -> null);
+        assertThat(map(doc.get("operations")).get("send")).isEqualTo(Map.of("$ref", "specs/events.yaml#/operations/requestBooking"));
+    }
 }
