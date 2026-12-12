@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.mateu.workflow</groupId>
+        <artifactId>task-module-parent</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <groupId>com.example.workers</groupId>
+    <artifactId>rooms-spring-module</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+
+    <properties>
+        <ec.group>reservas</ec.group>
+        <ec.basePackage>com.example.rooms</ec.basePackage>
+    </properties>
+    <dependencies>
+        <!-- Runs the workflows under src/test/resources/workflows in memory, with this handler answering its task. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>workflow-test</artifactId>
+            <version>${ec.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Dispatches the test engine's tasks to the registered handlers, in the test's JVM. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-embedded</artifactId>
+            <version>${ec.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

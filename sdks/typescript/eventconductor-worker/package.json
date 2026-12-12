@@ -1,0 +1,22 @@
+{
+  "name": "eventconductor-worker",
+  "version": "0.1.0",
+  "description": "Serve EventConductor workflow tasks from Node over HTTP long-polling - no Kafka, no JVM, no dependencies.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

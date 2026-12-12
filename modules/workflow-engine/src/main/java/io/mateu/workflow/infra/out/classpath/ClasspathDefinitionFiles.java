@@ -74,6 +74,7 @@ public final class ClasspathDefinitionFiles {
         }
         resources.removeIf(r -> io.mateu.workflow.analysis.ScheduleRules.isCronFileName(r.getFilename()));
         resources.removeIf(r -> io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(r.getFilename()));
+        resources.removeIf(r -> io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(r.getFilename(), io.mateu.workflow.analysis.EcFileKinds.Kind.WORKFLOW));
         // Each pattern lists its matches root by root; regroup them so a root's files come together
         // and the roots come in class-loader order (a root the listing did not name goes last).
         resources.sort(Comparator

@@ -264,8 +264,8 @@ old first steps at it.
 - **Embedded mode:** `topic` is ignored — every task goes to the single `EmbeddedTaskExecutor` bean (there are no per-topic beans). May be omitted.
 - **Task contract (optional):** set `"task": "<id>"` or `"<id>@<version>"` to reference a task contract (below). A bare id is pinned to the latest version at import; the contract's `topic` becomes the step's default (an explicit `topic` still wins); the pinned `<id>@<version>` is sent to the worker as its `taskId`.
 
-#### Task contracts (`.ectask`)
-The shape an ACTION commits to, so worker types can be generated from it. A contract lives in `definitions/tasks/*.ectask` (schema `urn:eventconductor:task-contract-schema:1`):
+#### Task contracts (`.ectask.yaml`)
+The shape an ACTION commits to, so worker types can be generated from it. A contract lives in `definitions/tasks/*.ectask.yaml` (schema `urn:eventconductor:task-contract-schema:1`):
 ```yaml
 id: confirm-booking
 version: 1
@@ -1199,7 +1199,7 @@ and rate-limit permits.
   `oauth2-authorization-code` credential, named like any other. The engine refreshes it (one node at a time,
   rotated refresh tokens kept); workers receive only the access token. A refused refresh → `NEEDS_REAUTH`: steps
   fail final with `HTTP_CREDENTIAL` until `POST /workflow/api/credentials/{name}/reauthorize`, then retry.
-  **Connectors** (module `integration-connectors`): an `.ecconnector` file (id, version, `baseUrl`, `auth.types`,
+  **Connectors** (module `integration-connectors`): an `.ecconnector.yaml` file (id, version, `baseUrl`, `auth.types`,
   `operations` with typed `input`, request templates over the inputs only, `output: { name: { from } }`, `errorWhen`,
   `errors`) loaded from classpath `connectors/**` and `workflow.connectors.directories`. A step names
   `http.operation: <connector>[@<version>]/<operation>` with `input` (templates over the process), optional `auth`,
@@ -1210,7 +1210,7 @@ and rate-limit permits.
   Generate one from OpenAPI 3.x: `mvn io.mateu.workflow:workflow-maven-plugin:generate-connector
   -Deventconductor.connector.spec=openapi.yaml -Deventconductor.connector.id=acme
   -Deventconductor.connector.operations=a,b` (or `java -jar connector-generator-<v>-cli.jar --spec … --id …`) writes an
-  editable `src/main/resources/connectors/<id>.ecconnector` (operations from operationIds, inputs from parameters and
+  editable `src/main/resources/connectors/<id>.ecconnector.yaml` (operations from operationIds, inputs from parameters and
   the JSON body's properties, `baseUrl` from servers, `auth.types` from security schemes, outputs from the 2xx
   response, named errors from 4xx); never overwrites without `force`; URLs: https and public hosts only by default.
   **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,

@@ -80,6 +80,8 @@ public class ImportTasksFromDirectoryUseCase {
 
     static boolean isDefinitionFile(Path path) {
         String name = path.toString().toLowerCase();
+        // charge.ectask.yaml is a .yaml; a file that says it is another kind (order.ec.yaml…) is not a contract.
+        if (io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(path.getFileName().toString(), io.mateu.workflow.analysis.EcFileKinds.Kind.TASK)) return false;
         return name.endsWith(".ectask") || name.endsWith(".json")
                 || name.endsWith(".yaml") || name.endsWith(".yml");
     }

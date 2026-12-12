@@ -43,6 +43,23 @@ class EcFileTypeTest : BasePlatformTestCase() {
         assertFalse(EcFiles.isWorkflow(plain.virtualFile))
     }
 
+    /** The kind suffixes that stay `.yaml`: never workflows, each recognised as its own kind. */
+    fun testKindSuffixesAreNotWorkflows() {
+        for (name in listOf("charge.ectask.yaml", "checkout.ecform.yaml", "slack.ecconnector.yaml", "pricing.ecrule.yml")) {
+            assertFalse(name, EcFiles.isWorkflowName(name))
+        }
+        assertTrue(EcFiles.isKind("charge.ectask.yaml", "ectask"))
+        assertTrue(EcFiles.isKind("charge.ectask", "ectask"))
+        assertTrue(EcFiles.isKind("checkout.ecform.yml", "ecform"))
+        assertTrue(EcFiles.isConnectorName("slack.ecconnector.yaml"))
+        assertTrue(EcFiles.isConnectorName("slack.ecconnector"))
+        assertFalse(EcFiles.isConnectorName("ecconnector.yaml"))
+        assertFalse(EcFiles.isKind("order.ec.yaml", "ectask"))
+        val task = myFixture.configureByText("charge.ectask.yaml", "id: charge\n")
+        assertTrue(EcFiles.isTask(task.virtualFile))
+        assertFalse(EcFiles.isWorkflow(task.virtualFile))
+    }
+
     /**
      * The user's IDE had `<removed_mapping ext="ec" type="YAML" approved="true"/>`: `*.ec` taken off
      * the YAML file type for good. That no longer reaches `.ec`, which is not YAML's to lose.

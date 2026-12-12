@@ -26,8 +26,16 @@ import java.util.stream.Stream;
 @Slf4j
 public class ConnectorLoader {
 
-    public static final String CLASSPATH_PATTERN = "classpath*:connectors/**/*.ecconnector";
+    /** {@code slack.ecconnector.yaml} (and {@code .yml}) is what new files are written as; the bare {@code .ecconnector} still loads. */
+    public static final List<String> CLASSPATH_PATTERNS = List.of(
+            "classpath*:connectors/**/*.ecconnector.yaml", "classpath*:connectors/**/*.ecconnector.yml",
+            "classpath*:connectors/**/*.ecconnector");
     public static final String SUFFIX = ".ecconnector";
+
+    /** Whether a file name is a connector's: {@code .ecconnector.yaml}, {@code .ecconnector.yml} or {@code .ecconnector}. */
+    public static boolean isConnectorFile(String name) {
+        return io.mateu.workflow.analysis.EcFileKinds.declares(name, io.mateu.workflow.analysis.EcFileKinds.Kind.CONNECTOR);
+    }
     /** A connector file is small; anything bigger is not one. */
     static final long MAX_BYTES = 1_000_000;
 
@@ -47,13 +55,16 @@ public class ConnectorLoader {
     }
 
     int loadClasspath(ClassLoader classLoader) {
-        Resource[] resources;
-        try {
-            resources = new PathMatchingResourcePatternResolver(classLoader).getResources(CLASSPATH_PATTERN);
-        } catch (IOException e) {
-            log.warn("Could not scan the classpath for connectors ({}): {}", CLASSPATH_PATTERN, e.toString());
-            return 0;
+        var found = new java.util.ArrayList<Resource>();
+        var resolver = new PathMatchingResourcePatternResolver(classLoader);
+        for (var pattern : CLASSPATH_PATTERNS) {
+            try {
+                found.addAll(List.of(resolver.getResources(pattern)));
+            } catch (IOException e) {
+                log.warn("Could not scan the classpath for connectors ({}): {}", pattern, e.toString());
+            }
         }
+        Resource[] resources = found.toArray(Resource[]::new);
         int loaded = 0;
         for (var resource : Stream.of(resources).sorted(Comparator.comparing(ConnectorLoader::describe)).toList()) {
             try (var in = resource.getInputStream()) {
@@ -73,7 +84,7 @@ public class ConnectorLoader {
         }
         List<Path> files;
         try (var walk = Files.walk(directory)) {
-            files = walk.filter(Files::isRegularFile).filter(file -> file.getFileName().toString().endsWith(SUFFIX))
+            files = walk.filter(Files::isRegularFile).filter(file -> isConnectorFile(file.getFileName().toString()))
                     .sorted().toList();
         } catch (IOException e) {
             throw new UncheckedIOException("Could not scan " + directory + " for connectors", e);

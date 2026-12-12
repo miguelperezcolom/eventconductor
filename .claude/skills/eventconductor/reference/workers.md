@@ -58,7 +58,7 @@ class Workers {
 
 ## 2. Typed handlers: `TaskHandler` (worker-embedded or worker-kafka)
 
-The recommended way: declare a task contract (`src/main/resources/tasks/charge.ectask`), let the
+The recommended way: declare a task contract (`src/main/resources/tasks/charge.ectask.yaml`), let the
 `generate-worker-sources` goal generate `ChargeV1Input/Output` and a `ChargeV1Task` interface, and
 implement it as a `@Component`. The same handler runs embedded (`worker-embedded`) or over Kafka
 (`worker-kafka`).

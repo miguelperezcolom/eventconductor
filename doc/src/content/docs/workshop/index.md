@@ -32,7 +32,7 @@ workshop-hotel-booking/
 │   └── workflows/                   # one definition per module: 01-….ec.yaml to 06-….ec.yaml
 ├── src/test/java/…                  # the test-kit tests of Part 9
 ├── src/test/flows/                  # test-only definitions
-├── forms/booking-approval.ecform    # the manager's approval form (module 6)
+├── forms/booking-approval.ecform.yaml    # the manager's approval form (module 6)
 ├── scripts/start.sh                 # starts a process over the REST API
 ├── scripts/approve.sh               # decides an approval as a manager, through the forms API
 └── ci/github-actions-workflows.yml  # the CI pipeline of Part 9

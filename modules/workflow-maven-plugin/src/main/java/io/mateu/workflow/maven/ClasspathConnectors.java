@@ -25,13 +25,18 @@ final class ClasspathConnectors {
     private static final YAMLMapper YAML = new YAMLMapper();
     static final String SUFFIX = ".ecconnector";
 
+    /** {@code slack.ecconnector.yaml} / {@code .yml}, or the older bare {@code slack.ecconnector}. */
+    static boolean isConnectorFile(String name) {
+        return io.mateu.workflow.analysis.EcFileKinds.declares(name, io.mateu.workflow.analysis.EcFileKinds.Kind.CONNECTOR);
+    }
+
     static List<JsonNode> scan(ClassLoader classLoader) {
         var found = new ArrayList<JsonNode>();
         try {
             for (URL root : Collections.list(classLoader.getResources("connectors"))) {
                 if ("file".equals(root.getProtocol())) {
                     try (Stream<Path> walk = Files.walk(Path.of(root.toURI()))) {
-                        for (Path file : walk.filter(path -> path.toString().endsWith(SUFFIX)).sorted().toList()) {
+                        for (Path file : walk.filter(path -> isConnectorFile(path.getFileName().toString())).sorted().toList()) {
                             read(Files.newInputStream(file), found);
                         }
                     }
@@ -40,7 +45,7 @@ final class ClasspathConnectors {
                     connection.setUseCaches(false);
                     try (var jar = connection.getJarFile()) {
                         var names = Collections.list(jar.entries()).stream().map(java.util.zip.ZipEntry::getName)
-                                .filter(name -> name.startsWith("connectors/") && name.endsWith(SUFFIX)).sorted().toList();
+                                .filter(name -> name.startsWith("connectors/") && isConnectorFile(name)).sorted().toList();
                         for (String name : names) {
                             read(jar.getInputStream(jar.getEntry(name)), found);
                         }

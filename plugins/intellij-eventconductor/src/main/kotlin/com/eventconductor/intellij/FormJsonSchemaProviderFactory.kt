@@ -14,7 +14,7 @@ class FormJsonSchemaProviderFactory : JsonSchemaProviderFactory {
 class FormSchemaProvider : JsonSchemaFileProvider {
 
     override fun isAvailable(file: VirtualFile): Boolean =
-        file.extension?.equals("ecform", ignoreCase = true) == true
+        EcFiles.isForm(file)
 
     override fun getName(): String = "EventConductor Form"
 

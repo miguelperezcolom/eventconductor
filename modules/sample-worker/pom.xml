@@ -81,7 +81,7 @@
 
     <build>
         <plugins>
-            <!-- Generate the task types from src/main/resources/tasks/*.ectask before compiling, so
+            <!-- Generate the task types from src/main/resources/tasks/*.ectask.yaml before compiling, so
                  the only thing left to write is the handler below. -->
             <plugin>
                 <groupId>io.mateu.workflow</groupId>

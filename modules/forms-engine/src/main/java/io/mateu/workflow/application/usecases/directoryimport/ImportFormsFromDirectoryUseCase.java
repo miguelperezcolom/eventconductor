@@ -127,6 +127,8 @@ public class ImportFormsFromDirectoryUseCase {
      */
     private static boolean isDefinitionFile(Path path) {
         String name = path.toString();
+        // A file that says it is another kind (order.ec.yaml, charge.ectask.yaml…) is not a form.
+        if (io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(path.getFileName().toString(), io.mateu.workflow.analysis.EcFileKinds.Kind.FORM)) return false;
         return name.endsWith(".json") || name.endsWith(".yaml") || name.endsWith(".yml")
                 || name.endsWith(".ecform");
     }

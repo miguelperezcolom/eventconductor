@@ -61,12 +61,12 @@ class TaskProjectServiceTest {
         var files = unzip(service.zip("greetings", ProjectSpec.Variant.TASK_MODULE));
 
         assertThat(files).containsKeys("pom.xml", "README.md",
-                "src/main/resources/tasks/greet@1.ectask");
+                "src/main/resources/tasks/greet@1.ectask.yaml");
         assertThat(files.get("pom.xml"))
                 .contains("<artifactId>task-module-parent</artifactId>")
                 .contains("<artifactId>greetings-tasks</artifactId>")
                 .contains("<ec.group>greetings</ec.group>");
-        assertThat(files.get("src/main/resources/tasks/greet@1.ectask"))
+        assertThat(files.get("src/main/resources/tasks/greet@1.ectask.yaml"))
                 .contains("\"id\" : \"greet\"")
                 .contains("\"EMPTY_NAME\"");
         // no wrapper for a module
