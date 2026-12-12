@@ -22,7 +22,7 @@
         <jacoco.line.minimum>0.85</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- 4.22 is Camel's current LTS line. -->
-        <camel.version>4.22.3</camel.version>
+        <camel.version>4.24.0</camel.version>
     </properties>
 
     <dependencyManagement>
