@@ -96,3 +96,19 @@ test("variables are inserted at the caret and TRANSFORM entries keep their order
     assert.deepEqual(Object.keys(withSetEntry(set, "b", "", "")), ["a", "c"]);
     assert.equal(withSetEntry({a: 1}, "a", "", ""), undefined);
 });
+
+test("a plain HTTP call's body: JSON becomes the structured body, text the body template, empty neither", () => {
+  const { httpBodyText, parseHttpBody, parseStatuses } = require('./support/componentDeps.cjs')('./dataMapping');
+  assert.equal(httpBodyText({body: {guest: "${name}"}}), '{\n  "guest": "${name}"\n}');
+  assert.equal(httpBodyText({bodyTemplate: "id=${id}"}), "id=${id}");
+  assert.equal(httpBodyText({}), "");
+  assert.deepEqual(parseHttpBody(' {"saludo": "hola ${businessKey}"} '), {body: {saludo: "hola ${businessKey}"}, bodyTemplate: undefined});
+  assert.deepEqual(parseHttpBody("[1, 2]"), {body: [1, 2], bodyTemplate: undefined});
+  assert.deepEqual(parseHttpBody("id=${id}"), {body: undefined, bodyTemplate: "id=${id}"});
+  assert.deepEqual(parseHttpBody("  "), {body: undefined, bodyTemplate: undefined});
+  assert.ok("error" in parseHttpBody('{"amount": ${total}}'), "an unquoted template is not JSON");
+  assert.deepEqual(parseStatuses("200, 201"), {statuses: [200, 201]});
+  assert.deepEqual(parseStatuses(" "), {statuses: undefined});
+  assert.ok("error" in parseStatuses("2xx"));
+  assert.ok("error" in parseStatuses("99"));
+});
