@@ -1101,6 +1101,33 @@ class SpecValidatorTest {
     }
 
     @Test
+    void asyncApiEventsWaitsAndTriggersAreValidInTheirSourceForm() throws Exception {
+        var good = json("""
+                {"id": "a", "name": "A", "version": 1,
+                 "triggers": [{"id": "requested", "asyncapi": "specs/events.yaml", "operation": "onBookingRequested"}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"},
+                   {"id": "ask", "type": "PUBLISH_EVENT", "name": "Ask", "preconditionStepId": "start",
+                    "event": {"asyncapi": "specs/events.yaml", "operation": "requestBooking", "payload": {"bookingId": "${bookingId}"}},
+                    "awaitReply": {}},
+                   {"id": "wait", "type": "WAIT_FOR_MESSAGE", "name": "Wait", "preconditionStepId": "ask",
+                    "messageName": "room-changed", "correlationExpression": "roomId",
+                    "onEvent": {"asyncapi": "specs/events.yaml", "operation": "onRoomChanged"}}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "a", "name": "A", "version": 1,
+                 "triggers": [{"id": "requested", "asyncapi": "specs/events.yaml", "poll": {"every": "PT1M"}}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"},
+                   {"id": "ask", "type": "PUBLISH_EVENT", "name": "Ask", "preconditionStepId": "start",
+                    "event": {"asyncapi": "specs/events.yaml"}}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("needs the operation whose messages"))
+                .anyMatch(v -> v.contains("'poll' cannot be set"))
+                .anyMatch(v -> v.contains("asyncapi needs the operation the step performs"));
+    }
+
+    @Test
     void anOpenApiTriggerIsValidInItsSourceForm() throws Exception {
         var good = json("""
                 {"id": "o", "name": "O", "version": 1,

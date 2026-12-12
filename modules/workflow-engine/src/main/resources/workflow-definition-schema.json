@@ -664,6 +664,34 @@
             "null"
           ],
           "description": "Set on import: what the endpoint needs of the operation at run time. Do not write it."
+        },
+        "asyncapi": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An AsyncAPI 2.6/3.0 document (next to the workflow file, workflow.specs.directories, classpath:specs/ or an https URL) whose operation this names. Filled in on import: destination from the channel (x-eventconductor-destination or its id), type from the message (x-eventconductor-type, name, messageId or key), the key or correlation from the message's correlationId. What you give yourself wins."
+        },
+        "operation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The operation of asyncapi (its key under operations in 3.0, its operationId in 2.x)."
+        },
+        "asyncapiSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Set on import: SHA-256 of the AsyncAPI document's canonical JSON. Do not write it."
+        },
+        "messageSchema": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Set on import: the AsyncAPI message's payload schema; an event that does not fit it starts nothing (an error receipt says why). Do not write it."
         }
       },
       "anyOf": [
@@ -684,6 +712,12 @@
             "id",
             "openapi",
             "operationId"
+          ]
+        },
+        {
+          "required": [
+            "asyncapi",
+            "operation"
           ]
         }
       ]
@@ -759,9 +793,19 @@
       ],
       "description": "WAIT_FOR_MESSAGE (and an HTTP_CALL / PUBLISH_EVENT awaitReply): a domain event that is this step's message. An event of type arriving on destination for which filter holds becomes the message messageName with the correlation key and variables rendered from it, dispatched like any message — so the step's correlationExpression, deadline, timeout and onTimeoutStepId apply unchanged, and the message API can still complete the wait by messageName. The same event (source + id) is correlated at most once per message and key.",
       "additionalProperties": false,
-      "required": [
-        "destination",
-        "type"
+      "anyOf": [
+        {
+          "required": [
+            "destination",
+            "type"
+          ]
+        },
+        {
+          "required": [
+            "asyncapi",
+            "operation"
+          ]
+        }
       ],
       "properties": {
         "destination": {
@@ -796,6 +840,27 @@
           ],
           "description": "The variables the message merges into the process, by name, each a payload template over the event (\"${data.bookingId}\"; a leaf that is exactly one expression keeps its type, and a non-string value becomes its JSON text, as process variables are strings). Absent means every top-level member of data when data is a JSON object; {} means none. Evaluated over the event context: id, source, type, subject, time, key (the Kafka record key, or the key given to the REST/MCP inject), destination, datacontenttype, data (the payload parsed as JSON — objects are maps, so data.bookingId — or its raw text) and extensions (any other CloudEvents attribute).",
           "additionalProperties": true
+        },
+        "asyncapi": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An AsyncAPI 2.6/3.0 document (next to the workflow file, workflow.specs.directories, classpath:specs/ or an https URL) whose operation this names. Filled in on import: destination from the channel (x-eventconductor-destination or its id), type from the message (x-eventconductor-type, name, messageId or key), the key or correlation from the message's correlationId. What you give yourself wins."
+        },
+        "operation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The operation of asyncapi (its key under operations in 3.0, its operationId in 2.x)."
+        },
+        "asyncapiSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Set on import: SHA-256 of the AsyncAPI document's canonical JSON. Do not write it."
         }
       }
     },
@@ -807,10 +872,6 @@
       ],
       "description": "HTTP_CALL / PUBLISH_EVENT only: the reply the step waits for after sending its request — asynchronous request/response in one step. The wait is armed in the same unit of work that sends the request (the event's outbox row, the HTTP task's dispatch), so a reply can never arrive before the step is waiting for it. The step completes when the reply is correlated, its variables merged into the process; an HTTP_CALL's 2xx response (and its output mapping) is recorded when it comes first, but does not complete the step. The step's timeout, deadline, retries and onTimeoutStepId bound the whole exchange; a retry sends the request again and waits again. Same fields and meaning as on a WAIT_FOR_MESSAGE.",
       "additionalProperties": false,
-      "required": [
-        "messageName",
-        "correlationExpression"
-      ],
       "properties": {
         "messageName": {
           "type": "string",
@@ -1400,9 +1461,19 @@
           ],
           "additionalProperties": false,
           "description": "PUBLISH_EVENT only: the domain event to publish. Written to the outbox with the step's completion — published if and only if the step completed.",
-          "required": [
-            "destination",
-            "type"
+          "anyOf": [
+            {
+              "required": [
+                "destination",
+                "type"
+              ]
+            },
+            {
+              "required": [
+                "asyncapi",
+                "operation"
+              ]
+            }
           ],
           "properties": {
             "destination": {
@@ -1454,6 +1525,27 @@
                 null
               ],
               "description": "CloudEvents binary (default: ce_* headers) or structured (JSON envelope), or plain (the payload alone). Null takes the destination's format."
+            },
+            "asyncapi": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "An AsyncAPI 2.6/3.0 document (next to the workflow file, workflow.specs.directories, classpath:specs/ or an https URL) whose operation this names. Filled in on import: destination from the channel (x-eventconductor-destination or its id), type from the message (x-eventconductor-type, name, messageId or key), the key or correlation from the message's correlationId. What you give yourself wins."
+            },
+            "operation": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The operation of asyncapi (its key under operations in 3.0, its operationId in 2.x)."
+            },
+            "asyncapiSha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Set on import: SHA-256 of the AsyncAPI document's canonical JSON. Do not write it."
             }
           }
         },
