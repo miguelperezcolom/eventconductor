@@ -102,6 +102,17 @@
             <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
+        <!-- The workflow's AsyncAPI 3.0 document, from the engine (nothing is deployed). -->
+        <action id="eventconductor.exportAsyncApi"
+                class="com.eventconductor.intellij.ExportAsyncApiAction"
+                text="EventConductor: Export AsyncAPI"
+                description="The AsyncAPI 3.0 document of this workflow definition: the events it publishes, waits for and starts on, and the tasks it dispatches."
+                icon="AllIcons.Actions.Export">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
         <!-- The local engine: started on the fly (in memory, 127.0.0.1) when a run or a try picks "Local". -->
         <action id="eventconductor.startLocalEngine"
                 class="com.eventconductor.intellij.StartLocalEngineAction"
