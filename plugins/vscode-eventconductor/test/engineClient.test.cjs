@@ -82,3 +82,22 @@ test('cancellation uses the existing authenticated server endpoint and validates
   wrong=true;await assert.rejects(client.cancel(ID),/invalid cancellation acknowledgement/);
   await assert.rejects(client.cancel('../other'),/Invalid execution/);
 });
+test('the AsyncAPI export posts the definition and its specs, and wants an AsyncAPI 3 document back', async t => {
+  const received = [];
+  const url = await server(t, (req, res) => {
+    const chunks = []; req.on('data', c => chunks.push(c)); req.on('end', () => {
+      received.push({ path: req.url, method: req.method, headers: req.headers, body: JSON.parse(Buffer.concat(chunks)) });
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(received.length === 1 ? { asyncapi: '3.0.0', info: { title: 'w' } } : { openapi: '3.1.0' }));
+    });
+  });
+  const client = new EngineClient(url, { apiKey: 'synthetic-key' });
+  const doc = await client.exportAsyncApi({ id: 'w', steps: [] }, { 'specs/events.yaml': 'asyncapi: 3.0.0' });
+  assert.equal(doc.asyncapi, '3.0.0');
+  assert.equal(received[0].path, '/workflow/api/asyncapi');
+  assert.equal(received[0].method, 'POST');
+  assert.equal(received[0].headers['x-api-key'], 'synthetic-key');
+  assert.deepEqual(received[0].body, { definition: { id: 'w', steps: [] }, specs: { 'specs/events.yaml': 'asyncapi: 3.0.0' } });
+  await assert.rejects(client.exportAsyncApi({ id: 'w' }, {}), EngineError);
+  await assert.rejects(client.exportAsyncApi([], {}), /object/);
+});

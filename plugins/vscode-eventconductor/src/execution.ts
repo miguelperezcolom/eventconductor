@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as yaml from "js-yaml";
 import { parseRunWorkflow, workflowInputTemplate } from "./inputTemplate";
 import { randomUUID } from "node:crypto";
 import { DeploymentRejected, EngineClient, EngineCredentials, EngineError, engineEndpoint, forgetTokens, processId, TestRunRequest } from "./engineClient";
@@ -29,6 +30,14 @@ export function registerWorkflowExecution(context: vscode.ExtensionContext, acti
         const target = uri ?? activeUri();
         if (!target || !/\.(ec|workflow\.ya?ml|ec\.ya?ml)$/i.test(target.path)) throw new Error("Open a workflow definition first.");
         await deployWorkflow(context, target);
+      } catch (error) { showError(error); }
+    }),
+    vscode.commands.registerCommand("eventconductor.exportAsyncApi", async (uri?: vscode.Uri) => {
+      try {
+        requireTrust();
+        const target = uri ?? activeUri();
+        if (!target || !/\.(ec|workflow\.ya?ml|ec\.ya?ml)$/i.test(target.path)) throw new Error("Open a workflow definition first.");
+        await exportAsyncApi(context, target);
       } catch (error) { showError(error); }
     }),
     vscode.commands.registerCommand("eventconductor.openExecution", async () => {
@@ -71,6 +80,21 @@ async function deployWorkflow(context: vscode.ExtensionContext, uri: vscode.Uri)
       void vscode.window.showErrorMessage(`The engine refused '${id}'.`, { modal: true, detail: error.problems.map(p => `• ${p}`).join("\n") });
     } else throw error;
   }
+}
+
+/**
+ * Export AsyncAPI: the configured engine turns the definition's text — unsaved edits included, the AsyncAPI/OpenAPI
+ * documents it names attached — into its AsyncAPI 3.0 document, opened as an unsaved YAML editor. Nothing is deployed.
+ */
+async function exportAsyncApi(context: vscode.ExtensionContext, uri: vscode.Uri): Promise<void> {
+  const document = await vscode.workspace.openTextDocument(uri);
+  const definition = yaml.load(document.getText());
+  const specs = await readSpecs(uri, definition);
+  const client = await configuredClient(context, { timeoutMs: 60_000 });
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Exporting AsyncAPI…" },
+    () => client.exportAsyncApi(definition, specs));
+  const output = await vscode.workspace.openTextDocument({ language: "yaml", content: yaml.dump(result, { lineWidth: 120, noRefs: true }) });
+  await vscode.window.showTextDocument(output, { preview: false, viewColumn: vscode.ViewColumn.Beside });
 }
 
 function requireTrust(): void {

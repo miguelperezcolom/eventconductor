@@ -198,6 +198,11 @@
         "icon": "$(cloud-upload)"
       },
       {
+        "command": "eventconductor.exportAsyncApi",
+        "title": "EventConductor: Export AsyncAPI",
+        "icon": "$(symbol-event)"
+      },
+      {
         "command": "eventconductor.openExecution",
         "title": "EventConductor: Open Execution",
         "icon": "$(graph)"
@@ -220,6 +225,10 @@
         },
         {
           "command": "eventconductor.deployWorkflow",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "eventconductor.exportAsyncApi",
           "when": "isWorkspaceTrusted"
         }
       ],
@@ -248,6 +257,11 @@
           "command": "eventconductor.deployWorkflow",
           "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
           "group": "eventconductor@2"
+        },
+        {
+          "command": "eventconductor.exportAsyncApi",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@3"
         }
       ],
       "editor/context": [
