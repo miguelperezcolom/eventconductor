@@ -79,11 +79,21 @@
                     text="Add Task Dependency"
                     description="Add a dependency on this task's generated &lt;group&gt;-tasks module to the nearest pom.xml."/>
         </group>
+        <!-- Run a whole workflow on the test engine: opens the graph's execution dock (input variables, live
+             monitor, Stop execution), the same as the graph's own "Run workflow" button. -->
+        <action id="eventconductor.runWorkflow"
+                class="com.eventconductor.intellij.RunWorkflowAction"
+                text="EventConductor: Run Workflow"
+                description="Run this workflow definition on the configured test engine and follow the execution in its graph."
+                icon="AllIcons.Actions.Execute">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
         <!-- Where "Try a step" sends its requests: a development engine with workflow.try.enabled. -->
         <action id="eventconductor.configureTestEngine"
                 class="com.eventconductor.intellij.ConfigureTestEngineAction"
                 text="EventConductor: Configure Test Engine"
-                description="Set the engine the Try Step gutter action renders and executes steps on, and how to authenticate to it.">
+                description="Set the engine that Try Step and Run Workflow use, and how to authenticate to it.">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>

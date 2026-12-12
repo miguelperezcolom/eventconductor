@@ -22,9 +22,31 @@ const options = {
   logLevel: "silent",
 };
 
-module.exports = { options, outfile };
+// The execution dock of the graph editor: the controller (src/intellijExecution.ts, with the session,
+// cancellation and input template it shares with VS Code) as `window.ecExecution`. engineClient.ts
+// imports node:http/https for VS Code's transport; the page never uses it (the IDE carries every
+// request), so those imports resolve to an empty module here.
+const executionOutfile = path.resolve(root, "..", "intellij-eventconductor/src/main/resources/webview/ec-execution.js");
+const executionOptions = {
+  ...options,
+  entryPoints: [path.join(root, "src/intellijExecution.ts")],
+  globalName: "ecExecution",
+  absWorkingDir: root,
+  alias: { "node:http": "./scripts/node-stub.js", "node:https": "./scripts/node-stub.js" },
+};
+
+// The dock's own page scripts and styles, used by both editors as they are.
+const copies = ["execution.js", "graph-state.js", "execution.css"].map(name => ({
+  from: path.join(root, "media", name),
+  to: path.resolve(root, "..", "intellij-eventconductor/src/main/resources/webview", name),
+}));
+
+module.exports = { options, outfile, executionOptions, executionOutfile, copies };
 
 if (require.main === module) {
+  const fs = require("fs");
   esbuild.buildSync({ ...options, outfile });
-  console.log("wrote " + path.relative(process.cwd(), outfile));
+  esbuild.buildSync({ ...executionOptions, outfile: executionOutfile });
+  for (const copy of copies) fs.copyFileSync(copy.from, copy.to);
+  for (const file of [outfile, executionOutfile, ...copies.map(c => c.to)]) console.log("wrote " + path.relative(process.cwd(), file));
 }

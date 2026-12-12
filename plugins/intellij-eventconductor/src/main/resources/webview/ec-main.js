@@ -7,10 +7,36 @@
 //   window.__ecOnEdit(fileText)    -> receive an edited file text (installed by Kotlin)
 //   window.__ecSetTheme(boolean)   -> follow the IDE light/dark theme
 //   window.__ecOnExport(payload)   -> save an exported SVG (installed by Kotlin)
+//   window.__ecHostQuery(json)     -> an engine/IDE operation of the execution dock (installed by Kotlin)
+// The execution dock (ec-execution.js, execution.js, graph-state.js) shares the canvas: the graph
+// shows the draft (the file) or an executed snapshot through the same projection VS Code uses.
 (function () {
   var el = document.querySelector("eventconductor-workflow-graph");
   var fileText = "";   // the file as last pushed by the IDE (or written by us): what edits apply to
   var applying = false;
+  var projection = window.ecCreateGraphProjection ? window.ecCreateGraphProjection() : null;
+  var execution = null;
+
+  // Puts the projection's view (draft or snapshot, with its execution overlay) on the canvas.
+  function applyGraph() {
+    if (!projection) return null;
+    var view = projection.view();
+    el.readOnly = view.readOnly;
+    el.overlay = view.overlay;
+    if (el.getAttribute("value") !== view.value) {
+      applying = true;
+      el.setAttribute("value", view.value);
+      setTimeout(function () { applying = false; }, 0);
+    }
+    return view;
+  }
+
+  if (projection && window.ecExecution) {
+    execution = window.ecExecution.installExecution({
+      graph: el, projection: projection, applyGraph: applyGraph,
+      documentText: function () { return fileText.trim() ? fileText : "name: New Workflow\nsteps: []\n"; }
+    });
+  }
 
   function utf8ToB64(text) {
     var bytes = new TextEncoder().encode(text);
@@ -27,6 +53,7 @@
   }
 
   window.__ecSetTheme = function (dark) {
+    document.body.classList.toggle("ec-dark", !!dark); // the execution dock's colours
     if (dark) el.setAttribute("dark", ""); else el.removeAttribute("dark");
   };
 
@@ -40,6 +67,12 @@
                         : { name: "New Workflow", steps: [] };
     } catch (e) {
       return; // leave the graph as-is on a parse error; the text editor shows the problem
+    }
+    if (projection) {
+      projection.setDraft(obj);
+      applyGraph();
+      if (execution) execution.updateNotice();
+      return;
     }
     var json = JSON.stringify(obj, null, 2);
     if (el.getAttribute("value") !== json) {
@@ -60,9 +93,15 @@
   });
 
   el.addEventListener("value-changed", function (e) {
-    if (applying) return; // came from us setting the value, not a user edit
+    if (applying || el.readOnly) return; // came from us setting the value (or a snapshot), not a user edit
     var obj;
     try { obj = JSON.parse(e.detail.value); } catch (_) { return; }
+    if (projection) {
+      projection.setDraft(obj);
+      // Polls change only the overlay while editing: keep selection, layout and property focus.
+      el.overlay = projection.view().overlay;
+      if (execution) execution.updateNotice();
+    }
     var next = window.ecYamlEdit.applyDefinitionEdit(fileText, obj);
     if (next === fileText) return;
     fileText = next;

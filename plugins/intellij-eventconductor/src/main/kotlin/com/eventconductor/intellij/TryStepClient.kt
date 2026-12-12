@@ -68,8 +68,59 @@ internal class TryStepClient(engineUrl: String, private val authorization: Strin
         return parsed!!
     }
 
+    /**
+     * The REST API the graph editor's execution dock reads and commands: `{engine}/workflow/api/<path>`,
+     * with the same credentials, redirect and HTTPS rules as a try. A 2xx without a JSON body is an
+     * error, as are responses over [maxBytes].
+     */
+    fun api(method: String, path: String, body: String? = null, timeout: Duration = Duration.ofSeconds(15),
+            maxBytes: Int = 4_194_304): JsonNode {
+        require(method == "GET" || method == "POST") { "Unsupported method $method." }
+        if (body != null && body.toByteArray(Charsets.UTF_8).size > maxBytes) throw EngineException("Test input is too large.")
+        val builder = HttpRequest.newBuilder(endpoint.resolve("workflow/api/$path")).timeout(timeout)
+            .header("Accept", "application/json")
+            .apply { authorization?.let { header("Authorization", it) } }
+            .apply { apiKey?.let { header("X-Api-Key", it) } }
+        val request = if (method == "POST") builder.header("Content-Type", "application/json")
+            .POST(body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()).build()
+            else builder.GET().build()
+        val response = try {
+            client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        } catch (e: java.net.http.HttpTimeoutException) {
+            throw EngineException("Engine request timed out. The execution may still be running.")
+        } catch (e: java.io.IOException) {
+            throw EngineException("Cannot reach the test engine at $endpoint. Check its address and availability.")
+        }
+        val status = response.statusCode()
+        val bytes = response.body().use { input ->
+            val data = input.readNBytes(maxBytes + 1)
+            if (data.size > maxBytes) throw EngineException("Engine response is too large. Open the engine console for the complete history.")
+            data
+        }
+        return apiResult(path, status, bytes)
+    }
+
     companion object {
         private val MAPPER = ObjectMapper()
+
+        /** An engine API response turned into its JSON, or into an [EngineException] that says what to do (as VS Code does). */
+        fun apiResult(path: String, status: Int, body: ByteArray): JsonNode {
+            val parsed = try { if (body.isEmpty()) null else MAPPER.readTree(body) } catch (e: Exception) { null }
+            val detail = parsed?.path("detail")?.takeIf { it.isTextual }?.asText()
+            when {
+                status in 300..399 -> throw EngineException("Engine redirects are not followed. Configure the final engine URL.", status)
+                status == 403 && path == "test-runs" -> throw EngineException("The engine refused the test run. The connection's" +
+                    " identity needs a role listed in workflow.test-runs.required-roles.", status)
+                status == 429 -> throw EngineException(detail ?: "Too many requests: wait a minute and try again.", status)
+                status == 401 || status == 403 -> throw EngineException("Engine access denied. Check the connection credentials" +
+                    " and workflow permissions (EventConductor: Configure Test Engine).", status)
+                status == 404 && path == "test-runs" -> throw EngineException("Test runs are unavailable. Update the engine and" +
+                    " enable workflow.test-runs.enabled=true.", status)
+                status !in 200..299 -> throw EngineException(detail ?: "Engine request failed (HTTP $status).", status)
+                parsed == null || parsed.isMissingNode -> throw EngineException("The engine did not return JSON.")
+            }
+            return parsed!!
+        }
 
         /** The engine's base URL, without `/workflow/api`, credentials, query or fragment. */
         fun endpoint(value: String): URI {

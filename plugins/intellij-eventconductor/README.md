@@ -35,6 +35,16 @@ same document.
   Every trigger with `poll:` gets the run icon too: it renders or executes the poll's call
   (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a first poll) or the cursor the last
   executed poll of it left; nothing is marked seen and no process starts.
+- **Run a workflow**: the graph's **▶ Run workflow** (or *EventConductor: Run Workflow* in the editor and
+  project-view menus) opens an execution dock under the graph, the same as the VS Code extension's: input
+  variables prefilled from what the definition reads, **Execute workflow** (a test run of the definition as
+  it is in the editor, unsaved edits included), then the run live on the graph with its steps, variables,
+  logs, child processes and history, **Stop execution**, and *Check execution* / *Retry same request* when
+  a start may or may not have reached the engine. It runs on the test engine (*Configure Test Engine*;
+  the engine needs `workflow.test-runs.enabled=true`). The IDE makes every engine request; the page only
+  names the operation, and Stop cancels only executions that editor started or opened. The dock is the VS
+  Code extension's code, bundled as `webview/ec-execution.js` (plus `execution.js`, `graph-state.js`,
+  `execution.css`) by `npm run bundle-intellij`.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
   `.ec`, `.ecform`, `.ecrule` and `.ectask` are an **EventConductor** file type of their own whose

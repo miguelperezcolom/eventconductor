@@ -45,6 +45,10 @@ class EcGraphFileEditor(
     private val document: Document? = FileDocumentManager.getInstance().getDocument(file)
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val execution = ExecutionHost({ ExecutionHost.configuredEngine() }, ExecutionUi(project))
+    @Volatile private var runOnLoad = false
+    @Volatile private var disposed = false
 
     @Volatile private var applyingFromGraph = false
     @Volatile private var pageReady = false
@@ -71,13 +75,27 @@ class EcGraphFileEditor(
             null
         }
 
+        // Execution dock -> engine or IDE. Answered off the CEF thread: requests and dialogs take time.
+        onHost.addHandler { payload ->
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val reply = execution.handle(payload, file.name)
+                if (disposed) return@executeOnPooledThread
+                val id = runCatching { MAPPER.readTree(reply).path("id").asLong() }.getOrDefault(0L)
+                val b64 = Base64.getEncoder().encodeToString(reply.toByteArray(StandardCharsets.UTF_8))
+                exec("window.__ecHostReply && window.__ecHostReply($id, \"$b64\");")
+            }
+            null
+        }
+
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
                 exec("window.__ecOnEdit = function(t){ ${onEdit.inject("t")} };")
                 exec("window.__ecOnExport = function(p){ ${onExport.inject("p")} };")
+                exec("window.__ecHostQuery = function(p){ ${onHost.inject("p")} };")
                 exec("window.__ecSetTheme(${isDarkTheme()});")
                 pageReady = true
                 pushToBrowser()
+                if (runOnLoad) { runOnLoad = false; runWorkflow() }
             }
         }, browser.cefBrowser)
 
@@ -93,6 +111,16 @@ class EcGraphFileEditor(
         if (!pageReady) return
         exec("(function(g){ if (g && g.requestExport) g.requestExport(); })(document.querySelector('eventconductor-workflow-graph'));")
     }
+
+    /** "Run Workflow": opens the execution dock with its input variables, as the graph's ▶ Run workflow does. */
+    fun runWorkflow() {
+        if (!pageReady) { runOnLoad = true; return }
+        exec("window.__ecRunWorkflow && window.__ecRunWorkflow();")
+    }
+
+    // Monitoring polls only while the graph is on screen, as in VS Code.
+    override fun selectNotify() { if (pageReady) exec("window.__ecSetVisible && window.__ecSetVisible(true);") }
+    override fun deselectNotify() { if (pageReady) exec("window.__ecSetVisible && window.__ecSetVisible(false);") }
 
     private fun exec(js: String) = browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
 
@@ -157,19 +185,40 @@ class EcGraphFileEditor(
         val yamlEdit = readResource("/webview/ec-yaml-edit.js")
         val bundle = readResource("/webview/workflow-graph.js")
         val main = readResource("/webview/ec-main.js")
+        val graphState = readResource("/webview/graph-state.js")
+        val dock = readResource("/webview/execution.js")
+        val dockController = readResource("/webview/ec-execution.js")
+        val dockCss = readResource("/webview/execution.css")
         val connectors = ConnectorCatalogue.toScriptJson(ConnectorCatalogue.read(ConnectorCatalogue.packSources() + projectConnectors()))
         return """
             <!DOCTYPE html><html><head><meta charset="UTF-8"/>
-            <style>html,body{height:100%;margin:0}body{display:flex}
-            eventconductor-workflow-graph{flex:1 1 auto;min-height:0}</style></head>
+            <style>html,body{height:100%;margin:0}body{display:flex;flex-direction:column;overflow:hidden}
+            eventconductor-workflow-graph{flex:1 1 auto;min-height:0}
+            /* The dock's stylesheet speaks VS Code's theme variables; these are the IDE's light and dark. */
+            body{--vscode-foreground:#1f2328;--vscode-editor-background:#ffffff;--vscode-panel-border:#d0d7de;
+              --vscode-font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--vscode-editor-font-family:"JetBrains Mono",Menlo,monospace;
+              --vscode-button-background:#3574f0;--vscode-button-foreground:#fff;--vscode-button-secondaryBackground:#ebecf0;
+              --vscode-button-secondaryForeground:#1f2328;--vscode-button-secondaryHoverBackground:#dfe1e5;--vscode-focusBorder:#3574f0;
+              --vscode-descriptionForeground:#6c707e;--vscode-input-background:#fff;--vscode-input-foreground:#1f2328;--vscode-input-border:#c9ccd6;
+              --vscode-inputValidation-errorBackground:#fff0f0;--vscode-inputValidation-errorBorder:#e55765;--vscode-inputValidation-warningBackground:#fff6de;
+              --vscode-errorForeground:#d0342c}
+            body.ec-dark{--vscode-foreground:#dfe1e5;--vscode-editor-background:#1e1f22;--vscode-panel-border:#393b40;
+              --vscode-button-background:#3574f0;--vscode-button-secondaryBackground:#2b2d30;--vscode-button-secondaryForeground:#dfe1e5;
+              --vscode-button-secondaryHoverBackground:#393b40;--vscode-descriptionForeground:#868a91;--vscode-input-background:#1e1f22;
+              --vscode-input-foreground:#dfe1e5;--vscode-input-border:#4e5157;--vscode-inputValidation-errorBackground:#402929;
+              --vscode-inputValidation-errorBorder:#e55765;--vscode-inputValidation-warningBackground:#3d3223;--vscode-errorForeground:#f75464}
+            </style><style>$dockCss</style></head>
             <body>
             <!-- no-expand: this editor pane is already the whole surface the graph can have -->
-            <eventconductor-workflow-graph no-expand host-connector-catalogue></eventconductor-workflow-graph>
+            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution></eventconductor-workflow-graph>
             <script>$yamlEdit</script>
             <script type="module">$bundle</script>
             <script>customElements.whenDefined('eventconductor-workflow-graph').then(function(){
               document.querySelector('eventconductor-workflow-graph').setConnectorCatalogue($connectors);
             });</script>
+            <script>$graphState</script>
+            <script>$dock</script>
+            <script>$dockController</script>
             <script>$main</script>
             </body></html>
         """.trimIndent()
@@ -184,6 +233,8 @@ class EcGraphFileEditor(
     } catch (e: Exception) {
         emptyList()
     }
+
+    private companion object { val MAPPER = com.fasterxml.jackson.databind.ObjectMapper() }
 
     private fun readResource(path: String): String =
         javaClass.getResourceAsStream(path)?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
@@ -201,6 +252,8 @@ class EcGraphFileEditor(
     override fun getFile(): VirtualFile = file
 
     override fun dispose() {
+        disposed = true
+        Disposer.dispose(onHost)
         Disposer.dispose(onEdit)
         Disposer.dispose(onExport)
     }
