@@ -1,0 +1,13 @@
+id: io-mapping-broken
+name: Mappings that cannot be computed
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: fetch
+    type: ACTION
+    name: Fetch
+    topic: work
+    preconditionStepId: start
+    output:
+      price: "result.missing.price"
+  - { id: end, type: END, name: End, preconditionStepId: fetch }

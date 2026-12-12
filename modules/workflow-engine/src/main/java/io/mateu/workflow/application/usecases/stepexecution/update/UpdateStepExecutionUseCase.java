@@ -187,7 +187,10 @@ public class UpdateStepExecutionUseCase {
             // dropping this report — as for any late answer below — would leave it there with nobody
             // to undo it. Keep it as a completed run instead; the saga's rollback picks it up (see
             // CompensationService).
-            execution.completeAfterCancellation(command.variables());
+            var lateProcess = processRepository.findById(execution.getProcessId()).orElse(null);
+            var lateMapping = lateProcess == null ? new MappedOutput(command.variables(), null)
+                    : mappedOutput(execution, command.variables(), lateProcess);
+            execution.completeAfterCancellation(lateMapping.failure() == null ? lateMapping.variables() : command.variables());
             repository.save(execution);
             return;
         }
@@ -239,6 +242,20 @@ public class UpdateStepExecutionUseCase {
                 // Validate JSON syntax again at the engine boundary. The runtime validates its schema.
                 new io.mateu.workflow.expression.JsonFunctions().parse(resultVariables.getFirst().value());
             } else resultVariables = java.util.List.of();
+        }
+        if (command.status() == StepExecutionStatus.COMPLETED) {
+            // The step's output mapping: what reaches the process — that and nothing else — computed from
+            // what it returned. One that cannot be evaluated fails the step for good: the same reply would
+            // fail it the same way on every retry.
+            var mapping = mappedOutput(execution, resultVariables, process);
+            if (mapping.failure() != null) {
+                resultVariables = java.util.List.of();
+                command = new UpdateStepExecutionCommand(command.stepId(), java.util.List.of(),
+                        "The step's output could not be mapped: " + mapping.failure(), StepExecutionStatus.ERROR, true,
+                        command.attempt(), command.invocationId(), command.reviewResolved(), command.stateSequence());
+            } else {
+                resultVariables = mapping.variables();
+            }
         }
         boolean processChanged = !execution.isIteration();
         if (execution.isIteration()) {
@@ -320,6 +337,36 @@ public class UpdateStepExecutionUseCase {
         }
 
         recordWhatHappened(command, execution);
+    }
+
+    /** What an output mapping made of a reply: the variables to write, or why it could not. */
+    record MappedOutput(java.util.List<io.mateu.workflow.domain.aggregates.Variable> variables, String failure) {
+    }
+
+    /**
+     * {@code returned} through the step's {@code output} mapping (ACTION, USER_TASK, RULE, PROCESS); unchanged
+     * for a step that maps none.
+     */
+    static MappedOutput mappedOutput(StepExecution execution,
+                                     java.util.List<io.mateu.workflow.domain.aggregates.Variable> returned,
+                                     io.mateu.workflow.domain.aggregates.Process process) {
+        io.mateu.workflow.domain.aggregates.Step step;
+        try {
+            step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+        } catch (RuntimeException e) {
+            return new MappedOutput(returned, null);
+        }
+        if (step == null || step.output() == null || step.type() == null
+                || !io.mateu.workflow.analysis.IoMappingRules.MAPPED_TYPES.contains(step.type().name())) {
+            return new MappedOutput(returned, null);
+        }
+        try {
+            return new MappedOutput(io.mateu.workflow.domain.services.StepIoMapping.output(step, returned, process,
+                    execution.id()), null);
+        } catch (io.mateu.workflow.domain.services.StepIoMapping.MappingException e) {
+            return new MappedOutput(java.util.List.of(), e.getMessage());
+        }
     }
 
     /** Whether this is an HTTP_CALL (or PUBLISH_EVENT) whose completion is its reply, not its worker's report. */

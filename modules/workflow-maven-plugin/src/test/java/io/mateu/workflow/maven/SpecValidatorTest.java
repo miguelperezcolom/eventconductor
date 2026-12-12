@@ -1308,4 +1308,65 @@ class SpecValidatorTest {
                   set: { total: "${1}" }
                 """)).anyMatch(v -> v.contains("set applies only to TRANSFORM steps"));
     }
+
+    @Test
+    void stepMappingsAreValidatedAsTheEngineDoes() throws Exception {
+        assertThat(transform("""
+                - id: shape
+                  type: ACTION
+                  name: Charge
+                  topic: work
+                  preconditionStepId: start
+                  input:
+                    amount: "${booking.total}"
+                    currency: EUR
+                  output:
+                    chargeId: "id"
+                """)).isEmpty();
+        assertThat(transform("""
+                - id: shape
+                  type: ACTION
+                  name: Charge
+                  preconditionStepId: start
+                  input: { amount: "${booking.total +}" }
+                """)).anyMatch(v -> v.contains("step 'shape' input"));
+        assertThat(transform("""
+                - id: shape
+                  type: ACTION
+                  name: Charge
+                  preconditionStepId: start
+                  output: { chargeId: "id +" }
+                """)).anyMatch(v -> v.contains("step 'shape' output.chargeId"));
+        assertThat(transform("""
+                - id: shape
+                  type: PROCESS
+                  name: Child
+                  childWorkflowDefinitionId: child
+                  preconditionStepId: start
+                  outputVariables: [x]
+                  output: { y: "x" }
+                """)).anyMatch(v -> v.contains("output and outputVariables"));
+        assertThat(transform("""
+                - id: shape
+                  type: HTTP_CALL
+                  name: Call
+                  preconditionStepId: start
+                  http: { method: GET, url: "https://example.org" }
+                  input: { a: "b" }
+                """)).anyMatch(v -> v.contains("http.input / http.output"));
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree("""
+                id: pay
+                name: Pay
+                version: 1
+                sensitiveVariables: [cardNumber]
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: charge
+                    type: ACTION
+                    name: Charge
+                    preconditionStepId: start
+                    input: { pan: "${cardNumber}" }
+                  - { id: end, type: END, name: End, preconditionStepId: charge }
+                """))).anyMatch(v -> v.contains("input.pan reads the sensitive variable(s) cardNumber"));
+    }
 }

@@ -20,6 +20,9 @@ import java.util.Map;
  */
 public final class TemplateContext {
 
+    /** The names every template reads as the engine's own, whatever variable shares them. */
+    public static final java.util.List<String> CANONICAL_NAMES = java.util.List.of("process", "step", "now", "businessKey");
+
     public static Map<String, Object> of(Process process, Step step, String stepExecutionId) {
         return of(process, step, stepExecutionId, null);
     }

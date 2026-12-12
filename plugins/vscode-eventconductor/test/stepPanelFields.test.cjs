@@ -142,6 +142,7 @@ test('a plain HTTP_CALL edits its method, target, body, output and statuses fiel
   methodChange({ target: { value: 'PUT' } });
   input(fields['Body']).change('{"saludo": "hola ${businessKey}"}');
   input(fields['Body']).change('{"amount": ${total}}');
+  input(fields['Body']).change('{"amount": }');
   input(fields['Success statuses']).change('200, 201');
   input(fields['Error when']).change('body.ok == false');
   input(fields['Credential']).change('httpbin');
@@ -150,14 +151,56 @@ test('a plain HTTP_CALL edits its method, target, body, output and statuses fiel
     ['call', { http: base }],
     ['call', { http: { ...base, method: 'PUT' } }],
     ['call', { http: { ...base, method: 'POST', body: { saludo: 'hola ${businessKey}' } } }],
+    ['call', { http: { ...base, method: 'POST', body: { amount: '${total}' } } }],
     ['call', { http: { ...base, method: 'POST', successStatus: [200, 201] } }],
     ['call', { http: { ...base, method: 'POST', errorWhen: 'body.ok == false' } }],
     ['call', { http: { ...base, method: 'POST', auth: { credential: 'httpbin' } } }],
-  ], 'GET is the default and is not written; invalid JSON writes nothing');
+  ], 'GET is the default and is not written; a bare ${…} value is quoted; invalid JSON writes nothing');
   assert.match(component.httpFieldProblems.call.body, /Not valid JSON/);
 
   const fresh = { id: 'new', type: 'HTTP_CALL' };
   const freshFields = fieldsOf(field => prototype.renderPlainHttpFields.call({ ...component, httpFieldProblems: {} }, fresh, false, field));
   assert.deepEqual(Object.keys(freshFields).slice(0, 4), ['Method', 'Connection', 'Path', 'URL'], 'a new call offers both ways');
   assert.equal(freshFields['Body'], undefined, 'a GET has no body field');
+});
+
+test('an ACTION maps its input and output: only these reach the worker, only these the process', () => {
+  const step = { id: 'charge', type: 'ACTION', topic: 'work', input: { amount: '${booking.total}' }, output: { chargeId: 'id' } };
+  const { changes, component } = panel(step);
+  component.variablesDatalist = () => null;
+  component.variablePicker = () => null;
+  const fields = fieldsOf(field => prototype.renderIoMapping.call(component, step, false, field));
+  assert.deepEqual(Object.keys(fields), ['Input', 'Output → process variables']);
+
+  const rows = (body) => body.values.find(v => v && v.strings && v.strings.join('').includes('data-io='));
+  const inputTable = rows(fields['Input']);
+  const outputTable = rows(fields['Output → process variables']);
+  assert.ok(inputTable && outputTable, 'both fields render a table');
+  // The "new entry" input of each table: a new input defaults to its own variable, a new output to the same name.
+  const newEntry = (table) => {
+    const row = table.values.find(v => v && v.strings && v.strings.join('').includes('data-io-new='));
+    return row.values[row.strings.findIndex(p => p.trimEnd().endsWith('@change="'))];
+  };
+  newEntry(inputTable)({ target: { value: 'currency' } });
+  newEntry(outputTable)({ target: { value: 'total' } });
+  assert.deepEqual(changes, [
+    ['charge', { input: { amount: '${booking.total}', currency: '${currency}' } }],
+    ['charge', { output: { chargeId: 'id', total: 'total' } }],
+  ]);
+});
+
+test('mapping values: structure when it is JSON, text otherwise; outputs are expressions, not templates', () => {
+  const { parseMappingValue, outputExpressionProblem, quoteBareTemplates, MAPPED_STEP_TYPES } =
+    require('./support/componentDeps.cjs')('./dataMapping');
+  assert.equal(parseMappingValue('EUR'), 'EUR');
+  assert.equal(parseMappingValue('${booking.total}'), '${booking.total}');
+  assert.deepEqual(parseMappingValue('{"id": ${bookingId}, "n": 2}'), { id: '${bookingId}', n: 2 });
+  assert.equal(parseMappingValue('{not json'), '{not json');
+  assert.equal(outputExpressionProblem('result.id'), '');
+  assert.match(outputExpressionProblem('${id}'), /not a template: write id/);
+  assert.match(outputExpressionProblem(' '), /an expression/);
+  assert.equal(quoteBareTemplates('{"a": ${x}, "b": "${y}", "c": ${ {\'k\': 1}.k }}'),
+    '{"a": "${x}", "b": "${y}", "c": "${ {\'k\': 1}.k }"}');
+  assert.equal(quoteBareTemplates('{"a": "x}"}'), '{"a": "x}"}');
+  assert.deepEqual(MAPPED_STEP_TYPES, ['ACTION', 'USER_TASK', 'RULE', 'PROCESS']);
 });

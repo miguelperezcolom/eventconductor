@@ -675,8 +675,8 @@ public record WorkflowDefinition(
     @com.fasterxml.jackson.annotation.JsonIgnore
     public List<String> sensitiveVariablePatterns() {
         var stepOutputs = steps == null ? List.<List<String>>of() : steps.stream()
-                .filter(step -> step != null && Boolean.TRUE.equals(step.sensitiveOutputs()) && step.outputVariables() != null)
-                .map(Step::outputVariables)
+                .filter(step -> step != null && Boolean.TRUE.equals(step.sensitiveOutputs()))
+                .map(step -> io.mateu.workflow.analysis.SensitiveVariableRules.stepOutputNames(step.outputVariables(), step.output()))
                 .toList();
         return io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(sensitiveVariables, stepOutputs);
     }
@@ -909,7 +909,8 @@ public record WorkflowDefinition(
             for (var step : steps) {
                 if (step == null) continue;
                 violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.stepViolations(
-                        step.sensitiveOutputs(), step.outputVariables(), "step '" + step.id() + "'"));
+                        step.sensitiveOutputs(), step.outputVariables(),
+                        step.output() == null ? null : step.output().keySet(), "step '" + step.id() + "'"));
             }
         }
         var patterns = sensitiveVariablePatterns();
@@ -941,6 +942,11 @@ public record WorkflowDefinition(
                                     step.awaitReply().onEvent().correlationKey(), sensitive, where + " awaitReply.onEvent.correlationKey"));
                         }
                     }
+                }
+                for (var step : steps) {
+                    if (step == null || step.input() == null) continue;
+                    violations.addAll(io.mateu.workflow.analysis.IoMappingRules.sensitiveViolations(
+                            step.id(), step.input(), sensitive));
                 }
                 for (var step : steps) {
                     if (step == null || step.llm() == null || !StepType.LLM_CALL.equals(step.type())) continue;
@@ -1316,6 +1322,22 @@ public record WorkflowDefinition(
                 if (problems.isEmpty() && step.set() != null) {
                     problems.addAll(io.mateu.workflow.template.Templates.problems(step.set(),
                             "TRANSFORM step '" + step.id() + "' set"));
+                }
+                if (!problems.isEmpty()) {
+                    throw new IllegalStateException(String.join("; ", problems) + ".");
+                }
+            }
+            if (step.input() != null || step.output() != null) {
+                var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.IoMappingRules.violations(
+                        step.id(), step.type() == null ? null : step.type().name(), step.input(), step.output(),
+                        step.outputVariables()));
+                if (problems.isEmpty()) {
+                    if (step.input() != null) {
+                        problems.addAll(io.mateu.workflow.template.Templates.problems(step.input(),
+                                "step '" + step.id() + "' input"));
+                    }
+                    problems.addAll(io.mateu.workflow.domain.services.StepIoMapping.outputProblems(step,
+                            "step '" + step.id() + "'"));
                 }
                 if (!problems.isEmpty()) {
                     throw new IllegalStateException(String.join("; ", problems) + ".");

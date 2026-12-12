@@ -106,7 +106,9 @@ test("a plain HTTP call's body: JSON becomes the structured body, text the body 
   assert.deepEqual(parseHttpBody("[1, 2]"), {body: [1, 2], bodyTemplate: undefined});
   assert.deepEqual(parseHttpBody("id=${id}"), {body: undefined, bodyTemplate: "id=${id}"});
   assert.deepEqual(parseHttpBody("  "), {body: undefined, bodyTemplate: undefined});
-  assert.ok("error" in parseHttpBody('{"amount": ${total}}'), "an unquoted template is not JSON");
+  assert.deepEqual(parseHttpBody('{"amount": ${total}}'), {body: {amount: "${total}"}, bodyTemplate: undefined},
+    "a bare ${…} value is quoted: it keeps its type when rendered, quoted or not");
+  assert.ok("error" in parseHttpBody('{"amount": }'), "anything else must still be JSON");
   assert.deepEqual(parseStatuses("200, 201"), {statuses: [200, 201]});
   assert.deepEqual(parseStatuses(" "), {statuses: undefined});
   assert.ok("error" in parseStatuses("2xx"));

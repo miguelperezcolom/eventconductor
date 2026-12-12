@@ -391,8 +391,66 @@ public record Step(
         @HiddenInList
         @Hidden("state['type'] != 'TRANSFORM'")
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
-        List<String> unset
+        List<String> unset,
+        /**
+         * ACTION, USER_TASK, RULE and PROCESS: what the step receives, as a map of name → structured template
+         * (the same templates as an HTTP body: a leaf that is exactly one {@code ${…}} keeps its type). When
+         * present the worker, the form, the rule or the child process gets these variables and no other;
+         * absent, it gets every variable of the process, as always. Rendered at each dispatch, a forEach
+         * iteration's item included. Left out of the JSON when absent.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        java.util.Map<String, Object> input,
+        /**
+         * ACTION, USER_TASK, RULE and PROCESS: what reaches the process when the step completes, as a map of
+         * variable name → JEXL expression over what it returned (each returned variable by name and all of
+         * them as {@code result}; the process variables, {@code process}, {@code step}, {@code now} and
+         * {@code businessKey} too). When present only these variables are written; absent, everything the
+         * step returned is (for a PROCESS, its {@code outputVariables}). Not together with
+         * {@code outputVariables}. Left out of the JSON when absent.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        java.util.Map<String, String> output
 ) implements Identifiable {
+
+    /** The shape this record had before {@code input}/{@code output}, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                null, null);
+    }
+
+    /** Whether this step maps what it receives ({@code input}) or what it returns ({@code output}). */
+    public boolean mapsInput() {
+        return input != null;
+    }
+
+    /** Whether this step maps what reaches the process with an {@code output} block. */
+    public boolean mapsOutput() {
+        return output != null;
+    }
 
     /** The shape this record had before TRANSFORM's {@code set}/{@code unset}, so every caller of the full constructor keeps compiling. */
     public Step(String id, String workflowDefinitionId, StepType type, String name, String description,

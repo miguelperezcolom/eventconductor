@@ -6,6 +6,7 @@ import {neutralButtonStyles, iconCog, iconSitemap, iconFit, iconDownload, iconMi
 import {
     type ConnectorCatalogueEntry, findOperation, httpBodyText, inputRows, insertVariable, knownVariables, latestConnectors,
     missingRequired, outputRows, parseConnectorCatalogue, parseHttpBody, parseStatuses, withInput, withOutput, withSetEntry,
+    MAPPED_STEP_TYPES, CONTEXT_NAMES, parseMappingValue, outputExpressionProblem, displayValue,
 } from "./dataMapping";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
@@ -165,6 +166,10 @@ interface WorkflowStep {
     set?: Record<string, unknown>;
     /** TRANSFORM only: variables removed from the process. */
     unset?: string[];
+    /** ACTION, USER_TASK, RULE, PROCESS: what the step receives, name → template; present = only these. */
+    input?: Record<string, unknown>;
+    /** ACTION, USER_TASK, RULE, PROCESS: what reaches the process, name → expression over the result; present = only these. */
+    output?: Record<string, string>;
     /** Deprecated alias for `compensable`. */
     rollbackable?: boolean;
     /** Cap on successful runs within one process; 0 inherits the workflow's default. */
@@ -5017,6 +5022,63 @@ export class MateuWorkflowElk extends LitElement {
         this.updateStep(step.id, {agent});
     }
 
+    /**
+     * ACTION, USER_TASK, RULE, PROCESS: the step's `input` (name → template: what it receives, and only that)
+     * and `output` (name → expression over what it returned: what reaches the process, and only that). Empty
+     * tables mean the step gets every process variable and writes everything it returns, as always.
+     */
+    private renderIoMapping(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const listId = "ec-io-vars-" + step.id;
+        const table = (name: "input" | "output", keyHint: string, valueHint: string) => {
+            const map = (step[name] ?? {}) as Record<string, unknown>;
+            const write = (next: Record<string, unknown> | undefined) => this.updateStep(step.id, {[name]: next} as Partial<WorkflowStep>);
+            const value = (text: string) => name === "input" ? parseMappingValue(text) : text;
+            return html`<div class="map-table" data-io="${name}">
+                ${Object.entries(map).map(([key, current]) => {
+                    let inputEl: HTMLInputElement | null = null;
+                    const problem = name === "output" ? outputExpressionProblem(current) : "";
+                    const setValue = (text: string) => {
+                        const next = withSetEntry(map, key, key, "");
+                        write({...(next ?? {}), [key]: value(text)});
+                    };
+                    return html`<div class="map-row" data-io-row="${name}:${key}">
+                        <input class="inp map-key" ?readonly="${ro}" .value="${key}" list="${name === "output" ? listId : nothing}"
+                               @change="${ro ? nothing : (e: Event) => write(withSetEntry(map, key, (e.target as HTMLInputElement).value, displayValue(current)))}"/>
+                        <span class="map-arrow">${name === "output" ? "←" : "="}</span>
+                        <input class="inp" ?readonly="${ro}" .value="${displayValue(current)}" placeholder="${valueHint}"
+                               ${ref(el => { inputEl = el as HTMLInputElement; })}
+                               @change="${ro ? nothing : (e: Event) => setValue((e.target as HTMLInputElement).value)}"/>
+                        ${name === "input" ? this.variablePicker(ro, () => inputEl, setValue) : nothing}
+                        ${!ro ? html`<button type="button" class="map-del" title="Remove"
+                            @click="${() => write(withSetEntry(map, key, "", ""))}">✕</button>` : nothing}
+                        ${problem ? html`<small class="field-problem">${key}: ${problem}</small>` : nothing}
+                    </div>`;
+                })}
+                ${!ro ? html`<div class="map-row"><input class="inp map-key" placeholder="${keyHint}" data-io-new="${name}"
+                        list="${name === "output" ? listId : nothing}"
+                        @change="${(e: Event) => {
+                            const input = e.target as HTMLInputElement;
+                            const key = input.value.trim();
+                            input.value = "";
+                            if (key) write(withSetEntry(map, null, key, name === "input" ? "${" + key + "}" : key));
+                        }}"/></div>` : nothing}
+                ${ro && !Object.keys(map).length ? html`<small class="map-help">None.</small>` : nothing}
+            </div>`;
+        };
+        const receives = step.type === "PROCESS" ? "the child process" : step.type === "USER_TASK" ? "the form"
+            : step.type === "RULE" ? "the rule" : "the worker";
+        return html`
+            ${this.variablesDatalist(listId)}
+            ${field("Input", html`${table("input", "new input", "${booking.total}")}
+                <small class="map-help">${step.input ? "Only these reach " + receives + "." : "Empty: " + receives + " gets every process variable."}
+                    A value that is just \${…} keeps its type.</small>`)}
+            ${field("Output → process variables", html`${table("output", "new variable", "result.id")}
+                <small class="map-help">${step.output ? "Only these are written, each ← an expression over what the step returned (result)."
+                    : "Empty: everything the step returns is written" + (step.type === "PROCESS" ? " (its output variables)." : ".")}</small>
+                ${step.output && step.outputVariables?.length ? html`<small class="field-problem">Output and output variables are two
+                    ways to say the same thing: keep one.</small>` : nothing}`)}`;
+    }
+
     /** A field's datalist of the variables a value can be built from (see knownVariables). */
     private variablesDatalist(id: string) {
         return html`<datalist id="${id}">${knownVariables(this.wf as never).map(v => html`<option value="${v}"></option>`)}</datalist>`;
@@ -5038,6 +5100,7 @@ export class MateuWorkflowElk extends LitElement {
                 }}">
             <option value="" selected>＋ var</option>
             ${vars.map(v => html`<option value="${v}">${v}</option>`)}
+            <optgroup label="Context">${CONTEXT_NAMES.map(v => html`<option value="${v}">${v}</option>`)}</optgroup>
         </select>`;
     }
 
@@ -5454,6 +5517,7 @@ export class MateuWorkflowElk extends LitElement {
                                    @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {lockKey: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`)}
                     ` : nothing}
                     ${step.type === "HTTP_CALL" ? this.renderHttpMapping(step, ro, field) : ""}
+                    ${MAPPED_STEP_TYPES.includes(step.type) ? this.renderIoMapping(step, ro, field) : ""}
                     ${step.type === "TRANSFORM" ? this.renderTransformMapping(step, ro, field) : ""}
                     ${step.type === "AGENT" ? html`
                         ${field("Published agent", html`<select class="inp" ?disabled="${ro || !this.agentCatalogue.length}"

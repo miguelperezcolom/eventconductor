@@ -186,6 +186,7 @@ export function knownVariables(definition: {steps?: StepLike[]; triggers?: unkno
         for (const step of list) {
             Object.keys(step.set ?? {}).forEach(n => names.add(n));
             Object.keys(step.http?.output ?? {}).forEach(n => names.add(n));
+            Object.keys((step as {output?: Record<string, unknown>}).output ?? {}).forEach(n => names.add(n));
             if (step.agent?.outputVariable) names.add(step.agent.outputVariable);
             (step.outputVariables ?? []).forEach(n => names.add(n));
             (step.messageVariables ?? []).forEach(n => names.add(n));
@@ -333,11 +334,92 @@ export function parseHttpBody(text: string): {body?: unknown; bodyTemplate?: str
     const trimmed = text.trim();
     if (trimmed === "") return {body: undefined, bodyTemplate: undefined};
     if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-        try { return {body: JSON.parse(trimmed), bodyTemplate: undefined}; } catch {
-            return {error: "Not valid JSON. Quote templates (\"${amount}\"), or start with text to send a text body."};
+        try { return {body: JSON.parse(quoteBareTemplates(trimmed)), bodyTemplate: undefined}; } catch {
+            return {error: "Not valid JSON. A value may be a bare ${expression} (it keeps its type); anything else"
+                + " must be JSON — or start with text to send a text body."};
         }
     }
     return {body: undefined, bodyTemplate: text};
+}
+
+/**
+ * JSON text with every `${…}` that stands where a value goes — outside any JSON string — wrapped in quotes,
+ * so `{"amount": ${total}}` parses. Nothing changes in meaning: a string leaf that is exactly one expression
+ * keeps the expression's type when the engine renders it, quoted or not. Braces and quotes inside the
+ * expression are kept with it. An unterminated `${` is left for JSON.parse to refuse.
+ */
+export function quoteBareTemplates(text: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (inString) {
+            out += c;
+            if (c === "\\" && i + 1 < text.length) { out += text[++i]; continue; }
+            if (c === '"') inString = false;
+            continue;
+        }
+        if (c === '"') { inString = true; out += c; continue; }
+        if (c === "$" && text[i + 1] === "{") {
+            const end = closingBrace(text, i + 2);
+            if (end < 0) { out += text.slice(i); break; }
+            out += JSON.stringify(text.slice(i, end + 1));
+            i = end;
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+/** The index of the `}` closing an expression that starts at `from`, braces nested and quotes skipped; -1 if none. */
+function closingBrace(text: string, from: number): number {
+    let depth = 0;
+    let quote: string | null = null;
+    for (let i = from; i < text.length; i++) {
+        const c = text[i];
+        if (quote) {
+            if (c === "\\") { i++; continue; }
+            if (c === quote) quote = null;
+            continue;
+        }
+        if (c === "'" || c === '"') quote = c;
+        else if (c === "{") depth++;
+        else if (c === "}") {
+            if (depth === 0) return i;
+            depth--;
+        }
+    }
+    return -1;
+}
+
+/** The step types that take a step-level `input` / `output` mapping. */
+export const MAPPED_STEP_TYPES = ["ACTION", "USER_TASK", "RULE", "PROCESS"];
+
+/** What every template reads besides the variables: offered next to them by the variable pickers. */
+export const CONTEXT_NAMES = ["businessKey", "now", "process.id", "process.businessKey", "process.workflowDefinitionId",
+    "process.version", "step.id", "step.name"];
+
+/**
+ * A value typed into an `input` row: empty is "" (the row stays); text that starts with `{` or `[` and parses
+ * as JSON (bare `${…}` values allowed) is kept as structure; anything else — a template above all — is text.
+ */
+export function parseMappingValue(text: string): unknown {
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try { return JSON.parse(quoteBareTemplates(trimmed)); } catch { return text; }
+    }
+    return text;
+}
+
+/**
+ * Problems with an `output` row, as the engine would report them: an expression, not a template; not empty.
+ * Empty string when it is fine.
+ */
+export function outputExpressionProblem(expression: unknown): string {
+    if (typeof expression !== "string" || expression.trim() === "") return "an expression over what the step returned, e.g. id";
+    if (expression.includes("${")) return "an expression, not a template: write " + expression.replace(/\$\{|\}/g, "").trim();
+    return "";
 }
 
 /** "200, 201" → [200, 201]; empty → undefined (any 2xx); anything but 100–599 integers is an error. */

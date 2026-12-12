@@ -1569,6 +1569,30 @@
           },
           "description": "TRANSFORM only: variables to remove from the process (large intermediates no later step needs), after set."
         },
+        "input": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "ACTION, USER_TASK, RULE and PROCESS: what the step receives, name → structured template (${...} over the process variables, process, step, now, businessKey and a forEach item). A leaf that is exactly one ${...} keeps its type; text around expressions makes a string; $${ is a literal ${. When present the worker, form, rule or child process receives these variables and no other; absent, every process variable. A value that renders to null fails the step (write ${x ?? ''} for an optional one). An input that reads a sensitive variable must be named by a sensitive pattern.",
+          "propertyNames": {
+            "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "output": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "ACTION, USER_TASK, RULE and PROCESS: what reaches the process when the step completes, variable name → JEXL expression (no ${ }) over what the step returned — each returned variable by name, all of them as result — and the process variables, process, step, now, businessKey. When present only these variables are written; absent, everything the step returned (a PROCESS: its outputVariables). Not together with outputVariables. One that fails or evaluates to null fails the step. With sensitiveOutputs: true its keys are sensitive.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "propertyNames": {
+            "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
         "joinType": {
           "type": [
             "string",

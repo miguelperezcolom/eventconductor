@@ -67,7 +67,10 @@ public class NotifyParentStepService {
         var step = pojoFromJson(parentStepExecution.getStepJson(), Step.class);
         if (ProcessStatus.COMPLETED.equals(process.getStatus())) {
             var outputVariables = step.outputVariables() == null ? List.<String>of() : step.outputVariables();
+            // With an output mapping the step's expressions read the child's variables — all of them — and
+            // only what they compute is written (UpdateStepExecutionUseCase#mappedOutput).
             var variables = process.getVariables() == null ? List.<Variable>of()
+                    : step.output() != null ? process.getVariables()
                     : process.getVariables().stream()
                             .filter(variable -> outputVariables.contains(variable.name()))
                             .toList();
