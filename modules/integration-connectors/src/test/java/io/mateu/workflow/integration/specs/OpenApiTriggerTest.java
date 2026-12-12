@@ -204,7 +204,7 @@ class OpenApiTriggerTest {
     @Test
     void aRequestOutsideTheOperationIsRefusedWithEveryProblem() throws IOException {
         deployed(expanded(TRIGGER, ""));
-        var request = post("/hotels/pmi/bookings?dryRun=maybe", """
+        var request = post("/hotels/pmi/bookings", """
                 {"nights": 0}""");
         request.setParameter("dryRun", "maybe");
         request.addHeader("X-Api-Key", "s3cret");
@@ -243,8 +243,9 @@ class OpenApiTriggerTest {
 
         var booker = new AuthorizationContext("booker", List.of("bookings:write"), List.of());
         when(callerResolver.current()).thenReturn(booker);
+        var started = process("p-2", null);
         when(processes.start(eq("bookings"), any(), anyList(), eq(booker), isNull()))
-                .thenReturn(new ProcessOperationsService.StartOutcome(process("p-2", null), true));
+                .thenReturn(new ProcessOperationsService.StartOutcome(started, true));
         assertThat(controller.serve(post("/hotels/PMI-1/bookings", "{\"guest\":\"A\",\"nights\":1}"))
                 .getStatusCode().value()).isEqualTo(202);
     }
@@ -261,8 +262,9 @@ class OpenApiTriggerTest {
         assertThat(controller.serve(get).getStatusCode().value()).isEqualTo(401);
 
         properties.setAllowAnonymous(true);
+        var started = process("p-3", "lookup-L-7");
         when(processes.start(eq("bookings"), eq("lookup-L-7"), anyList(), eq(AuthorizationContext.SYSTEM), isNull()))
-                .thenReturn(new ProcessOperationsService.StartOutcome(process("p-3", "lookup-L-7"), true));
+                .thenReturn(new ProcessOperationsService.StartOutcome(started, true));
         var again = new MockHttpServletRequest("GET", "/workflow/api/openapi/bookings/bookings/L-7");
         assertThat(controller.serve(again).getStatusCode().value()).isEqualTo(202);
     }

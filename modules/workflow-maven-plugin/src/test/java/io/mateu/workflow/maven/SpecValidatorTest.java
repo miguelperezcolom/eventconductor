@@ -1101,6 +1101,25 @@ class SpecValidatorTest {
     }
 
     @Test
+    void anOpenApiTriggerIsValidInItsSourceForm() throws Exception {
+        var good = json("""
+                {"id": "o", "name": "O", "version": 1,
+                 "triggers": [{"id": "book", "openapi": "specs/bookings.yaml", "operationId": "createBooking",
+                               "businessKey": "booking-${body.reference}", "variables": {"guest": "${body.guest}"}}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "o", "name": "O", "version": 1,
+                 "triggers": [{"openapi": "specs/bookings.yaml", "operationId": "createBooking", "destination": "x", "type": "t"}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("needs an id"))
+                .anyMatch(v -> v.contains("'destination' cannot be set"));
+    }
+
+    @Test
     void anOpenApiOperationStepIsValidInItsSourceForm() throws Exception {
         // The document is read on import (next to the file, the spec directories, the classpath); here only its shape.
         var good = json("""

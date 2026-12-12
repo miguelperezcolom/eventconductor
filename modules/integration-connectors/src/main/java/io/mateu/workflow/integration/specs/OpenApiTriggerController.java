@@ -250,7 +250,9 @@ public class OpenApiTriggerController {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
         }
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
-                .header("EventConductor-Process-Id", processId).body(payload);
+                .header("EventConductor-Process-Id", processId)
+                // As text: the reply is already JSON, and the application's converter may be another Jackson.
+                .body(payload.toString());
     }
 
     private static Duration waitOf(String prefer) {
