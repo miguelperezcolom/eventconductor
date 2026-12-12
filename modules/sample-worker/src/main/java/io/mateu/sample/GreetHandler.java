@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * The whole worker: the business logic of the {@code greet} task, typed to its contract. Everything
  * else — the Kafka binding, variable marshalling, replies, cancellation — is the worker-kafka
  * runtime; {@link GreetV1Task}, {@link GreetV1Input} and {@link GreetV1Output} are generated from
- * {@code greet.ectask} into {@code target/generated-sources} and never edited.
+ * {@code greet.ectask.yaml} into {@code target/generated-sources} and never edited.
  *
  * <p>Return normally to complete the step; throw {@link GreetV1Task.EmptyName} — a generated
  * subclass of {@code TaskFailure}, one per declared error — to fail it with that business code.

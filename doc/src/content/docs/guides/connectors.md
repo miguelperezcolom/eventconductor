@@ -1,9 +1,9 @@
 ---
 title: Connectors
-description: Typed operations over an HTTP API — an .ecconnector file describes the API once, and an HTTP_CALL step names an operation and gives its inputs. Expanded into a plain HTTP_CALL when the definition is imported, pinned to a version.
+description: Typed operations over an HTTP API — an .ecconnector.yaml file describes the API once, and an HTTP_CALL step names an operation and gives its inputs. Expanded into a plain HTTP_CALL when the definition is imported, pinned to a version.
 ---
 
-Calling a SaaS API from an [`HTTP_CALL`](/guides/http-calls/) means knowing its URL, its method, the shape of its body, where the useful part of the answer is, and how it says it failed — Slack, for one, answers `200` with `"ok": false`. A **connector** writes that down once, in an `.ecconnector` file, and a step only names the operation it wants:
+Calling a SaaS API from an [`HTTP_CALL`](/guides/http-calls/) means knowing its URL, its method, the shape of its body, where the useful part of the answer is, and how it says it failed — Slack, for one, answers `200` with `"ok": false`. A **connector** writes that down once, in an `.ecconnector.yaml` file, and a step only names the operation it wants:
 
 ```yaml
 - id: notify
@@ -24,7 +24,7 @@ Connectors are the opt-in module `integration-connectors`. **Nothing new runs**:
 ## A connector file
 
 ```yaml
-# connectors/frontdesk.ecconnector
+# connectors/frontdesk.ecconnector.yaml
 id: frontdesk
 version: 1
 title: Front desk
@@ -152,14 +152,14 @@ Select an `HTTP_CALL` step and its panel maps the data for you, from the connect
 
 A step without an operation (**Plain HTTP call (no connector)** in the same select, which also turns a connector step back into a plain call) is edited field by field: **Method**; a **Connection** and **Path**, or a **URL**; **Query** and **Headers** as name → template rows; the **Body** — JSON, sent as JSON with its strings as templates (quote them: `"${amount}"`), or text, sent as is (`bodyTemplate`); **Output → process variables**, each a JEXL over `{status, headers, body}` (`body.id`); **Success statuses**; **Error when**; and the **Credential**. An inline `auth` block is shown read-only: edit it in the YAML.
 
-The editor reads the catalogue from `GET /api/workflow-connectors`, on its own origin and under the [consoles' access rule](/guides/security-defaults/). That response has each connector's operations, inputs and outputs, and no base URL, header or credential. An engine without `integration-connectors` answers 404, and the panel then shows the step as before. The [IDE plugins](/guides/ide-plugins/) read the bundled pack and the project's own `*.ecconnector` files instead.
+The editor reads the catalogue from `GET /api/workflow-connectors`, on its own origin and under the [consoles' access rule](/guides/security-defaults/). That response has each connector's operations, inputs and outputs, and no base URL, header or credential. An engine without `integration-connectors` answers 404, and the panel then shows the step as before. The [IDE plugins](/guides/ide-plugins/) read the bundled pack and the project's own `*.ecconnector.yaml` files instead.
 
 ## Where connectors come from
 
 The engine loads, at start:
 
-1. **The classpath** — every `connectors/**/*.ecconnector`, in any jar. Your application's own `src/main/resources/connectors/`, and a connector pack (a jar of `.ecconnector` resources) on the classpath, both contribute this way. The [bundled pack](/guides/connector-pack/) (`io.mateu.workflow:connectors` — Slack, Microsoft Teams, Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot, Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion, Airtable) is one.
-2. **Directories** — `workflow.connectors.directories`, walked for `*.ecconnector`.
+1. **The classpath** — every `connectors/**/*.ecconnector.yaml`, in any jar. Your application's own `src/main/resources/connectors/`, and a connector pack (a jar of `.ecconnector.yaml` resources) on the classpath, both contribute this way. The [bundled pack](/guides/connector-pack/) (`io.mateu.workflow:connectors` — Slack, Microsoft Teams, Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot, Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion, Airtable) is one.
+2. **Directories** — `workflow.connectors.directories`, walked for `*.ecconnector.yaml`.
 
 ```yaml
 workflow:
@@ -174,7 +174,7 @@ Connectors are kept in memory and read again at every start. That is enough: a d
 
 ## Generating a connector from OpenAPI
 
-Most APIs already describe themselves in an OpenAPI document — a SaaS's published spec, or your own services'. The generator turns one into an `.ecconnector` you then edit: **generation is a starting point, the file is the source of truth**. Pick the operations your processes use (all of a large spec is noise):
+Most APIs already describe themselves in an OpenAPI document — a SaaS's published spec, or your own services'. The generator turns one into an `.ecconnector.yaml` you then edit: **generation is a starting point, the file is the source of truth**. Pick the operations your processes use (all of a large spec is noise):
 
 ```bash
 mvn io.mateu.workflow:workflow-maven-plugin:generate-connector \
@@ -183,7 +183,7 @@ mvn io.mateu.workflow:workflow-maven-plugin:generate-connector \
     -Deventconductor.connector.operations=createReservation,getReservation
 ```
 
-It writes `src/main/resources/connectors/acme-reservations.ecconnector` — where the engine and [`eventconductor:validate`](/reference/maven-plugin/#generating-a-connector-the-generate-connector-goal) find it — and never overwrites an existing file (your edits) unless you pass `force`. The same generator runs without Maven:
+It writes `src/main/resources/connectors/acme-reservations.ecconnector.yaml` — where the engine and [`eventconductor:validate`](/reference/maven-plugin/#generating-a-connector-the-generate-connector-goal) find it — and never overwrites an existing file (your edits) unless you pass `force`. The same generator runs without Maven:
 
 ```bash
 java -jar connector-generator-<version>-cli.jar connector import \
@@ -262,7 +262,7 @@ The same rules hold at build time and at import (`ConnectorRules` in `definition
 - **The connector**: id, version, `baseUrl`, operations; known fields only; every `${input}` in a request template is a declared input; templates and expressions parse; no secrets.
 - **The step**: the operation exists; every required input is given and none is unknown; literals fit their type; the step does not redefine the request.
 
-`eventconductor:validate` checks `.ecconnector` files in `src/main/resources/connectors` (`connectorsDirectory`) and every step that names an operation against them **and** against the connectors on the plugin's own classpath — add a connector pack to the plugin's `<dependencies>` to validate against it:
+`eventconductor:validate` checks `.ecconnector.yaml` files in `src/main/resources/connectors` (`connectorsDirectory`) and every step that names an operation against them **and** against the connectors on the plugin's own classpath — add a connector pack to the plugin's `<dependencies>` to validate against it:
 
 ```xml
 <plugin>
@@ -279,7 +279,7 @@ The same rules hold at build time and at import (`ConnectorRules` in `definition
 </plugin>
 ```
 
-The definition schema describes `http.operation` and `http.input`; `connector-schema.json` (in `integration-connectors`) describes the `.ecconnector` file.
+The definition schema describes `http.operation` and `http.input`; `connector-schema.json` (in `integration-connectors`) describes the `.ecconnector.yaml` file.
 
 ## Listing connectors
 

@@ -49,6 +49,14 @@
                                         implementationClass="com.eventconductor.intellij.TryStepLineMarkerProvider"/>
     </extensions>
 
+    <extensions defaultExtensionNs="com.intellij">
+        <intentionAction>
+            <language>yaml</language>
+            <className>com.eventconductor.intellij.GenerateWorkerIntention</className>
+            <category>EventConductor</category>
+        </intentionAction>
+    </extensions>
+
     <!-- Validate/complete .ec and .ecform against their JSON schemas (applies to YAML too).
          The JSON-schema provider EP lives in the JavaScript namespace. -->
     <extensions defaultExtensionNs="JavaScript">
@@ -75,6 +83,10 @@
                     class="com.eventconductor.intellij.CreateTaskServiceAction"
                     text="Create Task Service"
                     description="Generate a standalone Kafka task-service project from this task contract."/>
+            <action id="eventconductor.generateWorker"
+                    class="com.eventconductor.intellij.GenerateWorkerAction"
+                    text="Generate Worker…"
+                    description="Generate a worker project (Java, Quarkus, Micronaut, Kafka, Python, TypeScript…) from this task contract, or from the ACTION step under the caret."/>
             <action id="eventconductor.addTaskDependency"
                     class="com.eventconductor.intellij.AddTaskDependencyAction"
                     text="Add Task Dependency"

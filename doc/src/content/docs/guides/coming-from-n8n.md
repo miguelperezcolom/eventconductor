@@ -24,7 +24,7 @@ The short version: an n8n workflow is a **definition** (`*.ec.yaml`, kept in git
 | n8n | EventConductor |
 |---|---|
 | HTTP Request | [`HTTP_CALL`](/guides/http-calls/) — connections, auth, `${secret:…}`, SSRF host guard, `errorWhen` and named errors |
-| App nodes (Slack, Google Sheets, Gmail, Jira, GitHub, Stripe…) | [Connector](/guides/connectors/) operations — `http: { operation: slack/chat.postMessage, input: {...} }`. The [pack](/guides/connector-pack/) covers the first ones; generate more from an OpenAPI document, or write an `.ecconnector` |
+| App nodes (Slack, Google Sheets, Gmail, Jira, GitHub, Stripe…) | [Connector](/guides/connectors/) operations — `http: { operation: slack/chat.postMessage, input: {...} }`. The [pack](/guides/connector-pack/) covers the first ones; generate more from an OpenAPI document, or write an `.ecconnector.yaml` |
 | Edit Fields (Set), Rename Keys | [`TRANSFORM`](/guides/transforming-data/) — `set:` / `unset:` |
 | Filter, Sort, Limit, Remove Duplicates, Aggregate, Summarize, Split Out | Function library in any template: `filter`, `sortBy`, `distinct`, `groupBy`, `sum`, `count`, `map`, `flatten`, `chunk` |
 | Date & Time | `formatDate`, `parseDate`, `addDuration` |

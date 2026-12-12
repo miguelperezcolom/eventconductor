@@ -1,0 +1,6 @@
+steps:
+  - id: charge
+    task: charge@1
+    type: ACTION
+    input:
+      amount: "${total}"

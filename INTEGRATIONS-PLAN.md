@@ -61,7 +61,7 @@ Positioning: *n8n for processes that must not fail*. The MVP is §3.1 + §3.2 + 
 - **Secrets**: `${secret:NAME}` is the only form a credential takes in a definition; resolved in the
   worker at call time from `workflow.http.secrets.NAME` (optionally the environment). Never enters a
   task variable, the outbox or a log.
-- **Task contracts**: `.ectask` files → `TaskContract(id, version, group, topic, description, input,
+- **Task contracts**: `.ectask.yaml` files → `TaskContract(id, version, group, topic, description, input,
   output, errors)` in `shared`; `TaskReferenceResolver` pins `task: <id>` to `<id>@<latest>` at import;
   the Maven plugin validates; `worker-codegen` generates records/interfaces from them.
 - **Event ingest** (`DOMAIN-EVENT-TRIGGERS-PLAN.md`): `InboundEventService.receive(InboundEvent)` is the
@@ -130,11 +130,11 @@ reason, and the definition detail view flags it.
 ### 3.2 Connectors — typed operations over `HTTP_CALL`
 
 A **connector** is a versioned file describing one API: base URL, auth requirements and operations,
-each with typed input/output and the HTTP binding. It lives beside `.ectask` files and is imported the
+each with typed input/output and the HTTP binding. It lives beside `.ectask.yaml` files and is imported the
 same way.
 
 ```yaml
-# slack.ecconnector
+# slack.ecconnector.yaml
 id: slack
 version: 1
 title: Slack
@@ -188,16 +188,16 @@ one the connector accepts (runtime check — the store is not known at build).
 1. **Generated from OpenAPI**: a Maven plugin goal / CLI
    `ec connector import --spec openapi.yaml --id stripe --operations 'createCustomer,createPaymentIntent'`
    picks operations (all of a large spec is noise), maps parameters/request body to `input`, the success
-   response schema to `output`, security schemes to `auth`. Output is an editable `.ecconnector` file —
+   response schema to `output`, security schemes to `auth`. Output is an editable `.ecconnector.yaml` file —
    generation is a starting point, the file is the source of truth.
-2. **Bundled pack** (`modules/connectors`, a jar of `.ecconnector` resources, opt-in on the classpath):
+2. **Bundled pack** (`modules/connectors`, a jar of `.ecconnector.yaml` resources, opt-in on the classpath):
    a first wave chosen by what the use cases need, not by count — Slack, Microsoft Teams (Graph), Google
    Sheets, Gmail send, Jira, GitHub, Stripe, a generic "send an email" over SMTP (a built-in
    `send-email@1` task in a small `worker-mail`, since SMTP is not HTTP).
 3. **The user's own APIs**: the same generator over their internal OpenAPI — arguably the most valuable
    case in a company, and where n8n's catalog does not help.
 
-**Tooling.** Schema for `.ecconnector`; IDE plugins complete `operation:` and its `input:` keys from
+**Tooling.** Schema for `.ecconnector.yaml`; IDE plugins complete `operation:` and its `input:` keys from
 the imported connectors; graph node shows the connector's title/icon; admin UI *Workflow → Connectors*
 lists them (read-only, like task contracts); MCP `listConnectors`, `describeConnectorOperation` — so the
 AI agent can author definitions with them.
@@ -344,10 +344,10 @@ merged into the sample.
   *Deferred:* the console page (with P4's "Integrations" menu: list, *New → app*, re-authorise button, NEEDS_REAUTH
   badge); invalidating a cached access token when an API answers 401 before its expiry (today: used until
   `refreshAt`); a signed browser-binding cookie for the callback when the console starts the flow from the browser.
-- [x] **P4 — Connectors.** `.ecconnector` schema and model, import, `ConnectorResolver`, `errorWhen` and
+- [x] **P4 — Connectors.** `.ecconnector.yaml` schema and model, import, `ConnectorResolver`, `errorWhen` and
   named errors on `HTTP_CALL`, validation (engine + Maven plugin), graph, admin page, MCP.
   *Done:* module `integration-connectors` (model, parser, versioned in-memory registry loaded from
-  `classpath*:connectors/**/*.ecconnector` — where P6's pack contributes — and `workflow.connectors.directories`;
+  `classpath*:connectors/**/*.ecconnector.yaml` — where P6's pack contributes — and `workflow.connectors.directories`;
   `ConnectorResolver`; MCP `listConnectors` / `describeConnectorOperation`; read-only REST; `connector-schema.json`;
   Slack and GitHub fixtures). Engine: `WorkflowDefinitionExpander` SPI run by `TaskReferenceResolver` on every import
   path and by IDE test runs; `http.operation` / `operationTitle` / `input` (inputs rendered first, request templates
@@ -376,7 +376,7 @@ merged into the sample.
   convert first); merging a regenerated file into an edited one (regenerate elsewhere and diff).
 - [x] **P6 — Bundled connector pack.** First wave (§3.2), each with an example definition. (`worker-mail`
   shipped in 2.44.0.)
-  *Done:* module `connectors` (resources only, `connectors/*.ecconnector`): Slack, Microsoft Teams (Graph),
+  *Done:* module `connectors` (resources only, `connectors/*.ecconnector.yaml`): Slack, Microsoft Teams (Graph),
   Google Sheets, Gmail send, Jira Cloud, GitHub, Stripe — hand-written against each API (vendor error shapes as named
   errors, rate limits retryable, Gmail send / Sheets append `retryOn: []`, Stripe form-encoded and made retry-safe
   by the step's `Idempotency-Key`). An example definition per connector (`modules/connectors/examples`). Tests: every

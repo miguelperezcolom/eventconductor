@@ -5,7 +5,7 @@
     <!--
       Example generated TASK MODULE, and the integration test for the parents and the generator:
       its whole pom is a parent plus two ec.* properties, exactly as a real one would be. Building it
-      runs generate-worker-sources over greet.ectask and compiles the hand-written handler below
+      runs generate-worker-sources over greet.ectask.yaml and compiles the hand-written handler below
       against the generated interface and records — so if this module builds, the module parent, the
       goal and the generator all agree.
     -->

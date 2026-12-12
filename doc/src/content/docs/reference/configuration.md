@@ -152,11 +152,11 @@ The webhook endpoint is `POST /rules/webhooks/{provider}` (`github`/`gitlab`/`bi
 
 ## Task contracts import (`tasks.*`)
 
-Imports [task contracts](/reference/versioning/#task-contracts) (`.ectask`, and `.json`/`.yaml`/`.yml`) from the classpath, local directories and Git — alongside workflows, forms and rules, and **ahead of them**, so a workflow step's `task: <id>` resolves to the latest contract version as the definition loads. Contracts are versioned and **append-only**: nothing is pruned, because a version an in-flight process is pinned to must stay resolvable.
+Imports [task contracts](/reference/versioning/#task-contracts) (`.ectask.yaml`, and `.json`/`.yaml`/`.yml`) from the classpath, local directories and Git — alongside workflows, forms and rules, and **ahead of them**, so a workflow step's `task: <id>` resolves to the latest contract version as the definition loads. Contracts are versioned and **append-only**: nothing is pruned, because a version an in-flight process is pinned to must stay resolvable.
 
 | Property | Default | Description |
 |---|---|---|
-| `tasks.directory-import.directories[]` | — | Local directories to scan for `.ectask` contracts. |
+| `tasks.directory-import.directories[]` | — | Local directories to scan for `.ectask.yaml` contracts. |
 | `tasks.git-import.repositories[].url` | — | Git clone URL (HTTPS or SSH). |
 | `tasks.git-import.repositories[].branch` | `main` | Branch to check out. |
 | `tasks.git-import.repositories[].directory` | — | Subdirectory to scan (relative to the repo root). Leave blank to scan the whole clone. |
@@ -571,7 +571,7 @@ See [Connectors](/guides/connectors/).
 | Property | Default | Meaning |
 |---|---|---|
 | `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
-| `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
+| `workflow.connectors.directories` | — | Directories walked for `*.ecconnector.yaml`, besides the classpath's `connectors/**`. |
 
 ### Polling triggers (`workflow.poll.*`, in the engine with `integration-polling`)
 
