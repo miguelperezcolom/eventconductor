@@ -232,6 +232,10 @@
         "command": "eventconductor.tryStep",
         "title": "EventConductor: Try Step",
         "icon": "$(debug-alt-small)"
+      },
+      {
+        "command": "eventconductor.generateWorker",
+        "title": "EventConductor: Generate Worker…"
       }
     ],
     "menus": {
@@ -250,6 +254,11 @@
         }
       ],
       "explorer/context": [
+        {
+          "command": "eventconductor.generateWorker",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
+          "group": "eventconductor@3"
+        },
         {
           "command": "eventconductor.createTaskModule",
           "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
@@ -339,6 +348,11 @@
     "configuration": {
       "title": "EventConductor",
       "properties": {
+        "eventconductor.workerGenerator.pluginVersion": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Version of `io.mateu.workflow:workflow-maven-plugin` whose `generate-worker` goal *Generate Worker…* runs (worker-codegen, the same generator IntelliJ and the console use). Empty: the latest release."
+        },
         "eventconductor.agentCatalogueUrl": {
           "type": "string",
           "default": "",

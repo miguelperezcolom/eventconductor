@@ -64,6 +64,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
       };
       if (name === './connectorCatalogue') return require('../out/connectorCatalogue.js');
       if (name === './tryStep') return { registerTryStep() {} };
+      if (name === './generateWorker') return { registerGenerateWorker() {} };
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
         GraphExecutionController: class {

@@ -3,6 +3,7 @@ import { isKind, isWorkflowFile } from "./fileKinds";
 import * as yaml from "js-yaml";
 import { registerWorkflowExecution, GraphExecutionController, executionMarkup } from "./execution";
 import { registerTryStep } from "./tryStep";
+import { registerGenerateWorker } from "./generateWorker";
 import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
 import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
@@ -34,6 +35,7 @@ export function activate(context: vscode.ExtensionContext) {
     await view.execution.open(id);
   });
   registerTryStep(context, activeUri);
+  registerGenerateWorker(context, activeUri);
   context.subscriptions.push(
     // The .ec graph editor and the .ecform visual editor share the same webview machinery, differing
     // only in the component they host and the default new-document body — see EditorConfig.
