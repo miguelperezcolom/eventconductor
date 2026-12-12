@@ -28,7 +28,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("recordar-proveedor").thenComplete();
         // The supplier never answers: confirmar-proveedor is not stubbed, so it waits.
 
-        var booking = runtime.start("scope-timer", "timer-1", Map.of());
+        var booking = runtime.start("scope-timer", "scope-timer-1", Map.of());
         assertThat(booking).isRunning();
 
         // The reminder fires every 30 minutes while the scope runs: at 0:30, 1:00 and 1:30.
@@ -57,7 +57,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("confirmar-huesped").thenComplete();
         runtime.whenTask("recordar-proveedor").thenComplete();
 
-        var booking = runtime.start("scope-timer", "timer-2", Map.of());
+        var booking = runtime.start("scope-timer", "scope-timer-2", Map.of());
         runtime.advanceTime(Duration.ofMinutes(45));
         var child = runtime.childrenOf(booking, "reservar").getFirst();
         runtime.completeTask(child, "confirmar");
@@ -81,7 +81,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("liberar-hab").thenComplete();
         runtime.whenTask("avisar-retraso").thenComplete();
 
-        var booking = runtime.start("scope-timer-cancel", "timer-3", Map.of());
+        var booking = runtime.start("scope-timer-cancel", "scope-timer-3", Map.of());
         runtime.advanceTime(Duration.ofHours(2));
 
         assertThat(booking).isCompleted().hasInterruptedScope("reservar", "boundary-1").hasPassedSteps("avisar-retraso");
@@ -95,7 +95,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("bloquear-hab").thenComplete();
         runtime.whenTask("avisar-retraso").thenComplete();
 
-        var booking = runtime.start("scope-timer-cancel", "timer-4", Map.of());
+        var booking = runtime.start("scope-timer-cancel", "scope-timer-4", Map.of());
         var child = runtime.childrenOf(booking, "reservar").getFirst();
         runtime.advanceTime(Duration.ofHours(2));
         assertThat(booking).isCompleted();
@@ -119,8 +119,8 @@ class ScopeBoundariesTest {
         runtime.whenTask("liberar-hab").thenComplete();
         runtime.whenTask("confirmar-anulacion").thenComplete();
 
-        var booking = runtime.start("scope-message", "msg-1", Map.of("bookingId", "B-1"));
-        runtime.sendMessage("anular-reserva", "msg-1");
+        var booking = runtime.start("scope-message", "scope-msg-1", Map.of("bookingId", "B-1"));
+        runtime.sendMessage("anular-reserva", "scope-msg-1");
 
         assertThat(booking).isCompleted()
                 .hasInterruptedScope("reservar", "anulada")
@@ -135,7 +135,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("liberar-hab").thenComplete();
         runtime.whenTask("ofrecer-alternativas").thenComplete();
 
-        var booking = runtime.start("scope-message", "event-1", Map.of("bookingId", "B-7"));
+        var booking = runtime.start("scope-message", "scope-event-1", Map.of("bookingId", "B-7"));
         runtime.publishEvent("hotel-events", "room.closed", Map.of("bookingId", "B-7"));
 
         assertThat(booking).isCompleted()
@@ -149,8 +149,8 @@ class ScopeBoundariesTest {
         runtime.whenTask("bloquear-hab").thenComplete();
         runtime.whenTask("avisar-recepcion").thenComplete();
 
-        var booking = runtime.start("scope-message", "note-1", Map.of("bookingId", "B-2"));
-        runtime.sendMessage("nota-recepcion", "note-1");
+        var booking = runtime.start("scope-message", "scope-note-1", Map.of("bookingId", "B-2"));
+        runtime.sendMessage("nota-recepcion", "scope-note-1");
 
         assertThat(booking).isRunning().hasFiredBoundary("reservar", "nota", 1).hasPassedSteps("avisar-recepcion")
                 .hasNotInterruptedScope("reservar");
@@ -164,10 +164,10 @@ class ScopeBoundariesTest {
         runtime.whenTask("bloquear-hab").thenComplete();
         runtime.whenTask("confirmar-proveedor").thenComplete();
 
-        var booking = runtime.start("scope-message", "msg-late", Map.of("bookingId", "B-3"));
+        var booking = runtime.start("scope-message", "scope-msg-late", Map.of("bookingId", "B-3"));
         assertThat(booking).isCompleted().hasPassedSteps("end");
 
-        runtime.sendMessage("anular-reserva", "msg-late");
+        runtime.sendMessage("anular-reserva", "scope-msg-late");
 
         assertThat(booking).isCompleted().hasNotInterruptedScope("reservar").hasNotPassedSteps("anular");
     }
@@ -181,7 +181,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("confirmar-proveedor").thenFail("SIN_DISPONIBILIDAD", false);
         runtime.whenTask("ofrecer-alternativas").thenComplete();
 
-        var booking = runtime.start("scope-error", "error-1", Map.of());
+        var booking = runtime.start("scope-error", "scope-error-1", Map.of());
 
         assertThat(booking).isCompleted()
                 .hasCaughtScopeError("reservar", "sin-disponibilidad")
@@ -199,7 +199,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("bloquear-hab").thenFail("HTTP_409", false);
         runtime.whenTask("ofrecer-alternativas").thenComplete();
 
-        var booking = runtime.start("scope-error", "error-2", Map.of());
+        var booking = runtime.start("scope-error", "scope-error-2", Map.of());
 
         assertThat(booking).isCompleted().hasCaughtScopeError("reservar", "sin-disponibilidad");
     }
@@ -210,7 +210,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("liberar-hab").thenComplete();
         runtime.whenTask("confirmar-proveedor").thenFail("PROVEEDOR_CAIDO", false);
 
-        var booking = runtime.start("scope-error", "error-3", Map.of());
+        var booking = runtime.start("scope-error", "scope-error-3", Map.of());
 
         assertThat(booking).isFailed().hasNotPassedSteps("alternativas");
         assertThat(booking).stepExecutions("reservar").first()
@@ -224,7 +224,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("liberar-hab").thenComplete();
         runtime.whenTask("otra-tarifa").thenComplete();
 
-        var booking = runtime.start("scope-compensate", "comp-1", Map.of());
+        var booking = runtime.start("scope-compensate", "scope-comp-1", Map.of());
 
         // Only the scope was rolled back: the deposit outside it was not refunded.
         assertThat(booking).isCompleted()
@@ -243,7 +243,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("bloquear-hab").thenFail("SIN_DISPONIBILIDAD", false);
         runtime.whenTask("lista-espera").thenComplete();
 
-        var stay = runtime.start("scope-nested", "nested-1", Map.of());
+        var stay = runtime.start("scope-nested", "scope-nested-1", Map.of());
 
         // The inner error was caught inside: the outer scope completed (implicitly, past the waiting list).
         assertThat(stay).isCompleted().hasNotPassedSteps("revisar", "avisar-retraso");
@@ -257,7 +257,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("traslado").thenFail("SIN_TRASLADO", false);
         runtime.whenTask("revisar").thenComplete();
 
-        var stay = runtime.start("scope-nested", "nested-2", Map.of());
+        var stay = runtime.start("scope-nested", "scope-nested-2", Map.of());
 
         assertThat(stay).isCompleted().hasCaughtScopeError("viaje", "fallo").hasPassedSteps("revisar");
         assertThat(stay).stepExecutions("viaje").first().extracting(e -> e.getFailureCode()).isEqualTo("SIN_TRASLADO");
@@ -268,7 +268,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("avisar-retraso").thenComplete();
         // bloquear-hab is not stubbed: the inner scope waits.
 
-        var stay = runtime.start("scope-nested", "nested-3", Map.of());
+        var stay = runtime.start("scope-nested", "scope-nested-3", Map.of());
         runtime.advanceTime(Duration.ofHours(1));
 
         assertThat(stay).isCompleted().hasInterruptedScope("viaje", "plazo").hasPassedSteps("avisar-retraso");
@@ -285,7 +285,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("avisar-retraso").thenComplete();
         runtime.whenTask("anular-hab").thenComplete();
 
-        var reservation = runtime.start("scope-foreach", "rooms-1", Map.of("rooms", List.of("101", "102")));
+        var reservation = runtime.start("scope-foreach", "scope-rooms-1", Map.of("rooms", List.of("101", "102")));
         assertThat(reservation).isRunning();
         runtime.advanceTime(Duration.ofHours(1));
 
@@ -307,7 +307,7 @@ class ScopeBoundariesTest {
         runtime.whenTask("anular-hab").thenComplete();
         runtime.whenTask("ofrecer-alternativas").thenComplete();
 
-        var reservation = runtime.start("scope-foreach", "rooms-2", Map.of("rooms", List.of("101", "102")));
+        var reservation = runtime.start("scope-foreach", "scope-rooms-2", Map.of("rooms", List.of("101", "102")));
 
         assertThat(reservation).isCompleted().hasCaughtScopeError("habitaciones", "sin-hab")
                 .hasPassedSteps("alternativas");
