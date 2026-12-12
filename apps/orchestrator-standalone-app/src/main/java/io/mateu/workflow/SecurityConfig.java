@@ -4,7 +4,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -12,10 +18,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * HTTP Basic auth for the orchestrator app.
+ * HTTP Basic auth — and, when configured, OAuth2 bearer tokens — for the orchestrator app.
  *
  * Disabled when {@code eventconductor.security.enabled=false}. In that case
  * the filter chain is permitAll — useful for tests and local development.
@@ -27,7 +38,23 @@ import java.util.UUID;
  *   eventconductor.security.password = &lt;secret&gt;  (mandatory; if blank a random
  *                                                  one is generated and NOT shown,
  *                                                  so nobody can log in)
+ *   # more Basic users, each with a BCrypt hash (never a clear password) and roles:
+ *   eventconductor.security.users.ci.password = {bcrypt}$2a$10$...
+ *   eventconductor.security.users.ci.roles    = eventconductor-deployer
+ *   # OAuth2 bearer tokens (JWT), on when either is set:
+ *   spring.security.oauth2.resourceserver.jwt.issuer-uri  = https://idp.example.com/realms/acme
+ *   spring.security.oauth2.resourceserver.jwt.jwk-set-uri = https://idp.example.com/.../certs
  * </pre>
+ *
+ * A token's {@code scope}/{@code scp} claim becomes its scopes ({@code SCOPE_x}) and the claims named by
+ * {@code workflow.security.claims.roles} (default {@code realm_access.roles,roles}) its roles
+ * ({@code ROLE_x}) — what {@code workflow.deployment.required-scopes}/{@code required-roles} and flow
+ * authorization compare against.
+ *
+ * The deployment API ({@code PUT/DELETE /workflow/api/definitions/{id}}) is let through the chain
+ * unauthenticated so a deployment API key ({@code X-Api-Key}) can reach it: Basic credentials or a token
+ * sent with it are still authenticated, and the endpoint itself refuses a caller without a key, an
+ * identity holding the deploy role, or the explicit local-only opt-in.
  */
 @Configuration
 @ConfigurationProperties(prefix = "eventconductor.security")
@@ -43,6 +70,22 @@ public class SecurityConfig {
 
     @Value("${eventconductor.security.password:}")
     private String password;
+
+    /** Extra Basic users: name → BCrypt hash and roles (bound from eventconductor.security.users.*). */
+    private Map<String, UserEntry> users = new LinkedHashMap<>();
+
+    public Map<String, UserEntry> getUsers() { return users; }
+    public void setUsers(Map<String, UserEntry> users) { this.users = users == null ? new LinkedHashMap<>() : users; }
+
+    /** One configured Basic user. */
+    public static class UserEntry {
+        private String password;
+        private List<String> roles = new ArrayList<>();
+        public String getPassword() { return password; }
+        public void setPassword(String password) { this.password = password; }
+        public List<String> getRoles() { return roles; }
+        public void setRoles(List<String> roles) { this.roles = roles == null ? new ArrayList<>() : roles; }
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -67,26 +110,96 @@ public class SecurityConfig {
             .password(encoder.encode(effectivePassword))
             .roles("ADMIN")
             .build();
-        return new InMemoryUserDetailsManager(admin);
+        var manager = new InMemoryUserDetailsManager(admin);
+        users.forEach((name, entry) -> manager.createUser(User.withUsername(name)
+            .password(bcryptHash(name, entry.getPassword()))
+            .roles(entry.getRoles().stream().filter(r -> r != null && !r.isBlank()).map(String::trim).toArray(String[]::new))
+            .build()));
+        return manager;
+    }
+
+    /**
+     * The BCrypt hash a configured user's password must be — {@code {bcrypt}$2a$...} or {@code $2a$...}. A
+     * clear password is refused at startup: configuration ends up in repositories and dashboards.
+     */
+    static String bcryptHash(String name, String configured) {
+        var value = configured == null ? "" : configured.trim();
+        if (value.startsWith("{bcrypt}")) value = value.substring("{bcrypt}".length());
+        if (!value.matches("\\$2[aby]?\\$\\d{2}\\$[./A-Za-z0-9]{53}")) {
+            throw new IllegalStateException("eventconductor.security.users." + name + ".password must be a BCrypt hash"
+                + " ({bcrypt}$2a$10$...), not a clear password. Generate one with: htpasswd -bnBC 10 '' <password> | tr -d ':'");
+        }
+        return value;
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, Environment environment) throws Exception {
         if (!enabled) {
             return http
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .build();
         }
-        return http
+        http
             // The engine is a service exposed over JSON/SSE — no browser-form
             // login flow — so CSRF tokens would only get in the way.
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                // The deployment API decides itself (API key, deploy role, or 404 when disabled).
+                .requestMatchers(HttpMethod.PUT, "/workflow/api/definitions/*").permitAll()
+                .requestMatchers(HttpMethod.DELETE, "/workflow/api/definitions/*").permitAll()
                 .anyRequest().authenticated())
-            .httpBasic(httpBasic -> {})
-            .build();
+            .httpBasic(httpBasic -> {});
+        if (jwtConfigured(environment)) {
+            List<String> roleClaims = List.of(environment.getProperty("workflow.security.claims.roles",
+                "realm_access.roles,roles").split(","));
+            http.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(
+                token -> new JwtAuthenticationToken(token, authorities(token, roleClaims), subject(token)))));
+            log.info("EventConductor: OAuth2 bearer tokens (JWT) are accepted beside HTTP Basic.");
+        }
+        return http.build();
+    }
+
+    static boolean jwtConfigured(Environment environment) {
+        return hasText(environment.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"))
+            || hasText(environment.getProperty("spring.security.oauth2.resourceserver.jwt.jwk-set-uri"));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /** {@code preferred_username}, else {@code sub}: the name the audit log and the console show. */
+    static String subject(Jwt token) {
+        var preferred = token.getClaimAsString("preferred_username");
+        return hasText(preferred) ? preferred : token.getSubject();
+    }
+
+    /** Scopes as {@code SCOPE_x} (claims scope / scp), roles as {@code ROLE_x} (the configured claims, dotted paths). */
+    static Collection<GrantedAuthority> authorities(Jwt token, List<String> roleClaims) {
+        var granted = new ArrayList<GrantedAuthority>();
+        for (var claim : List.of("scope", "scp")) {
+            for (var scope : values(token.getClaims().get(claim))) granted.add(new SimpleGrantedAuthority("SCOPE_" + scope));
+        }
+        for (var path : roleClaims) {
+            Object value = token.getClaims();
+            for (var part : path.trim().split("\\.")) {
+                value = value instanceof Map<?, ?> map ? map.get(part) : null;
+            }
+            for (var role : values(value)) granted.add(new SimpleGrantedAuthority("ROLE_" + role));
+        }
+        return granted;
+    }
+
+    private static List<String> values(Object claim) {
+        if (claim instanceof Collection<?> many) {
+            return many.stream().filter(v -> v != null).map(String::valueOf).filter(v -> !v.isBlank()).toList();
+        }
+        if (claim instanceof String text) {
+            return java.util.Arrays.stream(text.split("[ ,]+")).filter(v -> !v.isBlank()).toList();
+        }
+        return List.of();
     }
 }

@@ -20,6 +20,15 @@ public interface ImportedDefinitionsRegistry {
     void replace(String namespace, String repositoryUrl, Set<String> ids);
 
     /**
+     * The sources whose last import recorded {@code id} — who owns a definition. Used by the deployment
+     * API to refuse deploying over a definition a directory or git source manages. An implementation
+     * that cannot answer returns an empty set (the default), which means "no source is known to hold it".
+     */
+    default Set<String> sourcesHolding(String namespace, String id) {
+        return Set.of();
+    }
+
+    /**
      * Moves what {@code formerKey} recorded onto {@code key} (merged with what {@code key} already has)
      * and empties {@code formerKey} — for a source whose key changed, so its next import still prunes
      * what was removed meanwhile. A no-op when {@code formerKey} records nothing or is {@code key}.
