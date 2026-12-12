@@ -127,6 +127,8 @@ several successors or follow it with a `FORK`.
 ## ACTION
 
 Dispatches a task to a worker microservice (or embedded bean). The workflow pauses until the worker reports completion.
+The worker receives every process variable and everything it returns is written back — unless the step maps them with
+[`input` / `output`](/guides/step-inputs-and-outputs/).
 
 ```json
 {
@@ -430,7 +432,9 @@ step declares exactly one of the two.
 
 **Optional fields:** `outputVariables` — an array of child-process variable names copied back
 into the parent when the child completes. Empty or absent means **none**: child state is never
-merged back implicitly.
+merged back implicitly. Or, instead, `output` — name → expression over the child's variables, to rename and
+compute (`confirmation: "'CONF-' + code"`); and `input` — name → template, so the child starts with these
+variables only instead of all of the parent's. See [Step Inputs and Outputs](/guides/step-inputs-and-outputs/).
 
 Semantics:
 
@@ -1072,8 +1076,10 @@ parent step waiting until the last run of the chain ends.
 | `preconditionExpression` | string | — | JEXL expression; step skipped if evaluates to `false` |
 | `parallel` | boolean | `false` | **Deprecated and ignored** — every eligible step runs concurrently; kept only so old files keep deserializing |
 | `outputVariables` | string[] | — | PROCESS: child variables copied back into the parent on completion; empty/absent = none. Any step: the names `sensitiveOutputs` marks sensitive |
+| `input` | map | — | ACTION, USER_TASK, RULE, PROCESS: what the step receives, name → [template](/guides/payload-templates/); present = **only** these (the worker, form, rule or child gets nothing else). See [Step Inputs and Outputs](/guides/step-inputs-and-outputs/) |
+| `output` | map | — | ACTION, USER_TASK, RULE, PROCESS: what reaches the process, name → JEXL expression over what the step returned (`result`); present = **only** these are written. Not together with `outputVariables` |
 | `steps` | step[] | — | PROCESS: the child workflow in line, instead of `childWorkflowDefinitionId` (exactly one of the two). See [Inline body](#inline-body) |
-| `sensitiveOutputs` | boolean | — | `true`: this step's `outputVariables` are [sensitive](/guides/sensitive-data-and-encryption/) — encrypted at rest and in transit, masked in the console, REST and MCP. Requires `outputVariables`. Part of the version |
+| `sensitiveOutputs` | boolean | — | `true`: this step's `outputVariables` are [sensitive](/guides/sensitive-data-and-encryption/) — encrypted at rest and in transit, masked in the console, REST and MCP. Requires `outputVariables` (or `output`, whose keys it covers). Part of the version |
 | `timeout` | integer (ms) | `0` | Max execution time; `0` = no timeout |
 | `retries` | integer | `0` | Auto-retry attempts on ERROR or TIMEOUT |
 | `compensable` | boolean | `false` | Trigger compensation step on failure |

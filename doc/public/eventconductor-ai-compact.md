@@ -159,7 +159,7 @@ steps:
 | `HTTP_CALL` | built-in `http-call@1` (worker-http; topic `http-calls`, served by the orchestrator in kafka mode); `output` = JEXL over `{status, headers, body}`; default `retryOn: [5xx, io]` (4xx final); same `Idempotency-Key` (step execution id) on retries — a step header of the same name replaces it (business key, e.g. `${businessKey}-${room.number}`); no key support → `GET` with `successStatus: [200, 404]` + `CHOICE` |
 | `LLM_CALL` | built-in `llm-call@1` (worker-llm; `llm-calls`); `responseSchema` validated (`LLM_INVALID_OUTPUT`); `output` over `{text, json, usage, model}` |
 | `AGENT` | invoke an agent published in the IA catalogue (`ref` checked at import; prompt, model, tools, output schema are the catalogue's): task `run-agent@1` on `agent-calls`, variable `__agent`, `invocationId` on every reply; `retries: 0`, timeout 5 min; result = exactly `outputVariable` (JSON, `json:parse(x).f`); uncertain outcome → `REVIEW_REQUIRED` + process `PAUSED` until reconciled; `forEach` = one invocation per item |
-| `PROCESS` | child with ALL parent variables, key `parent:<stepExecutionId>`; `outputVariables` come back; the child is `childWorkflowDefinitionId` or the inline `steps:` (definition `<workflow>.<step>`, versioned with the parent, not startable alone; inside it `${businessKey}` is the parent's); under `forEach` each child also gets `as`/`indexAs`, the item read as structure (`${room.number}`) |
+| `PROCESS` | child with ALL parent variables (or only its `input`), key `parent:<stepExecutionId>`; `outputVariables` (or `output`) come back; the child is `childWorkflowDefinitionId` or the inline `steps:` (definition `<workflow>.<step>`, versioned with the parent, not startable alone; inside it `${businessKey}` is the parent's); under `forEach` each child also gets `as`/`indexAs`, the item read as structure (`${room.number}`) |
 | `FORK` / `JOIN` / `CHOICE` | gateways (see above); CHOICE picks the longest satisfied guard first, latches; XOR `JOIN` `compensateLosers: true` undoes the losing branches |
 | `LOCK` / `UNLOCK` | `lockName`, `lockKey` (JEXL); waiters park `WAITING_ON_LOCK`, FIFO |
 | `REPLY` | answer a sync caller: `replyVariables` \| `replyExpression` \| `replyTemplate`; at most one per run |
@@ -167,6 +167,16 @@ steps:
 | `CONTINUE_AS_NEW` | `continueAsNew: {version: same\|latest, variables}`; fresh run, same business key; nothing after it |
 | `DYNAMIC` | a worker injects steps at runtime (advanced) |
 | `END` | completes the process; `compensateAbandoned: true` undoes what the branches it cut short completed; `compensate: true` instead rolls the whole process back on purpose (→ `COMPENSATED`) |
+
+**Step `input` / `output`** (ACTION, USER_TASK, RULE, PROCESS; optional, absent = all variables in, everything returned written):
+`input: { amount: "${booking.total}", currency: EUR }` — name → template (whole-value `${…}` keeps its type,
+`$${` literal, fields of a JSON variable read directly, forEach item available); present = the worker/form/rule/child
+gets ONLY these; null → step ERROR (use `${x ?? ''}`). `output: { chargeId: "id", total: "result.amount * 2" }` —
+name → JEXL expression (no `${}`) over what the step returned (each by name, all as `result`) + process vars,
+`process`, `step`, `now`, `businessKey`; present = ONLY these are written; null/failure → step ERROR, final. Not with
+`outputVariables`; PROCESS `output` reads all child vars. Refused on HTTP_CALL/LLM_CALL/AGENT (use their own blocks).
+Names: identifiers, no `__`, not process/step/now/businessKey/formId(USER_TASK)/ruleId(RULE). An input reading a
+sensitive variable must keep a sensitive name; `sensitiveOutputs: true` covers `output` keys.
 
 Top-level fields: `id`, `name`, `version`, `description`, `status` (`DRAFT|ACTIVE|DISABLED|ARCHIVED`), `steps`,
 `tags`, `triggers`, `schedules`, `cronExpression`, `syncInvocation {enabled, onFailure, onLockBusy,

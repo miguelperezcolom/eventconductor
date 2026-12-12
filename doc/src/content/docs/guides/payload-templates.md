@@ -45,6 +45,8 @@ bodyTemplate: "<order id=\"${orderId}\" total=\"${amount}\"/>"
 
 Nothing else — no environment, no secrets.
 
+The same templates say what an `ACTION`, `USER_TASK`, `RULE` or `PROCESS` receives — a step's [`input`](/guides/step-inputs-and-outputs/) — where the fields of a JSON variable are also read directly (`${booking.total}`).
+
 ## Validation and failures
 
 Every `${…}` is parsed at build time (the [Maven plugin](/reference/maven-plugin/)) and when the definition is imported; a template that does not parse is an error. A template that cannot be *evaluated* at run time fails the step (so retries and compensation apply) — it never yields a silently empty payload. An undefined variable is not an error: it reads as `null`.

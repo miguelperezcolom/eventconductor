@@ -560,6 +560,8 @@ One per workflow (recommended; the process also completes when nothing is runnab
 | `ruleId` | string | — | Rule to evaluate (RULE) |
 | `childWorkflowDefinitionId` | string | — | Child workflow (PROCESS; must differ from the workflow's own id) |
 | `outputVariables` | string[] | — | Child variables copied back to the parent on completion (PROCESS); empty/absent = none |
+| `input` | map | — | ACTION, USER_TASK, RULE, PROCESS: name → template; present = the worker/form/rule/child receives ONLY these (whole-value `${…}` keeps its type; fields of a JSON variable read directly; null → step ERROR). An input reading a sensitive variable must keep a sensitive name |
+| `output` | map | — | ACTION, USER_TASK, RULE, PROCESS: name → JEXL expression (no `${}`) over what the step returned (each by name, all as `result`) and the process; present = ONLY these are written; null/failure → step ERROR (final). Not with `outputVariables`; a PROCESS's reads all the child's variables; `sensitiveOutputs` covers its keys |
 | `duration` | duration | `0` | Wait length (TIMER); ISO-8601 or ms |
 | `untilVariable` | string | — | Variable holding an ISO-8601 date/date-time (TIMER); wins over `duration` |
 | `until` | moment | — | TIMER: `{date, offset, at, zone, ifPast}` or a date template; follows the variables; exclusive with `duration`/`untilVariable` |

@@ -34,7 +34,8 @@ steps:
 ```
 
 * **`sensitiveVariables`** — variable names, or globs: `*` matches any run of characters (dots included), `?` exactly one. `patient.*` also covers the variable `patient` itself — the one whose value holds those fields. Case-sensitive, like variable names; at most 100 patterns.
-* **`sensitiveOutputs: true`** on a step adds that step's `outputVariables` to the set (a worker step lists there the names it returns). It is an error without `outputVariables`.
+* **`sensitiveOutputs: true`** on a step adds that step's `outputVariables` to the set (a worker step lists there the names it returns) — or the keys of its [`output`](/guides/step-inputs-and-outputs/) mapping. It is an error without either.
+* A step's [`input`](/guides/step-inputs-and-outputs/#sensitive-variables) that reads a sensitive variable must be named by a sensitive pattern (`cardNumber: "${cardNumber}"`, not `pan: "${cardNumber}"`), so the value stays sealed under its new name.
 * Both are **part of the definition's version**: turning protection on or off mints a new version, and every process protects what the version it runs declares (it rides in the process's definition snapshot). A definition that declares nothing hashes exactly as before.
 
 The same rules run in the engine at load and in the [Maven plugin](/reference/maven-plugin/) at build time (`SensitiveVariableRules`), so a definition the build accepts is one the engine protects. Two more rules come with them:
