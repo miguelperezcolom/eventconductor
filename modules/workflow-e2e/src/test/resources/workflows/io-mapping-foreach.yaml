@@ -1,0 +1,14 @@
+id: io-mapping-foreach
+name: Each iteration's input reads its own item
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: notify-room
+    type: ACTION
+    name: Notify one room
+    topic: work
+    preconditionStepId: start
+    forEach: { items: rooms, as: room }
+    input:
+      number: "${room.number}"
+  - { id: end, type: END, name: End, preconditionStepId: notify-room }

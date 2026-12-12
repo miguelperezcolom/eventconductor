@@ -237,12 +237,19 @@ public class SensitiveVariablePolicies {
                 for (var step : steps) {
                     var flag = step.get("sensitiveOutputs");
                     var outputs = step.get("outputVariables");
-                    if (flag != null && flag.asBoolean(false) && outputs != null && outputs.isArray()) {
+                    var mapping = step.get("output");
+                    if (flag != null && flag.asBoolean(false)) {
                         var names = new ArrayList<String>();
-                        outputs.forEach(node -> {
-                            if (node.isTextual()) names.add(node.asText());
-                        });
-                        stepOutputs.add(names);
+                        if (outputs != null && outputs.isArray()) {
+                            outputs.forEach(node -> {
+                                if (node.isTextual()) names.add(node.asText());
+                            });
+                        }
+                        // The keys of an output mapping are the names its outputs are written under.
+                        if (mapping != null && mapping.isObject()) {
+                            mapping.fieldNames().forEachRemaining(names::add);
+                        }
+                        if (!names.isEmpty()) stepOutputs.add(names);
                     }
                 }
             }

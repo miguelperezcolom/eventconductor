@@ -666,6 +666,20 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         // misconfigured TIMER leaves it null and errors below, so nothing is ever left armed
         // without a moment to fire at.
         this.deadlineAt = computeDeadline();
+        if (step.input() != null && step.type() != null
+                && io.mateu.workflow.analysis.IoMappingRules.MAPPED_TYPES.contains(step.type().name())) {
+            // The step's input: what the worker, the form, the rule or the child receives — that and nothing
+            // else. Rendered at every dispatch, from the process as it stands now.
+            try {
+                variables = io.mateu.workflow.domain.services.StepIoMapping.input(step, process, id, typedScope, variables);
+            } catch (io.mateu.workflow.domain.services.StepIoMapping.MappingException e) {
+                send(new TaskLogEmitted(id, MessageType.Error,
+                        "Step " + step.name() + ": the input could not be rendered: " + e.getMessage()));
+                updateStatus(StepExecutionStatus.ERROR);
+                return this;
+            }
+            this.variables = variables;
+        }
         if (StepType.START.equals(step.type()) || StepType.FORK.equals(step.type())
                 || StepType.JOIN.equals(step.type()) || StepType.CHOICE.equals(step.type())) {
             // Pure control-flow nodes involve no worker: START marks the entry point, FORK's

@@ -1,0 +1,21 @@
+id: io-mapping-action
+name: A worker that sees only its input, a process that keeps only its output
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: charge
+    type: ACTION
+    name: Charge the guest
+    topic: work
+    preconditionStepId: start
+    input:
+      amount: "${booking.total}"
+      currency: EUR
+      guest: "${upper(booking.guest)} (${businessKey})"
+      card: "${booking.card}"
+      literal: "$${not a reference}"
+    output:
+      chargeId: "id"
+      doubled: "result.amount * 2"
+      summary: "{'id': id, 'by': booking.guest}"
+  - { id: end, type: END, name: End, preconditionStepId: charge }

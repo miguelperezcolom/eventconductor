@@ -1,0 +1,13 @@
+id: io-mapping-missing-input
+name: An input that reads a variable nobody set
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: fetch
+    type: ACTION
+    name: Fetch
+    topic: work
+    preconditionStepId: start
+    input:
+      id: "${bookingIdd}"
+  - { id: end, type: END, name: End, preconditionStepId: fetch }

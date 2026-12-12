@@ -1,0 +1,18 @@
+id: io-mapping-child
+name: A child process that receives one variable and returns one computed from its own
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: confirm-room
+    type: PROCESS
+    name: Confirm one room
+    preconditionStepId: start
+    input:
+      roomNumber: "${rooms[0].number}"
+    output:
+      confirmation: "'CONF-' + code"
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: confirm, type: ACTION, name: Confirm, topic: work, preconditionStepId: start }
+      - { id: end, type: END, name: End, preconditionStepId: confirm }
+  - { id: end, type: END, name: End, preconditionStepId: confirm-room }

@@ -90,10 +90,32 @@ public final class SensitiveVariableRules {
 
     /** Problems with a step's {@code sensitiveOutputs} flag. */
     public static List<String> stepViolations(Boolean sensitiveOutputs, Collection<String> outputVariables, String where) {
-        if (Boolean.TRUE.equals(sensitiveOutputs) && (outputVariables == null || outputVariables.isEmpty())) {
-            return List.of(where + ": sensitiveOutputs is true but the step declares no outputVariables to protect");
+        return stepViolations(sensitiveOutputs, outputVariables, null, where);
+    }
+
+    /**
+     * Problems with a step's {@code sensitiveOutputs} flag, for a step that may name its outputs with
+     * {@code outputVariables} or with the keys of an {@code output} mapping.
+     */
+    public static List<String> stepViolations(Boolean sensitiveOutputs, Collection<String> outputVariables,
+                                              Collection<String> outputKeys, String where) {
+        if (Boolean.TRUE.equals(sensitiveOutputs) && (outputVariables == null || outputVariables.isEmpty())
+                && (outputKeys == null || outputKeys.isEmpty())) {
+            return List.of(where + ": sensitiveOutputs is true but the step declares no outputVariables (or output) to protect");
         }
         return List.of();
+    }
+
+    /** The names a step's outputs are written under: its {@code outputVariables} plus the keys of its {@code output}. */
+    public static List<String> stepOutputNames(Collection<String> outputVariables, Object output) {
+        var names = new ArrayList<String>();
+        if (outputVariables != null) {
+            names.addAll(outputVariables);
+        }
+        if (output instanceof Map<?, ?> map) {
+            map.keySet().forEach(key -> names.add(String.valueOf(key)));
+        }
+        return names;
     }
 
     /**
@@ -118,7 +140,7 @@ public final class SensitiveVariableRules {
 
     /**
      * The effective patterns of a definition in its generic (parsed JSON/YAML) form: {@code sensitiveVariables}
-     * plus the {@code outputVariables} of each step with {@code sensitiveOutputs: true}.
+     * plus the {@code outputVariables} (and {@code output} keys) of each step with {@code sensitiveOutputs: true}.
      */
     public static List<String> patternsOf(Map<?, ?> definition) {
         if (definition == null) {
@@ -131,9 +153,11 @@ public final class SensitiveVariableRules {
         var outputs = new ArrayList<List<String>>();
         if (definition.get("steps") instanceof Collection<?> steps) {
             for (var step : steps) {
-                if (step instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("sensitiveOutputs"))
-                        && map.get("outputVariables") instanceof Collection<?> names) {
-                    outputs.add(names.stream().filter(String.class::isInstance).map(String.class::cast).toList());
+                if (step instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("sensitiveOutputs"))) {
+                    var names = map.get("outputVariables") instanceof Collection<?> list
+                            ? list.stream().filter(String.class::isInstance).map(String.class::cast).toList()
+                            : List.<String>of();
+                    outputs.add(stepOutputNames(names, map.get("output")));
                 }
             }
         }

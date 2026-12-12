@@ -315,10 +315,17 @@ public class SpecValidator {
                     });
                 }
                 Boolean sensitiveOutputs = flag != null && flag.isBoolean() ? flag.asBoolean() : null;
+                List<String> outputKeys = new ArrayList<>();
+                JsonNode outputMapping = step.get("output");
+                if (outputMapping != null && outputMapping.isObject()) {
+                    outputMapping.fieldNames().forEachRemaining(outputKeys::add);
+                }
                 violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.stepViolations(
-                        sensitiveOutputs, outputs, "step '" + text(step, "id") + "'"));
+                        sensitiveOutputs, outputs, outputKeys, "step '" + text(step, "id") + "'"));
                 if (Boolean.TRUE.equals(sensitiveOutputs)) {
-                    stepOutputs.add(outputs);
+                    var names = new ArrayList<>(outputs);
+                    names.addAll(outputKeys);
+                    stepOutputs.add(names);
                 }
             }
         }
@@ -353,6 +360,13 @@ public class SpecValidator {
             }
         }
         if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                JsonNode input = step.get("input");
+                if (input != null && input.isObject()) {
+                    violations.addAll(io.mateu.workflow.analysis.IoMappingRules.sensitiveViolations(
+                            text(step, "id"), TEMPLATE_READER.convertValue(input, Object.class), sensitive));
+                }
+            }
             for (JsonNode step : steps) {
                 String where = "step '" + text(step, "id") + "'";
                 violations.addAll(io.mateu.workflow.analysis.SensitiveVariableRules.keyViolations(
@@ -630,6 +644,32 @@ public class SpecValidator {
                 violations.addAll(transformViolations);
                 if (transformViolations.isEmpty() && hasSet) {
                     checkTemplate(set, "step '" + id + "' set", violations);
+                }
+            }
+            // input / output (ACTION, USER_TASK, RULE, PROCESS): the engine's own IoMappingRules, then each
+            // input template and output expression.
+            JsonNode stepInput = step.get("input");
+            JsonNode stepOutput = step.get("output");
+            boolean hasInput = stepInput != null && !stepInput.isNull();
+            boolean hasOutput = stepOutput != null && !stepOutput.isNull();
+            if (hasInput || hasOutput) {
+                List<String> declaredOutputs = new ArrayList<>();
+                JsonNode outputVariables = step.get("outputVariables");
+                if (outputVariables != null && outputVariables.isArray()) {
+                    outputVariables.forEach(node -> {
+                        if (node.isTextual()) declaredOutputs.add(node.asText());
+                    });
+                }
+                Object outputValue = hasOutput ? TEMPLATE_READER.convertValue(stepOutput, Object.class) : null;
+                var ioViolations = io.mateu.workflow.analysis.IoMappingRules.violations(id, type,
+                        hasInput ? TEMPLATE_READER.convertValue(stepInput, Object.class) : null, outputValue, declaredOutputs);
+                violations.addAll(ioViolations);
+                if (ioViolations.isEmpty()) {
+                    if (hasInput) {
+                        checkTemplate(stepInput, "step '" + id + "' input", violations);
+                    }
+                    io.mateu.workflow.analysis.IoMappingRules.outputExpressions(outputValue).forEach((name, expression) ->
+                            checkJexl(expression, "step '" + id + "' output." + name, violations));
                 }
             }
             if ("AGENT".equals(type)) {
