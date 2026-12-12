@@ -301,14 +301,12 @@ public class ProcessOperationRules {
         if (se.isCleanupCompensation()) {
             return false;
         }
-        if (StepExecutionStatus.ERROR.equals(se.getStatus())) {
-            return true;
+        if (!StepExecutionStatus.ERROR.equals(se.getStatus()) && !StepExecutionStatus.TIMEOUT.equals(se.getStatus())) {
+            return false;
         }
-        if (StepExecutionStatus.TIMEOUT.equals(se.getStatus())) {
-            var step = stepOf(se);
-            return step == null || step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank();
-        }
-        return false;
+        // Routed to an onTimeoutStepId, or caught by a scope's error boundary: handled, not blocking.
+        var step = stepOf(se);
+        return step == null || !io.mateu.workflow.domain.services.ScopeBoundaries.isHandledFailure(step, se);
     }
 
     /** Whether the step has ever left the starting gate — run, or been sent to run. */

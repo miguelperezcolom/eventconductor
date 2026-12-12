@@ -37,6 +37,9 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  *       the join (without it the other branches run on, as they always have). The losing branches are
  *       cancelled where they stand, and every compensable step of theirs that completed, in time or
  *       late, is compensated.</li>
+ *   <li><b>A scope's boundary with {@code compensate} interrupted it</b> (see {@link ScopeBoundaries}): the
+ *       units of the scope's step that had completed — a forEach scope's completed iterations — are
+ *       compensated; what was still running rolls itself back in its child process.</li>
  * </ul>
  *
  * <p>A cleanup runs the step's compensation over the units to undo, newest first, one compensation at
@@ -96,6 +99,19 @@ public class AbandonedBranchService {
 
         for (var execution : current) {
             var step = steps.get(execution.getStepId());
+            if (step != null && execution.getStatus() == StepExecutionStatus.CANCELLED
+                    && execution.getBoundaryOutcome() != null
+                    && execution.getBoundaryOutcome().startsWith(StepExecution.BOUNDARY_INTERRUPTED)) {
+                // A scope an interrupting boundary with compensate cut short: what it completed is undone.
+                // Its live child rolls itself back (CancelChildProcessService); for a forEach scope, the
+                // iterations that had already completed are the step's units, undone here.
+                var boundary = ScopeBoundaries.boundary(step, execution.getBoundaryOutcome()
+                        .substring(StepExecution.BOUNDARY_INTERRUPTED.length()));
+                if (boundary != null && boundary.compensates()) {
+                    collect(step.id(), steps, executions, "boundary:" + step.id(), unitsByStep, reasonByStep, u -> true);
+                }
+                continue;
+            }
             if (step == null || execution.getStatus() != StepExecutionStatus.COMPLETED) {
                 continue;
             }

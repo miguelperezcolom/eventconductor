@@ -128,14 +128,10 @@ public class EngineReplyPolicy {
     }
 
     private static boolean isBlockingFailure(StepExecution execution) {
-        if (execution.getStatus() == StepExecutionStatus.ERROR) {
-            return true;
-        }
-        if (execution.getStatus() == StepExecutionStatus.TIMEOUT) {
-            var step = pojoFromJson(execution.getStepJson(), Step.class);
-            return step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank();
-        }
-        return false;
+        // ERROR or TIMEOUT, unless routed to an onTimeoutStepId or caught by a scope's error boundary.
+        return (execution.getStatus() == StepExecutionStatus.ERROR
+                || execution.getStatus() == StepExecutionStatus.TIMEOUT)
+                && !io.mateu.workflow.domain.services.ScopeBoundaries.isHandledFailure(execution);
     }
 
     private static boolean isEnd(ProcessStatus status) {

@@ -164,6 +164,11 @@ public class MigrateProcessUseCase {
                         : StepExecution.passedByMigration(step, process.getId(), position,
                         "Step " + step.id() + " added by the migration to " + to + " upstream of where the process"
                                 + " is: recorded as passed, not run."));
+                if (action == MigrationRules.Action.ADD) {
+                    // A scope the migration adds comes with the watchers of its boundaries.
+                    io.mateu.workflow.domain.services.ScopeBoundaries.watchersOf(List.of(step))
+                            .forEach(watcher -> saved.add(StepExecution.create(watcher, process.getId(), position)));
+                }
                 continue;
             }
             var execution = byStep.get(fate.sourceStepId());

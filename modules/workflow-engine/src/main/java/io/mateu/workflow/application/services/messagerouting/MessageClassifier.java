@@ -61,7 +61,8 @@ public class MessageClassifier {
             if (definition.steps() == null) {
                 continue;
             }
-            for (Step definedStep : definition.steps()) {
+            // A scope's message and event boundaries are waited for by watcher steps, not in the definition.
+            for (Step definedStep : io.mateu.workflow.domain.services.ScopeBoundaries.withWatchers(definition.steps())) {
                 // WAIT_FOR_MESSAGE steps and HTTP_CALL / PUBLISH_EVENT steps that await a reply alike.
                 if (!definedStep.awaitsMessage()) {
                     continue;

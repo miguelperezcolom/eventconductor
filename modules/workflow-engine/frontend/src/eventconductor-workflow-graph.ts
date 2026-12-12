@@ -170,6 +170,11 @@ interface WorkflowStep {
     input?: Record<string, unknown>;
     /** ACTION, USER_TASK, RULE, PROCESS: what reaches the process, name → expression over the result; present = only these. */
     output?: Record<string, string>;
+    /**
+     * PROCESS only: the scope's boundary handlers — what happens to the group of steps the child runs
+     * when a timer elapses, a message or event arrives, or a business error escapes it.
+     */
+    boundary?: Boundary[];
     /** Deprecated alias for `compensable`. */
     rollbackable?: boolean;
     /** Cap on successful runs within one process; 0 inherits the workflow's default. */
@@ -508,6 +513,73 @@ interface StepOverlay {
     body?: Record<string, StepState>;
     /** Process view, looped steps: how many times the step has run (passes of a repeat/loopBack). */
     runs?: number;
+    /**
+     * Process view, scopes: how each boundary stands — idle, armed, fired, interrupted, caught, void or
+     * cancelled — and how many times it fired while the scope ran.
+     */
+    boundaries?: Record<string, {state: string; fired?: number; deadlineAt?: string}>;
+    failureCode?: string;
+    boundaryOutcome?: string;
+}
+
+/** One boundary handler of a scope (a PROCESS step): one trigger, and the step the flow goes on at. */
+interface Boundary {
+    id?: string;
+    name?: string;
+    /** A duration from when the scope started: ISO-8601 (PT2H) or milliseconds. */
+    timer?: string | number;
+    until?: unknown;
+    message?: {name?: string; correlation?: string};
+    onEvent?: {destination?: string; type?: string; correlationKey?: string; filter?: string};
+    error?: string | string[];
+    interrupting?: boolean;
+    repeat?: boolean;
+    compensate?: boolean;
+    goTo?: string;
+}
+
+type BoundaryKind = "timer" | "message" | "event" | "error";
+
+/** A boundary's id: its own, or boundary-<n> by position, as the engine names it. */
+function boundaryIdOf(b: Boundary, index: number): string {
+    return b.id && b.id.trim() ? b.id.trim() : `boundary-${index + 1}`;
+}
+
+function boundaryKindOf(b: Boundary): BoundaryKind {
+    if (b.error !== undefined && b.error !== null && b.error !== "") return "error";
+    if (b.onEvent) return "event";
+    if (b.message) return "message";
+    return "timer";
+}
+
+function isInterrupting(b: Boundary): boolean {
+    return boundaryKindOf(b) === "error" || b.interrupting !== false;
+}
+
+/** "PT2H" or 7200000 → "2h". */
+function formatBoundaryTimer(timer: string | number | undefined): string {
+    if (timer === undefined || timer === null || timer === "") return "";
+    if (typeof timer === "number") return formatTimeout(timer);
+    const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i.exec(timer.trim());
+    if (!m) return timer;
+    const ms = ((+(m[1] ?? 0) * 24 + +(m[2] ?? 0)) * 60 + +(m[3] ?? 0)) * 60000 + +(m[4] ?? 0) * 1000;
+    return formatTimeout(ms);
+}
+
+/** The glyph a boundary marker and its chip carry: a clock, an envelope, a bolt, a cross. */
+function boundaryGlyph(kind: BoundaryKind): string {
+    return kind === "timer" ? "⏱" : kind === "message" ? "✉" : kind === "event" ? "⚡" : "✖";
+}
+
+/** What the boundary's chip says: "⏱ 2h ⟲", "✉ anular-reserva", "⚡ room.closed", "✖ SIN_DISPONIBILIDAD". */
+function boundaryChipText(b: Boundary): string {
+    const kind = boundaryKindOf(b);
+    const what = b.name ? b.name
+        : kind === "timer" ? (b.timer !== undefined ? formatBoundaryTimer(b.timer) : "at a moment")
+        : kind === "message" ? (b.message?.name ?? "message")
+        : kind === "event" ? (b.onEvent?.type ?? "event")
+        : (Array.isArray(b.error) ? b.error.join(", ") : String(b.error));
+    return `${boundaryGlyph(kind)} ${what}${b.repeat ? " ⟲" : ""}${b.compensate ? " ↶" : ""}`;
 }
 
 /** One forEach iteration as the process view sends it (see ProcessGraphProjection). */
@@ -2106,7 +2178,17 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [s.onTimeoutStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
-        return [...flow, ...rollback, ...timeout];
+        // A scope's boundaries lead to the steps they go on at: laid out like an on-timeout branch.
+        const boundary = steps.flatMap(s => (s.boundary ?? [])
+            .map((b, i) => ({b, i}))
+            .filter(({b}) => b.goTo && ids.has(b.goTo) && b.goTo !== s.id)
+            .map(({b, i}) => ({
+                id: `${s.id}~b~${boundaryIdOf(b, i)}`,
+                sources: [s.id],
+                targets: [b.goTo!],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge)));
+        return [...flow, ...rollback, ...timeout, ...boundary];
     }
 
     private async runElkLayout() {
@@ -2405,6 +2487,10 @@ export class MateuWorkflowElk extends LitElement {
                     }
                     if (next.compensationStepId === id) next.compensationStepId = undefined;
                     if (next.onTimeoutStepId === id) next.onTimeoutStepId = undefined;
+                    // A boundary that went on at the removed step loses its goTo (and is flagged on import).
+                    if (next.boundary?.some(b => b.goTo === id)) {
+                        next.boundary = next.boundary.map(b => b.goTo === id ? {...b, goTo: undefined} : b);
+                    }
                     return next;
                 }),
         };
@@ -3392,11 +3478,11 @@ export class MateuWorkflowElk extends LitElement {
      * node attach at distinct points along that side, so parallel lines never overlap. Sequence
      * edges first, compensation last. The routes are also cached (by "from->to") for the token.
      */
-    private computeEdges(): {key: string; from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; pts: Pt[]}[] {
+    private computeEdges(): {key: string; from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; boundary?: string; pts: Pt[]}[] {
         const steps = this.wf.steps ?? [];
         const targets = compTargets(steps);
         const timeouts = timeoutRoutes(steps);
-        const raw: {from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean}[] = [];
+        const raw: {from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; boundary?: string}[] = [];
         for (const s of steps) {
             for (const {stepId: f} of flowLinksOf(s, targets, timeouts)) {
                 if (this.boxForId(f) && this.boxForId(s.id)) raw.push({from: f, to: s.id, comp: false, timeout: false});
@@ -3411,6 +3497,15 @@ export class MateuWorkflowElk extends LitElement {
             if (s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(s.onTimeoutStepId)) {
                 raw.push({from: s.id, to: s.onTimeoutStepId, comp: false, timeout: true});
             }
+        }
+        // A scope's boundary: from the scope to the step it goes on at, one line per handler. Edited on
+        // the scope's panel, not on the line (like a loopBack).
+        for (const s of steps) {
+            (s.boundary ?? []).forEach((b, i) => {
+                if (b.goTo && b.goTo !== s.id && this.boxForId(s.id) && this.boxForId(b.goTo)) {
+                    raw.push({from: s.id, to: b.goTo, comp: false, timeout: false, boundary: boundaryIdOf(b, i)});
+                }
+            });
         }
         // A loopBack is a back-edge, drawn from the step back to the one the loop returns to — not a
         // precondition, so it is a kind of its own, routed last, with its condition on a chip.
@@ -3472,8 +3567,9 @@ export class MateuWorkflowElk extends LitElement {
             for (let i = 0; i < pts.length - 1; i++) priorSegs.push([pts[i], pts[i + 1]]);
             // A distinct key per kind so an on-timeout edge to the same target as a precondition
             // does not collide with it in the cache or the DOM.
-            const key = e.loop ? `${e.from}~l~${e.to}` : e.timeout ? `${e.from}~t~${e.to}` : `${e.from}->${e.to}`;
-            return {key, from: e.from, to: e.to, comp: e.comp, timeout: e.timeout, loop: e.loop, pts};
+            const key = e.boundary ? `${e.from}~b~${e.boundary}` : e.loop ? `${e.from}~l~${e.to}`
+                : e.timeout ? `${e.from}~t~${e.to}` : `${e.from}->${e.to}`;
+            return {key, from: e.from, to: e.to, comp: e.comp, timeout: e.timeout, loop: e.loop, boundary: e.boundary, pts};
         });
     }
 
@@ -4441,6 +4537,32 @@ export class MateuWorkflowElk extends LitElement {
             const monDim = mon && !(this.isVisited(e.from) && this.isVisited(e.to)) ? "mon-dim" : "";
             const focusDim = this.focusPaint && !this.focusPaint.edges.has(e.key) ? "focus-dim" : "";
             const sel = this.isEdgeSelected(e) ? "sel" : "";
+            if (e.boundary) {
+                // A scope's boundary: orange, dashed (dotted when it does not interrupt), with what
+                // triggers it on a chip. In a process view the one that fired is drawn bold.
+                const src = (this.wf.steps ?? []).find(s => s.id === e.from);
+                const index = (src?.boundary ?? []).findIndex((b, i) => boundaryIdOf(b, i) === e.boundary);
+                const b = index >= 0 ? src!.boundary![index] : undefined;
+                const state = this.overlayData[e.from]?.boundaries?.[e.boundary]?.state;
+                const fired = state === "fired" || state === "interrupted" || state === "caught" ? "b-fired" : "";
+                const kindCls = b && !isInterrupting(b) ? "b-side" : "";
+                const bDim = mon && !fired ? "mon-dim" : "";
+                out.push(svg`<path class="boundary-edge ${kindCls} ${fired} ${bDim} ${focusDim}" data-boundary="${e.from}~${e.boundary}"
+                                   data-edge="${e.key}" d="${d}" marker-end="url(#ec-arrow-timeout)"/>`);
+                if (b) {
+                    const text = boundaryChipText(b);
+                    const at = clearPointOn(e.pts, timeoutChipSize(text), nodeRects());
+                    const {w, h} = timeoutChipSize(text);
+                    out.push(svg`<g class="boundary-chip ${fired} ${bDim} ${focusDim}" data-edge="${e.key}"
+                                    transform="translate(${at.x}, ${at.y})">
+                        <title>Boundary '${e.boundary}' of ${e.from}: ${isInterrupting(b) ? "interrupts it" : "runs beside it"}${b.compensate ? ", rolling it back" : ""}, goes on at ${b.goTo}${state ? ` — ${state}` : ""}</title>
+                        <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="9.5"/>
+                        <text x="0" y="3.6" text-anchor="middle">${text}</text>
+                    </g>`);
+                }
+                for (let i = 0; i < e.pts.length - 1; i++) prior.push([e.pts[i], e.pts[i + 1]]);
+                continue;
+            }
             if (e.loop) {
                 // The back-edge: violet, dashed, with the loop's condition and bound on a chip. Not a
                 // click target — the loop is edited on its step, not on a line.
@@ -4852,6 +4974,26 @@ export class MateuWorkflowElk extends LitElement {
                 <path class="trigger-spark" d="M 1 -5 L -3 1 H 0 L -1 5 L 4 -1 H 1 Z"/>
             </g>` : nothing;
 
+        // A scope (a PROCESS step with boundaries): a second frame around the card, and one marker per
+        // boundary on its bottom border, BPMN's boundary events — a solid ring interrupts, a dashed
+        // one runs beside. In a process view a marker is lit by how its boundary stands.
+        const boundaries = step.type === "PROCESS" ? (step.boundary ?? []) : [];
+        const scopeFrame = boundaries.length && !this.expandedView(step) ? svg`
+            <rect class="scope-frame" x="-4" y="-4" width="${w + 8}" height="${h + 8}" rx="13"/>` : nothing;
+        const markers = boundaries.length ? svg`${boundaries.map((b, i) => {
+            const bid = boundaryIdOf(b, i);
+            const kind = boundaryKindOf(b);
+            const bs = ov?.boundaries?.[bid];
+            return svg`
+                <g class="boundary-marker ${isInterrupting(b) ? "" : "b-side"} ${bs ? "b-" + bs.state : ""}"
+                   data-boundary-marker="${step.id}~${bid}" transform="translate(${18 + i * 22}, ${h + 4})">
+                    <title>${bid}: ${boundaryChipText(b)} → ${b.goTo ?? "?"}${bs ? ` (${bs.state}${bs.fired && bs.fired > 1 ? `, ${bs.fired}×` : ""})` : ""}</title>
+                    <circle r="9"/>
+                    <circle class="b-inner" r="6.5"/>
+                    <text text-anchor="middle" dy="3.4">${boundaryGlyph(kind)}</text>
+                </g>`;
+        })}` : nothing;
+
         const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`;
         // An expanded forEach is never dimmed: it was opened to be read, and its iterations carry
         // their own states (the container may still read PENDING while they run).
@@ -4866,7 +5008,9 @@ export class MateuWorkflowElk extends LitElement {
                @mouseenter="${() => this.onNodeHover(step.id)}"
                @mouseleave="${() => this.onNodeHover(null)}">
                 ${pulse}
+                ${scopeFrame}
                 <g class="node-inner" data-inner="${step.id}">${shape}</g>
+                ${markers}
                 ${badge}${stoppedBadge}
                 ${order}
                 ${done}
@@ -5503,6 +5647,7 @@ export class MateuWorkflowElk extends LitElement {
                                    title="The child's variables copied back into this process when it completes"
                                    .value="${(step.outputVariables ?? []).join(", ")}"
                                    @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {outputVariables: parseNameList((e.target as HTMLInputElement).value)})}"/>`)}
+                        ${this.renderBoundaryFields(step, ro, field)}
                     ` : nothing}
                     ${step.type === "LOCK" || step.type === "UNLOCK" ? html`
                         ${field("Lock name", html`
@@ -5628,6 +5773,112 @@ export class MateuWorkflowElk extends LitElement {
      * A CONTINUE_AS_NEW's block: the version the next run starts from (same, latest) and the variables
      * it carries — empty for all of them, a comma list of names, or name=template pairs (one per line).
      */
+    /**
+     * A scope's boundary handlers (PROCESS steps): one block per handler — its trigger, whether it
+     * interrupts, repeats or rolls the scope back, and the step the flow goes on at.
+     */
+    private renderBoundaryFields(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const list = step.boundary ?? [];
+        const others = (this.wf.steps ?? []).filter(s => s.id !== step.id);
+        const ov = this.overlayData[step.id];
+        const set = (index: number, patch: Partial<Boundary> | null) => {
+            const next = list.map((b, i) => i === index ? (patch === null ? null : {...b, ...patch}) : b)
+                .filter((b): b is Boundary => b !== null)
+                .map(b => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined && v !== "")) as Boundary);
+            this.updateStep(step.id, {boundary: next.length ? next : undefined});
+        };
+        const setKind = (index: number, kind: BoundaryKind) => {
+            const b = list[index];
+            const base: Boundary = {id: b.id, name: b.name, goTo: b.goTo};
+            const by: Record<BoundaryKind, Partial<Boundary>> = {
+                timer: {timer: "PT1H"},
+                message: {message: {name: ""}},
+                event: {onEvent: {destination: "", type: ""}},
+                error: {error: "*"},
+            };
+            const next = list.map((x, i) => i === index ? {...base, ...by[kind]} : x);
+            this.updateStep(step.id, {boundary: next});
+        };
+        const add = () => this.updateStep(step.id, {boundary: [...list, {timer: "PT1H", goTo: others.find(o => o.type !== "START")?.id}]});
+        const val = (e: Event) => (e.target as HTMLInputElement).value.trim();
+        return field("Boundaries", html`
+            <div class="boundaries">
+                ${list.length === 0 ? html`<small class="hint">None. A boundary acts on this scope (the child process):
+                    a timer, a message or event, or an error that sends the flow elsewhere.</small>` : nothing}
+                ${list.map((b, i) => {
+                    const kind = boundaryKindOf(b);
+                    const bid = boundaryIdOf(b, i);
+                    const live = ov?.boundaries?.[bid];
+                    return html`
+                    <div class="boundary-row" data-boundary-row="${bid}">
+                        <div class="pair">
+                            <input class="inp b-id" placeholder="${bid}" title="Its id (default boundary-${i + 1})" ?readonly="${ro}"
+                                   .value="${b.id ?? ""}" @change="${ro ? nothing : (e: Event) => set(i, {id: val(e) || undefined})}"/>
+                            <select class="inp b-kind" ?disabled="${ro}"
+                                    @change="${ro ? nothing : (e: Event) => setKind(i, (e.target as HTMLSelectElement).value as BoundaryKind)}">
+                                <option value="timer" ?selected="${kind === "timer"}">⏱ timer</option>
+                                <option value="message" ?selected="${kind === "message"}">✉ message</option>
+                                <option value="event" ?selected="${kind === "event"}">⚡ event</option>
+                                <option value="error" ?selected="${kind === "error"}">✖ error</option>
+                            </select>
+                            ${ro ? nothing : html`<button class="nbtn b-remove" title="Remove this boundary" @click="${() => set(i, null)}">✕</button>`}
+                        </div>
+                        ${live ? html`<small class="b-live b-${live.state}">${live.state}${live.fired && live.fired > 1 ? ` · fired ${live.fired}×` : ""}</small>` : nothing}
+                        ${kind === "timer" ? html`
+                            <input class="inp b-timer" placeholder="PT2H" title="A duration from when the scope started (ISO-8601, or milliseconds)"
+                                   ?readonly="${ro}" .value="${b.timer === undefined ? "" : String(b.timer)}"
+                                   @change="${ro ? nothing : (e: Event) => set(i, {timer: val(e) || undefined})}"/>` : nothing}
+                        ${kind === "message" ? html`
+                            <input class="inp b-message" placeholder="message name" ?readonly="${ro}"
+                                   title="The message that calls it (POST /api/messages, a SEND_MESSAGE)"
+                                   .value="${b.message?.name ?? ""}"
+                                   @change="${ro ? nothing : (e: Event) => set(i, {message: {...b.message, name: val(e)}})}"/>` : nothing}
+                        ${kind === "event" ? html`
+                            <div class="pair">
+                                <input class="inp b-dest" placeholder="destination" ?readonly="${ro}" .value="${b.onEvent?.destination ?? ""}"
+                                       @change="${ro ? nothing : (e: Event) => set(i, {onEvent: {...b.onEvent, destination: val(e)}})}"/>
+                                <input class="inp b-type" placeholder="event type" ?readonly="${ro}" .value="${b.onEvent?.type ?? ""}"
+                                       @change="${ro ? nothing : (e: Event) => set(i, {onEvent: {...b.onEvent, type: val(e)}})}"/>
+                            </div>
+                            <input class="inp b-key" placeholder="correlationKey: \${data.bookingId}" ?readonly="${ro}"
+                                   title="The key the event carries (a template over the event)" .value="${b.onEvent?.correlationKey ?? ""}"
+                                   @change="${ro ? nothing : (e: Event) => set(i, {onEvent: {...b.onEvent, correlationKey: val(e) || undefined}})}"/>` : nothing}
+                        ${kind === "message" || kind === "event" ? html`
+                            <input class="inp b-corr" placeholder="correlation (default: business key)" ?readonly="${ro}"
+                                   title="JEXL over the process variables the key must equal" .value="${b.message?.correlation ?? ""}"
+                                   @change="${ro ? nothing : (e: Event) => set(i, {message: {...b.message, correlation: val(e) || undefined}})}"/>` : nothing}
+                        ${kind === "error" ? html`
+                            <input class="inp b-error" placeholder="SIN_DISPONIBILIDAD, HTTP_409 or *" ?readonly="${ro}"
+                                   title="The error codes it catches: a TaskFailure code, HTTP_ERROR, HTTP_409, TIMEOUT, COMPENSATED, or *"
+                                   .value="${Array.isArray(b.error) ? b.error.join(", ") : (b.error ?? "")}"
+                                   @change="${ro ? nothing : (e: Event) => {
+                                       const codes = parseNameList(val(e)) ?? [];
+                                       set(i, {error: codes.length === 1 ? codes[0] : codes.length ? codes : "*"});
+                                   }}"/>` : html`
+                            <div class="b-flags">
+                                <label><input type="checkbox" ?disabled="${ro}" .checked="${b.interrupting !== false}"
+                                              @change="${ro ? nothing : (e: Event) => {
+                                                  const on = (e.target as HTMLInputElement).checked;
+                                                  set(i, on ? {interrupting: undefined, repeat: undefined} : {interrupting: false, compensate: undefined});
+                                              }}"/> interrupts</label>
+                                ${b.interrupting !== false ? html`
+                                    <label title="Roll the scope back: its completed compensable steps are undone"><input type="checkbox" ?disabled="${ro}" .checked="${!!b.compensate}"
+                                           @change="${ro ? nothing : (e: Event) => set(i, {compensate: (e.target as HTMLInputElement).checked || undefined})}"/> compensates</label>`
+                                    : kind === "timer" ? html`
+                                    <label title="Fire again every timer while the scope runs"><input type="checkbox" ?disabled="${ro}" .checked="${!!b.repeat}"
+                                           @change="${ro ? nothing : (e: Event) => set(i, {repeat: (e.target as HTMLInputElement).checked || undefined})}"/> repeats</label>` : nothing}
+                            </div>`}
+                        <select class="inp b-goto" ?disabled="${ro}" title="The step the flow goes on at"
+                                @change="${ro ? nothing : (e: Event) => set(i, {goTo: (e.target as HTMLSelectElement).value || undefined})}">
+                            <option value="" ?selected="${!b.goTo}">goes on at…</option>
+                            ${others.map(o => html`<option value="${o.id}" ?selected="${b.goTo === o.id}">→ ${o.name || o.id}</option>`)}
+                        </select>
+                    </div>`;
+                })}
+                ${ro ? nothing : html`<button class="nbtn b-add" @click="${add}">+ Boundary</button>`}
+            </div>`);
+    }
+
     private renderContinueAsNewFields(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
         const ro = this.readOnly;
         const spec = step.continueAsNew ?? {};
@@ -6298,6 +6549,29 @@ export class MateuWorkflowElk extends LitElement {
         .timeout-chip text {font-size: 10.5px; fill: #92400e; font-weight: 600;}
         .timeout-chip rect {fill: #fffbeb; stroke: #d97706; stroke-width: 1;}
         .timeout-chip.focus-dim {opacity: .25;}
+        .boundary-edge {fill: none; stroke: #ea580c; stroke-width: 1.6; stroke-dasharray: 6 3; stroke-linejoin: round; transition: opacity .2s, stroke-width .2s;}
+        .boundary-edge.b-side {stroke-dasharray: 2 3;}
+        .boundary-edge.b-fired {stroke-width: 2.8;}
+        .boundary-edge.mon-dim, .boundary-edge.focus-dim {opacity: .2;}
+        .boundary-chip text {font-size: 10.5px; fill: #9a3412; font-weight: 600;}
+        .boundary-chip rect {fill: #fff7ed; stroke: #ea580c; stroke-width: 1;}
+        .boundary-chip.b-fired rect {fill: #ea580c;}
+        .boundary-chip.b-fired text {fill: #fff;}
+        .boundary-chip.mon-dim, .boundary-chip.focus-dim {opacity: .35;}
+        .scope-frame {fill: none; stroke: #ea580c; stroke-width: 1; stroke-opacity: .55; pointer-events: none;}
+        .boundary-marker circle {fill: #fff; stroke: #ea580c; stroke-width: 1.3;}
+        .boundary-marker .b-inner {fill: none; stroke-width: .8;}
+        .boundary-marker.b-side circle {stroke-dasharray: 2.5 2;}
+        .boundary-marker text {font-size: 8.5px; fill: #9a3412; pointer-events: none;}
+        .boundary-marker.b-armed circle {animation: ec-boundary-armed 1.6s ease-in-out infinite;}
+        .boundary-marker.b-fired circle, .boundary-marker.b-interrupted circle, .boundary-marker.b-caught circle {fill: #ea580c;}
+        .boundary-marker.b-fired text, .boundary-marker.b-interrupted text, .boundary-marker.b-caught text {fill: #fff;}
+        .boundary-marker.b-cancelled, .boundary-marker.b-void, .boundary-marker.b-idle {opacity: .45;}
+        @keyframes ec-boundary-armed {50% {stroke-width: 2.6;}}
+        .boundaries {display: flex; flex-direction: column; gap: 8px;}
+        .boundary-row {display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid #fed7aa; border-left: 3px solid #ea580c; border-radius: 6px;}
+        .boundary-row .b-flags {display: flex; gap: 10px; font-size: 12px;}
+        .boundary-row .b-live {font-size: 11px; color: #9a3412; font-weight: 600;}
         /* the single animated token walking the current path */
         .flow-token {fill: var(--ec-primary); pointer-events: none; filter: drop-shadow(0 0 3px var(--ec-primary));}
 

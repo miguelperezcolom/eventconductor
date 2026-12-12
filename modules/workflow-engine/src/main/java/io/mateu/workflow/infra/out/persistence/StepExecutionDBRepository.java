@@ -81,7 +81,9 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 protection().openBlob(entity.getScopeJson()),
                 protection().openBlob(entity.getOutputJson()),
                 // A label is made from the item, which may be sensitive: sealed like the scope.
-                protection().openBlob(entity.getItemLabel())
+                protection().openBlob(entity.getItemLabel()),
+                entity.getFailureCode(),
+                entity.getBoundaryOutcome()
         );
     }
 
@@ -123,6 +125,8 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         entity.setScopeJson(protection().sealBlob(stepExecution.getScopeJson(), sensitive));
         entity.setOutputJson(protection().sealBlob(stepExecution.getOutputJson(), sensitive));
         entity.setItemLabel(protection().sealBlob(stepExecution.getItemLabel(), sensitive));
+        entity.setFailureCode(stepExecution.getFailureCode());
+        entity.setBoundaryOutcome(stepExecution.getBoundaryOutcome());
         stepExecutionEntityRepository.save(entity);
 
         // Captured here, at the one moment the event and the context that produced it are both

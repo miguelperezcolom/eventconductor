@@ -467,6 +467,47 @@ them — it is cancelled, undoing nothing. A child that already **completed** is
 step's `compensationStepId` instead, never both. See
 [A child process cut short](/guides/retries-timeouts-compensation/#a-child-process-cut-short).
 
+### Boundaries: a PROCESS step as a scope {#boundary}
+
+`boundary:` makes the step a **scope**: its child process is a group of steps that timers, messages,
+domain events and business errors act on, and each handler names the step the flow goes on at.
+
+```yaml
+- id: reservar
+  type: PROCESS
+  name: Book with the supplier
+  preconditionStepId: start
+  steps:                          # or childWorkflowDefinitionId
+    - { id: start, type: START, name: Start }
+    - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+        compensable: true, compensationStepId: liberar }
+    - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+    - { id: end, type: END, name: End, preconditionStepId: bloquear }
+  boundary:
+    - { id: plazo, timer: PT2H, compensate: true, goTo: avisar-retraso }       # interrupts, rolls back
+    - { timer: PT30M, interrupting: false, repeat: true, goTo: recordar }      # beside it, every 30 min
+    - { message: { name: anular-reserva, correlation: bookingId }, goTo: anular }
+    - { onEvent: { destination: hotel-events, type: room.closed, correlationKey: "${data.bookingId}" },
+        message: { correlation: bookingId }, goTo: alternativas }
+    - { error: [SIN_DISPONIBILIDAD, HTTP_409], goTo: alternativas }           # catches, the process goes on
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | names the handler (default `boundary-<n>`) |
+| `timer` / `until` | a duration from the scope's start (ISO-8601 or ms) / a moment |
+| `message` | `name` (required without `onEvent`) and `correlation` (JEXL; default the business key) |
+| `onEvent` | a domain event, as on a `WAIT_FOR_MESSAGE` |
+| `error` | codes caught: a worker's code, `HTTP_ERROR`, `HTTP_409`, `TIMEOUT`, `COMPENSATED`, `CANCELLED`, or `*` |
+| `interrupting` | default `true`: cancel the scope; `false` (not on `error`): run `goTo` beside it |
+| `repeat` | non-interrupting `timer` only: fire again every interval |
+| `compensate` | interrupting timer/message/event: roll the scope back instead of only cancelling it |
+| `goTo` | the step the flow continues at; it needs no preconditions |
+
+An interrupted scope ends `CANCELLED` with `boundaryOutcome: interrupted:<id>`, and the steps after
+it do not run. A caught failure (`boundaryOutcome: caught:<id>`) does not fail the process. See
+[Scopes and Boundary Events](/guides/scopes-and-boundaries/).
+
 ### Inline body {#inline-body}
 
 Instead of naming a child workflow, a PROCESS step can write it **in line**: `steps:` holds the

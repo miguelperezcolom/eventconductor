@@ -309,15 +309,12 @@ public class CompensationService {
             // A cleanup compensation that failed is an incident, not a failure of the process.
             return false;
         }
-        if (execution.getStatus() == StepExecutionStatus.TIMEOUT) {
-            try {
-                var onTimeout = step(execution).onTimeoutStepId();
-                return onTimeout == null || onTimeout.isBlank();
-            } catch (RuntimeException e) {
-                return true;
-            }
+        // A routed timeout, or a scope's failure one of its error boundaries catches, is handled.
+        try {
+            return !ScopeBoundaries.isHandledFailure(step(execution), execution);
+        } catch (RuntimeException e) {
+            return true;
         }
-        return true;
     }
 
     private static boolean succeeded(StepExecutionStatus status) {

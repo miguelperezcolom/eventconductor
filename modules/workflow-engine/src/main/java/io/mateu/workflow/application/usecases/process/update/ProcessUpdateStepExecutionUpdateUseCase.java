@@ -80,12 +80,11 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
                 case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK, REVIEW_REQUIRED -> anyLive = true;
                 // A step in a final failure state (retries already exhausted — a step with retries
                 // left is parked in AWAITING_RETRY, counted as live above) means the process failed.
-                case ERROR -> anyFailed = true;
-                case TIMEOUT -> {
-                    // A timeout the step routes to an on-timeout step is handled forward (flow moves
-                    // to that step), not a process failure.
-                    var step = pojoFromJson(execution.getStepJson(), Step.class);
-                    if (step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank()) {
+                // A timeout the step routes to an on-timeout step, or a scope's failure one of its
+                // error boundaries catches, is handled forward (flow moves to that step), not a
+                // process failure.
+                case ERROR, TIMEOUT -> {
+                    if (!io.mateu.workflow.domain.services.ScopeBoundaries.isHandledFailure(execution)) {
                         anyFailed = true;
                     }
                 }

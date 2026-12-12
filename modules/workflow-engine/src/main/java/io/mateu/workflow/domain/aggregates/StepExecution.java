@@ -239,6 +239,51 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      */
     private String itemLabel;
 
+    /**
+     * The business error code this execution failed with — read off the failure reason a worker reported
+     * ({@code CODE} or {@code CODE: message}, as a TaskFailure sends it), or the code a child process's
+     * failure carried up to its PROCESS step. Null when it did not fail, or failed without one. What a
+     * scope's error boundary matches (see {@link io.mateu.workflow.domain.services.ScopeBoundaries}).
+     */
+    private String failureCode;
+
+    /**
+     * Boundaries: on a scope (PROCESS step) cut short by one, {@code interrupted:<boundary id>}; on the step
+     * that waited for a timer, message or event boundary, {@code fired} when it went off while its scope was
+     * still running, {@code void} when the scope had already finished. Null otherwise.
+     */
+    private String boundaryOutcome;
+
+    public static final String BOUNDARY_FIRED = "fired";
+    public static final String BOUNDARY_VOID = "void";
+    public static final String BOUNDARY_INTERRUPTED = "interrupted:";
+
+    /** Source compatibility for the constructor shape before {@code failureCode} and {@code boundaryOutcome}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson, String itemLabel) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, itemLabel, null, null);
+    }
+
+    /** Records the failure code this execution ended with (see {@link #failureCode}). */
+    public void recordFailureCode(String code) {
+        this.failureCode = code;
+    }
+
+    /** Records what a boundary did here (see {@link #boundaryOutcome}). */
+    public void recordBoundaryOutcome(String outcome) {
+        this.boundaryOutcome = outcome;
+    }
+
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
     public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,

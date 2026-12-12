@@ -399,7 +399,7 @@ public class EventTriggerService {
             if (definition.triggers() != null) {
                 definition.triggers().forEach(t -> names.add(t.destination()));
             }
-            for (var step : definition.steps()) {
+            for (var step : io.mateu.workflow.domain.services.ScopeBoundaries.withWatchers(definition.steps())) {
                 var wait = step.awaitsMessage() ? step.messageWait().onEvent() : null;
                 if (wait != null) {
                     names.add(wait.destination());

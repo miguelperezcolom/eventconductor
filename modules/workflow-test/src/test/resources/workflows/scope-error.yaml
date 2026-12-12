@@ -1,0 +1,21 @@
+id: scope-error
+name: No availability is a business outcome, not a failure
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar-proveedor, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      - { id: sin-disponibilidad, error: [SIN_DISPONIBILIDAD, HTTP_409], goTo: alternativas }
+  - { id: alternativas, type: ACTION, name: Offer alternatives, topic: ofrecer-alternativas }
+  - { id: confirmada, type: ACTION, name: Confirm to the guest, topic: confirmar-huesped, preconditionStepId: reservar }
+  - { id: end, type: END, name: End, preconditionStepId: confirmada }

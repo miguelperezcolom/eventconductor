@@ -83,7 +83,64 @@ public final class ProcessGraphProjection {
             }
             overlay.put(id, entry);
         });
+        putBoundaries(overlay, byStep, steps);
         return new Graph(withInjectedSteps(definition, steps), overlay);
+    }
+
+    /**
+     * Scopes: the steps that wait for a scope's timer, message and event boundaries are not nodes of the
+     * graph — they are folded into their scope's entry as {@code boundaries: {boundaryId: {state, fired}}},
+     * the state being {@code idle} (the scope has not started), {@code armed}, {@code fired},
+     * {@code interrupted} (fired and cut the scope short), {@code caught} (an error boundary that caught
+     * the scope's failure), {@code void} (went off after the scope finished) or {@code cancelled}; and
+     * {@code fired} how many times it went off while the scope ran (a repeating timer, more than once).
+     */
+    @SuppressWarnings("unchecked")
+    static void putBoundaries(Map<String, Object> overlay, Map<String, StepExecution> byStep, List<StepExecution> all) {
+        for (var entry : byStep.entrySet()) {
+            var step = safeStep(entry.getValue().getStepJson());
+            if (step == null || !step.isBoundaryWatcher()) continue;
+            overlay.remove(entry.getKey());
+            var scopeEntry = overlay.get(step.watches().scope());
+            if (!(scopeEntry instanceof Map<?, ?>)) continue;
+            var boundaries = (Map<String, Object>) ((Map<String, Object>) scopeEntry)
+                    .computeIfAbsent("boundaries", k -> new java.util.LinkedHashMap<String, Object>());
+            var watcher = entry.getValue();
+            long fired = all.stream().filter(e -> entry.getKey().equals(e.getStepId())
+                    && StepExecution.BOUNDARY_FIRED.equals(e.getBoundaryOutcome())).count();
+            String state = switch (watcher.getStatus()) {
+                case CREATED -> fired > 0 ? "armed" : "idle";
+                case COMPLETED -> StepExecution.BOUNDARY_VOID.equals(watcher.getBoundaryOutcome()) ? "void" : "fired";
+                case CANCELLED -> fired > 0 ? "fired" : "cancelled";
+                default -> watcher.getStatus().isTerminal() ? "cancelled" : "armed";
+            };
+            var view = new java.util.LinkedHashMap<String, Object>();
+            view.put("state", state);
+            if (fired > 0) view.put("fired", fired);
+            if (watcher.getDeadlineAt() != null && "armed".equals(state)) view.put("deadlineAt", watcher.getDeadlineAt().toString());
+            boundaries.put(step.watches().boundary(), view);
+        }
+        for (var entry : byStep.entrySet()) {
+            var outcome = entry.getValue().getBoundaryOutcome();
+            if (outcome == null || !(overlay.get(entry.getKey()) instanceof Map<?, ?> scopeEntry)) continue;
+            String boundaryId = null, state = null;
+            if (outcome.startsWith(StepExecution.BOUNDARY_INTERRUPTED)) {
+                boundaryId = outcome.substring(StepExecution.BOUNDARY_INTERRUPTED.length());
+                state = "interrupted";
+            } else if (outcome.startsWith("caught:")) {
+                boundaryId = outcome.substring("caught:".length());
+                state = "caught";
+            }
+            if (boundaryId == null) continue;
+            var boundaries = (Map<String, Object>) ((Map<String, Object>) scopeEntry)
+                    .computeIfAbsent("boundaries", k -> new java.util.LinkedHashMap<String, Object>());
+            var view = boundaries.get(boundaryId) instanceof Map<?, ?> existing
+                    ? (Map<String, Object>) existing : new java.util.LinkedHashMap<String, Object>();
+            view.put("state", state);
+            boundaries.put(boundaryId, view);
+            ((Map<String, Object>) scopeEntry).put("reason", ("interrupted".equals(state)
+                    ? "Interrupted by boundary '" : "Failure caught by boundary '") + boundaryId + "'");
+        }
     }
 
     /**
@@ -431,6 +488,8 @@ public final class ProcessGraphProjection {
         if (se.getDeadlineAt() != null) entry.put("deadlineAt", se.getDeadlineAt().toString());
         if (se.getStartedAt() != null) entry.put("startedAt", se.getStartedAt().toString());
         if (se.getWorkerId() != null) entry.put("worker", se.getWorkerId());
+        if (se.getFailureCode() != null) entry.put("failureCode", se.getFailureCode());
+        if (se.getBoundaryOutcome() != null) entry.put("boundaryOutcome", se.getBoundaryOutcome());
         var userTask = step != null && step.type() == StepType.USER_TASK;
         if (userTask) {
             // What the card says instead of the task's plumbing: the form it shows and who it is for.

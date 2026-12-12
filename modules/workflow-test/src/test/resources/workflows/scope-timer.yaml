@@ -1,0 +1,24 @@
+id: scope-timer
+name: A booking with a deadline and a reminder on the supplier's confirmation
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  # The scope: block the room, then wait for the supplier to confirm.
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar-proveedor, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      - { id: plazo, timer: PT2H, compensate: true, goTo: avisar-retraso }
+      - { id: recordatorio, timer: PT30M, interrupting: false, repeat: true, goTo: recordar }
+  - { id: avisar-retraso, type: ACTION, name: Tell the guest it is late, topic: avisar-retraso }
+  - { id: recordar, type: ACTION, name: Remind the supplier, topic: recordar-proveedor }
+  - { id: confirmada, type: ACTION, name: Confirm to the guest, topic: confirmar-huesped, preconditionStepId: reservar }
+  - { id: end, type: END, name: End, preconditionStepId: confirmada }

@@ -1175,6 +1175,19 @@ public record WorkflowDefinition(
         // Reachability below is judged against these: a compensation is declared on the step it
         // undoes and started by the rollback pipeline, so it needs no way in of its own.
         var compensationTargets = compensationTargets();
+        // A boundary's goTo step is started by its boundary firing, so it needs no way in of its own either.
+        var boundaryMapper = new com.fasterxml.jackson.databind.ObjectMapper()
+                .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        var allStepIds = steps.stream().map(Step::id).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        var boundaryTargets = new java.util.HashSet<String>();
+        for (var step : steps) {
+            for (var boundary : step.boundaries()) {
+                if (boundary != null && boundary.goTo() != null && !boundary.goTo().isBlank()) {
+                    boundaryTargets.add(boundary.goTo().trim());
+                }
+            }
+        }
         // At most one START: a flow has a single entry point (or enters via WAIT_FOR_MESSAGE).
         // Multiple END steps are fine — a flow may finish through several distinct outcomes.
         long startCount = steps.stream().filter(s -> StepType.START.equals(s.type())).count();
@@ -1202,11 +1215,30 @@ public record WorkflowDefinition(
                         "START step '" + step.id() + "' cannot have preconditions.");
             }
             if (!StepType.START.equals(step.type()) && !StepType.WAIT_FOR_MESSAGE.equals(step.type())
-                    && step.preconditionIds().isEmpty() && !compensationTargets.contains(step.id())) {
+                    && step.preconditionIds().isEmpty() && !compensationTargets.contains(step.id())
+                    && !boundaryTargets.contains(step.id())) {
                 throw new IllegalStateException(
                         "Step '" + step.id() + "' has no preconditions and is not a START, a"
-                                + " WAIT_FOR_MESSAGE or another step's compensation — nothing"
+                                + " WAIT_FOR_MESSAGE, another step's compensation or a boundary's goTo — nothing"
                                 + " would ever start it.");
+            }
+            if (step.boundary() != null) {
+                var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.BoundaryRules.violations(
+                        step.id(), step.type() == null ? null : step.type().name(),
+                        boundaryMapper.convertValue(step.boundary(), Object.class), allStepIds));
+                if (problems.isEmpty()) {
+                    for (int i = 0; i < step.boundary().size(); i++) {
+                        var boundary = step.boundary().get(i);
+                        if (boundary.onEvent() != null) {
+                            var where = "Step '" + step.id() + "' boundary '" + boundary.effectiveId(i) + "' onEvent";
+                            problems.addAll(eventTemplateProblems(boundary.onEvent().filter(),
+                                    boundary.onEvent().correlationKey(), boundary.onEvent().variables(), where));
+                        }
+                    }
+                }
+                if (!problems.isEmpty()) {
+                    throw new IllegalStateException(String.join("; ", problems) + ".");
+                }
             }
             if (StepType.PROCESS.equals(step.type())) {
                 boolean named = step.childWorkflowDefinitionId() != null && !step.childWorkflowDefinitionId().isBlank();

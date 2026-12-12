@@ -135,6 +135,10 @@ public class CancelChildProcessService {
             return null;
         }
         var executions = stepExecutionRepository.getObject().findByProcessId(parent.getId());
+        var interrupted = compensatingInterruption(stepExecution, executions);
+        if (interrupted != null) {
+            return interrupted;
+        }
         if (compensationService.rollsBack(parent, executions)) {
             return "its parent " + parent.getId() + " is rolling back";
         }
@@ -146,6 +150,36 @@ public class CancelChildProcessService {
             return "its branch in " + parent.getId() + " was abandoned by an END with compensateAbandoned";
         }
         return null;
+    }
+
+    /**
+     * Why a scope an interrupting boundary with {@code compensate} cut short is rolled back — the scope's
+     * own execution, or for a forEach scope one of its iterations, whose container the boundary cancelled —
+     * or null when no such boundary interrupted it.
+     */
+    private static String compensatingInterruption(StepExecution stepExecution, List<StepExecution> executions) {
+        if (!StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())) {
+            return null;
+        }
+        var scope = stepExecution;
+        if (stepExecution.isIteration()) {
+            scope = executions.stream().filter(e -> e.getId().equals(stepExecution.getParentExecutionId()))
+                    .findFirst().orElse(null);
+        } else {
+            // The saved copy carries the outcome; the stored one is read when only the id is in hand.
+            scope = stepExecution.getBoundaryOutcome() != null ? stepExecution : executions.stream()
+                    .filter(e -> e.getId().equals(stepExecution.getId())).findFirst().orElse(stepExecution);
+        }
+        if (scope == null || scope.getBoundaryOutcome() == null
+                || !scope.getBoundaryOutcome().startsWith(StepExecution.BOUNDARY_INTERRUPTED)) {
+            return null;
+        }
+        var boundaryId = scope.getBoundaryOutcome().substring(StepExecution.BOUNDARY_INTERRUPTED.length());
+        var boundary = io.mateu.workflow.domain.services.ScopeBoundaries.boundary(
+                pojoFromJson(scope.getStepJson(), Step.class), boundaryId);
+        return boundary != null && boundary.compensates()
+                ? "boundary '" + boundaryId + "' of " + scope.getStepId() + " interrupted it, with compensate"
+                : null;
     }
 
     /** A cancelled iteration of a forEach that fails fast, one of whose iterations failed for good. */

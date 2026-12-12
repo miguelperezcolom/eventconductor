@@ -168,7 +168,8 @@ public class CreateProcessUseCase {
         // places is a rule that holds in three of them after the fifth door is added.
         refuseIfCallerMayNotStart(workflowDefinition, command);
         AtomicInteger position = new AtomicInteger(1);
-        var stepExecutions = workflowDefinition.steps().stream()
+        // The definition's steps, then a watcher for each timer, message and event boundary of its scopes.
+        var stepExecutions = io.mateu.workflow.domain.services.ScopeBoundaries.withWatchers(workflowDefinition.steps()).stream()
                 .map(step -> StepExecution.create(step, command.processId(), position.getAndIncrement())).toList();
 
         stepExecutions.forEach(stepExecutionRepository::save);

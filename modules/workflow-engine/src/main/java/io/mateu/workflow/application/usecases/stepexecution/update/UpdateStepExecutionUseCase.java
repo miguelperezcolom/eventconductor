@@ -316,6 +316,10 @@ public class UpdateStepExecutionUseCase {
         var nonRetryable = (StepExecutionStatus.ERROR.equals(command.status()) || StepExecutionStatus.TIMEOUT.equals(command.status()))
                 && (command.nonRetryable() || io.mateu.workflow.worker.FailureMarkers.isNonRetryable(command.log()));
         execution.updateStatus(command.status(), nonRetryable);
+        // The business error code the failure carries (CODE or CODE: message), what a scope's error
+        // boundary matches; cleared when the step runs again or succeeds.
+        execution.recordFailureCode(StepExecutionStatus.ERROR.equals(command.status())
+                ? io.mateu.workflow.domain.services.ScopeBoundaries.codeOf(command.log()) : null);
         // A failure with retries left is parked for its retry here, in the same transaction that
         // records it, so no reader ever sees it as a final ERROR in between (see AutoRetryService).
         boolean reviewHoldsRetry = (execution.getStatus() == StepExecutionStatus.ERROR

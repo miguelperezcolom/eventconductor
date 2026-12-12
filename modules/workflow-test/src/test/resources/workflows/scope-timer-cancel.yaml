@@ -1,0 +1,20 @@
+id: scope-timer-cancel
+name: A deadline that only cancels (no compensation)
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar-proveedor, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      - { timer: PT2H, goTo: avisar-retraso }
+  - { id: avisar-retraso, type: ACTION, name: Tell the guest it is late, topic: avisar-retraso }
+  - { id: end, type: END, name: End, preconditionStepId: reservar }

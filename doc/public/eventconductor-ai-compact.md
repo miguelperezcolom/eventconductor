@@ -138,6 +138,7 @@ steps:
 | once per list item / poll / rework | `forEach` / `repeat` / `loopBack` (`maxIterations` required) |
 | sub-process | `PROCESS` `childWorkflowDefinitionId` or inline `steps:`, `outputVariables` |
 | several steps per list item (dynamic fork) | `PROCESS` + `forEach` + inline `steps:` (child def `<workflow>.<step>`) |
+| deadline / reminder / outside cancel / error handler on a GROUP of steps; undo only that group | scope: `PROCESS` (inline `steps:`) + `boundary: [{timer\|until\|message\|onEvent\|error, interrupting?, repeat?, compensate?, goTo}]` |
 | one-at-a-time per entity | `LOCK`/`UNLOCK` or `processLock` |
 | decision table | `RULE` `ruleId` |
 | debounce/throttle/singleton starts | `startPolicy` (definition or trigger) |
@@ -167,6 +168,20 @@ steps:
 | `CONTINUE_AS_NEW` | `continueAsNew: {version: same\|latest, variables}`; fresh run, same business key; nothing after it |
 | `DYNAMIC` | a worker injects steps at runtime (advanced) |
 | `END` | completes the process; `compensateAbandoned: true` undoes what the branches it cut short completed; `compensate: true` instead rolls the whole process back on purpose (→ `COMPENSATED`) |
+
+**Scopes (`boundary`, PROCESS only, 2.49)** — the child process is the scope:
+`boundary: [{id?, timer: PT2H | until: {...}, compensate: true, goTo: late}, {timer: PT30M, interrupting: false, repeat: true, goTo: remind},
+{message: {name: cancel-booking, correlation?: bookingId}, goTo: cancelled}, {onEvent: {destination, type, correlationKey}, message?: {correlation}, goTo: x},
+{error: [NO_AVAILABILITY, HTTP_409] | "*", goTo: alternatives}]`. Interrupting (default): the scope step → `CANCELLED`
+(`boundaryOutcome: interrupted:<id>`), its child tree cancelled (`compensate: true` → rolled back: completed compensable
+steps undone newest first, a forEach's completed iterations via `compensationStepId`; nothing outside), the flow goes on at
+`goTo`, steps after the scope do not run. `interrupting: false` (timer/message/event): `goTo` runs beside; `repeat` re-fires a
+timer. `error` catches the scope's failure code (TaskFailure code, `HTTP_ERROR`, `HTTP_<status>`, named HTTP error, `TIMEOUT`,
+`COMPENSATED` = END `compensate` inside, `CANCELLED`, `*`) after the step's retries; the process does not fail; codes propagate
+up through nested scopes/forEach. `goTo` steps need no preconditions. A message after the scope ended does nothing. Same
+correlation as WAIT_FOR_MESSAGE (default business key; `correlation` is JEXL, no `${}`). Rules (import + Maven plugin): PROCESS
+only, one trigger, `goTo` an existing other step, unique ids, `repeat` only non-interrupting `timer`, `compensate` only
+interrupting non-error, error codes upper case or `*`.
 
 **Step `input` / `output`** (ACTION, USER_TASK, RULE, PROCESS; optional, absent = all variables in, everything returned written):
 `input: { amount: "${booking.total}", currency: EUR }` — name → template (whole-value `${…}` keeps its type,
@@ -291,6 +306,7 @@ class BookingSagaTest {
   `sendMessage`, `publishEvent`, `update`, `updateWithStart`, `advanceTime`. Assertions (`WorkflowAssertions.assertThat`):
   `isCompleted/isCompensated/isFailed/isWaitingAt/hasPassedSteps/hasVariable/hasReplied/hasPublishedEvent`,
   `hasCompensated/hasCompensatedInOrder/hasNoCompensations`, `hasEscalated(step[, n])`,
+  scopes `hasInterruptedScope(step[, boundary])/hasNotInterruptedScope/hasCaughtScopeError(step, boundary)/hasFiredBoundary(step, boundary[, times])/hasCompensatedScope(step)`, `runtime.childrenOf(process, step)`,
   `iterations(step).hasSize/hasOnlyFailed/hasCompensated/iteration(index|label|item)`.
   Unique business key per test; don't run kit tests in parallel in one JVM.
 
