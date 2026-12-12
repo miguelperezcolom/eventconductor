@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.48.1] - 2026-12-12
+
 ### Added
 
 - **Keyboard zoom in the graph editor.** Cmd/Ctrl + (or =) zooms in, Cmd/Ctrl − zooms out and Cmd/Ctrl 0 fits the graph, about the centre of the view; the view bar gains − and + buttons. The component exposes `zoomIn()`, `zoomOut()` and `zoomToFit()` for hosts, and the IntelliJ plugin binds the shortcuts on the graph itself, where the IDE's expand/collapse would otherwise take them.
