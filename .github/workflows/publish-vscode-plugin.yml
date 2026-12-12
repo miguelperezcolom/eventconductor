@@ -1,15 +1,31 @@
 name: Publish VSCode plugin
 
-# Publishes plugins/vscode-eventconductor to the VS Code Marketplace.
-# Trigger: push a tag like `plugins-v0.1.0`, or run manually.
-# Required repo secret:
+# Publishes plugins/vscode-eventconductor to the VS Code Marketplace and to Open VSX
+# (the registry used by VSCodium, Cursor, Windsurf, Gitpod, Theia, ...).
+# The extension is packaged once and the same .vsix goes to both registries.
+# Trigger: push a tag like `plugins-v0.1.0`, or run manually (choosing the target, e.g. to
+# publish an already released version to Open VSX only).
+# Required repo secrets:
 #   VSCE_PAT — Azure DevOps Personal Access Token with scope "Marketplace > Manage",
 #              for the publisher named in package.json ("publisher").
+#   OVSX_PAT — Open VSX access token (https://open-vsx.org/user-settings/tokens) of an account
+#              that has signed the Eclipse publisher agreement. The namespace (= "publisher")
+#              is created on the first run if it does not exist. If the secret is missing,
+#              the Open VSX step is skipped with a warning instead of failing the release.
 on:
   push:
     tags:
       - 'plugins-v*'
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Where to publish'
+        type: choice
+        options:
+          - all
+          - vscode-marketplace
+          - open-vsx
+        default: all
 
 jobs:
   publish:
@@ -17,15 +33,33 @@ jobs:
     defaults:
       run:
         working-directory: plugins/vscode-eventconductor
+    env:
+      TARGET: ${{ inputs.target || 'all' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '20'
       - run: npm ci
-      # `vsce publish` runs the `vscode:prepublish` script (sync-assets + tsc) and publishes
+      # `vsce package` runs the `vscode:prepublish` script (sync-assets + tsc) and packages
       # the version in package.json. sync-assets copies the committed graph bundle from the repo.
+      - name: Package the extension
+        run: npx --yes @vscode/vsce package -o eventconductor.vsix
       - name: Publish to the VS Code Marketplace
-        run: npx --yes @vscode/vsce publish -p "$VSCE_PAT"
+        if: env.TARGET == 'all' || env.TARGET == 'vscode-marketplace'
+        run: npx --yes @vscode/vsce publish --packagePath eventconductor.vsix -p "$VSCE_PAT"
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      - name: Publish to Open VSX
+        if: env.TARGET == 'all' || env.TARGET == 'open-vsx'
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "::warning::OVSX_PAT is not set; skipping the Open VSX publication."
+            exit 0
+          fi
+          NAMESPACE=$(node -p "require('./package.json').publisher")
+          # Creating an existing namespace fails; that is fine.
+          npx --yes ovsx create-namespace "$NAMESPACE" -p "$OVSX_PAT" || true
+          npx --yes ovsx publish eventconductor.vsix -p "$OVSX_PAT"
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
