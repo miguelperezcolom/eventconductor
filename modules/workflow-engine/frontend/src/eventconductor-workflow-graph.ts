@@ -2453,6 +2453,13 @@ export class MateuWorkflowElk extends LitElement {
         if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
             return;
         }
+        // Cmd (macOS) / Ctrl: + (or =, the same key unshifted) zooms in, - out, 0 fits the graph.
+        if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+            const zoom = e.key === "+" || e.key === "=" || e.code === "NumpadAdd" ? () => this.zoomIn()
+                : e.key === "-" || e.key === "_" || e.code === "NumpadSubtract" ? () => this.zoomOut()
+                : e.key === "0" || e.code === "Numpad0" ? () => this.zoomToFit() : null;
+            if (zoom) { e.preventDefault(); e.stopPropagation(); zoom(); return; }
+        }
         if (e.key === "Escape" && this.pinnedId) {
             e.preventDefault();
             this.pinnedId = null;
@@ -3317,6 +3324,24 @@ export class MateuWorkflowElk extends LitElement {
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
     };
 
+    /**
+     * Zoom by a factor about the centre of the visible canvas, as the keyboard and the − / + buttons do
+     * (the wheel zooms about the cursor instead). Public so hosts can bind their own shortcuts: in
+     * IntelliJ, Cmd/Ctrl + / − are the IDE's expand/collapse and would never reach the page.
+     */
+    zoomBy(factor: number) {
+        const cx = this.viewW / 2, cy = this.viewH / 2;
+        const newK = this.clampZoom(this.zoomK * factor);
+        const sx = (cx - this.panX) / this.zoomK, sy = (cy - this.panY) / this.zoomK;
+        this.panX = cx - sx * newK; this.panY = cy - sy * newK;
+        this.zoomK = newK;
+        this.viewTouched = true;
+    }
+    zoomIn() { this.zoomBy(1.2); }
+    zoomOut() { this.zoomBy(1 / 1.2); }
+    /** Fit the whole graph in view (Cmd/Ctrl 0 and the fit button). */
+    zoomToFit() { this.fitToView(); }
+
     private onWheel = (e: WheelEvent) => {
         e.preventDefault();
         if (!this.svgEl) return;
@@ -4074,7 +4099,9 @@ export class MateuWorkflowElk extends LitElement {
             <div class="viewbar" @mousedown="${(e: MouseEvent) => e.stopPropagation()}">
                 ${sim}
                 ${heat}
-                <button class="vbtn" title="Fit graph to view" @click="${() => this.fitToView()}">${iconFit}</button>
+                <button class="vbtn" title="Zoom out (⌘− / Ctrl−)" aria-label="Zoom out" @click="${() => this.zoomOut()}">−</button>
+                <button class="vbtn" title="Zoom in (⌘+ / Ctrl+)" aria-label="Zoom in" @click="${() => this.zoomIn()}">+</button>
+                <button class="vbtn" title="Fit graph to view (⌘0 / Ctrl0)" @click="${() => this.fitToView()}">${iconFit}</button>
                 <button class="vbtn" title="Export the graph as SVG (light, on white)"
                         @click="${this.exportGraph}">${iconDownload}</button>
                 ${this.noExpand ? nothing : html`

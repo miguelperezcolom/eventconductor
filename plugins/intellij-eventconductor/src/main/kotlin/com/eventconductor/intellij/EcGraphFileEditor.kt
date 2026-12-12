@@ -1,6 +1,11 @@
 package com.eventconductor.intellij
 
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CustomShortcutSet
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.actionSystem.Shortcut
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
@@ -28,8 +33,11 @@ import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
 import java.beans.PropertyChangeListener
 import java.nio.charset.StandardCharsets
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.util.Base64
 import javax.swing.JComponent
+import javax.swing.KeyStroke
 
 /**
  * The graph half of the split editor: a JCEF browser hosting the shared workflow-graph web
@@ -100,6 +108,7 @@ class EcGraphFileEditor(
         }, browser.cefBrowser)
 
         document?.addDocumentListener(documentListener, this)
+        registerZoomShortcuts()
         browser.loadHTML(buildHtml())
     }
 
@@ -123,6 +132,28 @@ class EcGraphFileEditor(
     override fun deselectNotify() { if (pageReady) exec("window.__ecSetVisible && window.__ecSetVisible(false);") }
 
     private fun exec(js: String) = browser.cefBrowser.executeJavaScript(js, browser.cefBrowser.url, 0)
+
+    /**
+     * Cmd/Ctrl + (or =), − and 0 zoom the graph while it has the focus. Registered on the browser
+     * component, so they win over the IDE keymap there: Cmd/Ctrl + and − are the IDE's expand/collapse
+     * (and Cmd/Ctrl 0 nothing useful), and as global shortcuts they never reached the page.
+     */
+    private fun registerZoomShortcuts() {
+        val menu = if (System.getProperty("os.name").lowercase().contains("mac")) InputEvent.META_DOWN_MASK
+                   else InputEvent.CTRL_DOWN_MASK
+        fun bind(js: String, vararg keys: Pair<Int, Int>) {
+            val shortcuts: Array<Shortcut> = keys.map { (code, extra) -> KeyboardShortcut(KeyStroke.getKeyStroke(code, menu or extra), null) }.toTypedArray()
+            object : DumbAwareAction() {
+                override fun actionPerformed(e: AnActionEvent) {
+                    if (pageReady) exec("(function(g){ if (g && g.$js) g.$js(); })(document.querySelector('eventconductor-workflow-graph'));")
+                }
+            }.registerCustomShortcutSet(CustomShortcutSet(*shortcuts), browser.component, this)
+        }
+        bind("zoomIn", KeyEvent.VK_EQUALS to 0, KeyEvent.VK_PLUS to 0, KeyEvent.VK_EQUALS to InputEvent.SHIFT_DOWN_MASK,
+            KeyEvent.VK_ADD to 0)
+        bind("zoomOut", KeyEvent.VK_MINUS to 0, KeyEvent.VK_SUBTRACT to 0)
+        bind("zoomToFit", KeyEvent.VK_0 to 0, KeyEvent.VK_NUMPAD0 to 0)
+    }
 
     /** Dark vs light UI from the panel background luminance — avoids the removed isUnderDarcula(). */
     private fun isDarkTheme(): Boolean {
