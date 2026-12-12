@@ -23,6 +23,8 @@ tags:
 - description: "Failures waiting for an operator, grouped by definition, step and\
     \ error family."
   name: Incidents
+- description: The AsyncAPI 3.0 document of a workflow definition.
+  name: AsyncAPI export
 - description: "Tokens and cost of LLM_CALL, AGENT and any step whose worker reports\
     \ model usage."
   name: AI usage
@@ -66,6 +68,38 @@ paths:
       summary: Tokens and cost per definition and model
       tags:
       - AI usage
+  /workflow/api/asyncapi:
+    post:
+      description: "The definition as written (its asyncapi/openapi references resolved\
+        \ against specs, as on import). Nothing is deployed. format=yaml for YAML\
+        \ (default JSON)."
+      operationId: ofDocument
+      parameters:
+      - in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          default: json
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AsyncApiExportRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: The AsyncAPI 3.0 document of a workflow definition sent in the request
+      tags:
+      - AsyncAPI export
   /workflow/api/batch-operations:
     get:
       description: The most recent first.
@@ -308,6 +342,35 @@ paths:
       summary: "Update the process with a business key, starting it if there is none"
       tags:
       - Updates
+  /workflow/api/definitions/{id}/asyncapi:
+    get:
+      description: format=yaml for YAML (default JSON).
+      operationId: ofDeployed
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: format
+        required: false
+        schema:
+          type: string
+          default: json
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: string
+            application/yaml:
+              schema:
+                type: string
+          description: OK
+      summary: The AsyncAPI 3.0 document of a deployed workflow definition
+      tags:
+      - AsyncAPI export
   /workflow/api/events/received:
     get:
       operationId: received
@@ -2426,6 +2489,16 @@ components:
           format: int64
         workflowDefinitionId:
           type: string
+    AsyncApiExportRequest:
+      type: object
+      properties:
+        definition:
+          type: object
+          additionalProperties: {}
+        specs:
+          type: object
+          additionalProperties:
+            type: string
     BatchOperationFilter:
       type: object
       properties:

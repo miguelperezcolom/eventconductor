@@ -78,7 +78,8 @@ class EngineOpenApiSpecTest {
             io.mateu.workflow.infra.in.rest.BatchOperationRestController.class,
             io.mateu.workflow.infra.in.rest.SensitiveVariableRestController.class,
             io.mateu.workflow.infra.in.rest.ProcessUpdateController.class,
-            io.mateu.workflow.infra.in.rest.AiUsageRestController.class})
+            io.mateu.workflow.infra.in.rest.AiUsageRestController.class,
+            io.mateu.workflow.infra.in.rest.AsyncApiExportController.class})
     static class SpecApplication {
     }
 
@@ -114,7 +115,8 @@ class EngineOpenApiSpecTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(generated).contains("/workflow/api/processes").contains("/workflow/api/workers/activate")
                 .contains("X-Api-Key").contains("/workflow/api/test-runs")
-                .contains("/workflow/api/processes/{id}/graph").contains("/workflow/api/processes/{id}/children");
+                .contains("/workflow/api/processes/{id}/graph").contains("/workflow/api/processes/{id}/children")
+                .contains("/workflow/api/definitions/{id}/asyncapi").contains("/workflow/api/asyncapi");
 
         var spec = Path.of(SPEC);
         var normalised = normalise(generated);

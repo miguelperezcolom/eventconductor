@@ -56,6 +56,9 @@ class AsyncApiE2eTest extends AbstractE2eTest {
     @Autowired InboundEventService inbound;
     @Autowired io.mateu.workflow.application.usecases.directoryimport.ImportWorkflowDefinitionsFromDirectoryUseCase directoryImport;
 
+    @Autowired org.springframework.context.ApplicationContext context;
+    io.mateu.workflow.infra.in.rest.AsyncApiExportController export;
+
     void deploy(Path dir) throws Exception {
         Files.createDirectories(dir.resolve("specs"));
         Files.writeString(dir.resolve("specs/hotel-events.yaml"), EVENTS);
@@ -128,5 +131,31 @@ class AsyncApiE2eTest extends AbstractE2eTest {
             assertThat(receipt.detail()).contains("payload schema").contains("guest");
         });
         assertThat(processRepository.findByBusinessKey("asyncapi-receiver-R-2")).isEmpty();
+    }
+
+    @Test
+    void theExportReadsBackIntoTheSameDestinationsAndTypes(@TempDir Path dir) throws Exception {
+        deploy(dir);
+        var access = new io.mateu.workflow.infra.config.MessageApiProperties();
+        access.setAllowAnonymous(true);
+        // Not a web application here: the controller is built over the engine's own beans.
+        export = new io.mateu.workflow.infra.in.rest.AsyncApiExportController(definitions,
+                context.getBeanProvider(io.mateu.workflow.application.out.TaskContractRepository.class),
+                context.getBeanProvider(io.mateu.workflow.application.out.WorkflowDefinitionExpander.class), access);
+        var deployed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(export.ofDeployed(null, "asyncapi-sender", "json").getBody());
+        assertThat(deployed.path("asyncapi").asText()).isEqualTo("3.0.0");
+        assertThat(deployed.at("/operations/send/action").asText()).isEqualTo("send");
+        assertThat(deployed.at("/channels/e2e-loopback/x-eventconductor-destination").asText()).isEqualTo("e2e-loopback");
+        assertThat(deployed.at("/components/messages/com.acme.e2e.asyncapi.requested/name").asText())
+                .isEqualTo("com.acme.e2e.asyncapi.requested");
+
+        // A definition as written, its document attached: the same, nothing deployed.
+        var source = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper().readValue(
+                Files.readString(dir.resolve("asyncapi-receiver.ec.yaml")), Map.class);
+        @SuppressWarnings("unchecked")
+        var yaml = export.ofDocument(null, new io.mateu.workflow.infra.in.rest.AsyncApiExportController.AsyncApiExportRequest(
+                source, Map.of("specs/hotel-events.yaml", EVENTS)), "yaml").getBody();
+        assertThat(yaml).contains("asyncapi: \"3.0.0\"").contains("trigger-on-request").contains("action: \"receive\"")
+                .contains("required:").contains("guest");
     }
 }
