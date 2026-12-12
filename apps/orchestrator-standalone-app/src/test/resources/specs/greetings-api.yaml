@@ -1,0 +1,17 @@
+openapi: 3.0.3
+info: { title: Greetings, version: "1" }
+paths:
+  /greetings:
+    post:
+      operationId: greet
+      security: [ { key: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string } } }
+      responses:
+        "202": { description: Accepted }
+components:
+  securitySchemes:
+    key: { type: apiKey, in: header, name: X-Greeting-Key }
