@@ -20,7 +20,7 @@ import com.intellij.openapi.vfs.VirtualFile
 class FormFileEditorProvider : FileEditorProvider, DumbAware {
 
     override fun accept(project: Project, file: VirtualFile): Boolean =
-        file.extension?.equals("ecform", ignoreCase = true) == true
+        file.extension?.equals("ecform", ignoreCase = true) == true && Jcef.isAvailable
 
     override fun createEditor(project: Project, file: VirtualFile): FileEditor {
         val textEditor = TextEditorProvider.getInstance().createEditor(project, file) as TextEditor

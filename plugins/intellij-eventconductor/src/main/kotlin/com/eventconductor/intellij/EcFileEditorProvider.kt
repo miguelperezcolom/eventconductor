@@ -25,7 +25,7 @@ import com.intellij.openapi.vfs.VirtualFile
 class EcFileEditorProvider : FileEditorProvider, DumbAware {
 
     override fun accept(project: Project, file: VirtualFile): Boolean =
-        EcFiles.isWorkflow(file)
+        EcFiles.isWorkflow(file) && Jcef.isAvailable
 
     override fun createEditor(project: Project, file: VirtualFile): FileEditor {
         val textEditor = TextEditorProvider.getInstance().createEditor(project, file) as TextEditor
