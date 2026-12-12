@@ -317,3 +317,34 @@ export function withSetEntry(set: Record<string, unknown> | undefined, oldName: 
     if (!placed && name) next[name] = value;
     return Object.keys(next).length ? next : undefined;
 }
+
+/** A plain HTTP call's body as the panel shows it: a structured `body` as JSON, a `bodyTemplate` as it is. */
+export function httpBodyText(http: Record<string, unknown> | undefined): string {
+    if (http?.body !== undefined && http.body !== null) return JSON.stringify(http.body, null, 2);
+    return typeof http?.bodyTemplate === "string" ? http.bodyTemplate : "";
+}
+
+/**
+ * The body typed for a plain HTTP call. Empty removes both; text starting with `{` or `[` must be JSON and
+ * becomes the structured `body` (sent as JSON, its strings templates); anything else is a text `bodyTemplate`.
+ * The two are exclusive, so the one not chosen is cleared (undefined).
+ */
+export function parseHttpBody(text: string): {body?: unknown; bodyTemplate?: string} | {error: string} {
+    const trimmed = text.trim();
+    if (trimmed === "") return {body: undefined, bodyTemplate: undefined};
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try { return {body: JSON.parse(trimmed), bodyTemplate: undefined}; } catch {
+            return {error: "Not valid JSON. Quote templates (\"${amount}\"), or start with text to send a text body."};
+        }
+    }
+    return {body: undefined, bodyTemplate: text};
+}
+
+/** "200, 201" → [200, 201]; empty → undefined (any 2xx); anything but 100–599 integers is an error. */
+export function parseStatuses(text: string): {statuses: number[] | undefined} | {error: string} {
+    const parts = text.split(",").map(p => p.trim()).filter(Boolean);
+    if (!parts.length) return {statuses: undefined};
+    const statuses = parts.map(Number);
+    if (statuses.some(s => !Number.isInteger(s) || s < 100 || s > 599)) return {error: "HTTP statuses, comma-separated: 200, 201"};
+    return {statuses};
+}

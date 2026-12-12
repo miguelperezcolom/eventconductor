@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Plain HTTP calls in the graph editor.** An `HTTP_CALL` step without a connector operation was read-only in the panel ("Edit the http block in the YAML"). It now edits the request field by field: method, connection and path or URL, query and headers, the body (JSON, sent as JSON, or text as `bodyTemplate`; invalid JSON is flagged and not written), the output mapping, success statuses, `errorWhen` and the credential. The connector-operation select also offers **Plain HTTP call (no connector)**, which turns a connector step back into a plain call. In the console, the IntelliJ plugin and the VS Code extension.
+
 ## [2.47.1] - 2026-12-08
 
 ### Fixed
