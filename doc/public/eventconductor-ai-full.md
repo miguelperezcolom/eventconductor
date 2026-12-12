@@ -1229,6 +1229,22 @@ and rate-limit permits.
   answers `__pollResult` (items `{id, data}`, next cursor, truncated) — nothing marked seen, no process started.
   The IDE plugins put a ▶ on each step and on each trigger with `poll:` (a sample `cursor` instead of variables),
   with samples in `<name>.ec.samples.yaml`. Guide: guides/trying-a-step.
+  **Deploy a definition over HTTP** (`workflow.deployment.enabled`, default off): `PUT /workflow/api/definitions/{id}`
+  with the definition's YAML/JSON text → 201 new / 200 updated `{id, name, version, previousVersion, created, changed,
+  status}`, through the import pipeline (source validation, schema, connector expansion, task pinning, a new version
+  only when the content changed); 400 with `problems[]`, 400 when the document declares another `id`, 409 when a
+  directory/git source holds the id (deployed definitions live under provenance source `deployment-api`, which
+  imports never prune). `DELETE /workflow/api/definitions/{id}` archives a definition deployed through the API;
+  deploying it again reactivates it. Never anonymous: a named key `workflow.deployment.api-keys.<name>` (the key or
+  `{sha256}<hex>`, sent as `X-Api-Key`; deploy-only, not the engine API key), or an authenticated caller (HTTP Basic,
+  OAuth2 JWT) holding every `workflow.deployment.required-roles` and `required-scopes` (neither configured: keys
+  only); `workflow.deployment.allow-unidentified` only for the IDE's local engine on 127.0.0.1. An
+  `AUDIT deployment:` log line records who, id and version. Orchestrator app: extra Basic users
+  `eventconductor.security.users.<name>.password` (BCrypt hash only) and `.roles`; a JWT resource server when
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri` or `jwk-set-uri` is set (scopes from scope/scp, roles from
+  `workflow.security.claims.roles`). IDE: *EventConductor: Deploy to Engine*; remote authentication by API key,
+  Basic, OAuth2 login with PKCE (IntelliJ), OAuth2 client credentials or a pasted bearer token. Guide:
+  guides/deploying-definitions.
   **Integrations overview**: the iPaaS layer (credentials + OAuth2, connectors + generator + pack, polling,
   TRANSFORM, try a step) — guides/integrations; n8n nodes mapped to EC — guides/coming-from-n8n; complete
   examples (poll → TRANSFORM → connector calls → USER_TASK) — guides/integration-examples.

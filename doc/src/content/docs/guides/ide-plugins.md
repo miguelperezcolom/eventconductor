@@ -131,6 +131,11 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   workflow.http.connections.hotel.base-url=http://localhost:8080/fake/hotel
   workflow.http.connections.hotel.read-timeout=PT5S
   ```
+- **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)
+  publishes the file as it is in the editor on the local engine or the remote one, through the engine's
+  deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
+  (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
+  [Deploying Definitions over HTTP](/guides/deploying-definitions/).
 - **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included.
