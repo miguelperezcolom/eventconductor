@@ -8,7 +8,7 @@ import {
     missingRequired, outputRows, parseConnectorCatalogue, parseHttpBody, parseStatuses, withInput, withOutput, withSetEntry,
     MAPPED_STEP_TYPES, CONTEXT_NAMES, parseMappingValue, outputExpressionProblem, displayValue,
 } from "./dataMapping";
-import {openApiCatalogue} from "./specCatalogue";
+import {asyncApiCatalogue, openApiCatalogue} from "./specCatalogue";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
 //
@@ -103,7 +103,9 @@ interface WorkflowStep {
     /** REPLY only: a JEXL expression whose value is the reply. */
     replyExpression?: string;
     /** PUBLISH_EVENT only: the event to publish. */
-    event?: { destination?: string; type?: string; key?: string };
+    event?: { destination?: string; type?: string; key?: string;
+        /** An AsyncAPI document and the operation of it the step performs — destination, type and key on import. */
+        asyncapi?: string; operation?: string; payload?: unknown };
     /** HTTP_CALL only: the request to make. */
     http?: { connection?: string; url?: string; method?: string; path?: string;
         /** An OpenAPI document and the operation of it the step calls — expanded on import, like a connector. */
@@ -360,12 +362,23 @@ interface EventSource {
     openapi?: string;
     operationId?: string;
     variables?: Record<string, unknown>;
+    /** AsyncAPI: the document and its operation — destination, type and correlation filled in on import. */
+    asyncapi?: string;
+    operation?: string;
+}
+
+/** A copy without the members that are undefined or empty text. */
+function pruned<T extends Record<string, unknown>>(value: T): Partial<T> {
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) if (v !== undefined && v !== "") result[k] = v;
+    return result as Partial<T>;
 }
 
 /** A domain event in words — "com.acme.booking.created ← bookings". */
 function describeEventSource(source: EventSource | undefined): string {
     if (!source) return "";
     if (source.openapi) return "API " + (source.operationId || "?") + " ← " + source.openapi;
+    if (source.asyncapi && !(source.type && source.destination)) return (source.operation || "?") + " ← " + source.asyncapi;
     return (source.type || "event") + " ← " + (source.destination || "?");
 }
 
@@ -972,7 +985,7 @@ function badgeOf(step: WorkflowStep): string {
         case "REPLY": return "↩ " + (step.replyVariables && step.replyVariables.length
             ? step.replyVariables.join(", ") : step.replyExpression ? "expression"
             : step.replyTemplate !== undefined && step.replyTemplate !== null ? "template" : "REPLY");
-        case "PUBLISH_EVENT": return "📣 " + (step.event?.destination || "event")
+        case "PUBLISH_EVENT": return "📣 " + (step.event?.destination || step.event?.operation || "event")
             + (step.awaitReply ? " " + describeAwaitReply(step.awaitReply) : "");
         case "HTTP_CALL": return (step.http?.operation
                 ? "⧉ " + (step.http.operationTitle || step.http.operation)
@@ -5365,6 +5378,82 @@ export class MateuWorkflowElk extends LitElement {
     }
 
     /**
+     * An AsyncAPI document and one of its operations: the step's (or trigger's) destination, type and key or
+     * correlation are filled in from it on import, unless given. Lists the operations of the document (send ones
+     * first for a PUBLISH_EVENT, receive ones for a wait or trigger) and says what the import takes from the one picked.
+     */
+    private renderAsyncApiPicker(ro: boolean, value: {asyncapi?: string; operation?: string},
+                                 prefer: "send" | "receive", write: (patch: {asyncapi?: string; operation?: string}) => void,
+                                 key: string) {
+        if (ro && !value.asyncapi) return html`<input class="inp" readonly placeholder="none (destination and type in the YAML)"/>`;
+        if (value.asyncapi) this.requestSpecDocument(value.asyncapi);
+        const spec = value.asyncapi ? this.specDocuments[value.asyncapi] : undefined;
+        const operations = spec?.document ? asyncApiCatalogue(spec.document) : null;
+        const sending = (action: string) => action === "send" || action === "publish";
+        const ordered = operations ? [...operations].sort((a, b) =>
+            Number(sending(b.action) === (prefer === "send")) - Number(sending(a.action) === (prefer === "send"))) : null;
+        const picked = operations?.find(o => o.name === value.operation);
+        return html`<div class="map-table" data-asyncapi="${key}">
+            <div class="map-row"><input class="inp" ?readonly="${ro}" placeholder="specs/events.yaml (an AsyncAPI document)"
+                .value="${value.asyncapi ?? ""}"
+                @change="${ro ? nothing : (e: Event) => {
+                    const location = (e.target as HTMLInputElement).value.trim();
+                    write({asyncapi: location || undefined, operation: location ? value.operation : undefined});
+                    if (location) this.requestSpecDocument(location, true);
+                }}"/></div>
+            ${spec?.error ? html`<small class="field-problem">${spec.error}</small>` : nothing}
+            ${value.asyncapi ? html`<div class="map-row">${ro || !ordered ? html`<input class="inp" readonly placeholder="operation" .value="${value.operation ?? ""}"/>`
+                : html`<select class="inp" data-asyncapi-operation="${key}"
+                    @change="${(e: Event) => write({operation: (e.target as HTMLSelectElement).value || undefined})}">
+                    <option value="" ?selected="${!value.operation}" disabled>Choose an operation</option>
+                    ${ordered.map(o => html`<option value="${o.name}" ?selected="${o.name === value.operation}">
+                        ${o.action} ${o.name} — ${o.type ?? "?"} on ${o.destination ?? "?"}</option>`)}
+                </select>`}</div>` : nothing}
+            ${picked ? html`<small class="map-help">${picked.description ? picked.description + " · " : ""}destination ${picked.destination
+                ?? "— (the channel needs x-eventconductor-destination, or give one in the YAML)"} · type ${picked.type ?? "?"}${picked.correlation
+                ? " · correlation " + picked.correlation : ""}${picked.fields.length ? " · payload " + picked.fields.join(", ") : ""}${picked.reply
+                ? " · reply " + (picked.reply.type ?? "?") + " on " + (picked.reply.destination ?? "?") + " (fills an awaitReply)" : ""}</small>` : nothing}
+        </div>`;
+    }
+
+    /**
+     * The START panel's AsyncAPI triggers: each starts a process on a message of an operation of an AsyncAPI document
+     * (destination and type from it; the message's payload schema checks every event, and one that does not fit
+     * starts nothing). Document, operation and business key here; filter and variables in the YAML.
+     */
+    private renderAsyncApiTriggers(ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const triggers = this.wf.triggers ?? [];
+        const setTrigger = (index: number, patch: Partial<EventSource> | null) => {
+            const next = [...triggers];
+            if (patch === null) next.splice(index, 1);
+            else {
+                const merged: Record<string, unknown> = {...next[index], ...patch};
+                // An empty asyncapi stays: it is what keeps a trigger being written in this list.
+                for (const [k, v] of Object.entries(merged)) if (k !== "asyncapi" && (v === undefined || v === "")) delete merged[k];
+                if (merged.asyncapi === undefined) merged.asyncapi = "";
+                next[index] = merged as EventSource;
+            }
+            this.updateWf({triggers: next.length ? next : undefined} as Partial<WorkflowDefinition>);
+        };
+        const rows = triggers.map((t, i) => ({t, i})).filter(r => r.t.asyncapi !== undefined);
+        if (!rows.length && ro) return nothing;
+        return field("Message triggers (AsyncAPI)", html`
+            ${rows.map(({t, i}) => html`<div class="map-table" data-asyncapi-trigger="${t.id ?? i}">
+                <div class="map-row"><input class="inp" ?readonly="${ro}" placeholder="trigger id" .value="${t.id ?? ""}"
+                    @change="${ro ? nothing : (e: Event) => setTrigger(i, {id: (e.target as HTMLInputElement).value.trim()})}"/>
+                    ${ro ? nothing : html`<button type="button" class="map-del" title="Remove" @click="${() => setTrigger(i, null)}">✕</button>`}</div>
+                ${this.renderAsyncApiPicker(ro, t, "receive", patch => setTrigger(i, patch), "trigger-" + (t.id ?? i))}
+                <div class="map-row"><input class="inp" ?readonly="${ro}"
+                    placeholder="business key (default: <workflow>-<the message's correlation id>)"
+                    .value="${t.businessKey ?? ""}"
+                    @change="${ro ? nothing : (e: Event) => setTrigger(i, {businessKey: (e.target as HTMLInputElement).value})}"/></div>
+            </div>`)}
+            ${ro ? nothing : html`<button type="button" data-add-asyncapi-trigger
+                @click="${() => this.updateWf({triggers: [...triggers, {id: "message-" + (rows.length + 1), asyncapi: ""} as EventSource]} as Partial<WorkflowDefinition>)}">
+                + AsyncAPI trigger</button>`}`);
+    }
+
+    /**
      * HTTP_CALL without a connector operation: the request itself — method, a connection and path or a URL,
      * query and headers, the body, where the response goes, which statuses complete it and when one fails.
      * Every value is a template over the process variables; the output's are JEXL over {status, headers, body}.
@@ -5627,6 +5716,11 @@ export class MateuWorkflowElk extends LitElement {
                                    .value="${step.correlationExpression ?? ""}"
                                    @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {correlationExpression: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`)}
                     ` : nothing}
+                    ${step.type === "WAIT_FOR_MESSAGE" ? field("AsyncAPI operation", this.renderAsyncApiPicker(ro, step.onEvent ?? {}, "receive",
+                        patch => {
+                            const next = pruned({...(step.onEvent ?? {}), ...patch}) as EventSource;
+                            this.updateStep(step.id, {onEvent: Object.keys(next).length ? next : undefined});
+                        }, "wait-" + step.id)) : ""}
                     ${step.type === "WAIT_FOR_MESSAGE" && step.onEvent ? field("Event source", html`
                         <input class="inp" readonly title="Edit the onEvent block in the YAML"
                                .value="${describeEventWait(step.onEvent)}"/>`) : ""}
@@ -5737,17 +5831,22 @@ export class MateuWorkflowElk extends LitElement {
                     ${step.deadline ? field("Deadline", html`
                         <input class="inp" readonly title="Edit the deadline in the YAML"
                                .value="${describeMoment(step.deadline)}"/>`) : ""}
+                    ${step.type === "PUBLISH_EVENT" ? field("AsyncAPI operation", this.renderAsyncApiPicker(ro, step.event ?? {}, "send",
+                        patch => this.updateStep(step.id, {event: pruned({...(step.event ?? {}), ...patch}) as WorkflowStep["event"]}),
+                        "publish-" + step.id)) : ""}
                     ${step.type === "PUBLISH_EVENT" ? field("Event", html`
                         <input class="inp" readonly title="Edit the event block in the YAML"
-                               .value="${(step.event?.type || "") + " → " + (step.event?.destination || "")}"/>`) : ""}
+                               .value="${(step.event?.type || (step.event?.asyncapi ? "(from " + (step.event.operation || "?") + ")" : ""))
+                                   + " → " + (step.event?.destination || (step.event?.asyncapi ? "(from the document)" : ""))}"/>`) : ""}
                     ${(step.type === "HTTP_CALL" || step.type === "PUBLISH_EVENT") && step.awaitReply ? field("Awaits reply", html`
                         <input class="inp" readonly title="Edit the awaitReply block in the YAML"
                                .value="${describeAwaitReplyFully(step.awaitReply)}"/>`) : ""}
                     ${step.type === "START" ? this.renderOpenApiTriggers(ro, field) : ""}
-                    ${step.type === "START" && this.wf.triggers?.some(t => !t.openapi) ? field("Event triggers", html`
-                        <textarea class="inp" rows="${Math.min(4, this.wf.triggers.filter(t => !t.openapi).length)}" readonly
+                    ${step.type === "START" ? this.renderAsyncApiTriggers(ro, field) : ""}
+                    ${step.type === "START" && this.wf.triggers?.some(t => !t.openapi && t.asyncapi === undefined) ? field("Event triggers", html`
+                        <textarea class="inp" rows="${Math.min(4, this.wf.triggers.filter(t => !t.openapi && t.asyncapi === undefined).length)}" readonly
                                   title="Edit the triggers of the definition in the YAML"
-                                  .value="${this.wf.triggers.filter(t => !t.openapi).map(t => describeEventSource(t)
+                                  .value="${this.wf.triggers.filter(t => !t.openapi && t.asyncapi === undefined).map(t => describeEventSource(t)
                                       + (t.filter ? " · if " + t.filter : "")
                                       + (t.startPolicy ? " · " + describeStartPolicy(t.startPolicy) : "")).join("\n")}"></textarea>`) : ""}
                     ${["ACTION", "HTTP_CALL", "LLM_CALL", "RULE"].includes(step.type) ? field("Priority (0–100)", html`

@@ -176,3 +176,97 @@ export function openApiCatalogue(document: unknown): ConnectorCatalogueEntry | n
         description: typeof info.description === "string" ? info.description : undefined,
         authTypes: [...authTypes], operations};
 }
+
+/** One AsyncAPI operation as the pickers show it: what the import fills in from it. */
+export interface AsyncApiOperationEntry {
+    name: string;
+    /** send / receive (3.0); publish / subscribe (2.x). */
+    action: string;
+    /** The destination the import gives the step (x-eventconductor-destination, else the channel id), if it can. */
+    destination?: string;
+    /** The CloudEvents type (x-eventconductor-type, name, messageId or the message key). */
+    type?: string;
+    /** Where the message carries its correlation id, as the import renders it for a wait or trigger. */
+    correlation?: string;
+    /** The payload's top-level members, required first. */
+    fields: string[];
+    /** AsyncAPI 3: the operation's reply (fills an awaitReply). */
+    reply?: { destination?: string; type?: string };
+    description?: string;
+}
+
+const DESTINATION = /^[A-Za-z0-9._-]+$/;
+
+function asyncDestination(channel: Json, id: string): string | undefined {
+    const explicit = channel["x-eventconductor-destination"];
+    if (typeof explicit === "string" && explicit.trim()) return explicit.trim();
+    return DESTINATION.test(id) ? id : undefined;
+}
+
+function asyncMessage(doc: Json, node: unknown, key?: string): { type?: string; correlation?: string; fields: string[] } {
+    const message = deref(doc, node);
+    const type = [message["x-eventconductor-type"], message.name, message.messageId]
+        .find(v => typeof v === "string" && (v as string).trim()) as string | undefined ?? key;
+    let payload = obj(message.payload);
+    if (payload.schemaFormat && payload.schema) payload = obj(payload.schema);
+    const schema = deref(doc, payload);
+    const required = Array.isArray(schema.required) ? schema.required.map(String) : [];
+    const fields = [...new Set([...required, ...Object.keys(obj(schema.properties))])];
+    const location = String(deref(doc, message.correlationId).location ?? "");
+    const match = /^\$message\.(payload|header)#\/?(.*)$/.exec(location);
+    const path = match ? match[2].split("/").filter(Boolean) : [];
+    const correlation = path.length ? "${" + (match![1] === "header" ? "extensions." : "data.") + path.join(".") + "}" : undefined;
+    return {type, correlation, fields};
+}
+
+function refKey(node: unknown): string | undefined {
+    const ref = obj(node).$ref;
+    return typeof ref === "string" ? ref.slice(ref.lastIndexOf("/") + 1) : undefined;
+}
+
+/** The operations of an AsyncAPI 2.x or 3.0 document, the way the import reads them. */
+export function asyncApiCatalogue(document: unknown): AsyncApiOperationEntry[] {
+    const doc = obj(document);
+    const version = String(doc.asyncapi ?? "");
+    const result: AsyncApiOperationEntry[] = [];
+    if (version.startsWith("3.")) {
+        for (const [name, raw] of Object.entries(obj(doc.operations))) {
+            const op = deref(doc, raw);
+            const channelId = (refKey(op.channel) ?? "");
+            const channel = deref(doc, op.channel);
+            const first = (messages: unknown, channelNode: Json) => {
+                const list = Array.isArray(messages) ? messages : [];
+                if (list.length) return asyncMessage(doc, list[0], refKey(list[0]));
+                const [key, value] = Object.entries(obj(channelNode.messages))[0] ?? [];
+                return key ? asyncMessage(doc, value, key) : {fields: [] as string[]};
+            };
+            const message = first(op.messages, channel);
+            const entry: AsyncApiOperationEntry = {name, action: String(op.action ?? ""), destination: asyncDestination(channel, channelId),
+                type: message.type, correlation: message.correlation, fields: message.fields};
+            const reply = deref(doc, op.reply);
+            if (Object.keys(reply).length) {
+                const replyChannel = deref(doc, reply.channel);
+                const replyMessage = first(reply.messages, replyChannel);
+                entry.reply = {destination: asyncDestination(replyChannel, refKey(reply.channel) ?? ""), type: replyMessage.type};
+            }
+            if (typeof op.summary === "string") entry.description = op.summary;
+            else if (typeof op.description === "string") entry.description = op.description;
+            result.push(entry);
+        }
+    } else if (version.startsWith("2.")) {
+        for (const [channelId, raw] of Object.entries(obj(doc.channels))) {
+            const channel = deref(doc, raw);
+            for (const action of ["publish", "subscribe"]) {
+                const op = obj(channel[action]);
+                if (typeof op.operationId !== "string") continue;
+                let messageNode = deref(doc, op.message);
+                if (Array.isArray(messageNode.oneOf) && messageNode.oneOf.length) messageNode = deref(doc, messageNode.oneOf[0]);
+                const message = asyncMessage(doc, messageNode, refKey(op.message));
+                result.push({name: op.operationId, action, destination: asyncDestination(channel, channelId), type: message.type,
+                    correlation: message.correlation, fields: message.fields,
+                    description: typeof op.summary === "string" ? op.summary : undefined});
+            }
+        }
+    }
+    return result;
+}
