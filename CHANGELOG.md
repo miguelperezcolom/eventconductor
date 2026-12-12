@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Validation.** Requests are checked against the operation's parameters and body; a 400 lists every problem.
   - **Mapping.** The trigger's templates read `path`, `query`, `headers`, `body` and `idempotencyKey`. An `Idempotency-Key` header becomes the business key when the trigger gives none.
   - **Answer.** 202 with the process id. A `syncInvocation.enabled` definition answers with its `REPLY`, with the operation's success status, checked against the response schema. The START panel edits these triggers with an operation picker.
+- **AsyncAPI operations in events, waits and triggers.** `PUBLISH_EVENT` `event: { asyncapi: specs/events.yaml, operation, payload }`, `WAIT_FOR_MESSAGE` `onEvent: { asyncapi, operation }` and triggers `{ id, asyncapi, operation }` name an operation of an AsyncAPI 2.6 or 3.0 document, found where OpenAPI documents are.
+  - **Import.** Destination (the channel's `x-eventconductor-destination`, else its id), type (the message's `x-eventconductor-type`, `name`, `messageId` or key), key or correlation (the message's `correlationId`) and a trigger's business key are filled in, unless the step gives them. An AsyncAPI 3 operation's `reply` fills the step's `awaitReply`. Pinned with `asyncapiSha256`.
+  - **Checks.** A literal payload is checked against the message's schema on import. An AsyncAPI trigger checks every event's data against it: one that does not fit starts nothing, and its receipt is an `ERROR` listing the problems.
+  - **Editor.** An **AsyncAPI operation** picker on `PUBLISH_EVENT` and `WAIT_FOR_MESSAGE`, and **Message triggers (AsyncAPI)** in the START panel. The Maven plugin validates the written form.
+- **Export a workflow's AsyncAPI 3.0 document.** `GET /workflow/api/definitions/{id}/asyncapi` (deployed) and `POST /workflow/api/asyncapi` (a definition as written, its documents attached), the Maven goal `export-asyncapi` (`target/asyncapi/<id>.asyncapi.yaml`), and *EventConductor: Export AsyncAPI* in VS Code and IntelliJ. Publications are `send` operations (an `awaitReply` is their `reply`), triggers and waits are `receive`, and `ACTION` steps are `send` on `task.<topic>` with the task contract's input as payload. Guide: [AsyncAPI Events, Waits and Triggers](/guides/asyncapi/).
 
 ### Changed
 

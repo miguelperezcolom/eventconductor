@@ -259,3 +259,16 @@ mvn io.mateu.workflow:workflow-maven-plugin:generate-connector \
 | `allowInternalHosts` | `eventconductor.connector.allowInternalHosts` | `false` | Fetch from a host on a loopback, private or link-local address. |
 
 The same generator is a command line, `connector-generator-<version>-cli.jar` (`java -jar … --help`).
+
+## Exporting AsyncAPI: the `export-asyncapi` goal
+
+```bash
+mvn io.mateu.workflow:workflow-maven-plugin:export-asyncapi
+```
+
+Writes `target/asyncapi/<id>.asyncapi.yaml` (`eventconductor.asyncapi.outputDirectory`) for every workflow under
+`src/main/resources/workflows`, or only `-Deventconductor.asyncapi.workflow=<id>`. Event publications are `send`
+operations, triggers and waits are `receive`, and `ACTION` steps are `send` on `task.<topic>` with the task
+contract's input (from `src/main/resources/tasks`) as payload. An event, wait or trigger that leaves its destination
+and type to an AsyncAPI document is exported as a `$ref` to that document's operation. It runs in
+`process-resources` when bound in the POM. See [AsyncAPI Events, Waits and Triggers](/guides/asyncapi/).
