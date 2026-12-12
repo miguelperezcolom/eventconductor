@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A node can go above or left of the others in the graph editor.** Dragging stopped a node at the canvas' top and left edges (layout `x`/`y` were floored at 0), so a step could not be placed above the first one; the same floor applied to a step dropped from the palette. Layout coordinates are plain integers, negatives included, and the canvas follows the graph's bounds.
+
 ## [2.48.0] - 2026-12-12
 
 ### Added

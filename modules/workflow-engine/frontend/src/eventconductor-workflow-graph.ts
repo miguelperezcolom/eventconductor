@@ -2286,7 +2286,8 @@ export class MateuWorkflowElk extends LitElement {
         const {w, h} = sizeOf(type);
         this.positions = {
             ...this.positions,
-            [id]: {x: Math.max(0, at.x - w / 2), y: Math.max(0, at.y - h / 2)},
+            // Where it was dropped, even above or left of the other nodes: the canvas grows to its bounds.
+            [id]: {x: at.x - w / 2, y: at.y - h / 2},
         };
         this.elkPositioned.add(id);   // the author placed it — ELK must not move it
         this.selectedEdge = null;
@@ -2503,9 +2504,12 @@ export class MateuWorkflowElk extends LitElement {
     private onMouseMove = (e: MouseEvent) => {
         if (!this.draggingId || !this.svgEl) return;
         const pt = this.toSvgPoint(e);
+        // No floor at 0: a node can go above or left of where the graph started (layout x/y are plain
+        // integers, negatives included), and the canvas follows the graph's own bounds. Clamping here
+        // stopped a node at the top edge, so a step could not be put above the first one.
         const next = {
-            x: Math.max(0, pt.x - this.dragOffset.x),
-            y: Math.max(0, pt.y - this.dragOffset.y),
+            x: pt.x - this.dragOffset.x,
+            y: pt.y - this.dragOffset.y,
         };
         const pos = this.positions[this.draggingId];
         // A press that does not move the node (a click to select it) is not an arrangement.
