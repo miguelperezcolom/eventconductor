@@ -492,6 +492,9 @@ public class SpecValidator {
                 if (io.mateu.workflow.analysis.SpecTriggerRules.isOpenApi(triggerMap)) {
                     // An OpenAPI trigger: its document is read on import; here, only its shape.
                     violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.openApiViolations(triggerMap, where, true));
+                } else if (io.mateu.workflow.analysis.SpecTriggerRules.isAsyncApi(triggerMap)) {
+                    // An AsyncAPI trigger: destination and type may come from its document, on import.
+                    violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.asyncApiViolations(triggerMap, where));
                 } else if (triggerMap.get("operationId") != null) {
                     violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.strayOperationId(triggerMap, where));
                 } else if (poll != null && !poll.isNull()) {
@@ -745,8 +748,13 @@ public class SpecValidator {
             if (onEvent != null && onEvent.isObject()) {
                 String where = "Step '" + id + "' onEvent";
                 violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.onEventPlacementViolations(id, type, true));
-                violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.sourceViolations(
-                        text(onEvent, "destination"), text(onEvent, "type"), where));
+                if (isSet(text(onEvent, "asyncapi"))) {
+                    // Destination, type and correlation key come from the AsyncAPI operation on import.
+                    if (!isSet(text(onEvent, "operation"))) violations.add(where + ": asyncapi needs the operation the message comes from");
+                } else {
+                    violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.sourceViolations(
+                            text(onEvent, "destination"), text(onEvent, "type"), where));
+                }
                 checkEventReading(onEvent, "correlationKey", where, violations);
             }
             // awaitReply: the engine's own rules (definition-analysis), then its expression and templates.
@@ -754,12 +762,18 @@ public class SpecValidator {
             boolean hasAwaitReply = awaitReply != null && awaitReply.isObject();
             JsonNode replyEvent = hasAwaitReply ? awaitReply.get("onEvent") : null;
             boolean hasReplyEvent = replyEvent != null && replyEvent.isObject();
-            violations.addAll(io.mateu.workflow.analysis.AwaitReplyRules.violations(id, type, hasAwaitReply,
-                    hasAwaitReply ? text(awaitReply, "messageName") : null,
-                    hasAwaitReply ? text(awaitReply, "correlationExpression") : null,
-                    hasReplyEvent,
-                    hasReplyEvent ? text(replyEvent, "destination") : null,
-                    hasReplyEvent ? text(replyEvent, "type") : null));
+            JsonNode stepEvent = step.get("event");
+            boolean replyFromAsyncApi = hasAwaitReply && stepEvent != null && isSet(text(stepEvent, "asyncapi"));
+            if (replyFromAsyncApi) {
+                // An AsyncAPI 3 operation's reply fills the awaitReply on import, where the engine checks the result.
+            } else {
+                violations.addAll(io.mateu.workflow.analysis.AwaitReplyRules.violations(id, type, hasAwaitReply,
+                        hasAwaitReply ? text(awaitReply, "messageName") : null,
+                        hasAwaitReply ? text(awaitReply, "correlationExpression") : null,
+                        hasReplyEvent,
+                        hasReplyEvent ? text(replyEvent, "destination") : null,
+                        hasReplyEvent ? text(replyEvent, "type") : null));
+            }
             if (hasAwaitReply) {
                 String replyCorrelation = text(awaitReply, "correlationExpression");
                 if (isSet(replyCorrelation)) {
@@ -792,6 +806,9 @@ public class SpecValidator {
             checkUserTask(step, id, type, ids, violations);
             JsonNode event = step.get("event");
             if (event != null && event.isObject()) {
+                if (isSet(text(event, "asyncapi")) && !isSet(text(event, "operation"))) {
+                    violations.add("Step '" + id + "' event: asyncapi needs the operation the step performs");
+                }
                 checkTemplate(event.get("payload"), "step '" + id + "' event.payload", violations);
                 checkTemplate(event.get("payloadTemplate"), "step '" + id + "' event.payloadTemplate", violations);
                 checkTemplate(event.get("key"), "step '" + id + "' event.key", violations);

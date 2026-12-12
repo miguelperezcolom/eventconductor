@@ -136,6 +136,10 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
   (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
   [Deploying Definitions over HTTP](/guides/deploying-definitions/).
+- **Export AsyncAPI** — *EventConductor: Export AsyncAPI* (editor, tab and project-view menus, *Tools*; in
+  VS Code, the command palette and explorer) opens the workflow's AsyncAPI 3.0 document, made by the engine from
+  the editor's text and the AsyncAPI/OpenAPI documents it names. Nothing is deployed. See
+  [AsyncAPI Events, Waits and Triggers](/guides/asyncapi/).
 - **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included.

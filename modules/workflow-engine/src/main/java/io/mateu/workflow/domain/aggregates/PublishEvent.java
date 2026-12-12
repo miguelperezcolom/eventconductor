@@ -1,5 +1,7 @@
 package io.mateu.workflow.domain.aggregates;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.List;
 
 /**
@@ -23,8 +25,25 @@ public record PublishEvent(
         Object payload,
         String payloadTemplate,
         List<String> payloadVariables,
-        String format
+        String format,
+        /** An AsyncAPI document whose send {@code operation} this step performs: destination, type and key come from it. */
+        @JsonInclude(JsonInclude.Include.NON_NULL) String asyncapi,
+        /** The operation (AsyncAPI 3) or operationId (2.x) of {@code asyncapi}. */
+        @JsonInclude(JsonInclude.Include.NON_NULL) String operation,
+        /** Set on import: SHA-256 of the AsyncAPI document's canonical JSON. */
+        @JsonInclude(JsonInclude.Include.NON_NULL) String asyncapiSha256
 ) {
+
+    public PublishEvent(String destination, String type, String key, Object payload, String payloadTemplate,
+                        List<String> payloadVariables, String format) {
+        this(destination, type, key, payload, payloadTemplate, payloadVariables, format, null, null, null);
+    }
+
+    /** The same event with what the AsyncAPI operation says filled in (expanded on import). */
+    public PublishEvent fromAsyncApi(String newDestination, String newType, String newKey, String sha256) {
+        return new PublishEvent(newDestination, newType, newKey, payload, payloadTemplate, payloadVariables, format,
+                asyncapi, operation, sha256);
+    }
 
     /** How many of the three payload sources are declared (at most one is allowed). */
     public int payloadSources() {

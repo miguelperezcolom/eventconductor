@@ -176,6 +176,17 @@ export class EngineClient {
     return result;
   }
 
+  /**
+   * POST /workflow/api/asyncapi — the AsyncAPI 3.0 document of a definition as written (its asyncapi/openapi
+   * references resolved against `specs`, as on import). Nothing is deployed.
+   */
+  async exportAsyncApi(definition: unknown, specs: Record<string, string>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if (!definition || typeof definition !== "object" || Array.isArray(definition)) throw new Error("The workflow must be a YAML or JSON object.");
+    const result = await this.request<Record<string, unknown>>("POST", "asyncapi", { definition, specs }, signal);
+    if (typeof result?.asyncapi !== "string" || !result.asyncapi.startsWith("3.")) throw new EngineError("The engine did not return an AsyncAPI 3 document.");
+    return result;
+  }
+
   private async authorization(): Promise<string | undefined> {
     if (this.credentials.oauth2) return `Bearer ${await clientCredentialsToken(this.credentials.oauth2)}`;
     return this.credentials.authorization;
@@ -240,6 +251,8 @@ export class EngineClient {
               : "The engine refused the try. The connection's identity needs a role listed in workflow.try.required-roles.", status));
           } else if (status === 404 && (path === "try/step" || path === "try/poll")) {
             finish(new EngineError("Trying a step is unavailable. Update the engine and enable workflow.try.enabled=true on a development engine.", status));
+          } else if (status === 404 && path === "asyncapi") {
+            finish(new EngineError("The engine has no AsyncAPI export: update it to EventConductor 2.49 or later.", status));
           } else if (status === 429) {
             finish(new EngineError(typeof result?.detail === "string" ? result.detail : "Too many requests: wait a minute and try again.", status));
           } else if (status === 401 || status === 403) {

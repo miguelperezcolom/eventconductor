@@ -52,3 +52,37 @@ test("identifiers follow the generator", () => {
   assert.equal(identifier("2fa"), "_2fa");
   assert.equal(identifier("ok_name"), "ok_name");
 });
+
+const { asyncApiCatalogue } = require('./support/componentDeps.cjs')('./specCatalogue');
+
+test('an AsyncAPI 3 document lists its operations with destination, type, correlation and reply', () => {
+  const doc = {
+    asyncapi: '3.0.0',
+    channels: {
+      requests: { address: 'hotel.requests', messages: { requested: { $ref: '#/components/messages/Requested' } } },
+      'hotel/replies': { 'x-eventconductor-destination': 'replies', messages: { done: { name: 'com.acme.done', payload: { type: 'object' } } } },
+    },
+    operations: {
+      ask: { action: 'send', summary: 'Ask', channel: { $ref: '#/channels/requests' },
+        reply: { channel: { $ref: '#/channels/hotel~1replies' } } },
+      'onReply': { action: 'receive', channel: { $ref: '#/channels/hotel~1replies' } },
+    },
+    components: { messages: { Requested: { name: 'com.acme.requested', correlationId: { location: '$message.payload#/requestId' },
+      payload: { type: 'object', required: ['requestId'], properties: { guest: { type: 'string' }, requestId: { type: 'string' } } } } } },
+  };
+  const [ask, onReply] = asyncApiCatalogue(doc);
+  assert.deepEqual(ask, { name: 'ask', action: 'send', destination: 'requests', type: 'com.acme.requested',
+    correlation: '${data.requestId}', fields: ['requestId', 'guest'], reply: { destination: 'replies', type: 'com.acme.done' }, description: 'Ask' });
+  assert.equal(onReply.destination, 'replies');
+  assert.equal(onReply.type, 'com.acme.done');
+});
+
+test('an AsyncAPI 2.6 document lists operations by operationId; a channel that is no destination has none', () => {
+  const [op] = asyncApiCatalogue({ asyncapi: '2.6.0', channels: { 'guest/in': { subscribe: { operationId: 'checkedIn',
+    message: { messageId: 'GuestCheckedIn', correlationId: { location: '$message.header#/stay' } } } } } });
+  assert.equal(op.name, 'checkedIn');
+  assert.equal(op.destination, undefined);
+  assert.equal(op.type, 'GuestCheckedIn');
+  assert.equal(op.correlation, '${extensions.stay}');
+  assert.deepEqual(asyncApiCatalogue({ openapi: '3.1.0' }), []);
+});

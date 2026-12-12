@@ -54,6 +54,34 @@ public final class SpecTriggerRules {
         return problems;
     }
 
+    /** Whether the trigger (as a map) names an AsyncAPI operation. */
+    public static boolean isAsyncApi(Map<?, ?> trigger) {
+        return trigger != null && trigger.get("asyncapi") != null;
+    }
+
+    /**
+     * An AsyncAPI trigger's problems as written: the document and its operation are named, and it neither polls nor
+     * names an OpenAPI operation. Destination and type may be left to the document (they are filled in on import).
+     */
+    public static List<String> asyncApiViolations(Map<?, ?> trigger, String where) {
+        var problems = new ArrayList<String>();
+        var prefix = where + ": ";
+        if (!(trigger.get("asyncapi") instanceof String document) || document.isBlank()) {
+            problems.add(prefix + "asyncapi must name the document (a path next to the workflow file, or an https URL)");
+        }
+        if (!(trigger.get("operation") instanceof String operation) || operation.isBlank()) {
+            problems.add(prefix + "an AsyncAPI trigger needs the operation whose messages start the process");
+        }
+        for (var field : List.of("poll", "openapi", "operationId")) {
+            if (trigger.get(field) != null) problems.add(prefix + "'" + field + "' cannot be set on an AsyncAPI trigger");
+        }
+        var id = trigger.get("id");
+        if (id != null && !EventTriggerRules.isValidId(String.valueOf(id))) {
+            problems.add(prefix + "'" + id + "' is not a valid trigger id");
+        }
+        return problems;
+    }
+
     /** An operationId without its document. */
     public static List<String> strayOperationId(Map<?, ?> trigger, String where) {
         return trigger.get("operationId") != null && trigger.get("openapi") == null

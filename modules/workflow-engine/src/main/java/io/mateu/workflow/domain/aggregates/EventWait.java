@@ -29,9 +29,24 @@ import java.util.Map;
  *                       means the top-level members of {@code data}; empty means none
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@JsonPropertyOrder({"destination", "type", "correlationKey", "filter", "variables"})
+@JsonPropertyOrder({"asyncapi", "operation", "destination", "type", "correlationKey", "filter", "variables", "asyncapiSha256"})
 public record EventWait(String destination, String type, String correlationKey, String filter,
-                        Map<String, Object> variables) {
+                        Map<String, Object> variables,
+                        /** An AsyncAPI document whose receive operation this wait is for: destination, type and correlation from it. */
+                        String asyncapi,
+                        /** The operation (AsyncAPI 3) or operationId (2.x) of {@code asyncapi}. */
+                        String operation,
+                        /** Set on import: SHA-256 of the AsyncAPI document's canonical JSON. */
+                        String asyncapiSha256) {
+
+    public EventWait(String destination, String type, String correlationKey, String filter, Map<String, Object> variables) {
+        this(destination, type, correlationKey, filter, variables, null, null, null);
+    }
+
+    /** The same wait with what the AsyncAPI operation says filled in (expanded on import). */
+    public EventWait fromAsyncApi(String newDestination, String newType, String newCorrelationKey, String sha256) {
+        return new EventWait(newDestination, newType, newCorrelationKey, filter, variables, asyncapi, operation, sha256);
+    }
 
     public EventWait {
         destination = destination == null ? null : destination.trim();
@@ -39,5 +54,7 @@ public record EventWait(String destination, String type, String correlationKey, 
         correlationKey = correlationKey == null || correlationKey.isBlank() ? null : correlationKey;
         filter = filter == null || filter.isBlank() ? null : filter;
         variables = variables == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(variables));
+        asyncapi = asyncapi == null || asyncapi.isBlank() ? null : asyncapi.trim();
+        operation = operation == null || operation.isBlank() ? null : operation.trim();
     }
 }

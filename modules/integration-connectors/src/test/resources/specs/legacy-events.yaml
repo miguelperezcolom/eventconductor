@@ -1,0 +1,15 @@
+asyncapi: 2.6.0
+info: { title: Legacy, version: "1" }
+channels:
+  guest/checked-in:
+    x-eventconductor-destination: checkins
+    subscribe:
+      operationId: guestCheckedIn
+      message:
+        messageId: GuestCheckedIn
+        correlationId: { location: "$message.payload#/stay/id" }
+        payload: { type: object, properties: { stay: { type: object, properties: { id: { type: string } } } } }
+  plain/channel:
+    publish:
+      operationId: badChannel
+      message: { name: x, payload: { type: object } }

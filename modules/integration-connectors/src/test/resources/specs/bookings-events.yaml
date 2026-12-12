@@ -1,0 +1,56 @@
+asyncapi: 3.0.0
+info: { title: Booking events, version: "1" }
+channels:
+  booking-requests:
+    address: hotel.booking.requests
+    messages:
+      requested: { $ref: "#/components/messages/BookingRequested" }
+  booking-replies:
+    address: hotel.booking.replies
+    messages:
+      confirmed: { $ref: "#/components/messages/BookingConfirmed" }
+  roomChanges:
+    address: hotel/rooms/changed
+    x-eventconductor-destination: room-changes
+    messages:
+      changed: { $ref: "#/components/messages/RoomChanged" }
+operations:
+  requestBooking:
+    action: send
+    channel: { $ref: "#/channels/booking-requests" }
+    messages: [ { $ref: "#/channels/booking-requests/messages/requested" } ]
+    reply:
+      channel: { $ref: "#/channels/booking-replies" }
+      messages: [ { $ref: "#/channels/booking-replies/messages/confirmed" } ]
+  onBookingRequested:
+    action: receive
+    channel: { $ref: "#/channels/booking-requests" }
+  onRoomChanged:
+    action: receive
+    channel: { $ref: "#/channels/roomChanges" }
+components:
+  messages:
+    BookingRequested:
+      name: com.acme.booking.requested
+      correlationId: { location: "$message.payload#/bookingId" }
+      payload: { $ref: "#/components/schemas/BookingRequest" }
+    BookingConfirmed:
+      name: com.acme.booking.confirmed
+      correlationId: { location: "$message.payload#/bookingId" }
+      payload:
+        type: object
+        required: [bookingId, room]
+        properties: { bookingId: { type: string }, room: { type: string } }
+    RoomChanged:
+      x-eventconductor-type: com.acme.room.changed
+      correlationId: { location: "$message.header#/roomId" }
+      payload: { type: object }
+  schemas:
+    BookingRequest:
+      type: object
+      required: [bookingId, guest, nights]
+      additionalProperties: false
+      properties:
+        bookingId: { type: string }
+        guest: { type: string }
+        nights: { type: integer, minimum: 1 }

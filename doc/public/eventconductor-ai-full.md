@@ -1229,6 +1229,18 @@ and rate-limit permits.
   `idempotencyKey`; no businessKey + `Idempotency-Key` → `<wf>-api-<trigger>-<hash>`. 202 + processId, or for a
   `syncInvocation.enabled` definition its REPLY with the operation's success status (502 if outside the response
   schema; 202 past the deadline).
+  **AsyncAPI** (same module, AsyncAPI 2.6/3.0): `event: { asyncapi: specs/events.yaml, operation: requestX, payload }`
+  (PUBLISH_EVENT), `onEvent: { asyncapi, operation }` (waits) and `triggers: [{ id, asyncapi, operation, businessKey?,
+  variables? }]` are filled in on import: destination = channel `x-eventconductor-destination` or its id (must be a
+  valid destination name), type = message `x-eventconductor-type`/`name`/`messageId`/key, key/correlation from
+  `correlationId` (`$message.payload#/x` → `${data.x}`, header → `${extensions.x}`), trigger businessKey
+  `<wf>-${data.<correlation>}`; an AsyncAPI 3 `reply` fills `awaitReply` (onEvent, messageName, correlationExpression).
+  Own fields win; pinned with `asyncapiSha256`. A literal payload is checked against the message schema on import;
+  a trigger keeps `messageSchema` and an event whose data does not fit starts nothing (ERROR receipt).
+  **AsyncAPI export**: `GET /workflow/api/definitions/{id}/asyncapi[?format=yaml]`, `POST /workflow/api/asyncapi`
+  `{definition, specs}`, Maven `export-asyncapi` (→ `target/asyncapi/<id>.asyncapi.yaml`), IDE *Export AsyncAPI*:
+  PUBLISH_EVENT → send (awaitReply → reply), triggers/waits → receive, ACTION → send on `task.<topic>` with the
+  task contract's input. Guide: guides/asyncapi.
   **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
   users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
   user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),

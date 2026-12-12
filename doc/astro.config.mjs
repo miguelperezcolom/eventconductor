@@ -148,6 +148,7 @@ export default defineConfig({
 						{ label: 'Connectors', slug: 'guides/connectors' },
 						{ label: 'Connector Pack', slug: 'guides/connector-pack' },
 						{ label: 'OpenAPI Steps and Triggers', slug: 'guides/openapi-steps' },
+						{ label: 'AsyncAPI Events and Triggers', slug: 'guides/asyncapi' },
 						{ label: 'Polling Triggers', slug: 'guides/polling-triggers' },
 					],
 				},
