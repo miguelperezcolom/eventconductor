@@ -52,6 +52,33 @@ public final class HttpCallRules {
             return problems;
         }
         commonProblems(http, where, problems);
+        if (set(http.get("openapi")) || set(http.get("operationId"))) {
+            if (!set(http.get("openapi"))) {
+                problems.add(where + " operationId is only for an openapi operation: name the document in openapi.");
+            } else if (!set(http.get("operationId"))) {
+                problems.add(where + " openapi '" + http.get("openapi") + "' needs the operationId to call.");
+            }
+            if (set(http.get("operation"))) {
+                problems.add(where + " names both a connector operation and an openapi operation: keep one.");
+            }
+        }
+        if (isUnexpandedOpenApi(http)) {
+            for (var field : OPERATION_FIELDS) {
+                if (http.get(field) != null) {
+                    problems.add(where + " calls openapi operation '" + http.get("operationId") + "', which defines "
+                            + field + ": remove it from the step.");
+                }
+            }
+            if (http.get("input") != null && !(http.get("input") instanceof Map<?, ?>)) {
+                problems.add(where + " input must be a map of the operation's parameter and body names to values (templates).");
+            }
+            if (!sourceForm) {
+                problems.add(where + " calls openapi operation '" + http.get("operationId") + "' of " + http.get("openapi")
+                        + ", which was not expanded: put integration-connectors on the engine's classpath (openapi"
+                        + " operations are expanded into the request when the definition is imported).");
+            }
+            return problems;
+        }
         if (isUnexpandedOperation(http)) {
             var operation = String.valueOf(http.get("operation"));
             if (!OPERATION_REFERENCE.matcher(operation).matches()) {
@@ -165,6 +192,11 @@ public final class HttpCallRules {
                 });
             }
         }
+    }
+
+    /** A step that names an OpenAPI operation ({@code openapi} + {@code operationId}) not expanded into a request yet. */
+    public static boolean isUnexpandedOpenApi(Map<?, ?> http) {
+        return http != null && set(http.get("openapi")) && !set(http.get("url")) && !set(http.get("path"));
     }
 
     /** A step that names a connector operation and has not been expanded into a request yet. */

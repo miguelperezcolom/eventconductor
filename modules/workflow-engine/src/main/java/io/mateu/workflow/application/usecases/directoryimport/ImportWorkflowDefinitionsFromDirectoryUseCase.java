@@ -264,11 +264,14 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
             return;
         }
 
-        var definition = importDocument(node, fileName, () -> {
-            var derivedId = DerivedIds.forFile(repoRoot, file);
-            DerivedIds.refuseIfTaken(derivedId, declaredIds, importedIds);
-            return derivedId;
-        });
+        // The file's folder and the source's root, for what the definition refers to (openapi:/asyncapi: specs).
+        var definition = io.mateu.workflow.application.out.ImportContext.with(
+                new io.mateu.workflow.application.out.ImportContext(repoRoot, file.getParent(), null),
+                () -> importDocument(node, fileName, () -> {
+                    var derivedId = DerivedIds.forFile(repoRoot, file);
+                    DerivedIds.refuseIfTaken(derivedId, declaredIds, importedIds);
+                    return derivedId;
+                }));
         // Every definition is prune-tracked now. It used to be only those with an explicit id,
         // because a generated one changed on every import and could not be reconciled with anything
         // — which is the same reason they piled up.

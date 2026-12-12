@@ -1239,6 +1239,29 @@
             "input": {
               "type": ["object", "null"],
               "description": "Named values (templates over the process). With a connector operation, its inputs. When present, the request's own templates are rendered over these inputs only; an input that renders to null leaves its body member, query parameter or header out."
+            },
+            "openapi": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "An OpenAPI 3.x document (YAML or JSON) whose operationId this step calls: a path relative to the definition's file (specs/rumbo.yaml), to workflow.specs.directories or to classpath specs/, or an https URL. Expanded on import into the request, like a connector operation; input names are the operation's parameters and body properties, output values may name the response's top-level properties. Leave method, url, path, query, headers and body out; connection (base URL instead of the document's server), auth, input, output, retryOn, successStatus, errorWhen and errors stay yours."
+            },
+            "operationId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "With openapi: the operationId of the operation to call."
+            },
+            "openapiSha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Set on import by the openapi expansion: the SHA-256 of the document, so a changed document is a new definition version. Not written by hand."
             }
           }
         },

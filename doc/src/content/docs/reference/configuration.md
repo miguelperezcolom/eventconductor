@@ -573,6 +573,15 @@ See [Connectors](/guides/connectors/).
 | `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
 | `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
 
+### OpenAPI / AsyncAPI documents (`workflow.specs.*`, in the engine with `integration-connectors`)
+
+See [OpenAPI Operations as Steps](/guides/openapi-steps/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.specs.directories` | — | Directories searched for `openapi:` / `asyncapi:` references, after the workflow file's own folder and before `classpath:specs/`. |
+| `workflow.specs.allow-urls` | `true` | Allow `https://` references, fetched with the connector generator's SSRF guard. |
+
 ### Polling triggers (`workflow.poll.*`, in the engine with `integration-polling`)
 
 See [Polling Triggers](/guides/polling-triggers/).

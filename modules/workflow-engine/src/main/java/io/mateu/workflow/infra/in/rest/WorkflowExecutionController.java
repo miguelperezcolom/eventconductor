@@ -70,8 +70,16 @@ public class WorkflowExecutionController {
         this.expanders = expanders;
     }
 
+    /**
+     * @param specs the OpenAPI / AsyncAPI documents the definition refers to ({@code openapi:}, {@code asyncapi:}),
+     *              by the reference it uses, as the IDE read them next to the file; optional
+     */
     public record TestRunRequest(String runId, @Schema(type = "object") Map<String, Object> definition,
-                                 Map<String, Object> variables) {}
+                                 Map<String, Object> variables, Map<String, String> specs) {
+        public TestRunRequest(String runId, Map<String, Object> definition, Map<String, Object> variables) {
+            this(runId, definition, variables, null);
+        }
+    }
 
     public record GraphView(ProcessApi.ProcessView process, boolean testRun, String parentProcessId,
                             @Schema(type = "object", description = "Frozen graph topology; request, credential and prompt blocks are omitted.")
@@ -111,9 +119,15 @@ public class WorkflowExecutionController {
         definition = definition.withSteps(definition.steps().stream()
                 .map(step -> step.withWorkflowDefinitionId(definitionId)).toList());
         if (expanders != null) {
+            var specs = body.specs() == null ? Map.<String, String>of() : body.specs();
+            if (specs.size() > 20) throw new IllegalArgumentException("At most 20 specs can be attached to a test run.");
+            specs.forEach((location, text) -> InputLimits.checkText(String.valueOf(text), "spec " + location));
             try {
-                definition = io.mateu.workflow.application.out.WorkflowDefinitionExpander.expandAll(definition,
-                        expanders.orderedStream());
+                var unexpanded = definition;
+                definition = io.mateu.workflow.application.out.ImportContext.with(
+                        io.mateu.workflow.application.out.ImportContext.attached(specs),
+                        () -> io.mateu.workflow.application.out.WorkflowDefinitionExpander.expandAll(unexpanded,
+                                expanders.orderedStream()));
             } catch (IllegalStateException error) {
                 throw new IllegalArgumentException(error.getMessage(), error);
             }

@@ -2829,7 +2829,13 @@ components:
           additionalProperties: {}
         method:
           type: string
+        openapi:
+          type: string
+        openapiSha256:
+          type: string
         operation:
+          type: string
+        operationId:
           type: string
         operationTitle:
           type: string
@@ -3614,6 +3620,10 @@ components:
           type: string
         runId:
           type: string
+        specs:
+          type: object
+          additionalProperties:
+            type: string
         variables:
           type: object
           additionalProperties: {}

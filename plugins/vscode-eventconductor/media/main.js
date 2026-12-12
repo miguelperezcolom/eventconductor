@@ -51,6 +51,10 @@
       customElements.whenDefined("eventconductor-workflow-graph").then(() => {
         el.setConnectorCatalogue(msg.entries, msg.error);
       });
+    } else if (msg.type === "specDocument") {
+      customElements.whenDefined("eventconductor-workflow-graph").then(() => {
+        if (typeof el.setSpecDocument === "function") el.setSpecDocument(msg.location, msg.document, msg.error || "");
+      });
     } else if (msg.type === "reloadAgentCatalogue") {
       vscode.postMessage({ type: "requestAgentCatalogue" });
     }
@@ -77,6 +81,11 @@
   // Connectors come from the extension too: the pack it ships and the workspace's .ecconnector files.
   el.addEventListener("ec-connector-catalogue-request", () => {
     vscode.postMessage({ type: "requestConnectorCatalogue" });
+  });
+
+  // OpenAPI / AsyncAPI documents for the step panel's pickers, read by the extension next to this file.
+  el.addEventListener("ec-spec-request", (e) => {
+    vscode.postMessage({ type: "requestSpec", location: e.detail && e.detail.location });
   });
 
   // Exporting. The component would otherwise hand the file to the browser through a blob URL,

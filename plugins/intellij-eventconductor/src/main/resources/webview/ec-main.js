@@ -92,6 +92,17 @@
     window.__ecOnExport(utf8ToB64(e.detail.name) + "." + utf8ToB64(e.detail.svg));
   });
 
+  // OpenAPI / AsyncAPI documents for the step panel's pickers: the IDE reads them next to this file.
+  el.addEventListener("ec-spec-request", function (e) {
+    if (window.__ecOnSpec && e.detail && typeof e.detail.location === "string") window.__ecOnSpec(e.detail.location);
+  });
+  window.__ecSetSpecB64 = function (location, documentJson, error) {
+    var doc = b64ToUtf8(documentJson);
+    customElements.whenDefined("eventconductor-workflow-graph").then(function () {
+      if (typeof el.setSpecDocument === "function") el.setSpecDocument(b64ToUtf8(location), JSON.parse(doc), b64ToUtf8(error));
+    });
+  };
+
   el.addEventListener("value-changed", function (e) {
     if (applying || el.readOnly) return; // came from us setting the value (or a snapshot), not a user edit
     var obj;

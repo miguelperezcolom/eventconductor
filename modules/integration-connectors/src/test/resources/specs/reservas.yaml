@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: Reservas
+  version: "1.0"
+servers:
+  - url: https://reservas.example.com/api
+paths:
+  /hotels/{hotel}/bookings:
+    post:
+      operationId: crearReserva
+      summary: Create a booking
+      parameters:
+        - name: hotel
+          in: path
+          required: true
+          schema: { type: string }
+        - name: dryRun
+          in: query
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [guest, nights]
+              properties:
+                guest: { type: string }
+                nights: { type: integer }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Booking"
+        "409":
+          description: No rooms
+components:
+  schemas:
+    Booking:
+      type: object
+      properties:
+        locator: { type: string }
+        room:
+          type: object
+          properties:
+            number: { type: string }

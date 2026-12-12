@@ -79,7 +79,9 @@ export interface ChildView {
 }
 export interface ChildrenPage { content: ChildView[]; page: number; size: number; totalElements: number; totalPages: number; }
 export interface LogEntry { timestamp?: string; stepExecutionId?: string; type: string; message: string; workerId?: string; }
-export interface TestRunRequest { runId: string; definition: Record<string, unknown>; variables: Record<string, unknown>; }
+export interface TestRunRequest { runId: string; definition: Record<string, unknown>; variables: Record<string, unknown>;
+  /** The openapi:/asyncapi: documents the definition refers to, read next to its file, by reference. */
+  specs?: Record<string, string>; }
 
 export class EngineError extends Error {
   constructor(message: string, public readonly status?: number) { super(message); this.name = "EngineError"; }

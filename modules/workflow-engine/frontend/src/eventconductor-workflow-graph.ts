@@ -8,6 +8,7 @@ import {
     missingRequired, outputRows, parseConnectorCatalogue, parseHttpBody, parseStatuses, withInput, withOutput, withSetEntry,
     MAPPED_STEP_TYPES, CONTEXT_NAMES, parseMappingValue, outputExpressionProblem, displayValue,
 } from "./dataMapping";
+import {openApiCatalogue} from "./specCatalogue";
 
 // ── Clipboard bridge ─────────────────────────────────────────────────────────
 //
@@ -105,6 +106,8 @@ interface WorkflowStep {
     event?: { destination?: string; type?: string; key?: string };
     /** HTTP_CALL only: the request to make. */
     http?: { connection?: string; url?: string; method?: string; path?: string;
+        /** An OpenAPI document and the operation of it the step calls — expanded on import, like a connector. */
+        openapi?: string; operationId?: string; openapiSha256?: string;
         /** A connector operation (<connector>@<version>/<operation>), and its title — set on import. */
         operation?: string; operationTitle?: string;
         /** Connector steps: the operation's inputs (templates), its outputs → process variables, the credential. */
@@ -324,6 +327,8 @@ function describeEscalation(levels: EscalationLevel[]): string {
 /** Step types whose task is dispatched to a worker, and so may be routed to a topic of their own. */
 /** The connector-operation select's value for "no operation": a plain HTTP call. */
 const PLAIN_HTTP = "__plain__";
+/** The connector select's entry that turns the step into a call to an operation of an OpenAPI document. */
+const OPENAPI_HTTP = "__openapi__";
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
 
 const WORKER_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT"]);
@@ -1542,6 +1547,14 @@ export class MateuWorkflowElk extends LitElement {
     @property({type: Boolean, attribute: "host-connector-catalogue"}) hostConnectorCatalogue = false;
     @state() private connectorCatalogue: ConnectorCatalogueEntry[] = [];
     @state() private connectorCatalogueError = "";
+    /** Same-origin endpoint that returns an OpenAPI / AsyncAPI document as JSON (`?location=`), for the pickers. */
+    @property() specDocumentUrl = "/api/workflow-specs";
+    /** IDE hosts read the documents next to the workflow file themselves (`ec-spec-request`, then setSpecDocument). */
+    @property({type: Boolean, attribute: "host-specs"}) hostSpecs = false;
+    /** Documents read for the pickers, by the reference the definition uses. */
+    @state() private specDocuments: Record<string, {document?: unknown; error?: string}> = {};
+    /** Steps switched to an OpenAPI operation whose document is not named yet. */
+    @state() private openApiDrafts: Record<string, boolean> = {};
     /** A plain HTTP call's field whose typed text could not be written (invalid body JSON, statuses), by step. */
     @state() private httpFieldProblems: Record<string, Record<string, string>> = {};
 
@@ -1573,6 +1586,35 @@ export class MateuWorkflowElk extends LitElement {
         } catch (error) {
             this.setConnectorCatalogue([], error instanceof Error ? error.message : String(error));
         }
+    }
+
+    /** A document a host read for a reference (`specs/rumbo.yaml`), or why it could not. */
+    public setSpecDocument(location: string, document: unknown, error = "") {
+        this.specDocuments = {...this.specDocuments, [location]: error ? {error} : {document}};
+    }
+
+    private requestSpecDocument(location: string, force = false) {
+        if (!location || (!force && this.specDocuments[location])) return;
+        this.specDocuments = {...this.specDocuments, [location]: {}};
+        if (this.hostSpecs) {
+            this.dispatchEvent(new CustomEvent("ec-spec-request", {bubbles: true, composed: true, detail: {location}}));
+            return;
+        }
+        void (async () => {
+            try {
+                const endpoint = new URL(this.specDocumentUrl, window.location.href);
+                if (endpoint.origin !== window.location.origin) throw new Error("The spec endpoint must use the editor's own origin");
+                endpoint.searchParams.set("location", location);
+                const headers: Record<string, string> = {};
+                const token = window.localStorage.getItem("__mateu_auth_token");
+                if (token) headers.Authorization = "Bearer " + token;
+                const response = await fetch(endpoint.href, {credentials: "same-origin", headers});
+                if (!response.ok) throw new Error(response.status === 404 ? location + " not found on the engine" : "Spec unavailable (" + response.status + ")");
+                this.setSpecDocument(location, await response.json());
+            } catch (error) {
+                this.setSpecDocument(location, undefined, error instanceof Error ? error.message : String(error));
+            }
+        })();
     }
 
     /** Accept only the catalogue projection shared by the web app and editor hosts. */
@@ -5111,7 +5153,14 @@ export class MateuWorkflowElk extends LitElement {
      */
     private renderHttpMapping(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
         const http = step.http ?? {};
-        const found = findOperation(this.connectorCatalogue, http.operation);
+        const openApiMode = !!http.openapi || !!this.openApiDrafts[step.id];
+        if (http.openapi) this.requestSpecDocument(http.openapi);
+        const spec = http.openapi ? this.specDocuments[http.openapi] : undefined;
+        const specCatalogue = spec?.document ? openApiCatalogue(spec.document) : null;
+        const specOperation = specCatalogue?.operations.find(op => op.name === http.operationId);
+        const found = openApiMode
+            ? (specCatalogue && specOperation ? {connector: specCatalogue, operation: specOperation} : null)
+            : findOperation(this.connectorCatalogue, http.operation);
         const connectors = latestConnectors(this.connectorCatalogue);
         const plain = (http.method || "GET") + " " + (http.connection ? http.connection + (http.path || "") : (http.url || ""));
         const setHttp = (patch: Record<string, unknown>) => {
@@ -5121,6 +5170,18 @@ export class MateuWorkflowElk extends LitElement {
         };
         const chooseOperation = (ref: string) => {
             if (!ref) return;
+            if (ref === OPENAPI_HTTP) {
+                this.openApiDrafts = {...this.openApiDrafts, [step.id]: true};
+                setHttp({operation: undefined, operationTitle: undefined, input: undefined, output: undefined});
+                return;
+            }
+            if (openApiMode) {
+                const drafts = {...this.openApiDrafts};
+                delete drafts[step.id];
+                this.openApiDrafts = drafts;
+                setHttp({openapi: undefined, operationId: undefined, openapiSha256: undefined});
+                if (ref === PLAIN_HTTP) return;
+            }
             if (ref === PLAIN_HTTP) {
                 // Back to a plain call: the operation's inputs and its output mapping (output name, not JEXL) go.
                 setHttp({operation: undefined, operationTitle: undefined, input: undefined, output: undefined});
@@ -5142,11 +5203,20 @@ export class MateuWorkflowElk extends LitElement {
         const outputs = outputRows(found?.operation ?? null, http.output);
         const listId = "ec-vars-" + step.id;
         const selectedRef = found ? found.connector.id + "/" + found.operation.name : (http.operation ?? "");
+        const chooseOpenApiOperation = (operationId: string) => {
+            const chosen = specCatalogue?.operations.find(op => op.name === operationId);
+            const keep: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(http.input ?? {})) if (chosen && k in chosen.input) keep[k] = v;
+            setHttp({operationId: operationId || undefined, openapiSha256: undefined, operationTitle: undefined,
+                url: undefined, method: undefined, path: undefined, headers: undefined, query: undefined, body: undefined,
+                bodyTemplate: undefined, input: Object.keys(keep).length ? keep : undefined, output: undefined});
+        };
         return html`
-            ${connectors.length || http.operation ? field("Connector operation", html`
-                ${connectors.length && !ro ? html`<select class="inp" data-operation-select="${step.id}"
+            ${connectors.length || http.operation || openApiMode || !ro ? field("Connector operation", html`
+                ${!ro ? html`<select class="inp" data-operation-select="${step.id}"
                         @change="${(e: Event) => chooseOperation((e.target as HTMLSelectElement).value)}">
-                    <option value="${PLAIN_HTTP}" ?selected="${!http.operation}">Plain HTTP call (no connector)</option>
+                    <option value="${PLAIN_HTTP}" ?selected="${!http.operation && !openApiMode}">Plain HTTP call (no connector)</option>
+                    <option value="${OPENAPI_HTTP}" ?selected="${openApiMode}">Operation of an OpenAPI document</option>
                     ${http.operation && !found ? html`<option value="" selected disabled>${http.operation}</option>` : nothing}
                     ${connectors.map(c => html`<optgroup label="${c.title ?? c.id}">
                         ${c.operations.map(op => html`<option value="${c.id}/${op.name}"
@@ -5159,9 +5229,30 @@ export class MateuWorkflowElk extends LitElement {
                 ${!ro && this.connectorCatalogueError
                     ? html`<small role="status">${this.connectorCatalogueError}</small>
                         <button type="button" @click="${() => this.loadConnectorCatalogue()}">Reload connectors</button>` : nothing}
-                ${found?.operation.description ? html`<small class="map-help">${found.operation.description}</small>` : nothing}`) : nothing}
-            ${!http.operation ? this.renderPlainHttpFields(step, ro, field) : nothing}
-            ${http.operation ? html`
+                ${!openApiMode && found?.operation.description ? html`<small class="map-help">${found.operation.description}</small>` : nothing}`) : nothing}
+            ${openApiMode ? html`
+                ${field("OpenAPI document", html`<input class="inp" ?readonly="${ro}" data-openapi="${step.id}"
+                        placeholder="specs/api.yaml (next to this file) or https://…" .value="${http.openapi ?? ""}"
+                        title="Relative to this workflow file, to workflow.specs.directories or classpath:specs/; or an https URL"
+                        @change="${ro ? nothing : (e: Event) => {
+                            const location = (e.target as HTMLInputElement).value.trim();
+                            setHttp({openapi: location || undefined, openapiSha256: undefined});
+                            if (location) this.requestSpecDocument(location, true);
+                        }}"/>
+                    ${spec?.error ? html`<small class="field-problem">${spec.error}</small>` : nothing}
+                    ${spec?.document && !specCatalogue ? html`<small class="field-problem">${http.openapi} is not an OpenAPI 3.x document.</small>` : nothing}`)}
+                ${field("Operation", ro || !specCatalogue ? html`<input class="inp" readonly data-operation-id="${step.id}"
+                        .value="${(specOperation?.title ? specOperation.title + " — " : "") + (http.operationId ?? "")}"/>`
+                    : html`<select class="inp" data-operation-id="${step.id}"
+                        @change="${(e: Event) => chooseOpenApiOperation((e.target as HTMLSelectElement).value)}">
+                        <option value="" ?selected="${!http.operationId}" disabled>Choose an operation</option>
+                        ${http.operationId && !specOperation ? html`<option selected disabled>${http.operationId} (not in the document)</option>` : nothing}
+                        ${specCatalogue.operations.map(op => html`<option value="${op.name}" ?selected="${op.name === http.operationId}">
+                            ${op.method} ${op.path} — ${op.title ?? op.name}</option>`)}
+                    </select>`)}
+                ${specOperation?.description ? html`<small class="map-help">${specOperation.description}</small>` : nothing}` : nothing}
+            ${!http.operation && !openApiMode ? this.renderPlainHttpFields(step, ro, field) : nothing}
+            ${http.operation || (openApiMode && http.operationId) ? html`
                 ${field("Credential", html`<input class="inp" ?readonly="${ro}" data-credential="${step.id}"
                     placeholder="${found?.connector.authTypes?.length ? "a stored " + found.connector.authTypes.join(" / ") + " credential" : "stored credential name"}"
                     .value="${credential}"
@@ -5192,7 +5283,7 @@ export class MateuWorkflowElk extends LitElement {
                                 ${!row.declared && !ro ? html`<button type="button" class="map-del" title="Remove"
                                     @click="${() => write("")}">✕</button>` : nothing}
                             </div>`;
-                        }) : html`<small class="map-help">${found ? "This operation takes no inputs." : "Inputs appear once the connector catalogue is loaded."}</small>`}
+                        }) : html`<small class="map-help">${found ? "This operation takes no inputs." : openApiMode ? "Inputs appear once the document is read." : "Inputs appear once the connector catalogue is loaded."}</small>`}
                     </div>
                     ${missing.length ? html`<small class="field-problem">Required: ${missing.join(", ")}</small>` : nothing}
                 </div>

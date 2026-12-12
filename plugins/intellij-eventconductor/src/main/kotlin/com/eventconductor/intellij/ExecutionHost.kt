@@ -16,7 +16,12 @@ import java.util.Collections
  *
  * The answer is `{id, ok: true, value}` or `{id, ok: false, message, status}`; [handle] never throws.
  */
-internal class ExecutionHost(private val engine: () -> Engine, private val ui: Ui) {
+internal class ExecutionHost(
+    private val engine: () -> Engine,
+    private val ui: Ui,
+    /** The openapi:/asyncapi: documents a definition refers to, read next to its file, by reference. */
+    private val specs: (JsonNode) -> Map<String, String> = { emptyMap() },
+) {
 
     /** The configured test engine: its base URL and the transport [TryStepClient.api] gives. */
     interface Engine {
@@ -65,6 +70,8 @@ internal class ExecutionHost(private val engine: () -> Engine, private val ui: U
             if (!definition.isObject || !definition.path("steps").isArray) throw IllegalArgumentException("The workflow must have a steps array.")
             if (!variables.isObject) throw IllegalArgumentException("Input variables must be a JSON object.")
             val body = MAPPER.createObjectNode().put("runId", runId).set<ObjectNode>("definition", definition).set<ObjectNode>("variables", variables)
+            val attached = specs(definition)
+            if (attached.isNotEmpty()) body.set<ObjectNode>("specs", MAPPER.valueToTree(attached))
             val client = client()
             known += runId // before sending: a lost reply may still have started it, and Check/Stop must reach it
             ui.remember(RecentRun(runId, client.endpoint, runName))

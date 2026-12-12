@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @AutoConfiguration
 @ConditionalOnProperty(name = "workflow.connectors.enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(ConnectorsProperties.class)
+@EnableConfigurationProperties({ConnectorsProperties.class, io.mateu.workflow.integration.specs.SpecsProperties.class})
 @Slf4j
 public class ConnectorsAutoConfiguration {
 
@@ -39,6 +39,23 @@ public class ConnectorsAutoConfiguration {
     @ConditionalOnMissingBean
     public ConnectorResolver connectorResolver(ConnectorRegistry registry) {
         return new ConnectorResolver(registry);
+    }
+
+    /** Finds the documents openapi:/asyncapi: references name (the definition's folder, spec directories, classpath). */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.SpecResolver specResolver(
+            io.mateu.workflow.integration.specs.SpecsProperties properties) {
+        return new io.mateu.workflow.integration.specs.SpecResolver(properties,
+                ConnectorsAutoConfiguration.class.getClassLoader());
+    }
+
+    /** Expands an HTTP_CALL that names an OpenAPI operation into the plain request, on import. */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.OpenApiStepResolver openApiStepResolver(
+            io.mateu.workflow.integration.specs.SpecResolver specs) {
+        return new io.mateu.workflow.integration.specs.OpenApiStepResolver(specs);
     }
 
     @Bean
@@ -70,6 +87,16 @@ public class ConnectorsAutoConfiguration {
                 org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.console.ConsoleAccess> access,
                 org.springframework.core.env.Environment environment) {
             return new ConnectorEditorCatalogueController(registry, access, environment);
+        }
+
+        /** The OpenAPI / AsyncAPI documents the workflow editor's pickers read, under the console's rule. */
+        @Bean
+        @ConditionalOnMissingBean(io.mateu.workflow.integration.specs.SpecEditorController.class)
+        io.mateu.workflow.integration.specs.SpecEditorController specEditorController(
+                io.mateu.workflow.integration.specs.SpecResolver specs,
+                org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.console.ConsoleAccess> access,
+                org.springframework.core.env.Environment environment) {
+            return new io.mateu.workflow.integration.specs.SpecEditorController(specs, access, environment);
         }
 
         /** The Connectors page of the console's Integrations menu. */

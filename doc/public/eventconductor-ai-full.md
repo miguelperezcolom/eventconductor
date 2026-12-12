@@ -1213,6 +1213,13 @@ and rate-limit permits.
   editable `src/main/resources/connectors/<id>.ecconnector` (operations from operationIds, inputs from parameters and
   the JSON body's properties, `baseUrl` from servers, `auth.types` from security schemes, outputs from the 2xx
   response, named errors from 4xx); never overwrites without `force`; URLs: https and public hosts only by default.
+  **OpenAPI direct** (same module): `http: { openapi: specs/api.yaml, operationId: createX, auth, connection, input,
+  output }` calls an operation of an OpenAPI 3.x document with no connector file. The document is read next to the
+  workflow file (never outside its directory/Git source), then `workflow.specs.directories`, `classpath:specs/`, or
+  an https URL (`workflow.specs.allow-urls`); IDE test runs attach it (`specs` in the test-run request). Expanded on
+  import like a connector operation (inputs named as generate-connector names them; required/unknown inputs, literal
+  types and `output` paths into the response schema checked), pinned with `openapiSha256` (hash of the canonical
+  JSON). Never with `operation` or method/url/path/query/headers/body. Guide: guides/openapi-steps.
   **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
   users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
   user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),

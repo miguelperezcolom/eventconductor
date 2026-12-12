@@ -147,6 +147,7 @@ export default defineConfig({
 						{ label: 'Stored Credentials', slug: 'guides/credentials' },
 						{ label: 'Connectors', slug: 'guides/connectors' },
 						{ label: 'Connector Pack', slug: 'guides/connector-pack' },
+						{ label: 'OpenAPI Operations as Steps', slug: 'guides/openapi-steps' },
 						{ label: 'Polling Triggers', slug: 'guides/polling-triggers' },
 					],
 				},
