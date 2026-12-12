@@ -1,0 +1,31 @@
+id: scope-message
+name: A booking the guest or a domain event can call off
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar-proveedor, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      # Sent through the message API (or a SEND_MESSAGE): the guest called it off. Correlated by business key.
+      - { id: anulada, message: { name: anular-reserva }, compensate: true, goTo: anular }
+      # A domain event: the hotel closed the room. Correlated by the booking id.
+      - id: cierre
+        onEvent: { destination: hotel-events, type: room.closed, correlationKey: "${data.bookingId}" }
+        message: { correlation: bookingId }
+        compensate: true
+        goTo: alternativas
+      # A note for the front desk, without stopping anything.
+      - { id: nota, message: { name: nota-recepcion }, interrupting: false, goTo: avisar-recepcion }
+  - { id: anular, type: ACTION, name: Confirm the cancellation, topic: confirmar-anulacion }
+  - { id: alternativas, type: ACTION, name: Offer alternatives, topic: ofrecer-alternativas }
+  - { id: avisar-recepcion, type: ACTION, name: Tell the front desk, topic: avisar-recepcion }
+  - { id: end, type: END, name: End, preconditionStepId: reservar }

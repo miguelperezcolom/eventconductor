@@ -222,6 +222,24 @@ public final class WorkflowTestRuntime {
                 .toList();
     }
 
+    /**
+     * The child processes a PROCESS step of {@code parent} started — a scope's runs; for a forEach, one per
+     * item — oldest first.
+     */
+    public List<TestProcess> childrenOf(TestProcess parent, String stepId) {
+        var executions = parent.stepExecutions().stream()
+                .filter(execution -> stepId.equals(execution.getStepId()))
+                .map(StepExecution::getId)
+                .collect(java.util.stream.Collectors.toSet());
+        // A forEach's children hang from its iterations, which carry the step's id too.
+        return repository(ProcessRepository.class).findAll().stream()
+                .filter(process -> process.getParentStepExecutionId() != null
+                        && executions.contains(process.getParentStepExecutionId()))
+                .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(this::handle)
+                .toList();
+    }
+
     /** Cancels a process, as an operator does from the UI or the API: nothing more of it runs. */
     public void cancel(TestProcess process) {
         context.getBean(CancelProcessUseCase.class).handle(new CancelProcessCommand(process.id()));

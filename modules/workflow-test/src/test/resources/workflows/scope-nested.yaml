@@ -1,0 +1,30 @@
+id: scope-nested
+name: A deadline around a block whose own errors are caught inside
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: viaje
+    type: PROCESS
+    name: Arrange the stay
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - id: hotel
+        type: PROCESS
+        name: Book the hotel
+        preconditionStepId: start
+        steps:
+          - { id: start, type: START, name: Start }
+          - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start }
+          - { id: end, type: END, name: End, preconditionStepId: bloquear }
+        boundary:
+          - { error: SIN_DISPONIBILIDAD, goTo: lista-espera }
+      - { id: lista-espera, type: ACTION, name: Waiting list, topic: lista-espera }
+      - { id: traslado, type: ACTION, name: Book the transfer, topic: traslado, preconditionStepId: hotel }
+      - { id: end, type: END, name: End, preconditionStepId: traslado }
+    boundary:
+      - { id: plazo, timer: PT1H, goTo: avisar-retraso }
+      - { id: fallo, error: "*", goTo: revisar }
+  - { id: avisar-retraso, type: ACTION, name: Tell the guest it is late, topic: avisar-retraso }
+  - { id: revisar, type: ACTION, name: Staff review, topic: revisar }
+  - { id: end, type: END, name: End, preconditionStepId: viaje }

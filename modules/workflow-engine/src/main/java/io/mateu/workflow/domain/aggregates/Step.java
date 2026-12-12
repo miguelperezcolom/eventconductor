@@ -412,8 +412,58 @@ public record Step(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        java.util.Map<String, String> output
+        java.util.Map<String, String> output,
+        /**
+         * PROCESS only: the scope's boundary handlers — what happens to the group of steps its child runs
+         * when a timer elapses, a message or event arrives, or a business error escapes it. See
+         * {@link Boundary}.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<Boundary> boundary,
+        /** Set only on the steps the engine adds to wait for a scope's boundary; never in a definition. */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        BoundaryWatch watches
 ) implements Identifiable {
+
+    /** Source compatibility for the shape before {@code boundary} and {@code watches}. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, null, null);
+    }
+
+    /** The scope's boundary handlers; empty when it has none. */
+    public List<Boundary> boundaries() {
+        return boundary == null ? List.of() : boundary;
+    }
+
+    /** Whether this is a step the engine added to wait for a scope's boundary. */
+    public boolean isBoundaryWatcher() {
+        return watches != null;
+    }
 
     /** The shape this record had before {@code input}/{@code output}, so every caller of the full constructor keeps compiling. */
     public Step(String id, String workflowDefinitionId, StepType type, String name, String description,

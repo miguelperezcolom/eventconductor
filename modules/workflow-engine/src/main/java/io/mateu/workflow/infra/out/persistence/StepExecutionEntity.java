@@ -223,6 +223,29 @@ public class StepExecutionEntity {
     @Column(columnDefinition = "TEXT")
     String itemLabel;
 
+    /** The business error code the execution failed with (V64); null without one. */
+    String failureCode;
+
+    /** What a scope boundary did on this execution (V64); null otherwise. See StepExecution. */
+    String boundaryOutcome;
+
+    /** Source compatibility for the constructor shape before {@code failureCode} and {@code boundaryOutcome}. */
+    public StepExecutionEntity(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, String stepType, String variables, String status, String workerId, long order,
+            LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount, LocalDateTime deadlineAt,
+            String awaitingMessageName, String awaitingCorrelationKey, String lockName, String lockKey,
+            Integer version, String injectedByStepExecutionId, String invocationId, String agentRequest,
+            String agentHoldReason, Long lastAgentStateSequence, boolean failureNonRetryable,
+            Integer dispatchCount, Integer iteration, Boolean superseded, String loopDecision,
+            String parentExecutionId, Integer itemIndex, String scopeJson, String outputJson, String itemLabel) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, stepType, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName,
+                awaitingCorrelationKey, lockName, lockKey, version, injectedByStepExecutionId, invocationId,
+                agentRequest, agentHoldReason, lastAgentStateSequence, failureNonRetryable, dispatchCount,
+                iteration, superseded, loopDecision, parentExecutionId, itemIndex, scopeJson, outputJson, itemLabel,
+                null, null);
+    }
+
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
     public StepExecutionEntity(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, String stepType, String variables, String status, String workerId, long order,

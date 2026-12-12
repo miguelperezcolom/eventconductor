@@ -294,6 +294,103 @@ public class ProcessAssert extends AbstractAssert<ProcessAssert, TestProcess> {
         return this;
     }
 
+    // ---------------------------------------------------------------- scopes
+
+    /**
+     * A boundary interrupted the scope {@code stepId}: an interrupting timer, message or event boundary
+     * went off while it ran and cut it short (its child process cancelled, or rolled back).
+     */
+    public ProcessAssert hasInterruptedScope(String stepId) {
+        return hasInterruptedScope(stepId, null);
+    }
+
+    /** {@link #hasInterruptedScope(String)}, by the boundary with this id ({@code boundary-1} when it has none). */
+    public ProcessAssert hasInterruptedScope(String stepId, String boundaryId) {
+        isNotNull();
+        var scope = scope(stepId);
+        var outcome = scope == null ? null : scope.getBoundaryOutcome();
+        var expected = StepExecution.BOUNDARY_INTERRUPTED + (boundaryId == null ? "" : boundaryId);
+        if (outcome == null || !(boundaryId == null ? outcome.startsWith(expected) : outcome.equals(expected))) {
+            failWithMessage("Expected scope '%s' of %s to have been interrupted%s, but %s.%n%s", stepId, actual,
+                    boundaryId == null ? "" : " by boundary '" + boundaryId + "'",
+                    scope == null ? "it has not started" : outcome == null ? "no boundary interrupted it ("
+                            + scope.getStatus() + ")" : "its boundary outcome is " + outcome, describe());
+        }
+        return this;
+    }
+
+    /** No boundary interrupted the scope {@code stepId}. */
+    public ProcessAssert hasNotInterruptedScope(String stepId) {
+        isNotNull();
+        var scope = scope(stepId);
+        if (scope != null && scope.getBoundaryOutcome() != null
+                && scope.getBoundaryOutcome().startsWith(StepExecution.BOUNDARY_INTERRUPTED)) {
+            failWithMessage("Expected scope '%s' of %s not to have been interrupted, but %s.%n%s", stepId, actual,
+                    scope.getBoundaryOutcome(), describe());
+        }
+        return this;
+    }
+
+    /** An error boundary of the scope {@code stepId} caught its failure: the process went on at its goTo. */
+    public ProcessAssert hasCaughtScopeError(String stepId, String boundaryId) {
+        isNotNull();
+        var scope = scope(stepId);
+        var outcome = scope == null ? null : scope.getBoundaryOutcome();
+        if (!("caught:" + boundaryId).equals(outcome)) {
+            failWithMessage("Expected boundary '%s' of scope '%s' of %s to have caught its failure, but %s.%n%s",
+                    boundaryId, stepId, actual, scope == null ? "the scope has not started"
+                            : "the scope is " + scope.getStatus() + (scope.getFailureCode() == null ? ""
+                            : " (" + scope.getFailureCode() + ")") + (outcome == null ? "" : ", " + outcome), describe());
+        }
+        return this;
+    }
+
+    /**
+     * The timer, message or event boundary {@code boundaryId} of the scope {@code stepId} fired — went off
+     * while the scope ran — exactly {@code times} times (a repeating timer, more than once).
+     */
+    public ProcessAssert hasFiredBoundary(String stepId, String boundaryId, int times) {
+        isNotNull();
+        var watcher = io.mateu.workflow.domain.services.ScopeBoundaries.watcherId(stepId, boundaryId);
+        long fired = actual.stepExecutions(watcher).stream()
+                .filter(execution -> StepExecution.BOUNDARY_FIRED.equals(execution.getBoundaryOutcome())).count();
+        if (fired != times) {
+            failWithMessage("Expected boundary '%s' of scope '%s' of %s to have fired %d time(s), but it fired %d.%n%s",
+                    boundaryId, stepId, actual, times, fired, describe());
+        }
+        return this;
+    }
+
+    /** {@link #hasFiredBoundary(String, String, int)}, at least once. */
+    public ProcessAssert hasFiredBoundary(String stepId, String boundaryId) {
+        isNotNull();
+        var watcher = io.mateu.workflow.domain.services.ScopeBoundaries.watcherId(stepId, boundaryId);
+        if (actual.stepExecutions(watcher).stream()
+                .noneMatch(execution -> StepExecution.BOUNDARY_FIRED.equals(execution.getBoundaryOutcome()))) {
+            failWithMessage("Expected boundary '%s' of scope '%s' of %s to have fired, but it did not.%n%s",
+                    boundaryId, stepId, actual, describe());
+        }
+        return this;
+    }
+
+    /**
+     * The scope {@code stepId} was rolled back: every child process it ran that did any work ended
+     * COMPENSATED — its completed compensable steps undone, newest first — and nothing outside it was.
+     * What a boundary with {@code compensate}, or an END with {@code compensate} inside the scope, does.
+     */
+    public ProcessAssert hasCompensatedScope(String stepId) {
+        isNotNull();
+        var children = actual.runtime().childrenOf(actual, stepId);
+        var notCompensated = children.stream().filter(child -> child.status() != ProcessStatus.COMPENSATED)
+                .map(child -> child.id() + ":" + child.status()).toList();
+        if (children.isEmpty() || !notCompensated.isEmpty()) {
+            failWithMessage("Expected scope '%s' of %s to have been rolled back, but %s.%n%s", stepId, actual,
+                    children.isEmpty() ? "it ran no child process" : "these runs were not: " + notCompensated,
+                    describe());
+        }
+        return this;
+    }
+
     // ---------------------------------------------------------------- forEach
 
     /** The iterations of a forEach step, for assertions on each item: {@code iterations("rooms").hasOnlyFailed("Room 900")}. */
@@ -332,6 +429,13 @@ public class ProcessAssert extends AbstractAssert<ProcessAssert, TestProcess> {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** A scope's own execution: the current top-level one (a forEach scope's container, not an iteration). */
+    private StepExecution scope(String stepId) {
+        return actual.stepExecutions(stepId).stream()
+                .filter(e -> e.getParentExecutionId() == null && !e.isSuperseded())
+                .findFirst().orElse(null);
+    }
 
     private StepExecution latest(String stepId) {
         return actual.stepExecutions(stepId).stream()

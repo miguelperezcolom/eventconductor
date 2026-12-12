@@ -1,0 +1,24 @@
+id: scope-foreach
+name: One deadline over every room of a reservation
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: habitaciones
+    type: PROCESS
+    name: Book one room
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: anular-hab
+    outputVariables: [roomBookingId]
+    forEach: { items: rooms, as: room }
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: crear, type: ACTION, name: Create the room booking, topic: crear-hab, preconditionStepId: start }
+      - { id: end, type: END, name: End, preconditionStepId: crear }
+    boundary:
+      - { id: plazo, timer: PT1H, compensate: true, goTo: avisar-retraso }
+      - { id: sin-hab, error: SIN_DISPONIBILIDAD, goTo: alternativas }
+  - { id: anular-hab, type: ACTION, name: Cancel a room booking, topic: anular-hab }
+  - { id: avisar-retraso, type: ACTION, name: Tell the guest it is late, topic: avisar-retraso }
+  - { id: alternativas, type: ACTION, name: Offer alternatives, topic: ofrecer-alternativas }
+  - { id: end, type: END, name: End, preconditionStepId: habitaciones }

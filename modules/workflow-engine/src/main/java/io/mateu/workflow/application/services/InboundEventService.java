@@ -342,7 +342,8 @@ public class InboundEventService {
                          List<EventReceipt> acted, List<String> duplicates) {
         var deliveries = new LinkedHashMap<String, Delivery>();
         for (var definition : definitions) {
-            for (var definedStep : definition.steps()) {
+            // A scope's event boundary is waited for by a watcher step, which is not in the definition.
+            for (var definedStep : io.mateu.workflow.domain.services.ScopeBoundaries.withWatchers(definition.steps())) {
                 // A WAIT_FOR_MESSAGE's onEvent, or the onEvent of an HTTP_CALL / PUBLISH_EVENT awaitReply.
                 if (!definedStep.awaitsMessage()) {
                     continue;

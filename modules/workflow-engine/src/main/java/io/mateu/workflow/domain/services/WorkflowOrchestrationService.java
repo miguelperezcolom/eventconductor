@@ -162,6 +162,11 @@ public class WorkflowOrchestrationService {
             }
         }
 
+        // Then the scopes' boundaries: watchers whose scope ended are cancelled, those that went off
+        // fire (cutting their scope short when interrupting), a caught scope failure is recorded.
+        applyBoundaries(pass, stepCache);
+        var boundaryTargets = boundaryTargets(pass, stepCache);
+
         // From here on the flow is judged on the CURRENT executions — one per step — exactly as it
         // always was. A loop that went round has superseded its section's executions with fresh
         // CREATED ones, so every barrier, latch and guard in it starts over without knowing why.
@@ -194,7 +199,8 @@ public class WorkflowOrchestrationService {
         List<StepExecution> executableSteps = current.stream()
                 .filter(this::isCreated)
                 .filter(stepExecution -> !pass.createdNow.contains(stepExecution.getId()))
-                .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, stepCache))
+                .filter(stepExecution -> isBoundaryTarget(stepExecution, boundaryTargets, stepCache)
+                        || shouldRunStep(stepExecution, processNow, current, stepCache))
                 .toList();
 
         // A CONTINUE_AS_NEW ends the process exactly as an END does; the step-over then starts the next run.
@@ -313,6 +319,8 @@ public class WorkflowOrchestrationService {
             container.failIterations(failedIteration.getStatus(), failedIteration.iterationPhrase()
                     + " of step " + container.getStepId() + " ended " + failedIteration.getStatus()
                     + (compensation ? "; the compensation cannot go on." : "; the step fails."));
+            // The container fails with its iteration's code, for an error boundary on it to match.
+            container.recordFailureCode(ScopeBoundaries.failureCodeOf(failedIteration));
             pass.save(container);
             return;
         }
@@ -330,6 +338,7 @@ public class WorkflowOrchestrationService {
                         + (failedIteration == null ? "" : " (first failure: " + failedIteration.iterationName() + ")")
                         + "; onIterationFailure compensateAll: the step fails and the " + completed
                         + " completed ones are compensated.");
+                container.recordFailureCode(ScopeBoundaries.failureCodeOf(failedIteration));
                 pass.save(container);
             } else {
                 completeContainer(container, forEach, iterations, total, pass, "forEach on step "
@@ -608,16 +617,14 @@ public class WorkflowOrchestrationService {
             // A failed cleanup of an abandoned branch is an incident, not a failure of the flow.
             return false;
         }
-        if (StepExecutionStatus.ERROR.equals(stepExecution.getStatus())) {
-            return true;
+        if (!StepExecutionStatus.ERROR.equals(stepExecution.getStatus())
+                && !StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus())) {
+            return false;
         }
-        if (StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus())) {
-            // A timeout the step routes to an on-timeout step is handled, not a failure: flow moves
-            // to that step (see shouldRunStep) instead of blocking the process.
-            var step = getStep(stepExecution, cache);
-            return step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank();
-        }
-        return false;
+        // A timeout the step routes to an on-timeout step, or a scope's failure one of its error
+        // boundaries catches, is handled, not a failure: flow moves to that step (see shouldRunStep)
+        // instead of blocking the process.
+        return !ScopeBoundaries.isHandledFailure(getStep(stepExecution, cache), stepExecution);
     }
 
     private boolean isCreated(StepExecution stepExecution) {
@@ -631,6 +638,10 @@ public class WorkflowOrchestrationService {
 
     private boolean shouldRunStep(StepExecution stepExecution, Process process, List<StepExecution> stepExecutions, Map<String, Step> cache) {
         Step step = getStep(stepExecution, cache);
+        // A boundary's watcher runs with its scope, never by the precondition graph (see applyBoundaries).
+        if (step.isBoundaryWatcher()) {
+            return false;
+        }
         // A step reached by another step's on-timeout branch runs regardless of its normal
         // preconditions (its predecessor timed out rather than completing, so those are never met).
         if (isOnTimeoutTargetTriggered(step, stepExecutions, cache)) {
@@ -640,6 +651,174 @@ public class WorkflowOrchestrationService {
         // into the step's links by resolvedPreconditions(), so there is nothing left to evaluate
         // separately except on a step that has no links at all.
         return checkPreconditionStep(step, process, stepExecutions, cache);
+    }
+
+    // ---------------------------------------------------------------------------- boundaries
+
+    /**
+     * The boundaries of the process's scopes (see {@link ScopeBoundaries}), applied once per pass:
+     * <ul>
+     *   <li>a watcher still waiting while its scope has ended is cancelled; one that has not started while
+     *       its scope runs is started;</li>
+     *   <li>a watcher that went off is decided, once: while its scope runs it fires — an interrupting
+     *       boundary cancels the scope (its child process cancelled, or rolled back when the boundary
+     *       compensates, by the step-over's child cascade), a repeating timer is armed again — and when
+     *       the scope has already ended it is void;</li>
+     *   <li>a scope that failed with a code one of its error boundaries catches is recorded as caught.</li>
+     * </ul>
+     * The goTo step of a boundary that fired or caught then runs (see {@link #isBoundaryTargetTriggered}).
+     */
+    private void applyBoundaries(Pass pass, Map<String, Step> cache) {
+        for (var execution : pass.current()) {
+            var step = getStep(execution, cache);
+            if (step.type() == StepType.PROCESS && !step.boundaries().isEmpty()
+                    && execution.getBoundaryOutcome() == null && !execution.isIteration()) {
+                var caught = ScopeBoundaries.catchingId(step, execution);
+                if (caught != null) {
+                    execution.recordBoundaryOutcome("caught:" + caught);
+                    execution.logInfo("Boundary '" + caught + "' caught the failure of " + step.id()
+                            + (ScopeBoundaries.failureCodeOf(execution) == null ? ""
+                                    : " (" + ScopeBoundaries.failureCodeOf(execution) + ")")
+                            + "; the flow goes on at " + ScopeBoundaries.boundary(step, caught).goTo() + ".");
+                    pass.save(execution);
+                }
+            }
+        }
+        for (var watcher : pass.current()) {
+            var step = getStep(watcher, cache);
+            if (!step.isBoundaryWatcher()) {
+                continue;
+            }
+            var scopeExecution = StepExecutions.currentOf(step.watches().scope(), pass.working);
+            var scopeLive = scopeExecution != null && isLiveScope(scopeExecution);
+            var status = watcher.getStatus();
+            if (status == StepExecutionStatus.CREATED) {
+                if (scopeLive && !pass.createdNow.contains(watcher.getId())) {
+                    pass.save(watcher.start(pass.process));
+                }
+            } else if (!status.isTerminal()) {
+                if (!scopeLive) {
+                    watcher.updateStatus(StepExecutionStatus.CANCELLED);
+                    pass.save(watcher);
+                }
+            } else if (status == StepExecutionStatus.COMPLETED && watcher.getBoundaryOutcome() == null) {
+                fire(watcher, step, scopeExecution, scopeLive, pass, cache);
+            }
+        }
+    }
+
+    private void fire(StepExecution watcher, Step watcherStep, StepExecution scopeExecution, boolean scopeLive,
+                      Pass pass, Map<String, Step> cache) {
+        var scopeStep = scopeExecution == null ? null : getStep(scopeExecution, cache);
+        var boundaryId = watcherStep.watches().boundary();
+        var boundary = ScopeBoundaries.boundary(scopeStep, boundaryId);
+        if (!scopeLive || boundary == null) {
+            watcher.recordBoundaryOutcome(StepExecution.BOUNDARY_VOID);
+            watcher.logInfo("Boundary '" + boundaryId + "' went off after its scope had finished: nothing to do.");
+            pass.save(watcher);
+            return;
+        }
+        watcher.recordBoundaryOutcome(StepExecution.BOUNDARY_FIRED);
+        pass.save(watcher);
+        if (boundary.isInterrupting()) {
+            if (scopeExecution.isContainer()) {
+                cancelIterations(StepExecutions.iterationsOf(scopeExecution, pass.working), pass);
+            }
+            scopeExecution.recordBoundaryOutcome(StepExecution.BOUNDARY_INTERRUPTED + boundaryId);
+            scopeExecution.updateStatus(StepExecutionStatus.CANCELLED);
+            scopeExecution.logInfo("Boundary '" + boundaryId + "' interrupted " + scopeStep.id()
+                    + (boundary.compensates() ? ", rolling back what it completed" : "")
+                    + "; the flow goes on at " + boundary.goTo() + ".");
+            pass.save(scopeExecution);
+            // Its other watchers stop with it.
+            for (var other : pass.current()) {
+                var otherStep = getStep(other, cache);
+                if (other != watcher && otherStep.isBoundaryWatcher()
+                        && scopeStep.id().equals(otherStep.watches().scope())) {
+                    if (other.getStatus() == StepExecutionStatus.CREATED) {
+                        other.cancelQuietly();
+                        pass.save(other);
+                    } else if (!other.getStatus().isTerminal()) {
+                        other.updateStatus(StepExecutionStatus.CANCELLED);
+                        pass.save(other);
+                    }
+                }
+            }
+            return;
+        }
+        scopeExecution.logInfo("Boundary '" + boundaryId + "' fired; " + boundary.goTo()
+                + " runs beside " + scopeStep.id() + ".");
+        pass.save(scopeExecution);
+        // A side path that already ran is run again, from its goTo step, each time its boundary fires.
+        var target = StepExecutions.currentOf(boundary.goTo(), pass.working);
+        if (target != null && target.getStatus().isTerminal()) {
+            target.supersede(null);
+            pass.save(target);
+            pass.create(StepExecution.nextPassOf(target));
+        } else if (target != null && target.getStatus() != StepExecutionStatus.CREATED) {
+            watcher.logInfo("Boundary '" + boundaryId + "' fired while " + boundary.goTo()
+                    + " was still running from the last time: not run again.");
+        }
+        if (boundary.repeats()) {
+            watcher.supersede(null);
+            pass.create(StepExecution.nextPassOf(watcher));
+        }
+    }
+
+    /** Starts the watchers of this scope's timer, message and event boundaries, in the pass that starts it. */
+    private void startWatchersOf(String scopeId, Pass pass, Map<String, Step> cache, List<StepExecution> started) {
+        for (var execution : pass.current()) {
+            if (execution.getStatus() != StepExecutionStatus.CREATED) {
+                continue;
+            }
+            var step = getStep(execution, cache);
+            if (step.isBoundaryWatcher() && scopeId.equals(step.watches().scope())) {
+                started.add(execution.start(pass.process));
+            }
+        }
+    }
+
+    /** A scope that has started and not ended. */
+    private static boolean isLiveScope(StepExecution scope) {
+        return scope.getStatus() != StepExecutionStatus.CREATED && !scope.getStatus().isTerminal();
+    }
+
+    /**
+     * The goTo steps of the boundaries that fired (a watcher, current or a repeat's earlier pass, that went
+     * off while its scope ran), interrupted their scope or caught its failure. Such a step runs regardless
+     * of its own preconditions. A side path that runs again is a fresh execution of the step, which the
+     * earliest firing lets through as well.
+     */
+    private java.util.Set<String> boundaryTargets(Pass pass, Map<String, Step> cache) {
+        var targets = new java.util.HashSet<String>();
+        for (var execution : pass.working) {
+            var outcome = execution.getBoundaryOutcome();
+            if (outcome == null) {
+                continue;
+            }
+            var step = getStep(execution, cache);
+            if (step.isBoundaryWatcher() && StepExecution.BOUNDARY_FIRED.equals(outcome)) {
+                var scope = StepExecutions.currentOf(step.watches().scope(), pass.working);
+                var boundary = scope == null ? null : ScopeBoundaries.boundary(getStep(scope, cache), step.watches().boundary());
+                if (boundary != null && boundary.goTo() != null) {
+                    targets.add(boundary.goTo());
+                }
+            } else if (!execution.isSuperseded() && step.type() == StepType.PROCESS) {
+                var boundaryId = outcome.startsWith(StepExecution.BOUNDARY_INTERRUPTED)
+                        ? outcome.substring(StepExecution.BOUNDARY_INTERRUPTED.length())
+                        : outcome.startsWith("caught:") ? outcome.substring("caught:".length()) : null;
+                var boundary = ScopeBoundaries.boundary(step, boundaryId);
+                if (boundary != null && boundary.goTo() != null) {
+                    targets.add(boundary.goTo());
+                }
+            }
+        }
+        return targets;
+    }
+
+    private boolean isBoundaryTarget(StepExecution execution, java.util.Set<String> targets, Map<String, Step> cache) {
+        return !targets.isEmpty() && targets.contains(execution.getStepId())
+                && !getStep(execution, cache).isBoundaryWatcher();
     }
 
     /** True when some step that names {@code step} as its {@code onTimeoutStepId} has timed out. */
@@ -1054,6 +1233,10 @@ public class WorkflowOrchestrationService {
                 startContainer(stepExecution, step, pass);
             } else {
                 stepsToSave.add(stepExecution.start(pass.process));
+            }
+            // A scope's boundaries are armed the moment it starts.
+            if (!step.boundaries().isEmpty()) {
+                startWatchersOf(step.id(), pass, cache, stepsToSave);
             }
         }
         var process = pass.process;

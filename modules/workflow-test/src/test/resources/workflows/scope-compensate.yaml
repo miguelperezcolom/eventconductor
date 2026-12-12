@@ -1,0 +1,24 @@
+id: scope-compensate
+name: The scope decides to undo itself, and only itself
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: cobrar, type: ACTION, name: Take the deposit, topic: cobrar, preconditionStepId: start,
+      compensable: true, compensationStepId: devolver }
+  - { id: devolver, type: ACTION, name: Refund the deposit, topic: devolver }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: cobrar
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear-hab, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar, outputVariables: [precio] }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar-hab }
+      - { id: precio, type: CHOICE, name: Is the price acceptable, preconditionStepId: bloquear }
+      - { id: aceptar, type: END, name: Accept, preconditions: [{ stepId: precio, expression: "precio <= 200" }] }
+      - { id: deshacer, type: END, name: Too expensive, compensate: true, preconditions: [{ stepId: precio, expression: "precio > 200" }] }
+    boundary:
+      - { id: deshecha, error: COMPENSATED, goTo: otra-tarifa }
+  - { id: otra-tarifa, type: ACTION, name: Offer another rate, topic: otra-tarifa }
+  - { id: end, type: END, name: End, preconditionStepId: reservar }

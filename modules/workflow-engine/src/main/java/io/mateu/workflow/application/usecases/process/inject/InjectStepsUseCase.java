@@ -276,7 +276,7 @@ public class InjectStepsUseCase {
                              List<StepExecution> existingExecutions, StepExecution injectingStep) {
         long maxOrder = existingExecutions.stream().mapToLong(StepExecution::getOrder).max().orElse(0);
         var position = new AtomicInteger((int) maxOrder + 1);
-        injectedSteps.stream()
+        io.mateu.workflow.domain.services.ScopeBoundaries.withWatchers(injectedSteps).stream()
                 .map(step -> StepExecution.create(step, processId, position.getAndIncrement(), injectingStep.id()))
                 .forEach(stepExecutionRepository::save);
         log.info("Injected {} step(s) into process {} from DYNAMIC step {}",

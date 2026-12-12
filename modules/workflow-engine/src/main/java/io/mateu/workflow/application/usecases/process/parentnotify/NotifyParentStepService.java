@@ -6,6 +6,7 @@ import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExe
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.Step;
+import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.Variable;
 import lombok.RequiredArgsConstructor;
@@ -88,11 +89,40 @@ public class NotifyParentStepService {
                 // idempotency above.
                 || ProcessStatus.COMPENSATED.equals(process.getStatus())
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
+            // The failure carries the child's business error code up, so an error boundary on the scope
+            // (or on a scope around it) can catch it: CODE: Child process … ended ERROR.
+            var code = failureCodeOf(process);
             updateStepExecutionUseCase.getObject().handle(new UpdateStepExecutionCommand(
                     process.getParentStepExecutionId(),
                     List.of(),
-                    "Child process " + process.getId() + " ended " + process.getStatus(),
+                    (code == null ? "" : code + ": ") + "Child process " + process.getId() + " ended " + process.getStatus(),
                     StepExecutionStatus.ERROR));
         }
+    }
+
+    /**
+     * The business error code a child's failure carries up to its PROCESS step: {@code CANCELLED} for a
+     * cancelled child, {@code COMPENSATED} for one that rolled itself back without a failing step (an END
+     * with {@code compensate}), otherwise the code of the step whose failure failed it — the latest one to
+     * fail, a timeout reading {@code TIMEOUT}. Null when that step failed without a code.
+     */
+    private String failureCodeOf(Process process) {
+        if (ProcessStatus.CANCELLED.equals(process.getStatus())) {
+            return io.mateu.workflow.domain.services.ScopeBoundaries.CANCELLED_CODE;
+        }
+        var failed = io.mateu.workflow.domain.services.StepExecutions.current(
+                        stepExecutionRepository.findByProcessId(process.getId())).stream()
+                .filter(execution -> execution.getStatus() == StepExecutionStatus.ERROR
+                        || execution.getStatus() == StepExecutionStatus.TIMEOUT)
+                .filter(execution -> !execution.isCleanupCompensation())
+                .filter(execution -> !io.mateu.workflow.domain.services.ScopeBoundaries.isHandledFailure(execution))
+                .max(java.util.Comparator.comparing(StepExecution::getFinishedAt,
+                        java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())))
+                .orElse(null);
+        if (failed == null) {
+            return ProcessStatus.COMPENSATED.equals(process.getStatus())
+                    ? io.mateu.workflow.domain.services.ScopeBoundaries.COMPENSATED_CODE : null;
+        }
+        return io.mateu.workflow.domain.services.ScopeBoundaries.failureCodeOf(failed);
     }
 }
