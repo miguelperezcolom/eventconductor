@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **OpenAPI operations as steps.** `http: { openapi: specs/api.yaml, operationId: createReservation, input, output, auth, connection }` calls an operation of an OpenAPI 3.x document without generating a connector first. The engine expands it on import, on every path, into a plain HTTP_CALL. Inputs are named as `generate-connector` names them. The engine refuses missing or unknown inputs, literals of the wrong type, and `output` paths the response schema doesn't have. The step is pinned with `openapiSha256`, the SHA-256 of the document's canonical JSON, so a reformat keeps the version and an API change mints a new one. The engine looks for the document next to the workflow file (never outside its directory or Git source), in `workflow.specs.directories`, in `classpath:specs/`, and at an `https://` URL (`workflow.specs.allow-urls`). The graph panel has an **Operation of an OpenAPI document** mode with an operation picker and input/output tables. The console reads documents from `GET /api/workflow-specs`. IntelliJ and VS Code read them next to the file and send them along with **Run workflow** (`TestRunRequest.specs`). Guide: [OpenAPI Operations as Steps](/guides/openapi-steps/).
+- **OpenAPI triggers: start a process from an API operation.** A trigger `{ id, openapi, operationId, businessKey, variables }` makes the engine serve that operation at `<method> /workflow/api/openapi/<workflow><path>`. It is off unless `workflow.openapi-triggers.enabled`.
+  - **Import.** The trigger gains the operation's contract, so the document isn't read at run time.
+  - **Security.** Requests must meet the operation's security. `apiKey` schemes use `workflow.openapi-triggers.api-keys`. `http` basic/bearer, `oauth2` and `openIdConnect` use the caller the application authenticated, with the requirement's scopes and `required-roles`. Operations without security are served anonymously only with `allow-anonymous`.
+  - **Validation.** Requests are checked against the operation's parameters and body; a 400 lists every problem.
+  - **Mapping.** The trigger's templates read `path`, `query`, `headers`, `body` and `idempotencyKey`. An `Idempotency-Key` header becomes the business key when the trigger gives none.
+  - **Answer.** 202 with the process id. A `syncInvocation.enabled` definition answers with its `REPLY`, with the operation's success status, checked against the response schema. The START panel edits these triggers with an operation picker.
+
 ## [2.48.0] - 2026-12-12
 
 ### Added

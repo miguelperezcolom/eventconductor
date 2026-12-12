@@ -611,6 +611,20 @@
         "poll": {
           "$ref": "#/$defs/PollTrigger"
         },
+        "openapi": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An OpenAPI trigger: the document (next to the workflow file, workflow.specs.directories, classpath:specs/ or an https URL) whose operationId the engine exposes as an HTTP endpoint that starts a process (POST|GET|... /workflow/api/openapi/<workflow>/<the operation's path>). Instead of destination and type; off unless workflow.openapi-triggers.enabled. The request is validated against the operation's parameters and body; templates read path, query, headers, body (also data) and idempotencyKey; the security schemes map to workflow.openapi-triggers.api-keys or the application's Basic/OAuth2 login. Needs an id."
+        },
+        "operationId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The operation of openapi that starts the process."
+        },
         "filter": {
           "type": [
             "string",
@@ -636,6 +650,20 @@
         "startPolicy": {
           "$ref": "#/$defs/StartPolicy",
           "description": "This trigger's own flow control; its key is a template over the event. Absent: the definition's startPolicy, if any."
+        },
+        "openapiSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Set on import: SHA-256 of the OpenAPI document's canonical JSON. Do not write it."
+        },
+        "api": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Set on import: what the endpoint needs of the operation at run time. Do not write it."
         }
       },
       "anyOf": [
@@ -649,6 +677,13 @@
           "required": [
             "id",
             "poll"
+          ]
+        },
+        {
+          "required": [
+            "id",
+            "openapi",
+            "operationId"
           ]
         }
       ]
@@ -1239,6 +1274,29 @@
             "input": {
               "type": ["object", "null"],
               "description": "Named values (templates over the process). With a connector operation, its inputs. When present, the request's own templates are rendered over these inputs only; an input that renders to null leaves its body member, query parameter or header out."
+            },
+            "openapi": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "An OpenAPI 3.x document (YAML or JSON) whose operationId this step calls: a path relative to the definition's file (specs/rumbo.yaml), to workflow.specs.directories or to classpath specs/, or an https URL. Expanded on import into the request, like a connector operation; input names are the operation's parameters and body properties, output values may name the response's top-level properties. Leave method, url, path, query, headers and body out; connection (base URL instead of the document's server), auth, input, output, retryOn, successStatus, errorWhen and errors stay yours."
+            },
+            "operationId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "With openapi: the operationId of the operation to call."
+            },
+            "openapiSha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Set on import by the openapi expansion: the SHA-256 of the document, so a changed document is a new definition version. Not written by hand."
             }
           }
         },

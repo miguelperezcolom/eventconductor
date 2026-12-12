@@ -40,6 +40,14 @@ class ExecutionHostTest : TestCase() {
     private fun call(host: ExecutionHost, id: Int, op: String, args: String = "{}"): JsonNode =
         json(host.handle("""{"id":$id,"op":"$op","args":$args}""", "test.ec.yaml"))
 
+    fun testStartAttachesTheDocumentsTheDefinitionRefersTo() {
+        val engine = FakeEngine { _, path, _ -> if (path == "test-runs") json("""{"id":"run-1","status":"PENDING"}""") else graphOf("run-1") }
+        val host = ExecutionHost({ engine }, FakeUi()) { mapOf("specs/a.yaml" to "openapi: 3.0.3") }
+        call(host, 1, "open")
+        call(host, 2, "start", """{"runId":"run-1","definition":{"name":"w","steps":[]},"variables":{}}""")
+        assertEquals("openapi: 3.0.3", json(engine.calls.single().third!!).path("specs").path("specs/a.yaml").asText())
+    }
+
     fun testStartPostsTheRunAndRemembersIt() {
         val engine = FakeEngine { _, path, _ -> if (path == "test-runs") json("""{"id":"run-1","status":"PENDING"}""") else graphOf("run-1") }
         val ui = FakeUi()

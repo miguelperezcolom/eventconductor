@@ -54,7 +54,8 @@ import java.util.UUID;
  * The deployment API ({@code PUT/DELETE /workflow/api/definitions/{id}}) is let through the chain
  * unauthenticated so a deployment API key ({@code X-Api-Key}) can reach it: Basic credentials or a token
  * sent with it are still authenticated, and the endpoint itself refuses a caller without a key, an
- * identity holding the deploy role, or the explicit local-only opt-in.
+ * identity holding the deploy role, or the explicit local-only opt-in. The OpenAPI trigger endpoints
+ * ({@code /workflow/api/openapi/**}) are let through the same way: each enforces its operation's security.
  */
 @Configuration
 @ConfigurationProperties(prefix = "eventconductor.security")
@@ -150,6 +151,9 @@ public class SecurityConfig {
                 // The deployment API decides itself (API key, deploy role, or 404 when disabled).
                 .requestMatchers(HttpMethod.PUT, "/workflow/api/definitions/*").permitAll()
                 .requestMatchers(HttpMethod.DELETE, "/workflow/api/definitions/*").permitAll()
+                // OpenAPI trigger endpoints decide themselves from the operation's security (an API key, or the
+                // Basic/OAuth2 caller this chain still authenticates); absent unless workflow.openapi-triggers.enabled.
+                .requestMatchers("/workflow/api/openapi/**").permitAll()
                 .anyRequest().authenticated())
             .httpBasic(httpBasic -> {});
         if (jwtConfigured(environment)) {

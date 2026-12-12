@@ -20,7 +20,8 @@ import org.springframework.context.annotation.Configuration;
  */
 @AutoConfiguration
 @ConditionalOnProperty(name = "workflow.connectors.enabled", havingValue = "true", matchIfMissing = true)
-@EnableConfigurationProperties(ConnectorsProperties.class)
+@EnableConfigurationProperties({ConnectorsProperties.class, io.mateu.workflow.integration.specs.SpecsProperties.class,
+        io.mateu.workflow.integration.specs.OpenApiTriggerProperties.class})
 @Slf4j
 public class ConnectorsAutoConfiguration {
 
@@ -39,6 +40,31 @@ public class ConnectorsAutoConfiguration {
     @ConditionalOnMissingBean
     public ConnectorResolver connectorResolver(ConnectorRegistry registry) {
         return new ConnectorResolver(registry);
+    }
+
+    /** Finds the documents openapi:/asyncapi: references name (the definition's folder, spec directories, classpath). */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.SpecResolver specResolver(
+            io.mateu.workflow.integration.specs.SpecsProperties properties) {
+        return new io.mateu.workflow.integration.specs.SpecResolver(properties,
+                ConnectorsAutoConfiguration.class.getClassLoader());
+    }
+
+    /** Expands an HTTP_CALL that names an OpenAPI operation into the plain request, on import. */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.OpenApiStepResolver openApiStepResolver(
+            io.mateu.workflow.integration.specs.SpecResolver specs) {
+        return new io.mateu.workflow.integration.specs.OpenApiStepResolver(specs);
+    }
+
+    /** Gives triggers that name an OpenAPI operation the operation's contract (served only when enabled). */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.OpenApiTriggerExpander openApiTriggerExpander(
+            io.mateu.workflow.integration.specs.SpecResolver specResolver) {
+        return new io.mateu.workflow.integration.specs.OpenApiTriggerExpander(specResolver);
     }
 
     @Bean
@@ -70,6 +96,33 @@ public class ConnectorsAutoConfiguration {
                 org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.console.ConsoleAccess> access,
                 org.springframework.core.env.Environment environment) {
             return new ConnectorEditorCatalogueController(registry, access, environment);
+        }
+
+        /** The OpenAPI / AsyncAPI documents the workflow editor's pickers read, under the console's rule. */
+        @Bean
+        @ConditionalOnMissingBean(io.mateu.workflow.integration.specs.SpecEditorController.class)
+        io.mateu.workflow.integration.specs.SpecEditorController specEditorController(
+                io.mateu.workflow.integration.specs.SpecResolver specs,
+                org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.console.ConsoleAccess> access,
+                org.springframework.core.env.Environment environment) {
+            return new io.mateu.workflow.integration.specs.SpecEditorController(specs, access, environment);
+        }
+
+        /**
+         * The HTTP endpoints of the definitions' OpenAPI triggers. Only with workflow.openapi-triggers.enabled, and
+         * only where the engine's process API is (ProcessOperationsService).
+         */
+        @Bean
+        @ConditionalOnProperty(name = "workflow.openapi-triggers.enabled", havingValue = "true")
+        @ConditionalOnBean(io.mateu.workflow.application.services.ProcessOperationsService.class)
+        @ConditionalOnMissingBean(io.mateu.workflow.integration.specs.OpenApiTriggerController.class)
+        io.mateu.workflow.integration.specs.OpenApiTriggerController openApiTriggerController(
+                io.mateu.workflow.application.out.WorkflowDefinitionRepository definitions,
+                io.mateu.workflow.application.services.ProcessOperationsService processes,
+                org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.sync.SyncInvocationService> sync,
+                org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers,
+                io.mateu.workflow.integration.specs.OpenApiTriggerProperties properties) {
+            return new io.mateu.workflow.integration.specs.OpenApiTriggerController(definitions, processes, sync, callers, properties);
         }
 
         /** The Connectors page of the console's Integrations menu. */

@@ -36,6 +36,12 @@ import java.util.Set;
  *                      ({@code url}, {@code path}, query, headers, body) are rendered over them <em>only</em> —
  *                      the shape a connector operation expands to. An input that renders to null leaves its
  *                      body member, query parameter or header out of the request.
+ * @param openapi       an OpenAPI document ({@code specs/rumbo.yaml}, relative to the definition's file, a spec
+ *                      directory or the classpath; or an https URL) whose {@code operationId} this step calls:
+ *                      expanded at import into the fields above, like a connector operation, and kept for display
+ * @param operationId   with {@code openapi}: the operation to call
+ * @param openapiSha256 set by that expansion: the SHA-256 of the document it was expanded from, so a changed
+ *                      document is a new definition version and an unchanged one is not
  */
 public record HttpCall(
         String connection,
@@ -54,11 +60,33 @@ public record HttpCall(
         Map<String, NamedError> errors,
         String operation,
         String operationTitle,
-        Map<String, Object> input
+        Map<String, Object> input,
+        // Left out when absent, so a definition without them hashes as before and an upgrade mints no version.
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String openapi,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String operationId,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String openapiSha256
 ) {
 
     @com.fasterxml.jackson.annotation.JsonCreator
     public HttpCall {
+    }
+
+    /** A request with no OpenAPI reference: a plain call or a connector operation. */
+    public HttpCall(String connection, String method, String url, String path, Map<String, String> query,
+                    Map<String, String> headers, Object body, String bodyTemplate, List<Integer> successStatus,
+                    Map<String, String> output, Object auth, List<String> retryOn, String errorWhen,
+                    Map<String, NamedError> errors, String operation, String operationTitle, Map<String, Object> input) {
+        this(connection, method, url, path, query, headers, body, bodyTemplate, successStatus, output, auth, retryOn,
+                errorWhen, errors, operation, operationTitle, input, null, null, null);
+    }
+
+    /** This request as expanded from {@code openapi}: the reference kept, the document's hash pinned. */
+    public HttpCall fromOpenApi(String document, String operation, String sha256, String title) {
+        return new HttpCall(connection, method, url, path, query, headers, body, bodyTemplate, successStatus, output,
+                auth, retryOn, errorWhen, errors, null, title, input, document, operation, sha256);
     }
 
     /** The request as it was before connectors and named errors existed. */

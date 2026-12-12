@@ -1101,6 +1101,52 @@ class SpecValidatorTest {
     }
 
     @Test
+    void anOpenApiTriggerIsValidInItsSourceForm() throws Exception {
+        var good = json("""
+                {"id": "o", "name": "O", "version": 1,
+                 "triggers": [{"id": "book", "openapi": "specs/bookings.yaml", "operationId": "createBooking",
+                               "businessKey": "booking-${body.reference}", "variables": {"guest": "${body.guest}"}}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "o", "name": "O", "version": 1,
+                 "triggers": [{"openapi": "specs/bookings.yaml", "operationId": "createBooking", "destination": "x", "type": "t"}],
+                 "steps": [{"id": "start", "type": "START", "name": "Start"}]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("needs an id"))
+                .anyMatch(v -> v.contains("'destination' cannot be set"));
+    }
+
+    @Test
+    void anOpenApiOperationStepIsValidInItsSourceForm() throws Exception {
+        // The document is read on import (next to the file, the spec directories, the classpath); here only its shape.
+        var good = json("""
+                {"id": "o", "name": "O", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "book", "type": "HTTP_CALL", "name": "Book", "preconditionStepId": "start",
+                   "http": {"openapi": "specs/reservas.yaml", "operationId": "crearReserva",
+                            "auth": {"credential": "reservas"}, "input": {"hotel": "${hotelId}", "guest": "${guest}"},
+                            "output": {"locator": "locator"}}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, good)).isEmpty();
+        var bad = json("""
+                {"id": "o", "name": "O", "version": 1, "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "a", "type": "HTTP_CALL", "name": "A", "preconditionStepId": "start",
+                   "http": {"openapi": "specs/reservas.yaml", "method": "POST", "operationId": "crearReserva"}},
+                  {"id": "b", "type": "HTTP_CALL", "name": "B", "preconditionStepId": "a",
+                   "http": {"openapi": "specs/reservas.yaml"}}
+                ]}
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad))
+                .anyMatch(v -> v.contains("step 'a'") && v.contains("method"))
+                .anyMatch(v -> v.contains("step 'b'") && v.contains("operationId"));
+    }
+
+    @Test
     void aConnectorFileIsValidatedAndThenNameable() throws Exception {
         var mapper = new YAMLMapper();
         var connector = mapper.readTree("""

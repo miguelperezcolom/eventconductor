@@ -573,6 +573,20 @@ See [Connectors](/guides/connectors/).
 | `workflow.connectors.enabled` | `true` | Load connectors and expand steps that name an operation. Off, such a step fails its import. |
 | `workflow.connectors.directories` | — | Directories walked for `*.ecconnector`, besides the classpath's `connectors/**`. |
 
+### OpenAPI / AsyncAPI documents (`workflow.specs.*`, in the engine with `integration-connectors`)
+
+See [OpenAPI Operations as Steps](/guides/openapi-steps/).
+
+| Property | Default | Meaning |
+|---|---|---|
+| `workflow.specs.directories` | — | Directories searched for `openapi:` / `asyncapi:` references, after the workflow file's own folder and before `classpath:specs/`. |
+| `workflow.specs.allow-urls` | `true` | Allow `https://` references, fetched with the connector generator's SSRF guard. |
+| `workflow.openapi-triggers.enabled` | `false` | Serve the OpenAPI triggers' endpoints (`/workflow/api/openapi/<workflow><path>`). |
+| `workflow.openapi-triggers.api-keys.<name>` | — | Keys accepted for an operation's `apiKey` scheme: the key or `{sha256}<hex>`. |
+| `workflow.openapi-triggers.required-roles` | — | Roles a caller authenticated by HTTP Basic / OAuth2 needs, besides the requirement's scopes. |
+| `workflow.openapi-triggers.allow-anonymous` | `false` | Serve operations that declare no security without credentials. |
+| `workflow.openapi-triggers.max-body-bytes` | `1048576` | Largest request body accepted. |
+
 ### Polling triggers (`workflow.poll.*`, in the engine with `integration-polling`)
 
 See [Polling Triggers](/guides/polling-triggers/).

@@ -1079,7 +1079,13 @@ public record WorkflowDefinition(
         for (int i = 0; i < triggers.size(); i++) {
             var trigger = triggers.get(i);
             var where = "triggers[" + i + "]";
-            if (trigger.polls()) {
+            if (trigger.servesOpenApi()) {
+                @SuppressWarnings("unchecked")
+                var asMap = (Map<String, Object>) POLL_JSON.convertValue(trigger, Map.class);
+                violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.openApiViolations(asMap, where, false));
+            } else if (trigger.operationId() != null) {
+                violations.add(where + ": operationId needs openapi (the document the operation is in)");
+            } else if (trigger.polls()) {
                 violations.addAll(pollProblems(trigger, where));
             } else {
                 violations.addAll(io.mateu.workflow.analysis.EventTriggerRules.triggerViolations(

@@ -487,7 +487,14 @@ public class SpecValidator {
                 String where = "triggers[" + i + "]";
                 triggerIds.add(text(trigger, "id"));
                 JsonNode poll = trigger.get("poll");
-                if (poll != null && !poll.isNull()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> triggerMap = trigger.isObject() ? TEMPLATE_READER.convertValue(trigger, Map.class) : Map.of();
+                if (io.mateu.workflow.analysis.SpecTriggerRules.isOpenApi(triggerMap)) {
+                    // An OpenAPI trigger: its document is read on import; here, only its shape.
+                    violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.openApiViolations(triggerMap, where, true));
+                } else if (triggerMap.get("operationId") != null) {
+                    violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.strayOperationId(triggerMap, where));
+                } else if (poll != null && !poll.isNull()) {
                     // A polling trigger: the engine's own PollTriggerRules, then the templates of its poll.
                     violations.addAll(io.mateu.workflow.analysis.PollTriggerRules.violations(text(trigger, "id"),
                             text(trigger, "destination"), text(trigger, "type"),

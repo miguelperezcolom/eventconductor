@@ -46,7 +46,10 @@ class EcGraphFileEditor(
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
-    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project))
+    private val onSpec = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project)) { definition ->
+        file.parent?.let { it.fileSystem.getNioPath(it) }?.let { SpecFiles.read(it, definition) } ?: emptyMap()
+    }
     @Volatile private var runOnLoad = false
     @Volatile private var disposed = false
 
@@ -87,11 +90,26 @@ class EcGraphFileEditor(
             null
         }
 
+        // Step panel -> an OpenAPI / AsyncAPI document next to this file, for its pickers. Never a path of the page's choosing.
+        onSpec.addHandler { location ->
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val base = file.parent?.let { it.fileSystem.getNioPath(it) }
+                val (doc, error) = if (base == null) null to "This workflow is not a local file." else SpecFiles.document(base, location)
+                if (disposed) return@executeOnPooledThread
+                val enc = Base64.getEncoder()
+                val args = listOf(location, doc?.let { MAPPER.writeValueAsString(it) } ?: "null", error ?: "")
+                    .joinToString(",") { "\"" + enc.encodeToString(it.toByteArray(StandardCharsets.UTF_8)) + "\"" }
+                exec("window.__ecSetSpecB64 && window.__ecSetSpecB64($args);")
+            }
+            null
+        }
+
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
                 exec("window.__ecOnEdit = function(t){ ${onEdit.inject("t")} };")
                 exec("window.__ecOnExport = function(p){ ${onExport.inject("p")} };")
                 exec("window.__ecHostQuery = function(p){ ${onHost.inject("p")} };")
+                exec("window.__ecOnSpec = function(l){ ${onSpec.inject("l")} };")
                 exec("window.__ecSetTheme(${isDarkTheme()});")
                 pageReady = true
                 pushToBrowser()
@@ -210,7 +228,7 @@ class EcGraphFileEditor(
             </style><style>$dockCss</style></head>
             <body>
             <!-- no-expand: this editor pane is already the whole surface the graph can have -->
-            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution></eventconductor-workflow-graph>
+            <eventconductor-workflow-graph no-expand host-connector-catalogue host-specs host-execution></eventconductor-workflow-graph>
             <script>$yamlEdit</script>
             <script type="module">$bundle</script>
             <script>customElements.whenDefined('eventconductor-workflow-graph').then(function(){

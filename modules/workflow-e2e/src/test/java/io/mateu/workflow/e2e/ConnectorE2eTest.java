@@ -244,4 +244,71 @@ class ConnectorE2eTest extends AbstractE2eTest {
                         org.assertj.core.groups.Tuple.tuple("reservationStatus", "confirmed"));
         assertThat(process.getVariables().toString()).doesNotContain(ACME_TOKEN);
     }
+
+    @Test
+    void anOpenApiOperationNextToTheDefinitionIsExpandedOnImportAndRuns(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws IOException {
+        // No connector at all: the step names the document (relative to its file) and the operationId.
+        java.nio.file.Files.createDirectories(dir.resolve("specs"));
+        java.nio.file.Files.copy(java.nio.file.Path.of("../connector-generator/src/test/resources/openapi/reservations-oauth2.yaml"),
+                dir.resolve("specs/reservations.yaml"));
+        java.nio.file.Files.writeString(dir.resolve("reserve-room.ec.yaml"), """
+                id: reserve-room-openapi
+                name: Reserve the room through the reservations API's OpenAPI document
+                version: 1
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                  - id: reserve
+                    type: HTTP_CALL
+                    name: Reserve the room
+                    preconditionStepId: start
+                    http:
+                      openapi: specs/reservations.yaml
+                      operationId: createReservation
+                      connection: acme-local
+                      auth: { credential: acme-reservations }
+                      input:
+                        idempotencyKey: "${bookingId}"
+                        propertyId: "${hotelId}"
+                        guest: { name: "${guestName}", email: "${guestEmail}" }
+                        arrival: "${arrival}"
+                        departure: "${departure}"
+                      output:
+                        reservationId: reservationId
+                        reservationStatus: body.status
+                  - id: end
+                    type: END
+                    name: End
+                    preconditionStepId: reserve
+                """);
+        var result = directoryImport.handle(List.of(dir.toString()));
+        assertThat(result.errors()).isEmpty();
+        var http = definitions.findById("reserve-room-openapi").orElseThrow().steps().stream()
+                .filter(step -> "reserve".equals(step.id())).findFirst().orElseThrow().http();
+        assertThat(http.openapi()).isEqualTo("specs/reservations.yaml");
+        assertThat(http.operationId()).isEqualTo("createReservation");
+        assertThat(http.openapiSha256()).hasSize(64);
+        assertThat(http.method()).isEqualTo("POST");
+        assertThat(http.connection()).isEqualTo("acme-local");
+
+        // Importing the same files again is not a new version.
+        var version = definitions.findById("reserve-room-openapi").orElseThrow().version();
+        assertThat(directoryImport.handle(List.of(dir.toString())).errors()).isEmpty();
+        assertThat(definitions.findById("reserve-room-openapi").orElseThrow().version()).isEqualTo(version);
+
+        createProcess("reserve-room-openapi", "oa-1", new Variable("bookingId", "B-78"),
+                new Variable("hotelId", "PMI-1"), new Variable("guestName", "Ana Ruiz"),
+                new Variable("guestEmail", "ana@example.com"), new Variable("arrival", "2027-03-01"),
+                new Variable("departure", "2027-03-04"));
+
+        var process = process("oa-1");
+        assertThat(process.getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(authorizations).containsExactly("Bearer " + ACME_TOKEN);
+        assertThat(idempotencyKeys).containsExactly("B-78");
+        assertThat(process.getVariables()).extracting("name", "value")
+                .contains(org.assertj.core.groups.Tuple.tuple("reservationId", "R-981"),
+                        org.assertj.core.groups.Tuple.tuple("reservationStatus", "confirmed"));
+    }
 }

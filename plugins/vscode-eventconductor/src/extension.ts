@@ -4,6 +4,7 @@ import { registerWorkflowExecution, GraphExecutionController, executionMarkup } 
 import { registerTryStep } from "./tryStep";
 import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
 import { readConnectors } from "./connectorCatalogue";
+import { readSpecDocument } from "./specFiles";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
 import {
   applicationYaml,
@@ -473,6 +474,10 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
         await pushAgentCatalogue();
       } else if (msg?.type === "requestConnectorCatalogue" && this.config.tag === GRAPH_CONFIG.tag) {
         await pushConnectorCatalogue();
+      } else if (msg?.type === "requestSpec" && this.config.tag === GRAPH_CONFIG.tag && typeof msg.location === "string") {
+        // Read relative to this document only: the webview names a reference, never a path of its choosing.
+        const read = await readSpecDocument(document.uri, msg.location);
+        if (!disposed) webview.postMessage({ type: "specDocument", location: msg.location, ...read });
       } else if (msg?.type === "edit") {
         const apply = pendingDocumentEdit.catch(() => {}).then(async () => {
           if (disposed) return;
@@ -560,7 +565,7 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
 <body>
   <div id="error"></div>
   <!-- no-expand: the custom editor already fills the pane, so expanding it means nothing -->
-  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution" : ""}></${tag}>
+  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-specs host-execution" : ""}></${tag}>
   <script nonce="${nonce}" type="module" src="${bundle}"></script>
   ${graph ? executionMarkup() + `<script nonce="${nonce}" src="${media("graph-state.js")}"></script><script nonce="${nonce}" src="${media("execution.js")}"></script>` : ""}
   <script nonce="${nonce}" src="${main}"></script>

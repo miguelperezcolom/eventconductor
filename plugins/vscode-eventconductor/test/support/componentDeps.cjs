@@ -19,10 +19,12 @@ function loadModule(file) {
 }
 
 const dataMapping = loadModule('dataMapping.ts');
+const specCatalogue = loadModule('specCatalogue.ts');
 
 /** The component's extra dependencies, or undefined for a name the caller handles. */
 module.exports = name => {
   if (name === 'lit/directives/ref.js') return { ref: () => '' };
   if (name === './dataMapping') return dataMapping;
+  if (name === './specCatalogue') return specCatalogue;
   return undefined;
 };

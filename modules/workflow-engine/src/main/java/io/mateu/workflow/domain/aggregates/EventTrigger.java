@@ -36,11 +36,28 @@ import java.util.Map;
  *                    {@code type}: the trigger is fed by the items its own poll finds, each an event whose
  *                    {@code data} is the item. Only in a definition (not in an {@code events.yaml}); null for
  *                    an event trigger
+ * @param openapi     an OpenAPI trigger's document — instead of {@code destination} and {@code type}: the engine
+ *                    exposes operation {@code operationId} of it as an HTTP endpoint that starts the process
+ *                    (off unless {@code workflow.openapi-triggers.enabled}). Templates read
+ *                    {@code path}, {@code query}, {@code headers}, {@code body} (also {@code data}) and
+ *                    {@code idempotencyKey}. Only in a definition; null otherwise
+ * @param operationId the operation of {@code openapi}
+ * @param openapiSha256 set on import: SHA-256 of the document's canonical JSON, pinning the trigger to it
+ * @param api         set on import: what the endpoint needs of the operation at run time — method, path,
+ *                    parameters, request body, success response, security — so the document is not read again
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@JsonPropertyOrder({"id", "destination", "type", "poll", "filter", "businessKey", "variables", "startPolicy"})
+@JsonPropertyOrder({"id", "destination", "type", "poll", "openapi", "operationId", "filter", "businessKey", "variables",
+        "startPolicy", "openapiSha256", "api"})
 public record EventTrigger(String id, String destination, String type, String filter, String businessKey,
-                           Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll) {
+                           Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll,
+                           String openapi, String operationId, String openapiSha256, Map<String, Object> api) {
+
+    /** An event or polling trigger: no API document. */
+    public EventTrigger(String id, String destination, String type, String filter, String businessKey,
+                        Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll) {
+        this(id, destination, type, filter, businessKey, variables, startPolicy, poll, null, null, null, null);
+    }
 
     /** An event trigger (fed by a destination's events), not a polling one. */
     public EventTrigger(String id, String destination, String type, String filter, String businessKey,
@@ -62,16 +79,34 @@ public record EventTrigger(String id, String destination, String type, String fi
         businessKey = blank(businessKey) ? null : businessKey;
         // Insertion order kept (the author's order); null stays null so the exporter writes nothing.
         variables = variables == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(variables));
+        openapi = blank(openapi) ? null : openapi.trim();
+        operationId = blank(operationId) ? null : operationId.trim();
+        openapiSha256 = blank(openapiSha256) ? null : openapiSha256;
+        api = api == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(api));
     }
 
     /** The same trigger under another id. */
     public EventTrigger withId(String newId) {
-        return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy, poll);
+        return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy, poll,
+                openapi, operationId, openapiSha256, api);
     }
 
     /** The same trigger with another poll block (a connector operation expanded on import). */
     public EventTrigger withPoll(PollTrigger newPoll) {
-        return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, newPoll);
+        return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, newPoll,
+                openapi, operationId, openapiSha256, api);
+    }
+
+    /** The same OpenAPI trigger with what its operation needs at run time (expanded on import). */
+    public EventTrigger withApi(String sha256, Map<String, Object> newApi) {
+        return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, poll,
+                openapi, operationId, sha256, newApi);
+    }
+
+    /** Whether this trigger is an HTTP endpoint built from an OpenAPI operation. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean servesOpenApi() {
+        return openapi != null;
     }
 
     /** Whether this trigger is fed by its own poll rather than by a destination's events. */

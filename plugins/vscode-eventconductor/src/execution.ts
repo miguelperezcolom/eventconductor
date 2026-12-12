@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DeploymentRejected, EngineClient, EngineCredentials, EngineError, engineEndpoint, forgetTokens, processId, TestRunRequest } from "./engineClient";
 import { deploymentId, describeDeployment } from "./deploy";
 import { ExecutionSession } from "./executionSession";
+import { readSpecs } from "./specFiles";
 import { ExecutionCancellation } from "./executionCancellation";
 
 const SECRET = "eventconductor.testEngine.auth:";
@@ -231,7 +232,10 @@ export class GraphExecutionController {
       if (this.disposed || this.pending || this.submitting) return;
       const text = this.document.getText(); // Capture unsaved edits after preceding graph changes settle.
       const parsed = parseRunWorkflow(text);
-      this.pending = { runId: randomUUID(), definition: parsed, variables };
+      // The openapi:/asyncapi: documents next to the file: the engine cannot read the workspace.
+      const specs = await readSpecs(this.document.uri, parsed);
+      if (this.disposed || this.pending || this.submitting) return;
+      this.pending = { runId: randomUUID(), definition: parsed, variables, ...(Object.keys(specs).length ? { specs } : {}) };
       this.post({ type: "executionSnapshot", id: this.pending.runId, definition: parsed });
       await this.submit();
     } else if (message?.type === "retrySubmission" && this.pending && !this.submitting) {
