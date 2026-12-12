@@ -14,6 +14,14 @@
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.json</depends>
     <depends>org.jetbrains.plugins.yaml</depends>
+    <!-- The graph and form editors embed a JCEF browser. From 2026.2 (262) JCEF is no longer part
+         of the core: it is the bundled plugin com.intellij.modules.jcef, and its classes are only
+         visible to plugins that depend on it — without this, opening a workflow throws
+         NoClassDefFoundError: JBCefBrowser and the editor tab closes at once. Optional because
+         that id does not exist before 262 (sinceBuild is 242), where JCEF is in the core and
+         visible anyway; when JCEF is missing or disabled, Jcef.isAvailable() makes the providers
+         step aside and the file opens in the plain YAML editor. -->
+    <depends optional="true" config-file="eventconductor-jcef.xml">com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <!-- Parse .ec, .ecform, .ecrule and .ectask as YAML (a JSON superset) so they get
