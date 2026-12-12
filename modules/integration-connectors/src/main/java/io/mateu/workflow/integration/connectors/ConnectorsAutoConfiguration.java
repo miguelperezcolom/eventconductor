@@ -59,6 +59,14 @@ public class ConnectorsAutoConfiguration {
         return new io.mateu.workflow.integration.specs.OpenApiStepResolver(specs);
     }
 
+    /** Fills in events, waits and triggers that name an operation of an AsyncAPI document. */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.mateu.workflow.integration.specs.AsyncApiResolver asyncApiResolver(
+            io.mateu.workflow.integration.specs.SpecResolver specResolver) {
+        return new io.mateu.workflow.integration.specs.AsyncApiResolver(specResolver);
+    }
+
     /** Gives triggers that name an OpenAPI operation the operation's contract (served only when enabled). */
     @Bean
     @ConditionalOnMissingBean

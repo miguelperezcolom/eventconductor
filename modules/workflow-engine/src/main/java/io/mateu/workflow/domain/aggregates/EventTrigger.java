@@ -45,13 +45,28 @@ import java.util.Map;
  * @param openapiSha256 set on import: SHA-256 of the document's canonical JSON, pinning the trigger to it
  * @param api         set on import: what the endpoint needs of the operation at run time — method, path,
  *                    parameters, request body, success response, security — so the document is not read again
+ * @param asyncapi    an AsyncAPI trigger's document: its receive {@code operation} gives the destination (the
+ *                    channel) and the type (the message), filled in on import
+ * @param operation   the operation (AsyncAPI 3) or operationId (2.x) of {@code asyncapi}
+ * @param asyncapiSha256 set on import: SHA-256 of the AsyncAPI document's canonical JSON
+ * @param messageSchema set on import: the message's payload schema; an event whose data does not fit it starts
+ *                    nothing and is recorded as an error receipt
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonPropertyOrder({"id", "destination", "type", "poll", "openapi", "operationId", "filter", "businessKey", "variables",
-        "startPolicy", "openapiSha256", "api"})
+        "startPolicy", "openapiSha256", "api", "asyncapi", "operation", "asyncapiSha256", "messageSchema"})
 public record EventTrigger(String id, String destination, String type, String filter, String businessKey,
                            Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll,
-                           String openapi, String operationId, String openapiSha256, Map<String, Object> api) {
+                           String openapi, String operationId, String openapiSha256, Map<String, Object> api,
+                           String asyncapi, String operation, String asyncapiSha256, Map<String, Object> messageSchema) {
+
+    /** Any trigger but an AsyncAPI one. */
+    public EventTrigger(String id, String destination, String type, String filter, String businessKey,
+                        Map<String, Object> variables, StartPolicy startPolicy, PollTrigger poll,
+                        String openapi, String operationId, String openapiSha256, Map<String, Object> api) {
+        this(id, destination, type, filter, businessKey, variables, startPolicy, poll, openapi, operationId,
+                openapiSha256, api, null, null, null, null);
+    }
 
     /** An event or polling trigger: no API document. */
     public EventTrigger(String id, String destination, String type, String filter, String businessKey,
@@ -83,24 +98,39 @@ public record EventTrigger(String id, String destination, String type, String fi
         operationId = blank(operationId) ? null : operationId.trim();
         openapiSha256 = blank(openapiSha256) ? null : openapiSha256;
         api = api == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(api));
+        asyncapi = blank(asyncapi) ? null : asyncapi.trim();
+        operation = blank(operation) ? null : operation.trim();
+        asyncapiSha256 = blank(asyncapiSha256) ? null : asyncapiSha256;
+        messageSchema = messageSchema == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(messageSchema));
     }
 
     /** The same trigger under another id. */
     public EventTrigger withId(String newId) {
         return new EventTrigger(newId, destination, type, filter, businessKey, variables, startPolicy, poll,
-                openapi, operationId, openapiSha256, api);
+                openapi, operationId, openapiSha256, api, asyncapi, operation, asyncapiSha256, messageSchema);
     }
 
     /** The same trigger with another poll block (a connector operation expanded on import). */
     public EventTrigger withPoll(PollTrigger newPoll) {
         return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, newPoll,
-                openapi, operationId, openapiSha256, api);
+                openapi, operationId, openapiSha256, api, asyncapi, operation, asyncapiSha256, messageSchema);
     }
 
     /** The same OpenAPI trigger with what its operation needs at run time (expanded on import). */
     public EventTrigger withApi(String sha256, Map<String, Object> newApi) {
         return new EventTrigger(id, destination, type, filter, businessKey, variables, startPolicy, poll,
-                openapi, operationId, sha256, newApi);
+                openapi, operationId, sha256, newApi, asyncapi, operation, asyncapiSha256, messageSchema);
+    }
+
+    /**
+     * The same AsyncAPI trigger with what its operation says: the destination and type of its channel and message,
+     * the business key (the trigger's, else the message's correlation id), and the payload schema every message is
+     * checked against before it starts anything.
+     */
+    public EventTrigger fromAsyncApi(String newDestination, String newType, String newBusinessKey, String sha256,
+                                     Map<String, Object> schema) {
+        return new EventTrigger(id, newDestination, newType, filter, newBusinessKey, variables, startPolicy, poll,
+                openapi, operationId, openapiSha256, api, asyncapi, operation, sha256, schema);
     }
 
     /** Whether this trigger is an HTTP endpoint built from an OpenAPI operation. */

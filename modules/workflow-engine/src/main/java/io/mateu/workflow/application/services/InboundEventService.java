@@ -223,6 +223,18 @@ public class InboundEventService {
         }
         String businessKey;
         Map<String, String> variables;
+        var invalid = io.mateu.workflow.domain.services.MessageSchemas.problems(trigger.messageSchema(), context.get("data"));
+        if (!invalid.isEmpty()) {
+            // The AsyncAPI message's payload schema: an event that does not fit starts nothing, and says why.
+            var detail = "the event's data does not fit the payload schema of " + trigger.operation() + " in "
+                    + trigger.asyncapi() + ": " + String.join("; ", invalid);
+            log.warn("Trigger '{}' of workflow '{}' rejected event {}: {}", trigger.id(), definition.id(), event.id(), detail);
+            var receipt = receipt(receiver + "#error", receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.ERROR,
+                    definition.id(), trigger.id(), null, null, null, detail);
+            receipts.save(receipt);
+            acted.add(receipt);
+            return;
+        }
         try {
             if (!InboundEvents.accepts(trigger.filter(), context)) {
                 return;

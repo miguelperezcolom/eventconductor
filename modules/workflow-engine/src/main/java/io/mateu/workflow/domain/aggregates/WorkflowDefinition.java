@@ -1083,6 +1083,8 @@ public record WorkflowDefinition(
                 @SuppressWarnings("unchecked")
                 var asMap = (Map<String, Object>) POLL_JSON.convertValue(trigger, Map.class);
                 violations.addAll(io.mateu.workflow.analysis.SpecTriggerRules.openApiViolations(asMap, where, false));
+            } else if (trigger.asyncapi() != null && trigger.asyncapiSha256() == null) {
+                violations.add(where + ": the AsyncAPI trigger was not expanded on import (is integration-connectors on the engine's classpath?)");
             } else if (trigger.operationId() != null) {
                 violations.add(where + ": operationId needs openapi (the document the operation is in)");
             } else if (trigger.polls()) {
