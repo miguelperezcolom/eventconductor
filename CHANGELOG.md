@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Keyboard zoom in the graph editor.** Cmd/Ctrl + (or =) zooms in, Cmd/Ctrl − zooms out and Cmd/Ctrl 0 fits the graph, about the centre of the view; the view bar gains − and + buttons. The component exposes `zoomIn()`, `zoomOut()` and `zoomToFit()` for hosts, and the IntelliJ plugin binds the shortcuts on the graph itself, where the IDE's expand/collapse would otherwise take them.
+
+### Fixed
+
+- **A node can go above or left of the others in the graph editor.** Dragging stopped a node at the canvas' top and left edges (layout `x`/`y` were floored at 0), so a step could not be placed above the first one; the same floor applied to a step dropped from the palette. Layout coordinates are plain integers, negatives included, and the canvas follows the graph's bounds.
+
 ## [2.48.0] - 2026-12-12
 
 ### Added
