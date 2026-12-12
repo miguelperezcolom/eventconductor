@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { parseRunWorkflow, workflowInputTemplate } from "./inputTemplate";
 import { randomUUID } from "node:crypto";
-import { EngineClient, EngineCredentials, EngineError, engineEndpoint, processId, TestRunRequest } from "./engineClient";
+import { DeploymentRejected, EngineClient, EngineCredentials, EngineError, engineEndpoint, forgetTokens, processId, TestRunRequest } from "./engineClient";
+import { deploymentId, describeDeployment } from "./deploy";
 import { ExecutionSession } from "./executionSession";
 import { ExecutionCancellation } from "./executionCancellation";
 
@@ -21,6 +22,14 @@ export function registerWorkflowExecution(context: vscode.ExtensionContext, acti
         await openGraph(target);
       } catch (error) { showError(error); }
     }),
+    vscode.commands.registerCommand("eventconductor.deployWorkflow", async (uri?: vscode.Uri) => {
+      try {
+        requireTrust();
+        const target = uri ?? activeUri();
+        if (!target || !/\.(ec|workflow\.ya?ml|ec\.ya?ml)$/i.test(target.path)) throw new Error("Open a workflow definition first.");
+        await deployWorkflow(context, target);
+      } catch (error) { showError(error); }
+    }),
     vscode.commands.registerCommand("eventconductor.openExecution", async () => {
       try {
         requireTrust();
@@ -37,6 +46,30 @@ export function registerWorkflowExecution(context: vscode.ExtensionContext, acti
       } catch (error) { showError(error); }
     }),
   );
+}
+
+/**
+ * Deploy to engine: PUT the definition's text — unsaved edits included — to the configured engine's deployment API,
+ * after a confirmation naming the engine (it replaces what every client of that engine starts).
+ */
+async function deployWorkflow(context: vscode.ExtensionContext, uri: vscode.Uri): Promise<void> {
+  const document = await vscode.workspace.openTextDocument(uri);
+  const text = document.getText();
+  const id = deploymentId(uri.path, text);
+  const client = await configuredClient(context, { timeoutMs: 60_000 });
+  const confirm = await vscode.window.showWarningMessage(`Deploy '${id}' to ${client.endpoint.href}?`, { modal: true,
+    detail: "It becomes the definition every client of that engine starts (a new version if it changed). Running processes keep their version." },
+    "Deploy");
+  if (confirm !== "Deploy") return;
+  try {
+    const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Deploying '${id}'…` },
+      () => client.deploy(id, text));
+    void vscode.window.showInformationMessage(describeDeployment(result, client.endpoint.href));
+  } catch (error) {
+    if (error instanceof DeploymentRejected) {
+      void vscode.window.showErrorMessage(`The engine refused '${id}'.`, { modal: true, detail: error.problems.map(p => `• ${p}`).join("\n") });
+    } else throw error;
+  }
 }
 
 function requireTrust(): void {
@@ -68,11 +101,25 @@ async function configureTestEngine(context: vscode.ExtensionContext): Promise<vo
       { label: "API key", auth: "key", description: "X-Api-Key" },
       { label: "Bearer token", auth: "bearer", description: "Existing access token" },
       { label: "HTTP Basic", auth: "basic", description: "Username and password" },
+      { label: "OAuth2 client credentials", auth: "oauth2", description: "A service account: token URL, client id and secret" },
       { label: "No authentication", auth: "none", description: "An explicitly anonymous test engine" },
     ], { title: "Test engine authentication", ignoreFocusOut: true });
     if (!method) return;
     const credentials: EngineCredentials = {};
-    if (method.auth === "basic") {
+    if (method.auth === "oauth2") {
+      const tokenUri = await vscode.window.showInputBox({ title: "OAuth2 token endpoint", ignoreFocusOut: true,
+        prompt: "e.g. https://idp.example.com/realms/acme/protocol/openid-connect/token",
+        validateInput: input => { try { const u = new URL(input); return u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname)) ? undefined : "Use HTTPS."; } catch { return "Enter a full URL."; } } });
+      if (tokenUri === undefined) return;
+      const clientId = await vscode.window.showInputBox({ title: "OAuth2 client id", ignoreFocusOut: true, validateInput: input => input.trim() ? undefined : "Enter the client id." });
+      if (clientId === undefined) return;
+      const clientSecret = await vscode.window.showInputBox({ title: "OAuth2 client secret", password: true, ignoreFocusOut: true });
+      if (clientSecret === undefined) return;
+      const scope = await vscode.window.showInputBox({ title: "Scopes (optional)", prompt: "Separated by spaces, e.g. eventconductor.deploy", ignoreFocusOut: true });
+      if (scope === undefined) return;
+      credentials.oauth2 = { tokenUri: tokenUri.trim(), clientId: clientId.trim(), clientSecret, ...(scope.trim() ? { scope: scope.trim() } : {}) };
+      forgetTokens();
+    } else if (method.auth === "basic") {
       const username = await vscode.window.showInputBox({ title: "Engine username", ignoreFocusOut: true,
         validateInput: input => !input || /[:\r\n]/.test(input) ? "Enter a username without colons or line breaks." : undefined });
       if (username === undefined) return;
@@ -286,26 +333,4 @@ export class GraphExecutionController {
 
 }
 
-/** Execution tools belong to the definition editor; it contains exactly one graph element. */
-export function executionMarkup(): string {
-  return `<section id="execution-dock" hidden aria-label="Workflow execution">
-    <header class="execution-header"><strong>Execution</strong><span id="connection"></span>
-      <button id="draft-view" type="button">Edit draft</button><button id="snapshot-view" type="button" disabled>Executed snapshot</button>
-      <button id="stop" type="button" class="danger" disabled title="Cancel the execution shown here and its child workflows on the engine">Stop execution</button><button id="open-execution" type="button">Open execution…</button><button id="new-run" type="button">New run</button><button id="collapse-execution" type="button" aria-label="Collapse execution panel">Collapse</button></header>
-    <div id="summary" role="status"></div><div id="cancellation-status" role="status" hidden></div><div id="draft-notice" role="status"></div>
-    <div id="execution-error" role="alert" hidden></div><div id="warnings" role="status" hidden></div>
-    <section id="input" hidden><label for="variables">Input variables (JSON)</label>
-      <textarea id="variables" spellcheck="false">{}</textarea>
-      <div class="actions"><span>Fill in the blank values; add any other inputs required by your workers.</span>
-        <button id="reset">Reset template</button><button id="load">Load JSON…</button><button id="run" class="primary">Execute workflow</button></div>
-    </section>
-    <section id="uncertain" hidden><p>The request may already have started. Reuse it to avoid a second execution.</p>
-      <button id="check">Check execution</button><button id="retry">Retry same request</button></section>
-    <section id="monitor" hidden><nav id="navigation" aria-label="Execution navigation"></nav>
-      <div class="tabs" role="tablist"><button role="tab" data-tab="steps" aria-selected="true">Steps</button>
-        <button role="tab" data-tab="data" aria-selected="false">Variables</button><button role="tab" data-tab="logs" aria-selected="false">Logs</button>
-        <button role="tab" data-tab="related" aria-selected="false">Children &amp; history</button></div>
-      <section id="steps" class="detail"></section><section id="data" class="detail" hidden></section><section id="logs" class="detail" hidden></section>
-      <section id="related" class="detail" hidden><h2>Child processes</h2><div id="children"></div><div id="paging"></div><h2>Execution history</h2><div id="history"></div></section>
-    </section></section>`;
-}
+export { executionMarkup } from "./executionMarkup";

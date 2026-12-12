@@ -38,7 +38,12 @@ public class WorkflowTestRunConfiguration {
                                                 ProcessSnapshotReader snapshots,
                                                 @Value("${workflow.security.flow-authorization.enabled:false}") boolean authorization,
                                                 @Value("${workflow.test-runs.required-roles:${workflow.security.operations.required-roles:}}")
-                                                java.util.List<String> requiredRoles) {
-        return new WorkflowTestRunService(processes, definitions, creator, locks, snapshots, authorization, requiredRoles);
+                                                java.util.List<String> requiredRoles,
+                                                @Value("${workflow.test-runs.allow-unidentified:false}") boolean allowUnidentified) {
+        if (allowUnidentified) org.slf4j.LoggerFactory.getLogger(WorkflowTestRunConfiguration.class).warn(
+                "workflow.test-runs.allow-unidentified is ON: any caller without an identity can start IDE test runs."
+                        + " Only for a local engine bound to 127.0.0.1, never one reachable on a network.");
+        return new WorkflowTestRunService(processes, definitions, creator, locks, snapshots, authorization, requiredRoles,
+                allowUnidentified);
     }
 }

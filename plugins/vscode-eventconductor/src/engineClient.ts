@@ -1,8 +1,61 @@
 import * as http from "node:http";
 import * as https from "node:https";
 import type { TryPollRequest, TryStepRequest, TryStepResult } from "./trySteps";
+import { DEFINITION_ID, type Deployed } from "./deploy";
 
-export interface EngineCredentials { authorization?: string; apiKey?: string; }
+/** OAuth2 client credentials: the extension gets (and caches) an access token from the token endpoint. */
+export interface OAuth2ClientCredentials { tokenUri: string; clientId: string; clientSecret: string; scope?: string; }
+export interface EngineCredentials { authorization?: string; apiKey?: string; oauth2?: OAuth2ClientCredentials; }
+
+/** A deployment the engine refused as invalid (400): its validation problems, one per entry. */
+export class DeploymentRejected extends Error {
+  constructor(message: string, public readonly problems: string[]) { super(message); this.name = "DeploymentRejected"; }
+}
+
+const tokens = new Map<string, { token: string; expiresAt: number }>();
+
+/** Forgets cached OAuth2 tokens (when the configuration changes). */
+export function forgetTokens(): void { tokens.clear(); }
+
+function isLoopback(url: URL): boolean { return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); }
+
+/** A client-credentials access token, cached until 30 s before it expires. */
+export async function clientCredentialsToken(oauth2: OAuth2ClientCredentials, now: () => number = Date.now): Promise<string> {
+  const key = `${oauth2.tokenUri}|${oauth2.clientId}|${oauth2.scope ?? ""}`;
+  const cached = tokens.get(key);
+  if (cached && now() < cached.expiresAt - 30_000) return cached.token;
+  const url = new URL(oauth2.tokenUri);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url))) {
+    throw new EngineError("The OAuth2 token endpoint must use HTTPS (plain HTTP only on localhost).");
+  }
+  const form = new URLSearchParams({ grant_type: "client_credentials" });
+  if (oauth2.scope) form.set("scope", oauth2.scope);
+  const data = Buffer.from(form.toString(), "utf8");
+  const basic = Buffer.from(`${encodeURIComponent(oauth2.clientId)}:${encodeURIComponent(oauth2.clientSecret)}`, "utf8").toString("base64");
+  const body = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const request = (url.protocol === "https:" ? https : http).request(url, { method: "POST", headers: {
+      "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", Authorization: `Basic ${basic}`,
+      "Content-Length": String(data.length) } }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", (c: Buffer) => chunks.push(c));
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      response.on("error", () => reject(new EngineError("The OAuth2 token endpoint connection was interrupted.")));
+    });
+    request.setTimeout(20_000, () => { request.destroy(); reject(new EngineError("The OAuth2 token endpoint did not answer.")); });
+    request.on("error", () => reject(new EngineError(`Cannot reach the OAuth2 token endpoint ${url.origin}.`)));
+    request.end(data);
+  });
+  let json: any;
+  try { json = JSON.parse(body.text); } catch { /* reported below */ }
+  if (body.status < 200 || body.status >= 300) {
+    throw new EngineError(`The OAuth2 server refused the token request: ${json?.error_description ?? json?.error ?? `HTTP ${body.status}`}`);
+  }
+  const token = json?.access_token;
+  if (typeof token !== "string" || !token || /[\r\n]/.test(token)) throw new EngineError("The OAuth2 server returned no valid access_token.");
+  const expiresIn = Number.isFinite(json?.expires_in) && json.expires_in > 0 ? json.expires_in : 300;
+  tokens.set(key, { token, expiresAt: now() + expiresIn * 1000 });
+  return token;
+}
 export interface ProcessView {
   id: string; definitionId: string; definitionVersion: number; name: string; status: string;
   variables: Record<string, string>; continuedFrom?: string | null; continuedAs?: string | null;
@@ -55,11 +108,11 @@ export class EngineClient {
   constructor(value: string, private readonly credentials: EngineCredentials = {},
               private readonly limits: { timeoutMs?: number; maxBytes?: number } = {}) {
     this.endpoint = engineEndpoint(value);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(this.endpoint.hostname);
-    if ((credentials.authorization || credentials.apiKey) && this.endpoint.protocol !== "https:" && !loopback) {
+    const loopback = isLoopback(this.endpoint);
+    if ((credentials.authorization || credentials.apiKey || credentials.oauth2) && this.endpoint.protocol !== "https:" && !loopback) {
       throw new Error("Engine authentication requires HTTPS, except on localhost.");
     }
-    if (Object.values(credentials).some(value => value && /[\r\n]/.test(value))) throw new Error("Invalid engine credential.");
+    if ([credentials.authorization, credentials.apiKey].some(value => value && /[\r\n]/.test(value))) throw new Error("Invalid engine credential.");
   }
 
   async start(request: TestRunRequest, signal?: AbortSignal): Promise<ProcessView> {
@@ -109,16 +162,36 @@ export class EngineClient {
     return result;
   }
 
-  private request<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  /**
+   * PUT /workflow/api/definitions/{id} — deploys the document's text as written; the engine validates and
+   * versions it as an import would. Rejects with {@link DeploymentRejected} (its problems) when it is invalid.
+   */
+  async deploy(id: string, document: string, signal?: AbortSignal): Promise<Deployed> {
+    if (!DEFINITION_ID.test(id)) throw new Error(`Invalid definition id '${id}'.`);
+    const result = await this.request<Deployed>("PUT", `definitions/${id}`, undefined, signal,
+      { contentType: "application/yaml; charset=utf-8", text: document });
+    if (typeof result?.version !== "number" || result.id !== id) throw new EngineError("The engine returned an invalid deployment result.");
+    return result;
+  }
+
+  private async authorization(): Promise<string | undefined> {
+    if (this.credentials.oauth2) return `Bearer ${await clientCredentialsToken(this.credentials.oauth2)}`;
+    return this.credentials.authorization;
+  }
+
+  private async request<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, signal?: AbortSignal,
+                           raw?: { contentType: string; text: string }): Promise<T> {
     const endpoint = new URL(`workflow/api/${path}`, this.endpoint);
-    const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
-    if (data && data.length > (this.limits.maxBytes ?? 4_194_304)) return Promise.reject(new EngineError("Test input is too large."));
+    const data = raw ? Buffer.from(raw.text, "utf8") : body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
+    if (data && data.length > (this.limits.maxBytes ?? 4_194_304)) throw new EngineError("Test input is too large.");
+    const authorization = await this.authorization();
+    const deployment = path.startsWith("definitions/") && method === "PUT";
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(new EngineError("Request cancelled.")); return; }
       const headers: Record<string, string> = { Accept: "application/json" };
-      if (this.credentials.authorization) headers.Authorization = this.credentials.authorization;
+      if (authorization) headers.Authorization = authorization;
       if (this.credentials.apiKey) headers["X-Api-Key"] = this.credentials.apiKey;
-      if (data) { headers["Content-Type"] = "application/json"; headers["Content-Length"] = String(data.length); }
+      if (data) { headers["Content-Type"] = raw?.contentType ?? "application/json"; headers["Content-Length"] = String(data.length); }
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (error?: Error, result?: T) => {
@@ -148,7 +221,17 @@ export class EngineClient {
         response.on("end", () => {
           let result: any;
           try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* non-JSON errors remain generic */ }
-          if (status === 403 && path === "test-runs") {
+          if (deployment && status === 400) {
+            const detail = typeof result?.detail === "string" ? result.detail : "The engine refused the definition.";
+            finish(new DeploymentRejected(detail, Array.isArray(result?.problems) ? result.problems.map(String) : [detail]));
+          } else if (deployment && status === 404) {
+            finish(new EngineError("The engine has no deployment API: update it and set workflow.deployment.enabled=true.", status));
+          } else if (deployment && status === 401) {
+            finish(new EngineError("The engine refused the credentials. Check them with EventConductor: Configure Test Engine (an API key, HTTP Basic or OAuth2).", status));
+          } else if (deployment && status === 403) {
+            finish(new EngineError(typeof result?.detail === "string" ? result.detail
+              : "Not allowed to deploy: the connection's identity needs workflow.deployment.required-roles / required-scopes.", status));
+          } else if (status === 403 && path === "test-runs") {
             finish(new EngineError("The engine refused the test run. The connection's identity needs a role listed in workflow.test-runs.required-roles.", status));
           } else if (status === 403 && (path === "try/step" || path === "try/poll")) {
             finish(new EngineError(typeof result?.detail === "string" ? result.detail

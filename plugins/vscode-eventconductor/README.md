@@ -27,6 +27,10 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   after that, moving a node changes only that node's `x`/`y` lines. **Re-layout** removes the block.
 - **Run Workflow** is in the explorer context menu of every workflow file (`*.ec.yaml`, `.ec`,
   `*.workflow.yaml`, and their `.yml` twins) in a trusted workspace.
+- **Deploy to Engine** (graph editor title bar, explorer menu, command palette) publishes the workflow as it
+  is in the editor — under its `id:` or its file name without the suffix — on the engine of **Configure Test
+  Engine**, after a confirmation, through its deployment API (`PUT /workflow/api/definitions/{id}`, which needs
+  `workflow.deployment.enabled`). It shows the version deployed, or each validation problem.
 - **Schema validation**: workflow files (`.ec`, `*.workflow.yaml`, `*.ec.yaml`) are validated
   against the workflow-definition JSON schema, and `.ecform` / `.ecrule` / `.ectask` against
   theirs, through *YAML* by Red Hat (installed with this extension): the schemas are contributed
@@ -74,7 +78,8 @@ catalogues, connections and credentials must exist on that engine. Tasks have re
    are needed to install or use it.
 2. In a trusted workspace, run **EventConductor: Configure Test Engine**. Enter the engine's
    base URL, optionally including its context path or `/workflow/api`. Choose API key, Bearer,
-   Basic, or explicitly anonymous authentication. Basic and Bearer can include an additional
+   Basic, OAuth2 client credentials (token URL, client id, secret, scopes; the token is fetched and
+   cached until it nearly expires), or explicitly anonymous authentication. Basic and Bearer can include an additional
    engine API key. Credentials stay in SecretStorage, separately from catalogue credentials;
    authenticated connections require HTTPS except on localhost.
 3. Open a workflow and click **▶ Run workflow** inside the graph toolbar. The palette command,

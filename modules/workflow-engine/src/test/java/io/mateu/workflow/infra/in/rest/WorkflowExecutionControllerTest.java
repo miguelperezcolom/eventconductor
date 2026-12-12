@@ -65,6 +65,10 @@ class WorkflowExecutionControllerTest {
     }
 
     MockMvc mvc(boolean enabled, boolean authorization, List<String> testerRoles) {
+        return mvc(enabled, authorization, testerRoles, false);
+    }
+
+    MockMvc mvc(boolean enabled, boolean authorization, List<String> testerRoles, boolean allowUnidentified) {
         var beans = new StaticListableBeanFactory();
         beans.addBean("caller", (CallerResolver) caller::get);
         var index = beans.getBeanProvider(ProcessIndexRepository.class);
@@ -75,7 +79,7 @@ class WorkflowExecutionControllerTest {
             new ProcessOperationRules(new io.mateu.workflow.domain.services.CompensationService()), List.of(),
             new StaticListableBeanFactory(Map.of("snapshots", snapshots)).getBeanProvider(ProcessSnapshotReader.class));
         var service = new WorkflowTestRunService(store, definitions, creator, (id, action) -> { synchronized(store) { action.run(); } },
-            snapshots, authorization, testerRoles);
+            snapshots, authorization, testerRoles, allowUnidentified);
         var validator = new WorkflowDefinitionValidator();
         org.springframework.test.util.ReflectionTestUtils.setField(validator, "encryption", SensitiveFixtures.keys());
         return MockMvcBuilders.standaloneSetup(new WorkflowExecutionController(service, operations, store, steps,
@@ -148,6 +152,17 @@ class WorkflowExecutionControllerTest {
             .andExpect(status().isForbidden()).andExpect(jsonPath("$.detail", containsString("workflow.test-runs.required-roles")));
         verifyNoInteractions(creator);
         mvc.perform(post("/workflow/api/test-runs").contentType("application/json").content(request(DOCUMENT, Map.of())))
+            .andExpect(status().isCreated());
+    }
+
+    @Test void aLocalEngineCanLetUnidentifiedCallersRunButAnIdentifiedOneStillNeedsTheRole() throws Exception {
+        var local = mvc(true, false, List.of(), true);
+        caller.set(new AuthorizationContext("mallory", List.of(), List.of()));
+        local.perform(post("/workflow/api/test-runs").contentType("application/json").content(request(DOCUMENT, Map.of())))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(creator);
+        caller.set(null);
+        local.perform(post("/workflow/api/test-runs").contentType("application/json").content(request(DOCUMENT, Map.of())))
             .andExpect(status().isCreated());
     }
 

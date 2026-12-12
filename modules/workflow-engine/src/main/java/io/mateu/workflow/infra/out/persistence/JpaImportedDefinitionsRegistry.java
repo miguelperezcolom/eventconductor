@@ -59,6 +59,18 @@ public class JpaImportedDefinitionsRegistry implements ImportedDefinitionsRegist
         repository.save(new ImportedDefinitionSourceEntity(id, namespace, repositoryUrl, toJson(ids)));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Set<String> sourcesHolding(String namespace, String id) {
+        var holding = new java.util.TreeSet<String>();
+        for (var row : repository.findAll()) {
+            if (namespace.equals(row.getNamespace()) && fromJson(row.getIdsJson()).contains(id)) {
+                holding.add(row.getSourceKey());
+            }
+        }
+        return holding;
+    }
+
     static String id(String namespace, String source) {
         try {
             var digest = MessageDigest.getInstance("SHA-256")
