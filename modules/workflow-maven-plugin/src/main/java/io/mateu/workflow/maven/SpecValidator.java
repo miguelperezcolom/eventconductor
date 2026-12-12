@@ -594,7 +594,7 @@ public class SpecValidator {
                         + " WAIT_FOR_MESSAGE, another step's compensation or a boundary's goTo — nothing would ever"
                         + " start it.");
             }
-            // Scope boundaries (2.48): the engine's own BoundaryRules.
+            // Scope boundaries (2.49): the engine's own BoundaryRules.
             JsonNode boundary = step.get("boundary");
             if (boundary != null && !boundary.isNull()) {
                 violations.addAll(io.mateu.workflow.analysis.BoundaryRules.violations(id, type,

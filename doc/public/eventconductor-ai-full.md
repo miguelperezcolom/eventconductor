@@ -384,7 +384,7 @@ HTTP_CALLs and compensations):
     - { id: confirm, type: ACTION, name: Confirm, topic: confirm-booking, preconditionStepId: create }
     - { id: end, type: END, name: End, preconditionStepId: confirm }
 ```
-**Scopes and boundaries (2.48).** `boundary:` on a PROCESS step makes its child a scope, BPMN's boundary events on an
+**Scopes and boundaries (2.49).** `boundary:` on a PROCESS step makes its child a scope, BPMN's boundary events on an
 embedded sub-process:
 
 ```yaml

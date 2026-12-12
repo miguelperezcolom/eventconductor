@@ -169,7 +169,7 @@ steps:
 | `DYNAMIC` | a worker injects steps at runtime (advanced) |
 | `END` | completes the process; `compensateAbandoned: true` undoes what the branches it cut short completed; `compensate: true` instead rolls the whole process back on purpose (→ `COMPENSATED`) |
 
-**Scopes (`boundary`, PROCESS only, 2.48)** — the child process is the scope:
+**Scopes (`boundary`, PROCESS only, 2.49)** — the child process is the scope:
 `boundary: [{id?, timer: PT2H | until: {...}, compensate: true, goTo: late}, {timer: PT30M, interrupting: false, repeat: true, goTo: remind},
 {message: {name: cancel-booking, correlation?: bookingId}, goTo: cancelled}, {onEvent: {destination, type, correlationKey}, message?: {correlation}, goTo: x},
 {error: [NO_AVAILABILITY, HTTP_409] | "*", goTo: alternatives}]`. Interrupting (default): the scope step → `CANCELLED`
