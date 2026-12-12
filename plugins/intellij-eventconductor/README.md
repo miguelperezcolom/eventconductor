@@ -40,11 +40,25 @@ same document.
   variables prefilled from what the definition reads, **Execute workflow** (a test run of the definition as
   it is in the editor, unsaved edits included), then the run live on the graph with its steps, variables,
   logs, child processes and history, **Stop execution**, and *Check execution* / *Retry same request* when
-  a start may or may not have reached the engine. It runs on the test engine (*Configure Test Engine*;
-  the engine needs `workflow.test-runs.enabled=true`). The IDE makes every engine request; the page only
+  a start may or may not have reached the engine. Each run asks where to run — see *Local engine* below
+  — **Local** or the **remote** test engine (*Configure Test Engine*; it needs
+  `workflow.test-runs.enabled=true`). The IDE makes every engine request; the page only
   names the operation, and Stop cancels only executions that editor started or opened. The dock is the VS
   Code extension's code, bundled as `webview/ec-execution.js` (plus `execution.js`, `graph-state.js`,
   `execution.css`) by `npm run bundle-intellij`.
+- **Local engine, on the fly**: Run Workflow and Try Step ask where to run, with the project's last choice
+  as the default: **Local** or the **remote** test engine. Local starts an engine itself — no Docker, no
+  setup: it downloads the engine release's `eventconductor-dev-engine-<version>.jar` (`apps/dev-app`, profile
+  `local`: embedded workers, in-memory H2) once, checks it against the release's `.sha256`, caches it under
+  the IDE's system directory, and runs it with the IDE's own Java on `127.0.0.1` and a free port. Its output
+  is in a Run console (with Stop); it stops with the project and forgets everything. The project root's
+  `eventconductor-dev.properties`, if present, is added to its configuration (for example
+  `workflow.http.connections.hotel.base-url=…`). *Tools → EventConductor: Start / Stop Local Engine*, and
+  *Configure Local Engine* for another engine version or a jar of your own (an engine built from source:
+  `mvn -pl apps/dev-app -am package -DskipTests`, then `apps/dev-app/target/dev-app-*.jar`). The version
+  downloaded by default is `engine.version` in `src/main/resources/eventconductor-local-engine.properties`.
+  There is no "Deploy to engine": the engine has no API to publish a definition (definitions come from its
+  directories or Git repositories), so a run is always a test run of the editor's text.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
   `.ec`, `.ecform`, `.ecrule` and `.ectask` are an **EventConductor** file type of their own whose

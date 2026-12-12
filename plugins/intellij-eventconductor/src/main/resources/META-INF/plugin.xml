@@ -24,6 +24,7 @@
     <depends optional="true" config-file="eventconductor-jcef.xml">com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <notificationGroup id="EventConductor" displayType="BALLOON"/>
         <!-- Parse .ec, .ecform, .ecrule and .ectask as YAML (a JSON superset) so they get
              highlighting and, together with the schema providers below, validation. Without a
              file-type association they are plain text and the JSON-schema engine has no PSI to
@@ -84,10 +85,29 @@
         <action id="eventconductor.runWorkflow"
                 class="com.eventconductor.intellij.RunWorkflowAction"
                 text="EventConductor: Run Workflow"
-                description="Run this workflow definition on the configured test engine and follow the execution in its graph."
+                description="Run this workflow definition on a local engine started on the fly or on the configured test engine, and follow the execution in its graph."
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <!-- The local engine: started on the fly (in memory, 127.0.0.1) when a run or a try picks "Local". -->
+        <action id="eventconductor.startLocalEngine"
+                class="com.eventconductor.intellij.StartLocalEngineAction"
+                text="EventConductor: Start Local Engine"
+                description="Start an in-memory EventConductor engine on 127.0.0.1 for Run Workflow and Try Step.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="eventconductor.stopLocalEngine"
+                class="com.eventconductor.intellij.StopLocalEngineAction"
+                text="EventConductor: Stop Local Engine"
+                description="Stop this project's local EventConductor engine.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="eventconductor.configureLocalEngine"
+                class="com.eventconductor.intellij.ConfigureLocalEngineAction"
+                text="EventConductor: Configure Local Engine"
+                description="Choose the engine version the local engine downloads, or a jar of your own.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <!-- Where "Try a step" sends its requests: a development engine with workflow.try.enabled. -->
         <action id="eventconductor.configureTestEngine"

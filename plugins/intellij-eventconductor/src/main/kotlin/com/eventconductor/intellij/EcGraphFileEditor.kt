@@ -46,7 +46,7 @@ class EcGraphFileEditor(
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
-    private val execution = ExecutionHost({ ExecutionHost.configuredEngine() }, ExecutionUi(project))
+    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project))
     @Volatile private var runOnLoad = false
     @Volatile private var disposed = false
 

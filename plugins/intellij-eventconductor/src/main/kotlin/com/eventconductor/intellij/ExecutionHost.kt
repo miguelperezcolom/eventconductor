@@ -142,8 +142,10 @@ internal class ExecutionHost(private val engine: () -> Engine, private val ui: U
         private fun enc(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
 
         /** The configured test engine, as [ExecutionHost] needs it. */
-        fun configuredEngine(): Engine {
-            val client = TestEngineSettings.client()
+        fun configuredEngine(): Engine = engineOf(TestEngineSettings.client())
+
+        /** Any engine client (remote test engine or the local one), as [ExecutionHost] needs it. */
+        fun engineOf(client: TryStepClient): Engine {
             return object : Engine {
                 override val endpoint = client.endpoint.toString()
                 override fun call(method: String, path: String, body: String?) = client.api(method, path, body)

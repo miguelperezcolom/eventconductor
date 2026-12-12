@@ -74,6 +74,9 @@ internal object TestEngineSettings {
 
     private fun attributes(url: String) = CredentialAttributes(generateServiceName("EventConductor test engine", url))
 
+    /** The configured remote test engine's URL, or null. */
+    fun url(): String? = PropertiesComponent.getInstance().getValue(URL_KEY)?.takeIf { it.isNotBlank() }
+
     fun client(): TryStepClient {
         val url = PropertiesComponent.getInstance().getValue(URL_KEY)
             ?: throw IllegalStateException("Run EventConductor: Configure Test Engine first.")
@@ -200,11 +203,12 @@ internal object TryStepFlow {
     private fun run(project: Project, file: VirtualFile, text: String, step: TrySteps.TryableStep, choice: Choice,
                     mode: String, tries: MutableMap<String, LastTry>) {
         val variables = choice.variables ?: emptyMap()
+        val engine = RunTargets.choose(project, "Try '${step.id}'") ?: return
         object : Task.Backgroundable(project, "${if (mode == "execute") "Executing" else "Rendering"} '${step.id}'", true) {
             override fun run(indicator: ProgressIndicator) {
                 val result = try {
                     val (target, body) = TrySteps.request(text, step, variables, choice.cursor, mode)
-                    TestEngineSettings.client().tryStep(body, target)
+                    RunTargets.client(project, engine).tryStep(body, target)
                 } catch (e: Exception) {
                     ApplicationManager.getApplication().invokeLater {
                         Messages.showErrorDialog(project, e.message ?: "Trying the step failed.", "Try Step")
