@@ -43,7 +43,7 @@ class GenerateConnectorMojoTest {
         set("operations", "createReservation, getReservation");
         mojo.execute();
 
-        var file = work.resolve("connectors/acme-reservations.ecconnector");
+        var file = work.resolve("connectors/acme-reservations.ecconnector.yaml");
         assertThat(file).exists();
         var connector = new YAMLMapper().readTree(Files.readString(file));
         assertThat(connector.path("operations").properties()).extracting(java.util.Map.Entry::getKey)
@@ -73,7 +73,7 @@ class GenerateConnectorMojoTest {
     @Test
     void neverReplacesAnEditedFileUnlessForced() throws Exception {
         mojo.execute();
-        var file = work.resolve("connectors/acme-hotels-reservations-api.ecconnector");
+        var file = work.resolve("connectors/acme-hotels-reservations-api.ecconnector.yaml");
         Files.writeString(file, "# my edits\n");
         assertThatThrownBy(mojo::execute).isInstanceOf(MojoFailureException.class).hasMessageContaining("may hold your edits");
         assertThat(file).hasContent("# my edits");

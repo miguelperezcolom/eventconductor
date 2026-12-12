@@ -26,9 +26,12 @@ public class WorkerApiAutoConfiguration {
     @ConditionalOnMissingBean(TaskRegistry.class)
     @SuppressWarnings({"rawtypes", "unchecked"})
     public TaskRegistry taskRegistry(ObjectProvider<TaskRegistration> registrations) {
-        return new TaskRegistry(registrations.orderedStream()
+        // Beans first, then the plain-Java registrations listed for ServiceLoader (TaskRegistrationProvider).
+        var all = new java.util.ArrayList<TaskRegistration<?, ?>>(registrations.orderedStream()
                 .map(r -> (TaskRegistration<?, ?>) r)
                 .toList());
+        all.addAll(TaskRegistrationProvider.loadAll(Thread.currentThread().getContextClassLoader()));
+        return new TaskRegistry(all);
     }
 
     /**

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { isKind, isWorkflowFile } from "./fileKinds";
 import * as yaml from "js-yaml";
 import { registerWorkflowExecution, GraphExecutionController, executionMarkup } from "./execution";
 import { registerTryStep } from "./tryStep";
@@ -134,7 +135,7 @@ async function configureAgentCatalogue(context: vscode.ExtensionContext) {
 function taskUri(uri?: vscode.Uri): vscode.Uri | undefined {
   if (uri) return uri;
   const active = activeUri();
-  return active?.path.endsWith(".ectask") ? active : undefined;
+  return active && isKind(active.path, "task") ? active : undefined;
 }
 
 async function readContract(uri: vscode.Uri): Promise<TaskContract> {
@@ -146,7 +147,7 @@ async function readContract(uri: vscode.Uri): Promise<TaskContract> {
 async function createTaskProject(variant: Variant, uri?: vscode.Uri) {
   const contractUri = taskUri(uri);
   if (!contractUri) {
-    vscode.window.showErrorMessage("Run this on a .ectask task contract.");
+    vscode.window.showErrorMessage("Run this on a task contract (.ectask.yaml).");
     return;
   }
   const workspace = vscode.workspace.getWorkspaceFolder(contractUri) ?? vscode.workspace.workspaceFolders?.[0];
@@ -191,7 +192,7 @@ async function createTaskProject(variant: Variant, uri?: vscode.Uri) {
 async function addTaskDependency(uri?: vscode.Uri) {
   const contractUri = taskUri(uri);
   if (!contractUri) {
-    vscode.window.showErrorMessage("Run this on a .ectask task contract.");
+    vscode.window.showErrorMessage("Run this on a task contract (.ectask.yaml).");
     return;
   }
   const contract = await readContract(contractUri);
@@ -245,12 +246,7 @@ async function findNearestPom(from: vscode.Uri): Promise<vscode.Uri | undefined>
  * that say "workflow" while staying `.yaml` files every tool already knows. Must match the
  * `customEditors` selector and the `yamlValidation` entry in package.json.
  */
-const WORKFLOW_SUFFIXES = [".ec", ".workflow.yaml", ".workflow.yml", ".ec.yaml", ".ec.yml"];
-
-function isWorkflowFile(path: string): boolean {
-  const p = path.toLowerCase();
-  return WORKFLOW_SUFFIXES.some((suffix) => p.endsWith(suffix));
-}
+// (fileKinds.ts: `.ec`, `.workflow.yaml`, `.workflow.yml`, `.ec.yaml`, `.ec.yml`.)
 
 /**
  * Bind the bundled JSON schemas through the Red Hat YAML extension's API, so YAML (and JSON, a
@@ -277,10 +273,9 @@ async function registerYamlSchema(context: vscode.ExtensionContext) {
       "eventconductor",
       (resource: string) => {
         if (isWorkflowFile(resource)) return ecSchemaUri;
-        const r = resource.toLowerCase();
-        if (r.endsWith(".ecform")) return formSchemaUri;
-        if (r.endsWith(".ecrule")) return ruleSchemaUri;
-        if (r.endsWith(".ectask")) return taskSchemaUri;
+        if (isKind(resource, "form")) return formSchemaUri;
+        if (isKind(resource, "rule")) return ruleSchemaUri;
+        if (isKind(resource, "task")) return taskSchemaUri;
         return undefined;
       },
       () => undefined
@@ -417,11 +412,11 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
         const packDir = vscode.Uri.joinPath(this.context.extensionUri, "connectors");
         const pack = [];
         for (const [name] of await vscode.workspace.fs.readDirectory(packDir).then(e => e, () => [] as [string, vscode.FileType][])) {
-          if (name.endsWith(".ecconnector"))
+          if (isKind(name, "connector"))
             pack.push({ name, text: decoder.decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(packDir, name))) });
         }
         const workspace = [];
-        for (const uri of await vscode.workspace.findFiles("**/*.ecconnector", "**/{node_modules,target,build,out}/**", 500)) {
+        for (const uri of await vscode.workspace.findFiles("**/*.{ecconnector,ecconnector.yaml,ecconnector.yml}", "**/{node_modules,target,build,out}/**", 500)) {
           workspace.push({ name: vscode.workspace.asRelativePath(uri), text: decoder.decode(await vscode.workspace.fs.readFile(uri)) });
         }
         const read = readConnectors(pack, workspace);

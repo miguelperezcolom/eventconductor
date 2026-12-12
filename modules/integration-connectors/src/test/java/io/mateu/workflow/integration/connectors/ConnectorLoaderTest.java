@@ -52,4 +52,21 @@ class ConnectorLoaderTest {
                 .noneMatch(location -> location.endsWith("slack-same.ecconnector"));
         assertThat(registry.failures().toString()).contains("give this one a new version");
     }
+
+    @Test
+    void theYamlSuffixLoadsAndOtherKindsAreLeftAlone() throws IOException {
+        Files.writeString(directory.resolve("slack-v3.ecconnector.yaml"), ConnectorParserTest.fixture("slack.ecconnector")
+                .replace("version: 1", "version: 3"));
+        Files.writeString(directory.resolve("charge.ectask.yaml"), "id: charge\nversion: 1\n");
+        Files.writeString(directory.resolve("order.ec.yaml"), "name: Order\nsteps: []\n");
+        var registry = new ConnectorRegistry();
+
+        int loaded = new ConnectorLoader(registry).loadDirectory(directory);
+
+        assertThat(loaded).isEqualTo(1);
+        assertThat(registry.findAll()).extracting(Connector::ref).containsExactly("slack@3");
+        assertThat(ConnectorLoader.isConnectorFile("slack.ecconnector.yml")).isTrue();
+        assertThat(ConnectorLoader.isConnectorFile("slack.ecconnector")).isTrue();
+        assertThat(ConnectorLoader.isConnectorFile("slack.yaml")).isFalse();
+    }
 }

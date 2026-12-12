@@ -227,7 +227,11 @@ class EcGraphFileEditor(
     /** The project's own .ecconnector files; none while the index is not ready. */
     private fun projectConnectors(): List<Pair<String, String>> = try {
         runReadAction {
-            FilenameIndex.getAllFilesByExt(project, "ecconnector", GlobalSearchScope.projectScope(project))
+            val scope = GlobalSearchScope.projectScope(project)
+            // slack.ecconnector.yaml / .yml (new files) and the older bare slack.ecconnector.
+            (FilenameIndex.getAllFilesByExt(project, "ecconnector", scope) +
+                FilenameIndex.getAllFilesByExt(project, "yaml", scope).filter { EcFiles.isConnectorName(it.name) } +
+                FilenameIndex.getAllFilesByExt(project, "yml", scope).filter { EcFiles.isConnectorName(it.name) })
                 .take(500).map { it.path to VfsUtilCore.loadText(it) }
         }
     } catch (e: Exception) {

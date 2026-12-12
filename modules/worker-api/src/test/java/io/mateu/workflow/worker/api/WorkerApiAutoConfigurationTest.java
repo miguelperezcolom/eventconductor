@@ -33,4 +33,14 @@ class WorkerApiAutoConfigurationTest {
                     assertThat(context).hasSingleBean(TaskRegistry.class);
                 });
     }
+
+    @Test
+    void registrations_listed_for_service_loader_join_the_registry() {
+        runner.run(context -> {
+            var registry = context.getBean(TaskRegistry.class);
+            assertThat(TaskRegistrationProvider.loadAll(getClass().getClassLoader()))
+                    .extracting(TaskRegistration::ref).containsExactly("service-loaded@1");
+            assertThat(registry.refs()).contains("service-loaded@1");
+        });
+    }
 }

@@ -68,7 +68,7 @@ class AiReferenceExamplesTest {
         var pack = REPO.resolve("modules/connectors/src/main/resources/connectors");
         if (Files.isDirectory(pack)) {
             try (Stream<Path> files = Files.list(pack)) {
-                for (Path file : files.filter(f -> f.toString().endsWith(".ecconnector")).sorted().toList()) {
+                for (Path file : files.filter(f -> ClasspathConnectors.isConnectorFile(f.getFileName().toString())).sorted().toList()) {
                     validator.addConnector(new YAMLMapper().readTree(file.toFile()));
                 }
             } catch (IOException e) {
