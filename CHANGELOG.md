@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.48.0] - 2026-12-12
+
 ### Added
 
 - **IntelliJ plugin: run a whole workflow.** The graph editor's **▶ Run workflow** and a new *EventConductor: Run Workflow* action (editor and project-view menus) open the execution dock VS Code already had: input variables from the definition, a test run of the editor's current text, the run followed live on the graph (steps, variables, logs, children, history), Stop execution, and Check / Retry for a start whose answer was lost. It uses the test engine from *Configure Test Engine*; the IDE makes every request, and Stop cancels only executions that editor started or opened.
