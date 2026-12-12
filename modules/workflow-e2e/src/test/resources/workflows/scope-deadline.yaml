@@ -1,0 +1,23 @@
+id: scope-deadline
+name: A booking whose supplier has a deadline, with reminders
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      - { id: plazo, timer: PT1.5S, compensate: true, goTo: avisar }
+      - { id: recordatorio, timer: PT0.4S, interrupting: false, repeat: true, goTo: recordar }
+  - { id: avisar, type: ACTION, name: Tell the guest it is late, topic: avisar }
+  - { id: recordar, type: ACTION, name: Remind the supplier, topic: recordar }
+  - { id: confirmada, type: ACTION, name: Confirm to the guest, topic: confirmada, preconditionStepId: reservar }
+  - { id: end, type: END, name: End, preconditionStepId: confirmada }

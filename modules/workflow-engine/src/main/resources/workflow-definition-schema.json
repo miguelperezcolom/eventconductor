@@ -1593,6 +1593,16 @@
             "pattern": "^(?!__)[A-Za-z_][A-Za-z0-9_]*$"
           }
         },
+        "boundary": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "PROCESS only: the scope's boundary handlers. The step's child process (its inline steps or childWorkflowDefinitionId) is the scope; each handler says what happens to it when a timer elapses, a message or a domain event arrives, or a business error escapes it, and the step the flow continues at (goTo). Interrupting handlers (the default) cut the scope short: its child is cancelled, or rolled back with compensate. Non-interrupting ones (timers, messages, events) run goTo beside it; a timer with repeat fires every timer while the scope runs. An error handler catches the scope's failure: the process does not fail, it goes on at goTo.",
+          "items": {
+            "$ref": "#/$defs/Boundary"
+          }
+        },
         "joinType": {
           "type": [
             "string",
@@ -2481,6 +2491,86 @@
           }
         }
       ]
+    },
+    "Boundary": {
+      "title": "Boundary",
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One boundary handler of a scope: exactly one trigger (timer or until, message and/or onEvent, error) and goTo.",
+      "required": [
+        "goTo"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "Names the handler (default boundary-<n>, its 1-based position): the console, the graph and the test kit refer to it by this."
+        },
+        "name": {
+          "type": "string",
+          "description": "A label for the console and the graph."
+        },
+        "timer": {
+          "type": [
+            "string",
+            "integer"
+          ],
+          "description": "A duration from when the scope started: ISO-8601 (PT2H, PT30M) or milliseconds."
+        },
+        "until": {
+          "$ref": "#/$defs/Moment"
+        },
+        "message": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A message sent through the message API or a SEND_MESSAGE: how a caller interrupts the scope from outside. With onEvent, only its correlation.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The message name (required without onEvent)."
+            },
+            "correlation": {
+              "type": "string",
+              "description": "The expression (JEXL over the process variables, no ${ }) the message's correlation key must equal; the business key when left out."
+            }
+          }
+        },
+        "onEvent": {
+          "$ref": "#/$defs/EventWait"
+        },
+        "error": {
+          "description": "The business error codes this handler catches: a TaskFailure code, HTTP_ERROR, a named HTTP error (HTTP_409), TIMEOUT, COMPENSATED (the scope rolled itself back with an END compensate), CANCELLED, or * for any.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "interrupting": {
+          "type": "boolean",
+          "default": true,
+          "description": "Cut the scope short (default). An error handler always is."
+        },
+        "repeat": {
+          "type": "boolean",
+          "description": "Non-interrupting timers only: fire again every timer while the scope runs."
+        },
+        "compensate": {
+          "type": "boolean",
+          "description": "Interrupting timer, message and event handlers: roll the scope back (its completed compensable steps undone, newest first) instead of only cancelling it."
+        },
+        "goTo": {
+          "type": "string",
+          "description": "The step the flow continues at. It needs no preconditions: the handler starts it."
+        }
+      }
     },
     "StartPolicy": {
       "title": "StartPolicy",

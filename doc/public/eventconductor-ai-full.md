@@ -384,6 +384,50 @@ HTTP_CALLs and compensations):
     - { id: confirm, type: ACTION, name: Confirm, topic: confirm-booking, preconditionStepId: create }
     - { id: end, type: END, name: End, preconditionStepId: confirm }
 ```
+**Scopes and boundaries (2.48).** `boundary:` on a PROCESS step makes its child a scope, BPMN's boundary events on an
+embedded sub-process:
+
+```yaml
+- id: book
+  type: PROCESS
+  name: Book with the supplier
+  preconditionStepId: start
+  steps:
+    - { id: start, type: START, name: Start }
+    - { id: hold, type: ACTION, name: Hold the room, topic: hold-room, preconditionStepId: start,
+        compensable: true, compensationStepId: release }
+    - { id: release, type: ACTION, name: Release the room, topic: release-room }
+    - { id: confirm, type: ACTION, name: Supplier confirms, topic: supplier-confirm, preconditionStepId: hold }
+    - { id: end, type: END, name: End, preconditionStepId: confirm }
+  boundary:
+    - { id: deadline, timer: PT2H, compensate: true, goTo: tell-guest-late }   # interrupts, rolls the scope back
+    - { id: remind, timer: PT30M, interrupting: false, repeat: true, goTo: remind-supplier }
+    - { id: cancelled, message: { name: cancel-booking }, compensate: true, goTo: confirm-cancel }   # outside cancel via POST /workflow/api/messages
+    - { onEvent: { destination: hotel-events, type: room.closed, correlationKey: "${data.bookingId}" },
+        message: { correlation: bookingId }, goTo: offer-alternatives }
+    - { id: none, error: [NO_AVAILABILITY, HTTP_409], goTo: offer-alternatives }
+```
+
+Each handler: exactly one trigger (`timer` ISO-8601/ms from the scope's start, or `until` moment; `message {name, correlation?}`;
+`onEvent` (+ optional `message.correlation`); `error` code(s) or `*`), and `goTo` (any other step; needs no preconditions; runs
+regardless of its own once the boundary fired/interrupted/caught). `interrupting` (default true; always for `error`): the scope
+step ends `CANCELLED` with `boundaryOutcome: interrupted:<id>`, its live child tree is cancelled — rolled back with
+`compensate: true` (child saga; for a forEach scope the completed iterations are undone by `compensationStepId` as a cleanup) —
+and steps after the scope never run. Non-interrupting: `goTo` runs beside the scope (re-run each firing; not while still
+running); `repeat` (non-interrupting `timer` only) re-arms every interval. Error handlers catch the scope's failure (after its
+retries) by business code: the worker's TaskFailure code (reason `CODE` / `CODE: message`, recorded on the step execution as
+`failureCode`), `HTTP_ERROR`/`HTTP_<status>`/named HTTP errors, `TIMEOUT`, `COMPENSATED` (the child ended with an END
+`compensate: true`: explicit sub-scope compensation), `CANCELLED`; the child already rolled itself back; the parent's flow goes
+on at `goTo` (`boundaryOutcome: caught:<id>`), nothing outside is compensated, the process does not fail. A child's failure code
+propagates to its PROCESS step (and a forEach container takes its failing item's code), so outer scopes catch what inner ones
+don't. Runtime: per timer/message/event handler the engine adds a watcher step `<scope>~<boundary>` (TIMER or WAIT_FOR_MESSAGE,
+not in the definition) started with the scope and cancelled when it ends; one that goes off after the scope ended is `void`.
+Validation (import and Maven plugin, `BoundaryRules`): PROCESS only; one trigger; `goTo` an existing other step; ids
+`[A-Za-z0-9_-]+` unique; `repeat` only non-interrupting timers; `compensate` only interrupting timer/message/event; error codes
+upper case or `*`; message handlers name their message, event handlers destination + type. Migration keeps existing watchers;
+an added scope gets its own. Graph: scope frame, one marker per handler on the bottom border (solid = interrupts, dashed =
+beside), orange line + chip to each `goTo`; process view lights the boundary that fired. Guide: guides/scopes-and-boundaries.
+
 Console (process view): double-click a PROCESS step to open its child process; double-click an inline
 PROCESS to open its body as lanes — one per iteration, headed by its label and status, with the
 body's steps coloured by that child run (double-click a lane header to open that child).
@@ -560,6 +604,7 @@ One per workflow (recommended; the process also completes when nothing is runnab
 | `ruleId` | string | — | Rule to evaluate (RULE) |
 | `childWorkflowDefinitionId` | string | — | Child workflow (PROCESS; must differ from the workflow's own id) |
 | `outputVariables` | string[] | — | Child variables copied back to the parent on completion (PROCESS); empty/absent = none |
+| `boundary` | object[] | — | PROCESS: scope handlers `{id?, name?, timer?, until?, message?: {name?, correlation?}, onEvent?, error?, interrupting?, repeat?, compensate?, goTo}` — see "Scopes and boundaries" |
 | `input` | map | — | ACTION, USER_TASK, RULE, PROCESS: name → template; present = the worker/form/rule/child receives ONLY these (whole-value `${…}` keeps its type; fields of a JSON variable read directly; null → step ERROR). An input reading a sensitive variable must keep a sensitive name |
 | `output` | map | — | ACTION, USER_TASK, RULE, PROCESS: name → JEXL expression (no `${}`) over what the step returned (each by name, all as `result`) and the process; present = ONLY these are written; null/failure → step ERROR (final). Not with `outputVariables`; a PROCESS's reads all the child's variables; `sensitiveOutputs` covers its keys |
 | `duration` | duration | `0` | Wait length (TIMER); ISO-8601 or ms |
@@ -895,7 +940,7 @@ class BookingSagaTest {
 - **AGENT** never reaches a catalogue or a runtime: every `ref` is taken as published (`agentCatalogue()`), and `whenAgent(step).thenOutput(json)` / `.thenFail(code, message)` / `.thenReviewRequired()` / `.thenCancelled()` / `.thenNoReply()` script the runtime, one answer per invocation (a forEach has one per item). `resolveAgentReview(p, step)` reconciles a held invocation with the next answer. Unstubbed → `AGENT_NOT_STUBBED`.
 - **Time**: `advanceTime(Duration)` / `advanceTimeTo(LocalDateTime)` jump from one due moment to the next (TIMER at its moment, a timeout 1 ms after its limit — it expires strictly after —, retry backoffs with the real policy, `repeat`/`loopBack` `delay`s, cron occurrences — one process each), running every scheduler pass at each; `runUntilIdle()`; `now()`. Every call is synchronous.
 - **Other drivers**: `sendMessage(name, correlationKey, vars)`, `publishEvent(destination, type, data)` (triggers + `onEvent`), `publishedEvents(p)`, `cancel(p)`, `process(businessKey)`, `processes(definitionId)`, `invocationsOf(step)` (each with `variables`, `attempt`, `at` = engine time).
-- **Assertions** (`WorkflowAssertions.assertThat(process)`): `isCompleted`, `isCompensated`, `isCompensationFailed`, `isFailed`, `isCancelled`, `isRunning`, `hasStatus`, `hasPassedSteps`, `hasNotPassedSteps`, `isWaitingAt(step)`, `hasStepStatus(step, status)`, `stepExecutions(step)` (AssertJ list; a retried step is ONE execution), `hasVariable(name, value)` (text as text, else JSON), `hasVariables`, `doesNotHaveVariable`, `hasReplied()`, `hasReplied(json)`, `hasReplyOutcome`, `hasPublishedEvent(type)`, `hasCompensated(steps…)` / `hasNotCompensated` / `hasCompensatedInOrder(steps…)` (compensated step ids, newest first) / `hasNoCompensations`, `hasEscalated(step[, levels])` / `hasNotEscalated` (USER_TASK escalation), `iterations(step)` (`hasSize`, `allCompleted`, `hasCompleted`, `hasFailed`, `hasOnlyFailed`, `hasNoFailures`, `hasCompensated`, `hasCompensatedInOrder`, `hasNoneCompensated`, `iteration(index | label | item)` → `isCompleted`, `isFailed`, `hasOutput`, `hasItem`, `wasCompensated`); failure messages name iterations by index and label (`#2 "Room 900"`) or item. `whenTask(id)` matches a USER_TASK / HTTP_CALL by its step id; a stub's answers are counted across every process and forEach iteration, and re-stubbing appends.
+- **Assertions** (`WorkflowAssertions.assertThat(process)`): `isCompleted`, `isCompensated`, `isCompensationFailed`, `isFailed`, `isCancelled`, `isRunning`, `hasStatus`, `hasPassedSteps`, `hasNotPassedSteps`, `isWaitingAt(step)`, `hasStepStatus(step, status)`, `stepExecutions(step)` (AssertJ list; a retried step is ONE execution), `hasVariable(name, value)` (text as text, else JSON), `hasVariables`, `doesNotHaveVariable`, `hasReplied()`, `hasReplied(json)`, `hasReplyOutcome`, `hasPublishedEvent(type)`, `hasCompensated(steps…)` / `hasNotCompensated` / `hasCompensatedInOrder(steps…)` (compensated step ids, newest first) / `hasNoCompensations`, `hasEscalated(step[, levels])` / `hasNotEscalated` (USER_TASK escalation), scopes: `hasInterruptedScope(step[, boundaryId])` / `hasNotInterruptedScope(step)` / `hasCaughtScopeError(step, boundaryId)` / `hasFiredBoundary(step, boundaryId[, times])` / `hasCompensatedScope(step)` (every child run ended COMPENSATED), `runtime.childrenOf(process, stepId)`, `iterations(step)` (`hasSize`, `allCompleted`, `hasCompleted`, `hasFailed`, `hasOnlyFailed`, `hasNoFailures`, `hasCompensated`, `hasCompensatedInOrder`, `hasNoneCompensated`, `iteration(index | label | item)` → `isCompleted`, `isFailed`, `hasOutput`, `hasItem`, `wasCompensated`); failure messages name iterations by index and label (`#2 "Room 900"`) or item. `whenTask(id)` matches a USER_TASK / HTTP_CALL by its step id; a stub's answers are counted across every process and forEach iteration, and re-stubbing appends.
 - The Spring context is cached across test classes: mocks and invocations reset per test, the clock only moves forward, processes from earlier tests never consume the current test's mocks. Business keys are unique per engine — pass a distinct one or `null` (generated).
 - Engine side: business time is read from `io.mateu.workflow.time.EngineClock` (bean `eventconductorClock`, default `Clock.systemDefaultZone()`); every scheduler implements `SchedulerPass.runOnce()`; `workflow.schedulers.background=false` keeps their loops from starting.
 - Versus the test worker: the kit tests definitions in the build, in memory, in skipped time; the test worker exercises a running deployment in real time via `TEST_CONFIG`.

@@ -537,6 +537,12 @@ public class SpecValidator {
             if (isSet(compensationOfThisStep)) {
                 compensationTargets.add(compensationOfThisStep);
             }
+            // A scope boundary's goTo step is started by the boundary, so it needs no way in either.
+            JsonNode boundary = step.get("boundary");
+            if (boundary != null && boundary.isArray()) {
+                compensationTargets.addAll(io.mateu.workflow.analysis.BoundaryRules.targets(
+                        List.of(TEMPLATE_READER.convertValue(boundary, Object.class))));
+            }
         }
         String workflowId = text(wf, "id");
         for (JsonNode step : steps) {
@@ -585,8 +591,14 @@ public class SpecValidator {
             if (!"START".equals(type) && !"WAIT_FOR_MESSAGE".equals(type) && preconditions.isEmpty()
                     && !compensationTargets.contains(id)) {
                 violations.add("Step '" + id + "' has no preconditions and is not a START, a"
-                        + " WAIT_FOR_MESSAGE or another step's compensation — nothing would ever"
+                        + " WAIT_FOR_MESSAGE, another step's compensation or a boundary's goTo — nothing would ever"
                         + " start it.");
+            }
+            // Scope boundaries (2.48): the engine's own BoundaryRules.
+            JsonNode boundary = step.get("boundary");
+            if (boundary != null && !boundary.isNull()) {
+                violations.addAll(io.mateu.workflow.analysis.BoundaryRules.violations(id, type,
+                        TEMPLATE_READER.convertValue(boundary, Object.class), ids));
             }
             JsonNode inlineBody = step.get("steps");
             boolean inline = inlineBody != null && inlineBody.isArray() && !inlineBody.isEmpty();

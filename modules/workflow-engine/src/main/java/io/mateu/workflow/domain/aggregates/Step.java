@@ -456,11 +456,13 @@ public record Step(
     }
 
     /** The scope's boundary handlers; empty when it has none. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<Boundary> boundaries() {
         return boundary == null ? List.of() : boundary;
     }
 
     /** Whether this is a step the engine added to wait for a scope's boundary. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isBoundaryWatcher() {
         return watches != null;
     }

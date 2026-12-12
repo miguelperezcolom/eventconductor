@@ -1,0 +1,23 @@
+id: scope-cancel-error
+name: A booking the guest can call off, where no availability is caught
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: reservar
+    type: PROCESS
+    name: Book with the supplier
+    preconditionStepId: start
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: bloquear, type: ACTION, name: Block the room, topic: bloquear, preconditionStepId: start,
+          compensable: true, compensationStepId: liberar }
+      - { id: liberar, type: ACTION, name: Release the room, topic: liberar }
+      - { id: confirmar, type: ACTION, name: Supplier confirms, topic: confirmar, preconditionStepId: bloquear }
+      - { id: end, type: END, name: End, preconditionStepId: confirmar }
+    boundary:
+      - { id: anulada, message: { name: anular-reserva }, compensate: true, goTo: anular }
+      - { id: sin-hab, error: SIN_DISPONIBILIDAD, goTo: alternativas }
+  - { id: anular, type: ACTION, name: Confirm the cancellation, topic: anular }
+  - { id: alternativas, type: ACTION, name: Offer alternatives, topic: alternativas }
+  - { id: confirmada, type: ACTION, name: Confirm to the guest, topic: confirmada, preconditionStepId: reservar }
+  - { id: end, type: END, name: End, preconditionStepId: confirmada }

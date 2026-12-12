@@ -126,6 +126,7 @@ export default defineConfig({
 						{ label: 'Flow Control', slug: 'guides/flow-control' },
 						{ label: 'Dynamic Workflows', slug: 'guides/dynamic-workflows' },
 						{ label: 'Retries, Timeouts & Compensation', slug: 'guides/retries-timeouts-compensation' },
+						{ label: 'Scopes and Boundary Events', slug: 'guides/scopes-and-boundaries' },
 						{ label: 'Updating running processes', slug: 'guides/updating-running-processes' },
 						{ label: 'Operating running processes', slug: 'guides/operating-running-processes' },
 						{ label: 'Migrating running processes', slug: 'guides/migrating-running-processes' },
