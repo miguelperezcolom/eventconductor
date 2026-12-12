@@ -17,7 +17,7 @@ class ConnectorsAutoConfigurationTest {
         runner.run(context -> {
             // Connector operations, and operations of OpenAPI documents.
             assertThat(context.getBeansOfType(WorkflowDefinitionExpander.class))
-                    .containsOnlyKeys("connectorResolver", "openApiStepResolver");
+                    .containsOnlyKeys("connectorResolver", "openApiStepResolver", "openApiTriggerExpander");
             assertThat(context).hasSingleBean(ConnectorMcpTools.class);
             assertThat(context.getBean(ConnectorRegistry.class).findAll()).extracting(Connector::ref)
                     .containsExactly("github@1", "slack@1");

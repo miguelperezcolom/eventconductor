@@ -1,0 +1,75 @@
+openapi: 3.0.3
+info:
+  title: Bookings API
+  version: "1"
+security:
+  - apiKey: []
+  - oauth: [bookings:write]
+paths:
+  /hotels/{hotel}/bookings:
+    parameters:
+      - name: hotel
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[A-Z]{3}-\\d+$" }
+    post:
+      operationId: createBooking
+      summary: Ask for a booking
+      parameters:
+        - name: dryRun
+          in: query
+          schema: { type: boolean }
+        - name: X-Channel
+          in: header
+          schema: { type: string, enum: [web, phone] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingRequest" }
+      responses:
+        "201":
+          description: Booked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "409": { description: No room }
+  /bookings/{locator}:
+    get:
+      operationId: getBooking
+      security: []
+      parameters:
+        - { name: locator, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The booking }
+  /legacy:
+    post:
+      operationId: legacyDigest
+      security:
+        - digest: []
+      responses:
+        "204": { description: Done }
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: X-Api-Key }
+    oauth:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/token
+          scopes: { bookings:write: Book rooms }
+    digest: { type: http, scheme: digest }
+  schemas:
+    BookingRequest:
+      type: object
+      required: [guest, nights]
+      properties:
+        guest: { type: string, minLength: 1 }
+        nights: { type: integer, minimum: 1 }
+        notes: { type: string, nullable: true }
+    Booking:
+      type: object
+      required: [locator]
+      properties:
+        locator: { type: string }
+        status: { type: string }

@@ -262,6 +262,10 @@ public class EventTriggerService {
         var entry = EventTriggerCatalog.owner(catalog(), workflowId, triggerId)
                 .orElseThrow(() -> new UnknownTriggerException(workflowId, triggerId));
         var trigger = entry.trigger();
+        if (trigger.servesOpenApi()) {
+            return "# OpenAPI trigger '" + trigger.id() + "' (" + trigger.operationId() + " of " + trigger.openapi()
+                    + ") is declared in the definition of '" + workflowId + "' (an events.yaml holds event triggers only).\n";
+        }
         if (trigger.polls()) {
             return "# Polling trigger '" + trigger.id() + "' is declared in the definition of '" + workflowId
                     + "' (an events.yaml holds event triggers only).\n";
