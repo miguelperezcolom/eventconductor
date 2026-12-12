@@ -57,8 +57,14 @@ same document.
   *Configure Local Engine* for another engine version or a jar of your own (an engine built from source:
   `mvn -pl apps/dev-app -am package -DskipTests`, then `apps/dev-app/target/dev-app-*.jar`). The version
   downloaded by default is `engine.version` in `src/main/resources/eventconductor-local-engine.properties`.
-  There is no "Deploy to engine": the engine has no API to publish a definition (definitions come from its
-  directories or Git repositories), so a run is always a test run of the editor's text.
+- **Deploy to engine**: *EventConductor: Deploy to Engine* (editor, editor-tab and project-view menus, *Tools*)
+  publishes the workflow as it is in the editor — under its `id:` or its file name without the suffix — on the
+  local engine or the remote one (after a confirmation), through the engine's deployment API
+  (`PUT /workflow/api/definitions/{id}`, `workflow.deployment.enabled`). The result — the version deployed, or
+  each validation problem — comes back in a notification. *Configure Test Engine* authenticates the remote
+  engine with an API key, HTTP Basic, an **OAuth2 login** in the browser (authorization code + PKCE on a
+  `127.0.0.1` redirect; the refresh token is kept in PasswordSafe), **OAuth2 client credentials** (token
+  cached until it nearly expires) or a pasted bearer token.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
   `.ec`, `.ecform`, `.ecrule` and `.ectask` are an **EventConductor** file type of their own whose

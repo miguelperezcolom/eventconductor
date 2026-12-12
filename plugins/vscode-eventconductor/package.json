@@ -193,6 +193,11 @@
         "icon": "$(play)"
       },
       {
+        "command": "eventconductor.deployWorkflow",
+        "title": "EventConductor: Deploy to Engine",
+        "icon": "$(cloud-upload)"
+      },
+      {
         "command": "eventconductor.openExecution",
         "title": "EventConductor: Open Execution",
         "icon": "$(graph)"
@@ -211,6 +216,10 @@
         },
         {
           "command": "eventconductor.tryStep",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "eventconductor.deployWorkflow",
           "when": "isWorkspaceTrusted"
         }
       ],
@@ -234,6 +243,11 @@
           "command": "eventconductor.runWorkflow",
           "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
           "group": "eventconductor@1"
+        },
+        {
+          "command": "eventconductor.deployWorkflow",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@2"
         }
       ],
       "editor/context": [
@@ -281,6 +295,11 @@
         },
         {
           "command": "eventconductor.runWorkflow",
+          "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
+          "group": "navigation@4"
+        },
+        {
+          "command": "eventconductor.deployWorkflow",
           "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
           "group": "navigation@4"
         },

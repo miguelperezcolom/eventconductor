@@ -40,7 +40,7 @@ function host({trusted=true, start, cancel, ready=true, flushEdits=async()=>{}}=
     exports,Buffer,AbortController,URL,Error,
     require:name=>name==='vscode'?vscode:name==='node:crypto'?require('node:crypto'):name==='./inputTemplate'?require('../out/inputTemplate'):
       name==='./engineClient'?{EngineClient:Client,EngineError,engineEndpoint,processId}:
-      name==='./executionMarkup'?require('../out/executionMarkup'):name==='./executionSession'?{ExecutionSession:Session}:name==='./executionCancellation'?{ExecutionCancellation:class extends require('../out/executionCancellation').ExecutionCancellation { constructor(client,publish){super(client,publish,{pollMs:1,timeoutMs:100});} }}:(()=>{throw Error(name);})()
+      name==='./executionMarkup'?require('../out/executionMarkup'):name==='./deploy'?require('../out/deploy'):name==='./executionSession'?{ExecutionSession:Session}:name==='./executionCancellation'?{ExecutionCancellation:class extends require('../out/executionCancellation').ExecutionCancellation { constructor(client,publish){super(client,publish,{pollMs:1,timeoutMs:100});} }}:(()=>{throw Error(name);})()
   });
   let controller;
   const opened=[];

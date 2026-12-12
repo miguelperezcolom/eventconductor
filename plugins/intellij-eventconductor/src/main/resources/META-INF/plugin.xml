@@ -90,6 +90,18 @@
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
+        <!-- Publish the workflow on an engine (its deployment API): the local one, or the configured remote one with an
+             API key, HTTP Basic or OAuth2. -->
+        <action id="eventconductor.deployWorkflow"
+                class="com.eventconductor.intellij.DeployWorkflowAction"
+                text="EventConductor: Deploy to Engine"
+                description="Deploy this workflow definition (as it is in the editor) to the local engine or the configured remote engine."
+                icon="AllIcons.Actions.Upload">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
         <!-- The local engine: started on the fly (in memory, 127.0.0.1) when a run or a try picks "Local". -->
         <action id="eventconductor.startLocalEngine"
                 class="com.eventconductor.intellij.StartLocalEngineAction"
@@ -113,7 +125,7 @@
         <action id="eventconductor.configureTestEngine"
                 class="com.eventconductor.intellij.ConfigureTestEngineAction"
                 text="EventConductor: Configure Test Engine"
-                description="Set the engine that Try Step and Run Workflow use, and how to authenticate to it.">
+                description="Set the remote engine that Try Step, Run Workflow and Deploy to Engine use, and how to authenticate to it (API key, HTTP Basic, OAuth2).">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>
