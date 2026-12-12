@@ -1220,6 +1220,15 @@ and rate-limit permits.
   import like a connector operation (inputs named as generate-connector names them; required/unknown inputs, literal
   types and `output` paths into the response schema checked), pinned with `openapiSha256` (hash of the canonical
   JSON). Never with `operation` or method/url/path/query/headers/body. Guide: guides/openapi-steps.
+  **OpenAPI trigger**: `triggers: [{ id, openapi, operationId, businessKey?, variables? }]` — the engine serves the
+  operation at `<method> /workflow/api/openapi/<workflow><path>` (off unless `workflow.openapi-triggers.enabled`).
+  Security from the operation: `apiKey` → `workflow.openapi-triggers.api-keys.<name>` (starts as SYSTEM); http
+  basic/bearer, oauth2, openIdConnect → the app-authenticated caller with the requirement's scopes and
+  `required-roles`; none / `security: []` only with `allow-anonymous`; other schemes fail the import. Params and JSON
+  body validated (400 with every problem). Templates over `path`, `query`, `headers`, `body`/`data`,
+  `idempotencyKey`; no businessKey + `Idempotency-Key` → `<wf>-api-<trigger>-<hash>`. 202 + processId, or for a
+  `syncInvocation.enabled` definition its REPLY with the operation's success status (502 if outside the response
+  schema; 202 past the deadline).
   **Connector pack** (module `connectors`, data only): `slack` (chat.postMessage, chat.update, reactions.add,
   users.lookupByEmail), `microsoft-teams` (channels.postMessage, channels.replyToMessage, chats.postMessage — a
   user's delegated token), `google-sheets` (values.append, values.get, values.update), `gmail` (messages.send),

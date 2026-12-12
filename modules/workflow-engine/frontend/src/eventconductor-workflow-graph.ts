@@ -356,11 +356,16 @@ interface EventSource {
     businessKey?: string;
     /** Triggers only: per-key flow control of the starts it makes. */
     startPolicy?: StartPolicySpec;
+    /** OpenAPI triggers: the document and the operation the engine serves as an endpoint that starts the process. */
+    openapi?: string;
+    operationId?: string;
+    variables?: Record<string, unknown>;
 }
 
 /** A domain event in words — "com.acme.booking.created ← bookings". */
 function describeEventSource(source: EventSource | undefined): string {
     if (!source) return "";
+    if (source.openapi) return "API " + (source.operationId || "?") + " ← " + source.openapi;
     return (source.type || "event") + " ← " + (source.destination || "?");
 }
 
@@ -5304,6 +5309,62 @@ export class MateuWorkflowElk extends LitElement {
     }
 
     /**
+     * The START panel's OpenAPI triggers: each an operation of a document the engine serves as an endpoint that
+     * starts a process (`POST /workflow/api/openapi/<workflow>/<path>`, when workflow.openapi-triggers.enabled).
+     * Document, operation (picked from the document) and business key here; the variables mapping in the YAML.
+     */
+    private renderOpenApiTriggers(ro: boolean, field: (label: string, body: unknown) => unknown) {
+        const triggers = this.wf.triggers ?? [];
+        const setTrigger = (index: number, patch: Partial<EventSource> | null) => {
+            const next = [...triggers];
+            if (patch === null) next.splice(index, 1);
+            else {
+                const merged: Record<string, unknown> = {...next[index], ...patch};
+                // An empty openapi stays: it is what keeps a trigger being written in this list.
+                for (const [k, v] of Object.entries(merged)) if (k !== "openapi" && (v === undefined || v === "")) delete merged[k];
+                next[index] = merged as EventSource;
+            }
+            this.updateWf({triggers: next.length ? next : undefined} as Partial<WorkflowDefinition>);
+        };
+        const rows = triggers.map((t, i) => ({t, i})).filter(r => r.t.openapi !== undefined);
+        if (!rows.length && ro) return nothing;
+        return field("API triggers (OpenAPI)", html`
+            ${rows.map(({t, i}) => {
+                if (t.openapi) this.requestSpecDocument(t.openapi);
+                const spec = t.openapi ? this.specDocuments[t.openapi] : undefined;
+                const catalogue = spec?.document ? openApiCatalogue(spec.document) : null;
+                const op = catalogue?.operations.find(o => o.name === t.operationId);
+                return html`<div class="map-table" data-openapi-trigger="${t.id ?? i}">
+                    <div class="map-row"><input class="inp" ?readonly="${ro}" placeholder="trigger id" .value="${t.id ?? ""}"
+                        @change="${ro ? nothing : (e: Event) => setTrigger(i, {id: (e.target as HTMLInputElement).value.trim()})}"/>
+                        ${ro ? nothing : html`<button type="button" class="map-del" title="Remove" @click="${() => setTrigger(i, null)}">✕</button>`}</div>
+                    <div class="map-row"><input class="inp" ?readonly="${ro}" placeholder="specs/api.yaml" .value="${t.openapi ?? ""}"
+                        @change="${ro ? nothing : (e: Event) => {
+                            const location = (e.target as HTMLInputElement).value.trim();
+                            setTrigger(i, {openapi: location || ""});
+                            if (location) this.requestSpecDocument(location, true);
+                        }}"/></div>
+                    ${spec?.error ? html`<small class="field-problem">${spec.error}</small>` : nothing}
+                    <div class="map-row">${ro || !catalogue ? html`<input class="inp" readonly .value="${t.operationId ?? ""}"/>`
+                        : html`<select class="inp" data-trigger-operation="${t.id ?? i}"
+                            @change="${(e: Event) => setTrigger(i, {operationId: (e.target as HTMLSelectElement).value})}">
+                            <option value="" ?selected="${!t.operationId}" disabled>Choose an operation</option>
+                            ${catalogue.operations.map(o => html`<option value="${o.name}" ?selected="${o.name === t.operationId}">
+                                ${o.method} ${o.path} — ${o.title ?? o.name}</option>`)}
+                        </select>`}</div>
+                    <div class="map-row"><input class="inp" ?readonly="${ro}" placeholder="business key, e.g. booking-\${body.reference} (default: Idempotency-Key)"
+                        .value="${t.businessKey ?? ""}"
+                        @change="${ro ? nothing : (e: Event) => setTrigger(i, {businessKey: (e.target as HTMLInputElement).value})}"/></div>
+                    ${op ? html`<small class="map-help">Request: ${op.method} ${op.path} · fields ${Object.keys(op.input).join(", ") || "none"}
+                        — map them to variables as \${path.x}, \${query.x}, \${body.x} (variables: in the YAML; none means the body's members).</small>` : nothing}
+                </div>`;
+            })}
+            ${ro ? nothing : html`<button type="button" data-add-openapi-trigger
+                @click="${() => this.updateWf({triggers: [...triggers, {id: "api-" + (rows.length + 1), openapi: ""} as EventSource]} as Partial<WorkflowDefinition>)}">
+                + OpenAPI trigger</button>`}`);
+    }
+
+    /**
      * HTTP_CALL without a connector operation: the request itself — method, a connection and path or a URL,
      * query and headers, the body, where the response goes, which statuses complete it and when one fails.
      * Every value is a template over the process variables; the output's are JEXL over {status, headers, body}.
@@ -5682,10 +5743,11 @@ export class MateuWorkflowElk extends LitElement {
                     ${(step.type === "HTTP_CALL" || step.type === "PUBLISH_EVENT") && step.awaitReply ? field("Awaits reply", html`
                         <input class="inp" readonly title="Edit the awaitReply block in the YAML"
                                .value="${describeAwaitReplyFully(step.awaitReply)}"/>`) : ""}
-                    ${step.type === "START" && this.wf.triggers?.length ? field("Event triggers", html`
-                        <textarea class="inp" rows="${Math.min(4, this.wf.triggers.length)}" readonly
+                    ${step.type === "START" ? this.renderOpenApiTriggers(ro, field) : ""}
+                    ${step.type === "START" && this.wf.triggers?.some(t => !t.openapi) ? field("Event triggers", html`
+                        <textarea class="inp" rows="${Math.min(4, this.wf.triggers.filter(t => !t.openapi).length)}" readonly
                                   title="Edit the triggers of the definition in the YAML"
-                                  .value="${this.wf.triggers.map(t => describeEventSource(t)
+                                  .value="${this.wf.triggers.filter(t => !t.openapi).map(t => describeEventSource(t)
                                       + (t.filter ? " · if " + t.filter : "")
                                       + (t.startPolicy ? " · " + describeStartPolicy(t.startPolicy) : "")).join("\n")}"></textarea>`) : ""}
                     ${["ACTION", "HTTP_CALL", "LLM_CALL", "RULE"].includes(step.type) ? field("Priority (0–100)", html`
