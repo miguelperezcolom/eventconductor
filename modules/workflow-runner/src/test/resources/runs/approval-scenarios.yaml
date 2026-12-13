@@ -1,0 +1,15 @@
+workflow: approval
+scenarios:
+  - name: approved, then notified a day later
+    steps:
+      notify: { complete: {} }
+    then:
+      - completeUserTask: { step: approve, values: { approved: true } }
+    expect:
+      status: COMPLETED
+      passedSteps: [approve, wait-a-day, notify]
+  - name: a wrong expectation
+    then:
+      - completeUserTask: { step: approve, values: { approved: false } }
+    expect:
+      passedSteps: [notify]

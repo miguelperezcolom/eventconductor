@@ -1,0 +1,18 @@
+id: saga
+name: Book, then pay; undo the booking when paying fails
+steps:
+  - { id: start, type: START, name: Start }
+  - id: book
+    type: ACTION
+    name: Book the room
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: release
+  - id: pay
+    type: ACTION
+    name: Take the payment
+    preconditionStepId: book
+  - { id: end, type: END, name: Done, preconditionStepId: pay }
+  - id: release
+    type: ACTION
+    name: Release the room

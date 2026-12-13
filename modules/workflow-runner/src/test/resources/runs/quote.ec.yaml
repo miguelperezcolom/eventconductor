@@ -1,0 +1,15 @@
+id: quote
+name: Ask a supplier for a quote
+steps:
+  - { id: start, type: START, name: Start }
+  - id: ask
+    type: HTTP_CALL
+    name: Ask the supplier
+    preconditionStepId: start
+    http:
+      connection: supplier
+      method: GET
+      path: "/quotes/${room}"
+      output:
+        price: body.price
+  - { id: end, type: END, name: End, preconditionStepId: ask }
