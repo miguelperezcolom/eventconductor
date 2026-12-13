@@ -147,3 +147,18 @@ scenarios:
     expect:
       status: RUNNING
       waitingAt: approve
+
+  - name: a final failure with its message, and the step it failed at
+    workflow: flaky-charge
+    steps:
+      charge: { fail: CARD_DECLINED, message: insufficient funds, retryable: false }
+    expect:
+      status: ERROR
+      stepStatuses: { charge: ERROR }
+      invocations: { charge: 1 }
+
+  - name: still waiting, at each of a list of steps
+    workflow: approval
+    expect:
+      status: RUNNING
+      waitingAt: [approve]

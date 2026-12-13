@@ -77,6 +77,7 @@ class EngineOpenApiSpecTest {
             io.mateu.workflow.infra.in.rest.WorkerApiController.class,
             io.mateu.workflow.infra.in.rest.BatchOperationRestController.class,
             io.mateu.workflow.infra.in.rest.SensitiveVariableRestController.class,
+            io.mateu.workflow.infra.in.rest.ProcessScenarioRestController.class,
             io.mateu.workflow.infra.in.rest.ProcessUpdateController.class,
             io.mateu.workflow.infra.in.rest.AiUsageRestController.class})
     static class SpecApplication {
@@ -96,6 +97,7 @@ class EngineOpenApiSpecTest {
     @MockitoBean io.mateu.workflow.application.services.BatchOperationService batchOperationService;
     @MockitoBean io.mateu.workflow.application.updates.ProcessUpdateService processUpdateService;
     @MockitoBean io.mateu.workflow.application.services.SensitiveVariableRevealService sensitiveVariableRevealService;
+    @MockitoBean io.mateu.workflow.application.usecases.export.ExportProcessScenario exportProcessScenario;
     @MockitoBean io.mateu.workflow.application.aiusage.AiUsageService aiUsageService;
 
     @MockitoBean io.mateu.workflow.application.services.WorkflowTestRunService workflowTestRunService;

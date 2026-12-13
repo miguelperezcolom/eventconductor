@@ -1,6 +1,7 @@
 package io.mateu.workflow.runner;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.mateu.workflow.application.usecases.export.ScenarioDocument;
 import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.test.Scenario;
 import io.mateu.workflow.test.TestProcess;
@@ -137,24 +138,21 @@ final class ScenarioRecorder {
     void write(Path file) {
         var document = new LinkedHashMap<>(scenario);
         if (!then.isEmpty()) {
-            document.remove("expect");
             document.put("then", then);
-            if (scenario.containsKey("expect")) {
-                document.put("expect", scenario.get("expect"));
-            }
         }
-        var header = new StringBuilder("# Recorded by workflow-runner. Run it with @ScenarioSource (workflow-test).\n");
+        var scenarioDocument = new ScenarioDocument(document)
+                .comment("Recorded by workflow-runner. Run it with @ScenarioSource (workflow-test).");
         if (!calledForReal.isEmpty()) {
-            header.append("# Called for real in this run, so not replayable as they are — stub them (http:, llm:,"
-                    + " agents:) before using this file as a test:\n");
-            calledForReal.forEach(call -> header.append("#   ").append(call).append('\n'));
+            scenarioDocument.comment("Called for real in this run, so not replayable as they are — stub them (http:, llm:,"
+                    + " agents:) before using this file as a test:");
+            calledForReal.forEach(call -> scenarioDocument.comment("  " + call));
         }
         try {
             var parent = file.toAbsolutePath().getParent();
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            Files.writeString(file, header + Json.YAML.writeValueAsString(document).replaceFirst("^---\\s*\\n", ""));
+            Files.writeString(file, scenarioDocument.toYaml());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

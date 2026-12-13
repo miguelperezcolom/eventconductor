@@ -1279,6 +1279,102 @@ paths:
       summary: Run a live process again from one of its steps
       tags:
       - Processes
+  /workflow/api/processes/{id}/scenario:
+    get:
+      description: "The process as a scenario of the test kit (workflow-test, @ScenarioSource):\
+        \ its start variables, what each task, HTTP call, model call and agent answered\
+        \ in order (failures and retries included), the forms completed and messages\
+        \ received, the clock moves of its timers, backoffs and timeouts, and how\
+        \ it ended (or where it waits). YAML by default, JSON for Accept: application/json.\
+        \ Sensitive variables are replaced with placeholders of the same shape; includeSensitive=true\
+        \ exports them in clear, needs one of workflow.security.sensitive.reveal-roles\
+        \ and a reason, and is recorded in the process's audit trail."
+      operationId: exportProcessScenario
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: "Sensitive values in clear instead of placeholders: needs a reveal\
+          \ role and a reason; audited"
+        in: query
+        name: includeSensitive
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - description: Why the sensitive values are needed (required with includeSensitive)
+        in: query
+        name: reason
+        required: false
+        schema:
+          type: string
+      - description: "More variables to replace with placeholders: names or globs,\
+          \ comma-separated or repeated (card*,*Token)"
+        in: query
+        name: mask
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      - description: "Which final variables expect asserts: none, changed (the default:\
+          \ those the process wrote) or all"
+        in: query
+        name: expectVariables
+        required: false
+        schema:
+          type: string
+      - description: "Exactly these final variables in expect, comma-separated or\
+          \ repeated (overrides expectVariables)"
+        in: query
+        name: variables
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      - description: Answer RULE steps with what they returned instead of running
+          the rules in the test
+        in: query
+        name: stubRules
+        required: false
+        schema:
+          type: boolean
+          default: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+            application/yaml:
+              schema:
+                type: string
+          description: The scenario.
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "A malformed option, or includeSensitive without a reason."
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "The caller may not read the process, or asked for sensitive\
+            \ values without a reveal role."
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: No such process.
+      summary: Export a process as a test scenario
+      tags:
+      - Processes
   /workflow/api/processes/{id}/steps:
     get:
       description: In the order they were created.

@@ -503,16 +503,77 @@ or from a `@TestFactory`, `return runtime.scenarios("src/test/scenarios");`. A f
 
 | Kind | Answers |
 |---|---|
-| task / step | `{complete: {var: value}}` (`${…}` in a value is filled in from the task's variables) · `{fail: CODE, retryable: false}` (`retryable` defaults to true) · `{timeout: true}` (never answers) |
+| task / step | `{complete: {var: value}}` (`${…}` in a value is filled in from the task's variables) · `{fail: CODE, retryable: false, message: "…"}` (`retryable` defaults to true; `message` is optional — the reason is recorded as `CODE: message`, as a `TaskFailure` of the worker SDK reports it) · `{timeout: true}` (never answers) |
 | `http` | `{status: 201, body: {…} or "text", headers: {…}}` (`status` defaults to 200) · `{ioError: true}` |
 | `llm` | `{answer: "text" or {…}}` (an object is answered as JSON) · `{fail: CODE, retryable: false}` |
 | `agents` | `{output: … }` · `{fail: CODE, message: …}` · `{reviewRequired: true}` · `{cancelled: true}` |
 
 **`then`** — each item one action: `advanceTime: P3D` · `sendMessage: {name, correlationKey, variables}` (the correlation key defaults to the business key) · `completeTask: {step, variables}` · `failTask: {step, code, retryable}` · `completeUserTask: {step, values}` · `publishEvent: {destination, type, data}` · `update: {name, payload}` · `cancel: true` · `runUntilIdle: true`.
 
-**`expect`** — `status` (a `ProcessStatus`: `COMPLETED`, `COMPENSATED`, `ERROR`, `RUNNING` …) · `passedSteps` · `notPassedSteps` · `waitingAt` · `variables` (compared as `hasVariable` compares) · `missingVariables` · `publishedEvents` (CloudEvents types) · `reply` (JSON) · `invocations: {step: count}` (dispatches of the step in this process).
+**`expect`** — `status` (a `ProcessStatus`: `COMPLETED`, `COMPENSATED`, `ERROR`, `RUNNING` …) · `passedSteps` · `notPassedSteps` · `waitingAt` (a step, or a list of steps it waits at) · `stepStatuses: {step: ERROR}` (the status of a step's latest execution, a `StepExecutionStatus`) · `variables` (compared as `hasVariable` compares) · `missingVariables` · `publishedEvents` (CloudEvents types) · `reply` (JSON) · `invocations: {step: count}` (dispatches of the step in this process).
 
 A key the format does not know is a mistake, reported with the scenario's name and file — as is an expectation that does not hold, which fails the test like the assertion it stands for.
+
+## From a real process
+
+Any process the engine has run — one that failed in production, one a customer complained about — can become a scenario with one click, and from then on a regression test. The engine exports it from what it kept of the process: its step executions, its log and its variables.
+
+- **Console** — the process detail's **Export as test** downloads `<workflow>-<business key>.yaml`.
+- **REST** — `GET /workflow/api/processes/{id}/scenario` (YAML; JSON with `Accept: application/json`), see the [Processes REST API](/reference/processes-rest-api/#exporting-a-process-as-a-test).
+- **MCP** — the `exportProcessScenario` tool, so an assistant can turn "process 5f0c… failed" into a test in your repository.
+
+Put the file under `src/test/scenarios` and the `@ScenarioSource` test above runs it:
+
+<!-- ec-example: skip -->
+```yaml
+# Exported by EventConductor from process 5f0c… (COMPLETED) of claim v3, business key CLAIM-7.
+# Run it with @ScenarioSource (workflow-test) against the project's definitions: it replays the answers and waits of that run.
+# Masked — placeholders of the same type, not the real values (not asserted in expect): iban
+name: "claim — process CLAIM-7 (COMPLETED)"
+description: "Exported from process 5f0c… of claim v3 on 2026-12-13T10:15:00"
+workflow: "claim"
+businessKey: "CLAIM-7"
+variables: { amount: 120, iban: "••••", guest: { name: "Ann" } }
+steps:
+  register:                       # failed once, then answered: the retry is in the list
+    - fail: "REGISTRY_DOWN"
+    - complete: { claimNumber: "C-7" }
+http:
+  assess: { body: { verdict: "ok" } }
+then:
+  - advanceTime: "PT2S"           # the retry's backoff
+  - completeUserTask: { step: "approve", values: { approved: true } }
+  - advanceTime: "PT1H"           # the cooling-off TIMER
+  - sendMessage: { name: "docs-received", variables: { docsId: "D-9" } }
+expect:
+  status: "COMPLETED"
+  passedSteps: [register, assess, approve, cool-off, await-docs, pay]
+  variables: { claimNumber: "C-7", assessment: "ok", approved: true, docsId: "D-9" }
+  invocations: { register: 2 }
+```
+
+What it holds, and where it comes from:
+
+| In the scenario | From |
+|---|---|
+| `workflow`, `businessKey`, `variables` | The process, and the variables its START step saw. The definition version it ran is in the header and `description` — the test runs against the project's definitions, so a fixed definition is tested against the run that broke the old one |
+| `steps` / `http` / `llm` / `agents` | Every dispatch of an ACTION, HTTP_CALL, LLM_CALL or AGENT, in order: a failure per error the step logged (`fail` with its code, `retryable: false` when it was final, its `message`; an HTTP_CALL's `HTTP_503` as `{status: 503}`, `HTTP_IO` as `{ioError: true}`; a timeout as `{timeout: true}`), then what it answered — rebuilt from what it wrote: its declared outputs (`outputVariables`, `output` keys, `http.output`, `outputVariable`) or else what changed in the process before the next step started. An HTTP response is rebuilt from the `http.output` paths (`status`, `body.a.b`, `headers.x`); an `output` mapping of plain names is inverted |
+| `then` | Forms completed (`completeUserTask` with the values submitted), messages received (`sendMessage`, with the correlation key when it is not the business key), and `advanceTime` for every TIMER, retry backoff and timeout, measured from what armed it (a backoff gets half as long again — the test's backoff has its own jitter), rounded up to seconds |
+| `expect` | The status; the steps that completed (`passedSteps`), never ran (`notPassedSteps`), still wait (`waitingAt`, for a process still running: exported up to where it is) or failed (`stepStatuses`); the dispatch count of each step that ran more than once (`invocations`); and the variables the process wrote |
+
+Options (query parameters of the endpoint, arguments of the tool):
+
+| Option | Does |
+|---|---|
+| `expectVariables=none\|changed\|all` | Which final variables `expect` asserts. `changed` (default): those the process wrote, up to 25 |
+| `variables=a,b` | Exactly these instead |
+| `mask=card*,*Token` | More variables (names or globs) replaced with placeholders |
+| `stubRules=true` | Answer RULE steps with what they returned (by default the rules run for real in the test) |
+| `includeSensitive=true&reason=…` | Sensitive values in clear — see below |
+
+**Sensitive data.** The values of the definition's [sensitive variables](/guides/sensitive-data-and-encryption/) (and of any `mask` pattern) are never exported in clear by default: each becomes a placeholder of the same JSON shape — text `"••••"`, numbers `0`, booleans `false`, objects and lists with the same keys and length — listed in the header and left out of `expect`. A test that branches on such a value needs a realistic fake: edit it in. `includeSensitive=true` exports them in clear only for a caller holding one of `workflow.security.sensitive.reveal-roles`, with a `reason`, and leaves an `[export-scenario]` line in the process's audit trail — the same rule as [revealing one value](/guides/sensitive-data-and-encryption/). The console's button always masks.
+
+**What it cannot replay as it happened** is said in the header (`# Not replayed as it happened:`), never silently: a child process's own tasks (export the child too), a RULE that runs for real, an `output` mapping or HTTP path it cannot invert, an event that woke a step (`onEvent`), a TIMER until an absolute date (the test clock moves by the time it waited), an operator's manual operation, a parallel `forEach` whose iterations may be dispatched in another order. With parallel branches, a step that declares no outputs may be credited with what a sibling wrote — declare `outputVariables` (or an `output` mapping) and the answer is exact. Waits for people and messages are not replayed as time: the action happens as soon as the step waits.
 
 ## Workflow coverage
 

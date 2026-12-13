@@ -1,0 +1,21 @@
+id: claim-replay
+name: A claim that goes through every kind of wait
+version: 1
+sensitiveVariables: [iban]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: register, type: ACTION, name: Register the claim, topic: register-claim, retries: 2, outputVariables: [claimNumber], preconditionStepId: start }
+  - id: assess
+    type: HTTP_CALL
+    name: Assess the claim
+    preconditionStepId: register
+    http:
+      url: "https://assessor.example.com/claims/${claimNumber}"
+      method: POST
+      body: { amount: "${amount * 1}" }
+      output: { assessment: "body.verdict", assessedStatus: "status" }
+  - { id: approve, type: USER_TASK, name: Approve, formId: claim-approval, preconditionStepId: assess }
+  - { id: cool-off, type: TIMER, name: Cooling-off, duration: 3600000, preconditionStepId: approve }
+  - { id: await-docs, type: WAIT_FOR_MESSAGE, name: Documents, messageName: docs-received, correlationExpression: businessKey, messageVariables: [docsId], preconditionStepId: cool-off }
+  - { id: pay, type: ACTION, name: Pay, topic: pay-claim, outputVariables: [paymentId], preconditionStepId: await-docs }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

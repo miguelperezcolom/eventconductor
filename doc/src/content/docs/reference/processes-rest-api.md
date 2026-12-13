@@ -19,6 +19,7 @@ The machine-readable description is published with these docs: **[`/openapi/even
 | `GET /workflow/api/processes/{id}/variables` | Its variables, by name (a [sensitive](/guides/sensitive-data-and-encryption/) one reads `••••`) | `200` `{name: value}` |
 | `POST /workflow/api/processes/{id}/variables/{name}/reveal` | One sensitive variable's value `{reason}` — needs a `workflow.security.sensitive.reveal-roles` role; audited | `200` `RevealedVariable`; `403` without the role |
 | `GET /workflow/api/processes/{id}/logs` | Its log, oldest first | `200` `LogEntry[]` |
+| `GET /workflow/api/processes/{id}/scenario` | The process as a [test-kit scenario](/guides/testing-workflows/#from-a-real-process) — a regression test of that run (options below) | `200` YAML, or JSON for `Accept: application/json`; `403` for `includeSensitive` without a reveal role |
 | `GET /workflow/api/processes/{id}/ai-usage` | What its steps spent on models: totals, per model, every record ([guide](/guides/ai-usage-and-cost/)) | `200` `ProcessAiUsage` |
 | `GET /workflow/api/ai-usage/summary?workflowDefinitionId=&from=&to=` | Tokens and cost per definition, model and currency over a period | `200` `SummaryRow[]` |
 | `POST /workflow/api/processes/{id}/cancel` | Cancel (not a `COMPLETED` process) | `202` |
@@ -123,6 +124,24 @@ The incidents endpoints group the failures waiting for an operator; a group retr
 ### Updates
 
 An update is a validated write that answers with a result, declared in the definition's `updates` — not an admin operation: it needs no reason and no operations role, only what reading or commanding the process needs (the definition's requirements, with flow authorization on). The body is the payload, any JSON. The answer is `200` with `{updateId, processId, name, status: COMPLETED, result, payload, requestedBy, requestedAt, completedAt, location}` (`payload` with the update's `sensitive` fields masked), or `202` + `Location` when `Prefer: wait=N` ran out first — the update still completes. Refusals: `400` (`INVALID_PAYLOAD`: not JSON or not what `accepts` allows), `404`, `409` (`NOT_ACCEPTING`, the detail says why), `422` (`REFUSED` by a guard, or `IDEMPOTENCY_KEY_REUSED`), `500` (`FAILED`: an expression of the update failed) — in every case nothing changed, and a refusal the owner recorded is replayed to a retry with the same `Idempotency-Key`. Semantics: [Updating running processes](/guides/updating-running-processes/).
+
+### Exporting a process as a test
+
+`GET /{id}/scenario` answers the process as a scenario of the test kit: its start variables, what each task, HTTP call, model call and agent answered in order (failures and retries included), the forms completed and messages received, the clock moves of its timers, backoffs and timeouts, and how it ended — or, for a process still running, where it waits. Save it under `src/test/scenarios` and `@ScenarioSource` runs it ([guide](/guides/testing-workflows/#from-a-real-process)).
+
+```bash
+curl -H 'X-Api-Key: …' -OJ 'https://engine.example.com/workflow/api/processes/5f0c…/scenario?expectVariables=changed&mask=card*'
+```
+
+| Parameter | Does |
+|---|---|
+| `expectVariables` | `none`, `changed` (default: the variables the process wrote, up to 25) or `all` — what `expect.variables` asserts |
+| `variables` | Exactly these variables in `expect` (comma-separated or repeated) |
+| `mask` | More variables (names or globs) replaced with placeholders |
+| `stubRules` | `true`: answer RULE steps with what they returned instead of running the rules |
+| `includeSensitive`, `reason` | Sensitive values in clear: needs one of `workflow.security.sensitive.reveal-roles` and a reason (`400` without, `403` without the role); recorded as `[export-scenario]` in the process log |
+
+Reading it needs what reading the process needs; sensitive variables are placeholders of the same shape (`"••••"`, `0`, `false`, the same keys), listed in the file's header. `Content-Disposition` names the file (`<workflow>-<business key>.yaml`); `404` for an unknown process.
 
 ## Batch operations
 

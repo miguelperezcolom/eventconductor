@@ -19,7 +19,7 @@ final class ScenarioRunner {
     private static final Set<String> KEYS = Set.of("name", "workflow", "businessKey", "variables", "tasks", "steps",
             "http", "llm", "agents", "then", "expect", "description");
     private static final Set<String> EXPECTATIONS = Set.of("status", "passedSteps", "notPassedSteps", "waitingAt",
-            "variables", "missingVariables", "publishedEvents", "invocations", "reply");
+            "variables", "missingVariables", "publishedEvents", "invocations", "reply", "stepStatuses");
 
     private final WorkflowTestRuntime runtime;
     private final Scenario scenario;
@@ -107,7 +107,8 @@ final class ScenarioRunner {
             return TaskOutcome.complete(rendered);
         }
         if (answer.has("fail")) {
-            return TaskOutcome.fail(answer.get("fail").asText(), answer.path("retryable").asBoolean(true));
+            return TaskOutcome.fail(answer.get("fail").asText(), answer.path("message").asText(null),
+                    answer.path("retryable").asBoolean(true));
         }
         if (answer.path("timeout").asBoolean(false)) {
             return TaskOutcome.noReply();
@@ -222,9 +223,18 @@ final class ScenarioRunner {
         if (!notPassed.isEmpty()) {
             assertion.hasNotPassedSteps(notPassed.toArray(String[]::new));
         }
-        if (expect.hasNonNull("waitingAt")) {
-            assertion.isWaitingAt(expect.get("waitingAt").asText());
-        }
+        strings(expect.get("waitingAt")).forEach(assertion::isWaitingAt);
+        expect.path("stepStatuses").properties().forEach(entry -> {
+            io.mateu.workflow.domain.aggregates.StepExecutionStatus stepStatus;
+            try {
+                stepStatus = io.mateu.workflow.domain.aggregates.StepExecutionStatus.valueOf(
+                        entry.getValue().asText().strip().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw invalid("unknown step status '" + entry.getValue().asText() + "' of '" + entry.getKey() + "' (one of "
+                        + List.of(io.mateu.workflow.domain.aggregates.StepExecutionStatus.values()) + ")");
+            }
+            assertion.hasStepStatus(entry.getKey(), stepStatus);
+        });
         map(expect.get("variables")).forEach(assertion::hasVariable);
         strings(expect.get("missingVariables")).forEach(assertion::doesNotHaveVariable);
         strings(expect.get("publishedEvents")).forEach(assertion::hasPublishedEvent);

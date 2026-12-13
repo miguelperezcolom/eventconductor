@@ -726,6 +726,28 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     }
 
     /**
+     * Downloads the process as a test-kit scenario (YAML) — what it was started with, what its tasks answered, the
+     * waits, and how it ended — to put under the project's {@code src/test/scenarios} as a regression test. Sensitive
+     * values are placeholders: exporting them in clear is for the REST API or the MCP tool, with a reveal role and a
+     * reason. See {@code ExportProcessScenario}.
+     */
+    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Label("Export as test")
+    @Action
+    public Object exportAsTest() {
+        try {
+            var scenario = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms
+                    .bean(io.mateu.workflow.application.usecases.export.ExportProcessScenario.class)
+                    .export(id, io.mateu.workflow.application.usecases.export.ProcessScenarioOptions.defaults(),
+                            io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller());
+            return io.mateu.uidl.data.UICommand.downloadFile(scenario.fileName(), "application/yaml",
+                    scenario.toYaml().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (RuntimeException e) {
+            return io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.refused(e);
+        }
+    }
+
+    /**
      * Completes a step by hand, as if its worker had answered — an admin operation, recorded with the
      * reason. Opens a dialog; see {@code CompleteStepManuallyUseCase}.
      */
