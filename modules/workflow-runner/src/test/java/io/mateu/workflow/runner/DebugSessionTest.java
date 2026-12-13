@@ -105,7 +105,7 @@ class DebugSessionTest {
             // The run now waits for the USER_TASK's answer: the REPL gives it.
             client.awaitEvent("output");
             waitUntil(() -> out.toString(StandardCharsets.UTF_8).contains("is waiting for a person"));
-            var answer = client.request("evaluate", args().put("expression", "approved=false").put("context", "repl"));
+            var answer = answer(client, "approved=false");
             assertThat(answer.path("success").asBoolean()).as(answer.toString()).isTrue();
 
             var exited = client.awaitEvent("exited");
@@ -162,13 +162,13 @@ class DebugSessionTest {
             client.request("configurationDone", null);
 
             waitUntil(() -> out.toString(StandardCharsets.UTF_8).contains("is waiting for a person"));
-            client.request("evaluate", args().put("expression", "approved=true").put("context", "repl"));
+            answer(client, "approved=true");
             var atNotify = client.awaitEvent("stopped");
             assertThat(atNotify.path("body").path("description").asText()).contains("'Tell the requester'");
             client.request("continue", args().put("threadId", 1));
 
             waitUntil(() -> out.toString(StandardCharsets.UTF_8).contains("is waiting for its worker"));
-            client.request("evaluate", args().put("expression", ":fail NO_MAIL final").put("context", "repl"));
+            answer(client, ":fail NO_MAIL final");
             var failed = client.awaitEvent("stopped");
             assertThat(failed.path("body").path("reason").asText()).isEqualTo("exception");
             assertThat(failed.path("body").path("description").asText()).contains("'Tell the requester' (ACTION) failed");
@@ -236,6 +236,21 @@ class DebugSessionTest {
             }
         }
         throw new AssertionError("No variable " + name + " in " + variables);
+    }
+
+    /**
+     * Types an answer in the REPL. The run prints that it is waiting a moment before it starts reading, and an
+     * answer sent in between is refused ("Not stopped at a step"), not queued: retry until the run takes it.
+     */
+    private JsonNode answer(DapClient client, String text) throws InterruptedException {
+        var deadline = System.currentTimeMillis() + 30_000;
+        while (true) {
+            var response = client.request("evaluate", args().put("expression", text).put("context", "repl"));
+            if (response.path("success").asBoolean() || System.currentTimeMillis() > deadline) {
+                return response;
+            }
+            Thread.sleep(20);
+        }
     }
 
     private static void waitUntil(java.util.function.BooleanSupplier condition) throws InterruptedException {

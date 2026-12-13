@@ -18,7 +18,7 @@ final class DapClient implements AutoCloseable {
     private final Dap dap;
     private final BlockingQueue<JsonNode> responses = new LinkedBlockingQueue<>();
     private final BlockingQueue<JsonNode> events = new LinkedBlockingQueue<>();
-    final List<JsonNode> allEvents = java.util.Collections.synchronizedList(new ArrayList<>());
+    final List<JsonNode> allEvents = new java.util.concurrent.CopyOnWriteArrayList<>();   // read by the test while the reader adds
 
     DapClient(int port) throws Exception {
         Socket connected = null;
