@@ -1562,6 +1562,32 @@ function allPaths(steps: WorkflowStep[]): string[][] {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+/**
+ * `<eventconductor-workflow-graph>` — the workflow graph shared by the console, the VS Code extension and the
+ * IntelliJ plugin.
+ *
+ * ## Debugging a local run (host API)
+ *
+ * Off unless a host opts in; the console sets none of these and is unaffected.
+ *
+ * - `breakpoints: string[] | null` (property; attribute `breakpoints` as a JSON array) — the step ids that have a
+ *   breakpoint. `null` (the default) turns node breakpoints off: no gutter, no F9. An array (even empty) turns them
+ *   on: each node gets a gutter dot left of its top-left corner, faint on hover and red when its id is listed.
+ *   The host owns the list: the component never changes it, it only asks.
+ * - `ec-breakpoint-toggle` (CustomEvent, bubbles, composed) — `detail: {stepId}`, fired when the gutter dot is
+ *   clicked, or on F9 with a node selected. The host adds or removes the breakpoint (in VS Code a function
+ *   breakpoint named with the step id, as the runner's DAP contract says) and sets `breakpoints` again. Also
+ *   `toggleBreakpoint(stepId)`, for a host's own action or shortcut. Allowed in read-only views too: a breakpoint
+ *   does not edit the definition.
+ * - `debugStoppedStepId: string` (property; attribute `debug-stopped-step-id`) — the step a debug session is
+ *   stopped at (the runner's `eventconductor.step` event with `stopped: true`, or the top stack frame). Drawn with
+ *   an amber border and an execution arrow in the gutter, apart from the monitoring `overlay`, and scrolled into
+ *   view. Empty when running or not debugging. Step statuses of the run (`eventconductor.step` `status`) can be
+ *   shown with the existing `overlay` (`{stepId: {state}}`).
+ * - `host-local-run` (boolean attribute, `hostLocalRun`) — adds **Run locally** and **Debug locally** to the
+ *   toolbar, beside the engine's Run workflow. They fire `ec-run-local` with `detail: {debug: boolean}`; the host
+ *   starts the runner on this editor's document. Hidden in read-only views, as the toolbar is.
+ */
 @customElement("eventconductor-workflow-graph")
 export class MateuWorkflowElk extends LitElement {
 
@@ -1685,6 +1711,26 @@ export class MateuWorkflowElk extends LitElement {
 
     @property({type: Boolean, attribute: "host-execution-active"}) hostExecutionActive = false;
     @property({type: Boolean, attribute: "host-execution-stopping"}) hostExecutionStopping = false;
+
+    /** Run / Debug locally in the toolbar (see the class comment): the host runs the workflow-runner. */
+    @property({type: Boolean, attribute: "host-local-run"}) hostLocalRun = false;
+
+    /** Step ids with a node breakpoint; null = node breakpoints off (see the class comment). */
+    @property({type: Array}) breakpoints: string[] | null = null;
+
+    /** The step a debug session is stopped at, or "" (see the class comment). */
+    @property({attribute: "debug-stopped-step-id"}) debugStoppedStepId = "";
+
+    /** Asks the host to add or remove the breakpoint of a step; the host answers by setting `breakpoints`. */
+    public toggleBreakpoint(stepId: string) {
+        if (!Array.isArray(this.breakpoints) || !stepId) return;
+        this.dispatchEvent(new CustomEvent("ec-breakpoint-toggle", {detail: {stepId}, bubbles: true, composed: true}));
+    }
+
+    private requestLocalRun(debug: boolean) {
+        if (!this.hostLocalRun || this.readOnly) return;
+        this.dispatchEvent(new CustomEvent("ec-run-local", {detail: {debug}, bubbles: true, composed: true}));
+    }
 
     private requestWorkflowStop() {
         if (!this.hostExecution || !this.hostExecutionActive || this.hostExecutionStopping) return;
@@ -1947,6 +1993,7 @@ export class MateuWorkflowElk extends LitElement {
         if (changed.has("wf")) {
             this.refreshFlowPaths();
         }
+        if (changed.has("debugStoppedStepId") && this.debugStoppedStepId) this.revealStep(this.debugStoppedStepId);
         if (changed.has("overlay")) {
             let data: Record<string, StepOverlay> = {};
             try {
@@ -2524,6 +2571,12 @@ export class MateuWorkflowElk extends LitElement {
         if (e.key === "Escape" && (this.bodyFrames?.length ?? 0) && !this.palettePlacing && !this.linkCursor) {
             e.preventDefault();
             this.leaveBody();
+            return;
+        }
+        if (e.key === "F9" && Array.isArray(this.breakpoints) && this.selectedId && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.toggleBreakpoint(this.selectedId);
             return;
         }
         if (this.readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
@@ -3508,6 +3561,15 @@ export class MateuWorkflowElk extends LitElement {
         this.nodePressed = false;
     };
 
+    /** Bring a step into view (recentred) when it is outside the viewport or too close to its edge. */
+    private revealStep(id: string) {
+        const box = this.boxForId(id);
+        if (!box || !(this.viewW > 0 && this.viewH > 0)) return;
+        const x = this.panX + this.zoomK * box.x, y = this.panY + this.zoomK * box.y;
+        const mx = this.zoomK * box.w / 2 + 24, my = this.zoomK * box.h / 2 + 24;
+        if (x < mx || y < my || x > this.viewW - mx || y > this.viewH - my) this.centerOn(box.x, box.y);
+    }
+
     /** Recentre the viewport on a scene point (used by minimap click/drag). */
     private centerOn(sceneX: number, sceneY: number) {
         this.panX = this.viewW / 2 - this.zoomK * sceneX;
@@ -4465,6 +4527,15 @@ export class MateuWorkflowElk extends LitElement {
                             @click="${() => this.requestWorkflowExecution()}">
                         <span aria-hidden="true">▶</span> Run workflow
                     </button>` : nothing}
+                ${this.hostLocalRun && !this.readOnly ? html`
+                    <button class="nbtn run-local" title="Run this workflow on this machine with the EventConductor runner, like a main"
+                            @click="${() => this.requestLocalRun(false)}">
+                        <span aria-hidden="true">▷</span> Run locally
+                    </button>
+                    <button class="nbtn debug-local" title="Debug this workflow on this machine: node breakpoints, step through, variables"
+                            @click="${() => this.requestLocalRun(true)}">
+                        <span aria-hidden="true">●</span> Debug locally
+                    </button>` : nothing}
                 ${this.hostExecution && this.hostExecutionActive ? html`
                     <button class="nbtn" title="Cancel the execution shown here and its child workflows on the engine"
                             ?disabled="${this.hostExecutionStopping}" @click="${() => this.requestWorkflowStop()}">
@@ -4513,6 +4584,7 @@ export class MateuWorkflowElk extends LitElement {
                 ${row("Delete", "remove the selected step or line")}
                 ${row("Drag a node", "move it · drag the canvas to pan · wheel to zoom")}
                 ${row("Double-click inline PROCESS", "edit its body in place of the graph · Esc goes back")}
+                ${Array.isArray(this.breakpoints) ? row("Dot left of a node · F9", "toggle a breakpoint on the step (selected step for F9)") : nothing}
             </div>
         `;
     }
@@ -5041,10 +5113,28 @@ export class MateuWorkflowElk extends LitElement {
                 ? (canStartLink(this.paletteLink, step.type) ? " link-allowed" : " link-denied") : "");
         // An expanded forEach is never dimmed: it was opened to be read, and its iterations carry
         // their own states (the container may still read PENDING while they run).
-        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) ? "mon-dim" : "";
+        const debugStopped = !!this.debugStoppedStepId && this.debugStoppedStepId === step.id;
+        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) && !debugStopped ? "mon-dim" : "";
+        // Node breakpoints (only when a host sets `breakpoints`): a gutter dot left of the card's top-left
+        // corner, as an IDE's gutter sits left of a line. Its own press and click, so it never drags or selects.
+        const bpOn = Array.isArray(this.breakpoints);
+        const hasBp = bpOn && this.breakpoints!.includes(step.id);
+        const bpGutter = bpOn ? svg`
+            <g class="bp-gutter ${hasBp ? "bp-on" : ""}" data-breakpoint="${step.id}" transform="translate(-11, 11)"
+               @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+               @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleBreakpoint(step.id); }}"
+               @dblclick="${(e: MouseEvent) => e.stopPropagation()}">
+                <title>${hasBp ? `Remove the breakpoint on '${step.id}'` : `Stop before '${step.id}' runs (breakpoint)`} · F9</title>
+                <circle class="bp-hit" r="9"/>
+                <circle class="bp-dot" r="5.5"/>
+            </g>` : nothing;
+        const debugPointer = debugStopped ? svg`
+            <g class="debug-pointer" transform="translate(-11, 11)" pointer-events="none">
+                <path d="M -7 -5 L 1 -5 L 7 0 L 1 5 L -7 5 Z"/>
+            </g>` : nothing;
         const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
         return svg`
-            <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""}"
+            <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""} ${debugStopped ? "debug-stopped" : ""} ${hasBp ? "has-breakpoint" : ""}"
                style="${heatOn ? `--heat:${heatPct}` : ""}" data-node="${step.id}" transform="translate(${pos.x},${pos.y})"
                @mousedown="${(e: MouseEvent) => this.onNodeMouseDown(e, step.id)}"
                @click="${(e: MouseEvent) => this.onNodeClick(e, step.id)}"
@@ -5063,6 +5153,8 @@ export class MateuWorkflowElk extends LitElement {
                 ${injectedBadge}
                 ${triggerBadge}
                 ${iterationsBadge}
+                ${bpGutter}
+                ${debugPointer}
             </g>
         `;
     }
@@ -6356,6 +6448,17 @@ export class MateuWorkflowElk extends LitElement {
             .node.ov-active  .node-shape {animation: none;
                                           filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ec-primary) 60%, transparent));}
         }
+        /* Node breakpoints and the debug stop: an IDE's colours (red dot, amber execution pointer), apart from the
+           monitoring overlay's, so a stopped node reads as "the debugger is here", not as a step state. */
+        .bp-gutter {cursor: pointer;}
+        .bp-gutter .bp-hit {fill: transparent; stroke: none;}
+        .bp-gutter .bp-dot {fill: transparent; stroke: none; transition: fill .1s;}
+        .node:hover .bp-gutter .bp-dot {fill: color-mix(in srgb, #e51400 35%, transparent);}
+        .bp-gutter.bp-on .bp-dot, .node:hover .bp-gutter.bp-on .bp-dot {fill: #e51400; stroke: var(--ec-surface); stroke-width: 1.5;}
+        .debug-pointer path {fill: #f5b301; stroke: #92400e; stroke-width: 1;}
+        .node.debug-stopped .node-shape {stroke: #d97706 !important; stroke-width: 3 !important;
+                                         filter: drop-shadow(0 0 6px rgba(245, 158, 11, .75));}
+        :host([dark]) .node.debug-stopped .node-shape {stroke: #fbbf24 !important;}
         .ov-count circle {fill: var(--ec-primary); stroke: var(--ec-surface); stroke-width: 1.5;}
         .ov-count text {fill: #fff; font-size: 11px; font-weight: 700;}
         /* Amber, not the primary and not the error red: a stopped process is neither progress nor

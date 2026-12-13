@@ -1,7 +1,7 @@
 {
   "name": "eventconductor-vscode",
   "displayName": "EventConductor",
-  "description": "Edit workflows and forms visually; execute workflow drafts on a test engine and follow processes, child workflows, variables and logs.",
+  "description": "Edit workflows and forms visually; run and debug workflows locally like a main (step breakpoints on the graph); execute drafts on a test engine and follow processes, child workflows, variables and logs.",
   "version": "0.3.1",
   "publisher": "miguelperezcolom",
   "license": "MIT",
@@ -22,7 +22,9 @@
   "activationEvents": [
     "onCustomEditor:eventconductor.graphEditor",
     "onCustomEditor:eventconductor.formEditor",
-    "onLanguage:yaml"
+    "onLanguage:yaml",
+    "onDebugResolve:eventconductor",
+    "onDebugDynamicConfigurations:eventconductor"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -30,7 +32,9 @@
       "description": "Visual editors remain available. Engine connections and workflow execution require a trusted workspace.",
       "restrictedConfigurations": [
         "eventconductor.testEngineUrl",
-        "eventconductor.agentCatalogueUrl"
+        "eventconductor.agentCatalogueUrl",
+        "eventconductor.localRunner.jar",
+        "eventconductor.localRunner.java"
       ]
     }
   },
@@ -206,6 +210,24 @@
         "command": "eventconductor.tryStep",
         "title": "EventConductor: Try Step",
         "icon": "$(debug-alt-small)"
+      },
+      {
+        "command": "eventconductor.runLocally",
+        "title": "EventConductor: Run Workflow Locally",
+        "icon": "$(run)"
+      },
+      {
+        "command": "eventconductor.debugLocally",
+        "title": "EventConductor: Debug Workflow Locally",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "eventconductor.answerRunningWorkflow",
+        "title": "EventConductor: Answer the Running Workflow"
+      },
+      {
+        "command": "eventconductor.configureLocalRunner",
+        "title": "EventConductor: Configure Local Runner"
       }
     ],
     "menus": {
@@ -221,6 +243,18 @@
         {
           "command": "eventconductor.deployWorkflow",
           "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "eventconductor.runLocally",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "eventconductor.debugLocally",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "eventconductor.answerRunningWorkflow",
+          "when": "inDebugMode && debugType == eventconductor"
         }
       ],
       "explorer/context": [
@@ -248,6 +282,16 @@
           "command": "eventconductor.deployWorkflow",
           "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
           "group": "eventconductor@2"
+        },
+        {
+          "command": "eventconductor.runLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@3"
+        },
+        {
+          "command": "eventconductor.debugLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@4"
         }
       ],
       "editor/context": [
@@ -265,6 +309,16 @@
           "command": "eventconductor.addTaskDependency",
           "when": "resourceExtname == .ectask",
           "group": "eventconductor@3"
+        },
+        {
+          "command": "eventconductor.runLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@4"
+        },
+        {
+          "command": "eventconductor.debugLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@5"
         }
       ],
       "editor/title": [
@@ -307,6 +361,26 @@
           "command": "eventconductor.tryStep",
           "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
           "group": "navigation@5"
+        },
+        {
+          "command": "eventconductor.runLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted && !activeCustomEditorId",
+          "group": "navigation@1"
+        },
+        {
+          "command": "eventconductor.debugLocally",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted && !activeCustomEditorId",
+          "group": "navigation@2"
+        },
+        {
+          "command": "eventconductor.runLocally",
+          "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
+          "group": "1_run@1"
+        },
+        {
+          "command": "eventconductor.debugLocally",
+          "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
+          "group": "1_run@2"
         }
       ]
     },
@@ -324,9 +398,146 @@
           "default": "",
           "scope": "machine",
           "description": "Test engine base URL. Configure authentication with EventConductor: Configure Test Engine; credentials are stored in SecretStorage."
+        },
+        "eventconductor.localRunner.jar": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "A workflow-runner jar to run workflows locally with, instead of downloading the release's eventconductor-runner-<version>.jar (for engine development, offline work, or a version released before the runner was attached)."
+        },
+        "eventconductor.localRunner.version": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The engine release whose eventconductor-runner-<version>.jar Run / Debug Workflow Locally downloads (checked against its published SHA-256, cached per version). Empty: the version this extension was built for."
+        },
+        "eventconductor.localRunner.java": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The java executable that runs workflows locally (Java 21 or later). Empty: JAVA_HOME, then java on the PATH."
         }
       }
-    }
+    },
+    "breakpoints": [
+      {
+        "language": "yaml"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "eventconductor",
+        "label": "EventConductor Workflow",
+        "languages": [
+          "yaml"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The workflow definition to run (*.ec.yaml, *.ec, *.workflow.yaml).",
+                "default": "${file}"
+              },
+              "variables": {
+                "type": "object",
+                "description": "Start variables (--variables).",
+                "default": {}
+              },
+              "variablesFile": {
+                "type": "string",
+                "description": "Start variables from a JSON or YAML file (--variables-file); relative to the definition."
+              },
+              "scenario": {
+                "type": "string",
+                "description": "A test-kit scenario: answers, start variables and actions, then the console (--scenario <file>[#name])."
+              },
+              "offline": {
+                "type": "boolean",
+                "description": "Nothing leaves the run: HTTP_CALL, LLM_CALL and AGENT steps fail unless stubbed (--offline).",
+                "default": false
+              },
+              "timeout": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "Wall-clock limit: an ISO-8601 duration such as PT2M, or a number of seconds (--timeout)."
+              },
+              "config": {
+                "type": "string",
+                "description": "A Spring properties or YAML file with the project's connections (--config); a missing one is skipped.",
+                "default": "${workspaceFolder}/eventconductor-dev.properties"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "More runner arguments, e.g. [\"--verbose\"] or [\"--set\", \"key=value\"].",
+                "default": []
+              },
+              "vmArgs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "JVM arguments, before -jar.",
+                "default": []
+              },
+              "java": {
+                "type": "string",
+                "description": "The java executable (default: eventconductor.localRunner.java, then JAVA_HOME, then java on the PATH)."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The working directory (default: the workspace folder).",
+                "default": "${workspaceFolder}"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "eventconductor",
+            "request": "launch",
+            "name": "Run workflow (EventConductor)",
+            "program": "${file}",
+            "variables": {},
+            "config": "${workspaceFolder}/eventconductor-dev.properties"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "EventConductor: Run a workflow",
+            "description": "Run (or debug) a workflow definition locally, like a main.",
+            "body": {
+              "type": "eventconductor",
+              "request": "launch",
+              "name": "Run ${1:workflow}",
+              "program": "^\"\\${workspaceFolder}/${2:workflows/booking.ec.yaml}\"",
+              "variables": {},
+              "config": "^\"\\${workspaceFolder}/eventconductor-dev.properties\""
+            }
+          },
+          {
+            "label": "EventConductor: Run a test-kit scenario",
+            "description": "Replay a scenario's answers and variables, then go on at the Debug Console.",
+            "body": {
+              "type": "eventconductor",
+              "request": "launch",
+              "name": "Scenario ${1:happy path}",
+              "program": "^\"\\${file}\"",
+              "scenario": "^\"\\${workspaceFolder}/${2:src/test/resources/scenarios/booking.scenario.yaml}\"",
+              "offline": true
+            }
+          }
+        ]
+      }
+    ]
   },
   "scripts": {
     "sync-assets": "node scripts/sync-assets.js",
