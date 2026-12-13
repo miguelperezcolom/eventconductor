@@ -187,7 +187,7 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   by default), and can be shared from `.run/`. **Debug** stops at breakpoints on the definition's lines (the
   step that line belongs to; conditions over the process variables and hit counts), or on *Step failures*;
   each process is a thread, the steps that led here are the frames, the process variables are editable, and
-  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. The
+  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. In the graph, the dot left of a node (or F9) toggles that step's breakpoint — the same breakpoint as the line one on its `id` — and the step a session is stopped at is marked; the toolbar has *Run locally* and *Debug locally*. The
   runner jar is downloaded from the release (SHA-256 checked) or set in *Tools → EventConductor: Configure Local
   Runner*.
 - **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)

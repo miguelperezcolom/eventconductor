@@ -73,7 +73,11 @@ same document.
   Breakpoints dialog (stop before retry / compensation), each process a thread, the steps that led here as
   frames, the process variables (editable) with the step, what it was sent and its output as groups, Evaluate /
   watches / hover over the variables, Resume / Step Over / Into / Out / Pause / Stop. An open graph of the
-  definition lights the current step and colours the ones passed (until the definition is edited). The runner
+  definition lights the current step and colours the ones passed (until the definition is edited). The graph has
+  **node breakpoints** too: the dot left of a node (or F9 on the selected one) toggles the EventConductor line
+  breakpoint on the step's `id` line, and a node shows a dot whenever a line breakpoint sits anywhere in its item
+  (inline PROCESS bodies included); while a session is stopped, the step it stopped at has the amber border and the
+  execution arrow. The graph's toolbar has **Run locally** / **Debug locally**, which launch the run configuration. The runner
   jar comes like the engine's — `eventconductor-runner-<version>.jar` from the release, SHA-256 checked, cached —
   or from *Tools → EventConductor: Configure Local Runner* (a jar of your own:
   `mvn install -pl modules/workflow-test,modules/workflow-runner -am`, then

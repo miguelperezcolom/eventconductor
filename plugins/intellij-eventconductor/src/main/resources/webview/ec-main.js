@@ -9,6 +9,8 @@
 //   window.__ecOnExport(payload)   -> save an exported SVG (installed by Kotlin)
 //   window.__ecHostQuery(json)     -> an engine/IDE operation of the execution dock (installed by Kotlin)
 //   window.__ecSetDebugOverlay(b64|null) -> a local debug run's step states (stepId -> {state, active}) on the draft
+//   window.__ecSetBreakpoints(b64 JSON array) / window.__ecSetDebugStopped(b64|null) -> node breakpoints, debug stop
+//   window.__ecOnDebug("toggle:<stepId>" | "run" | "debug") -> a node's breakpoint dot, Run / Debug locally (Kotlin)
 // The execution dock (ec-execution.js, execution.js, graph-state.js) shares the canvas: the graph
 // shows the draft (the file) or an executed snapshot through the same projection VS Code uses.
 (function () {
@@ -68,6 +70,18 @@
     debugOverlay = b64 ? b64ToUtf8(b64) : null;
     if (projection) applyGraph(); else el.overlay = debugOverlay || "";
   };
+
+  // Node breakpoints (the IDE owns the list: steps with a line breakpoint in their item) and the debug stop.
+  window.__ecSetBreakpoints = function (b64) {
+    try { el.breakpoints = JSON.parse(b64ToUtf8(b64)); } catch (_) { /* keep the last list */ }
+  };
+  window.__ecSetDebugStopped = function (b64) { el.debugStoppedStepId = b64 ? b64ToUtf8(b64) : ""; };
+  el.addEventListener("ec-breakpoint-toggle", function (e) {
+    if (window.__ecOnDebug && e.detail && e.detail.stepId) window.__ecOnDebug("toggle:" + e.detail.stepId);
+  });
+  el.addEventListener("ec-run-local", function (e) {
+    if (window.__ecOnDebug) window.__ecOnDebug(e.detail && e.detail.debug ? "debug" : "run");
+  });
 
   window.__ecSetFileB64 = function (b64) {
     var text = b64ToUtf8(b64);

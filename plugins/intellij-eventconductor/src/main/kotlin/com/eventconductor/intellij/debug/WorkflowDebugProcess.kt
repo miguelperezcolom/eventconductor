@@ -177,6 +177,7 @@ internal class WorkflowDebugProcess(
                 queue.execute { suspendAt(threadId) }
             }
             "eventconductor.step" -> graph.step(body)
+            "continued" -> graph.resumed()
             "terminated" -> graph.finish()
             // "output": the process console already shows everything the runner prints; nothing to mirror.
         }
@@ -210,10 +211,10 @@ internal class WorkflowDebugProcess(
 
     // ---- commands ----
 
-    override fun resume(context: XSuspendContext?) { request("continue", DapRequests.thread(threadOf(context))) }
-    override fun startStepOver(context: XSuspendContext?) { request("next", DapRequests.thread(threadOf(context))) }
-    override fun startStepInto(context: XSuspendContext?) { request("stepIn", DapRequests.thread(threadOf(context))) }
-    override fun startStepOut(context: XSuspendContext?) { request("stepOut", DapRequests.thread(threadOf(context))) }
+    override fun resume(context: XSuspendContext?) { graph.resumed(); request("continue", DapRequests.thread(threadOf(context))) }
+    override fun startStepOver(context: XSuspendContext?) { graph.resumed(); request("next", DapRequests.thread(threadOf(context))) }
+    override fun startStepInto(context: XSuspendContext?) { graph.resumed(); request("stepIn", DapRequests.thread(threadOf(context))) }
+    override fun startStepOut(context: XSuspendContext?) { graph.resumed(); request("stepOut", DapRequests.thread(threadOf(context))) }
     override fun startPausing() { request("pause", DapRequests.thread(lastThread)) }
 
     override fun runToPosition(position: XSourcePosition, context: XSuspendContext?) {
@@ -395,23 +396,41 @@ private class WorkflowEvaluator(private val process: WorkflowDebugProcess, priva
  * current step active, the others in their state. Only the started process (thread 1) is drawn — its definition is
  * the file being debugged; child processes run other definitions.
  */
-private class GraphLighting(private val project: com.intellij.openapi.project.Project, private val path: String) {
+internal class GraphLighting(
+    private val project: com.intellij.openapi.project.Project,
+    private val path: String,
+    /** Where the state goes (overlay JSON or null, the stopped step or null); by default the file's open graphs. */
+    private val sink: ((overlay: String?, stopped: String?) -> Unit)? = null,
+) {
     private val states = LinkedHashMap<String, Pair<String, Boolean>>()
     @Volatile private var scheduled = false
+    /** The step the run is stopped at, for the graph's debug marker; null while it runs. */
+    @Volatile private var stopped: String? = null
 
     fun step(body: JsonNode) {
         if (body.path("threadId").asInt(1) != 1) return
         val step = body.path("stepId").takeIf { it.isTextual }?.asText() ?: return
+        val isStop = body.path("stopped").asBoolean(false)
         synchronized(states) {
-            if (body.path("stopped").asBoolean(false)) states.replaceAll { _, v -> v.first to false }
-            states[step] = body.path("status").asText("RUNNING") to body.path("stopped").asBoolean(false)
+            if (isStop) states.replaceAll { _, v -> v.first to false }
+            states[step] = body.path("status").asText("RUNNING") to isStop
         }
+        if (isStop) stopped = step
         push()
+    }
+
+    /** Resume / step: the debug marker goes until the next stop. */
+    fun resumed() {
+        if (stopped == null) return
+        stopped = null
+        synchronized(states) { states.replaceAll { _, v -> v.first to false } }
+        push(final = true)
     }
 
     /** At the end the states stay (the path the run took) and nothing is current. */
     fun finish() {
-        synchronized(states) { if (states.isEmpty()) return; states.replaceAll { _, v -> v.first to false } }
+        stopped = null
+        synchronized(states) { states.replaceAll { _, v -> v.first to false } }
         push(final = true)
     }
 
@@ -430,9 +449,11 @@ private class GraphLighting(private val project: com.intellij.openapi.project.Pr
         ApplicationManager.getApplication().invokeLater {
             scheduled = false
             if (project.isDisposed) return@invokeLater
+            val json = overlay(final).takeIf { it != "{}" }
+            val at = stopped
+            sink?.let { it(json, at); return@invokeLater }
             val file = LocalFileSystem.getInstance().findFileByPath(path) ?: return@invokeLater
-            val json = overlay(final)
-            EcGraphFileEditor.graphsOf(project, file).forEach { it.showDebugOverlay(json) }
+            EcGraphFileEditor.graphsOf(project, file).forEach { it.showDebugOverlay(json); it.showDebugStopped(at) }
         }
     }
 }
