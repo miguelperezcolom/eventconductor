@@ -76,6 +76,18 @@ Run it in your build with `@ScenarioSource("src/test/scenarios")` and what you t
 
 The other way round, `--scenario file.yaml[#name]` runs a scenario — its stubs, start variables and `then` actions — and goes on at the console with whatever is left, then checks its `expect`. That is how you step into a failing scenario and see where it goes.
 
+## Debugging
+
+`--debug <port>` makes the run a debug adapter (the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/)): it prints `EventConductor debugger listening on 127.0.0.1:<port>`, waits for a debugger to connect and set its breakpoints, then runs. The IDE plugins' **Debug** does all of that for you; any DAP client works.
+
+- **Breakpoints** on a step: a line anywhere in the step's item in the YAML, or — from the graph editor — on the node (a function breakpoint named with the step id). Conditions (`nights > 7`, JSON values read as structure) and hit counts work.
+- The run **stops as the step runs**: before the work is sent for a task, an HTTP call, a USER_TASK; right after for a step the engine does itself (START, CHOICE, JOIN). *Step failures* stops when a step fails, before its retry or compensation.
+- **Step over** goes to the next step of the same process, **step into** to the next step anywhere (a child process, a forEach iteration), **step out** back to the parent process.
+- Each process is a thread; its frames are the stopped step and the steps that led to it. The scopes show the process's **Variables** (editable: a change is what the stopped step will see), the **Step**, what it was **Sent**, and its **Output**.
+- **Evaluate** an expression over the variables (`guest.name`, `nights * 2`). While the run waits for a console answer, what you type in the debugger's REPL *is* the answer.
+
+The protocol details are in `modules/workflow-runner/DEBUG-PROTOCOL.md`.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -104,6 +116,8 @@ The other way round, `--scenario file.yaml[#name]` runs a scenario — its stubs
 | `--config <file>` | A Spring properties or YAML file, e.g. `eventconductor-dev.properties` (repeatable; a missing one is skipped) |
 | `--set key=value` / `-Dkey=value` | One Spring property for the engine and its workers |
 | `--verbose` | Every step transition and engine log line |
+| `--debug <port>` | Listen for a debugger (DAP) on `127.0.0.1:<port>`, `0` for a free one; the run starts once it is configured |
+| `--debug-no-wait` | With `--debug`: start at once; a debugger may attach later |
 
 ## A workflow as a job
 

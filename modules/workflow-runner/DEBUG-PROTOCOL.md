@@ -35,7 +35,7 @@ java -jar eventconductor-runner-<v>.jar <file> [run options] --debug <port>
 | DAP | Workflow |
 |---|---|
 | thread | a process: the started one (`id` 1) and each child process a PROCESS step starts (2, 3, …); name `<definition> (<businessKey>)` |
-| stopped location | a **step about to run**: its execution was just created and nothing has happened to it yet — or, with the `failure` exception filter, a step that just **failed** (before retries / compensation) |
+| stopped location | a **step as it runs**: its execution leaves `CREATED` (the engine creates every step's execution when the process starts). For work the engine dispatches (tasks, HTTP, USER_TASK …) that is *before* the work is sent — `description` says "is about to run"; for a step the engine does itself (START, CHOICE, JOIN, END …) it is right after — "has run (COMPLETED)". With the `failure` exception filter, also a step that just **failed** (`ERROR`, or `AWAITING_RETRY` before a retry). forEach iterations stop one by one; the container does not |
 | stack frames | the stopped step on top, then the steps that led to it in this process, newest first (the predecessors that completed), one frame each; `name` = `'<step name>' (<TYPE>)`, `source.path` = the definition file, `line` = the line of the step's `id` in it (1-based; 0 when unknown) |
 | scopes of a frame | **Variables** (the process variables, editable), **Step** (the step: id, type, status, attempt, iteration item/index, its definition as written), **Sent** (what the task was sent — rendered input — when it has been dispatched), **Output** (what it produced, once completed) |
 
@@ -47,7 +47,7 @@ Values are shown as the engine holds them, parsed as JSON when they are JSON (ob
 |---|---|
 | `initialize` | capabilities: `supportsConfigurationDoneRequest`, `supportsFunctionBreakpoints`, `supportsConditionalBreakpoints`, `supportsHitConditionalBreakpoints`, `supportsEvaluateForHovers`, `supportsSetVariable`, `supportsTerminateRequest`, `exceptionBreakpointFilters: [{filter:"failure", label:"Step failures", default:false}]` |
 | `launch`, `attach` | accepted, no arguments needed (the runner was started with its options). `launch` with `noDebug: true` (VS Code's *Run Without Debugging*) ignores every breakpoint and pause: a plain run that still mirrors the console over DAP |
-| `setBreakpoints` | `source.path` = a definition file; each line is mapped to the step whose item contains it (`- id: x` block or `- { id: x, … }` line). Answers `verified: true` with the step's `id` line, or `verified: false` + `message` when the line is in no step. `condition` = a boolean expression over the process variables (the engine's expression language, as in `preconditions`); `hitCondition` = a number (stop on the n-th time) |
+| `setBreakpoints` | `source.path` = a definition file; each line is mapped to the step whose item contains it (`- id: x` block or `- { id: x, … }` line). Answers `verified: true` with the step's `id` line, or `verified: false` + `message` when the line is in no step. `condition` = a boolean expression over the process variables (the engine's expression language; JSON values read as structure, as a scenario's `when` reads them); `hitCondition` = a number (stop on the n-th time) |
 | `setFunctionBreakpoints` | `name` = a **step id** (what the graph editor sets when a node is clicked); `condition` / `hitCondition` as above. Unknown ids: `verified: false` |
 | `setExceptionBreakpoints` | filter `failure`: stop when a step fails, before retry / compensation |
 | `configurationDone` | starts the run |

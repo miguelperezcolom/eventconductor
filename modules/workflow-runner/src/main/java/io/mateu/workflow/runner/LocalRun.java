@@ -52,6 +52,8 @@ final class LocalRun {
     private final RunObserver observer;
     private final ScenarioRecorder recorder;
     private final Duration timeout;
+    /** Asked between rounds: true when the run must stop (a debugger's terminate). */
+    private java.util.function.BooleanSupplier stopRequested = () -> false;
 
     LocalRun(WorkflowTestRuntime runtime, Steps steps, Prompter prompter, RunObserver observer,
              ScenarioRecorder recorder, Duration timeout) {
@@ -61,6 +63,11 @@ final class LocalRun {
         this.observer = observer;
         this.recorder = recorder;
         this.timeout = timeout;
+    }
+
+    LocalRun stopWhen(java.util.function.BooleanSupplier stopRequested) {
+        this.stopRequested = stopRequested;
+        return this;
     }
 
     /** Starts a process of {@code workflow} and runs it to its end. */
@@ -86,6 +93,9 @@ final class LocalRun {
                 recorder.ended(process);
                 return new Result(status == ProcessStatus.COMPLETED ? Outcome.COMPLETED : Outcome.ENDED, process,
                         status.name());
+            }
+            if (stopRequested.getAsBoolean()) {
+                return abort(process);
             }
             if (System.nanoTime() > deadline) {
                 return new Result(Outcome.TIMED_OUT, process, "the run took longer than " + timeout);
