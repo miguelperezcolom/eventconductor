@@ -28,6 +28,9 @@ import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.ui.UIUtil
+import com.intellij.xdebugger.breakpoints.XBreakpoint
+import com.intellij.xdebugger.breakpoints.XBreakpointListener
+import com.eventconductor.intellij.debug.NodeBreakpoints
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
@@ -54,7 +57,10 @@ class EcGraphFileEditor(
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
-    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project))
+    private val onDebug = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val nodeBreakpoints = NodeBreakpoints(project, file)
+    @Volatile private var breakpointsQueued = false
+    private val execution = ExecutionHost({ RunTargets.engineForRun(project, file) }, ExecutionUi(project))
     @Volatile private var runOnLoad = false
     @Volatile private var disposed = false
 
@@ -64,6 +70,7 @@ class EcGraphFileEditor(
     private val documentListener = object : DocumentListener {
         override fun documentChanged(event: DocumentEvent) {
             if (!applyingFromGraph) pushToBrowser()
+            pushBreakpoints() // lines moved: the same breakpoints may now sit in other steps
         }
     }
 
@@ -95,14 +102,36 @@ class EcGraphFileEditor(
             null
         }
 
+        // Graph -> debugger: a node's breakpoint dot (or F9), and the toolbar's Run / Debug locally.
+        onDebug.addHandler { payload ->
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed || project.isDisposed) return@invokeLater
+                when {
+                    payload.startsWith("toggle:") -> nodeBreakpoints.toggle(payload.removePrefix("toggle:"))
+                    payload == "run" || payload == "debug" -> {
+                        FileDocumentManager.getInstance().saveAllDocuments()
+                        WorkflowRuns.launch(project, file, payload == "debug")
+                    }
+                }
+            }
+            null
+        }
+        project.messageBus.connect(this).subscribe(XBreakpointListener.TOPIC, object : XBreakpointListener<XBreakpoint<*>> {
+            override fun breakpointAdded(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+            override fun breakpointRemoved(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+            override fun breakpointChanged(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+        })
+
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
                 exec("window.__ecOnEdit = function(t){ ${onEdit.inject("t")} };")
                 exec("window.__ecOnExport = function(p){ ${onExport.inject("p")} };")
                 exec("window.__ecHostQuery = function(p){ ${onHost.inject("p")} };")
+                exec("window.__ecOnDebug = function(p){ ${onDebug.inject("p")} };")
                 exec("window.__ecSetTheme(${isDarkTheme()});")
                 pageReady = true
                 pushToBrowser()
+                pushBreakpoints()
                 if (runOnLoad) { runOnLoad = false; runWorkflow() }
             }
         }, browser.cefBrowser)
@@ -126,6 +155,36 @@ class EcGraphFileEditor(
         if (!pageReady) { runOnLoad = true; return }
         exec("window.__ecRunWorkflow && window.__ecRunWorkflow();")
     }
+
+    /**
+     * A local debug run's step states on this graph (the overlay the execution dock uses: stepId → `{state, active}`),
+     * or null to clear it. The page drops it by itself when the definition is edited.
+     */
+    fun showDebugOverlay(json: String?) {
+        if (!pageReady) return
+        exec("window.__ecSetDebugOverlay && window.__ecSetDebugOverlay(${b64(json)});")
+    }
+
+    /** The step a debug session of this file is stopped at (amber border, execution arrow), or null when it runs on. */
+    fun showDebugStopped(stepId: String?) {
+        if (!pageReady) return
+        exec("window.__ecSetDebugStopped && window.__ecSetDebugStopped(${b64(stepId)});")
+    }
+
+    /** The node breakpoints: the steps with an EventConductor line breakpoint in their item. Coalesced, off the EDT's way. */
+    private fun pushBreakpoints() {
+        if (breakpointsQueued) return
+        breakpointsQueued = true
+        ApplicationManager.getApplication().invokeLater {
+            breakpointsQueued = false
+            if (disposed || !pageReady || project.isDisposed) return@invokeLater
+            val json = MAPPER.writeValueAsString(nodeBreakpoints.current())
+            exec("window.__ecSetBreakpoints && window.__ecSetBreakpoints(${b64(json)});")
+        }
+    }
+
+    private fun b64(text: String?): String =
+        text?.let { "\"" + Base64.getEncoder().encodeToString(it.toByteArray(StandardCharsets.UTF_8)) + "\"" } ?: "null"
 
     // Monitoring polls only while the graph is on screen, as in VS Code.
     override fun selectNotify() { if (pageReady) exec("window.__ecSetVisible && window.__ecSetVisible(true);") }
@@ -241,7 +300,7 @@ class EcGraphFileEditor(
             </style><style>$dockCss</style></head>
             <body>
             <!-- no-expand: this editor pane is already the whole surface the graph can have -->
-            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution></eventconductor-workflow-graph>
+            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution host-local-run></eventconductor-workflow-graph>
             <script>$yamlEdit</script>
             <script type="module">$bundle</script>
             <script>customElements.whenDefined('eventconductor-workflow-graph').then(function(){
@@ -265,7 +324,15 @@ class EcGraphFileEditor(
         emptyList()
     }
 
-    private companion object { val MAPPER = com.fasterxml.jackson.databind.ObjectMapper() }
+    companion object {
+        private val MAPPER = com.fasterxml.jackson.databind.ObjectMapper()
+
+        /** The open graph editors of [file] (alone or as the preview half of the split editor). */
+        fun graphsOf(project: Project, file: VirtualFile): List<EcGraphFileEditor> =
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getAllEditors(file).mapNotNull {
+                it as? EcGraphFileEditor ?: (it as? com.intellij.openapi.fileEditor.TextEditorWithPreview)?.previewEditor as? EcGraphFileEditor
+            }
+    }
 
     private fun readResource(path: String): String =
         javaClass.getResourceAsStream(path)?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
@@ -285,6 +352,7 @@ class EcGraphFileEditor(
     override fun dispose() {
         disposed = true
         Disposer.dispose(onHost)
+        Disposer.dispose(onDebug)
         Disposer.dispose(onEdit)
         Disposer.dispose(onExport)
     }
