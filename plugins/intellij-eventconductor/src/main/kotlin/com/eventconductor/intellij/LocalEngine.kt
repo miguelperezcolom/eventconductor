@@ -5,7 +5,6 @@ import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.OSProcessHandler
 import com.intellij.execution.process.ProcessAdapter
 import com.intellij.execution.process.ProcessEvent
-import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -14,7 +13,6 @@ import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.util.io.HttpRequests
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -23,10 +21,6 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.util.HexFormat
-import java.util.Properties
 
 /**
  * Where the local engine's jar comes from, and the command that starts it. Pure, so it is tested
@@ -38,69 +32,22 @@ import java.util.Properties
  * the settings wins: for development of the engine itself, and for working offline.
  */
 internal object LocalEngineJar {
-    const val RELEASES = "https://github.com/miguelperezcolom/eventconductor/releases/download"
-    private val VERSION = Regex("^[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.]+)?$")
+    val JAR = ReleaseJar("eventconductor-dev-engine", "local engine", "EventConductor: Configure Local Engine")
+    const val RELEASES = ReleaseJar.RELEASES
 
     /** The engine release this plugin was built against (resource `eventconductor-local-engine.properties`). */
-    val defaultVersion: String by lazy {
-        val properties = Properties()
-        LocalEngineJar::class.java.getResourceAsStream("/eventconductor-local-engine.properties")?.use { properties.load(it) }
-        properties.getProperty("engine.version") ?: error("eventconductor-local-engine.properties has no engine.version")
-    }
+    val defaultVersion: String get() = ReleaseJar.defaultVersion
 
-    fun version(value: String): String =
-        value.trim().removePrefix("v").takeIf { VERSION.matches(it) } ?: throw IllegalArgumentException("Not an engine version: '$value'.")
+    fun version(value: String): String = ReleaseJar.version(value)
+    fun fileName(version: String) = JAR.fileName(version)
+    fun url(version: String) = JAR.url(version)
+    fun cached(cacheRoot: Path, version: String): Path = JAR.cached(cacheRoot, version)
+    fun parseSha256(text: String): String = ReleaseJar.parseSha256(text)
+    fun sha256(file: Path): String = ReleaseJar.sha256(file)
 
-    fun fileName(version: String) = "eventconductor-dev-engine-${version(version)}.jar"
-    fun url(version: String) = "$RELEASES/v${version(version)}/${fileName(version)}"
-    fun cached(cacheRoot: Path, version: String): Path = cacheRoot.resolve(version(version)).resolve(fileName(version))
-
-    /** The hex digest out of a `.sha256` file: either the bare digest or `sha256sum` output. */
-    fun parseSha256(text: String): String =
-        text.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()?.takeIf { it.matches(Regex("^[0-9a-f]{64}$")) }
-            ?: throw IOException("The engine's .sha256 file holds no SHA-256 digest.")
-
-    fun sha256(file: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(file).use { input ->
-            val buffer = ByteArray(1 shl 16)
-            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
-
-    /** Downloads [url] into [target] and returns nothing; reads a small text resource. Both may throw. */
-    interface Downloader {
-        fun toFile(url: String, target: Path)
-        fun text(url: String): String
-    }
-
-    /**
-     * The jar to run: [override] when set (it must exist), else the cached copy of [version], else a
-     * download that only replaces the cache once its digest matches the published one.
-     */
-    fun resolve(override: String?, version: String, cacheRoot: Path, downloader: Downloader): Path {
-        override?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            val jar = Paths.get(it)
-            if (!Files.isRegularFile(jar)) throw IOException("The local engine jar set in the settings does not exist: $jar")
-            return jar
-        }
-        val jar = cached(cacheRoot, version)
-        if (Files.isRegularFile(jar)) return jar
-        Files.createDirectories(jar.parent)
-        val expected = parseSha256(downloader.text(url(version) + ".sha256"))
-        val partial = jar.resolveSibling(jar.fileName.toString() + ".part")
-        try {
-            downloader.toFile(url(version), partial)
-            val actual = sha256(partial)
-            if (actual != expected) throw IOException("The downloaded engine does not match its published SHA-256 " +
-                "(expected $expected, got $actual). Nothing was run.")
-            Files.move(partial, jar, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(partial)
-        }
-        return jar
-    }
+    /** See [ReleaseJar.resolve]. */
+    fun resolve(override: String?, version: String, cacheRoot: Path, downloader: ReleaseJar.Downloader): Path =
+        JAR.resolve(override, version, cacheRoot, downloader)
 
     /** The command line: loopback only, the `local` profile, and the project's optional overrides. */
     fun command(java: Path, jar: Path, port: Int, projectDir: Path?): List<String> {
@@ -129,19 +76,7 @@ internal object LocalEngineJar {
 }
 
 /** Settings of the local engine, IDE-wide: a jar to use instead of downloading, and the version to download. */
-internal object LocalEngineSettings {
-    private const val JAR_KEY = "eventconductor.localEngine.jar"
-    private const val VERSION_KEY = "eventconductor.localEngine.version"
-
-    var jarOverride: String?
-        get() = PropertiesComponent.getInstance().getValue(JAR_KEY)?.takeIf { it.isNotBlank() }
-        set(value) = PropertiesComponent.getInstance().setValue(JAR_KEY, value?.trim()?.takeIf { it.isNotEmpty() }, null)
-
-    var version: String
-        get() = PropertiesComponent.getInstance().getValue(VERSION_KEY)?.takeIf { it.isNotBlank() } ?: LocalEngineJar.defaultVersion
-        set(value) = PropertiesComponent.getInstance().setValue(VERSION_KEY,
-            LocalEngineJar.version(value).takeIf { it != LocalEngineJar.defaultVersion }, null)
-}
+internal val LocalEngineSettings = ReleaseJarSettings("eventconductor.localEngine")
 
 /**
  * One local engine per project, started on demand and stopped with the project (or from its console).
@@ -219,13 +154,6 @@ internal class LocalEngineService(private val project: Project) : Disposable {
     }
 
     override fun dispose() = stop()
-
-    private object IdeDownloader : LocalEngineJar.Downloader {
-        override fun toFile(url: String, target: Path) {
-            HttpRequests.request(url).productNameAsUserAgent().saveToFile(target.toFile(), null)
-        }
-        override fun text(url: String): String = HttpRequests.request(url).productNameAsUserAgent().readString()
-    }
 
     companion object {
         fun of(project: Project): LocalEngineService = project.service()

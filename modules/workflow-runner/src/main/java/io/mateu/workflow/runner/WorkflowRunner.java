@@ -98,6 +98,84 @@ public final class WorkflowRunner {
     }
 
     int run(RunOptions options) {
+        if (options.debugPort() == null) {
+            return run(options, out, null);
+        }
+        if (options.file() != null && !Files.isRegularFile(options.file())) {
+            throw new RunOptions.InvalidArguments("No definition file at " + options.file().toAbsolutePath());
+        }
+        java.net.ServerSocket server;
+        try {
+            server = new java.net.ServerSocket(options.debugPort(), 1, java.net.InetAddress.getLoopbackAddress());
+        } catch (IOException e) {
+            throw new RunOptions.InvalidArguments("Cannot listen for a debugger on port " + options.debugPort() + ": "
+                    + e.getMessage());
+        }
+        // First, before the engine boots: the IDE waits for this line to connect.
+        out.println(LISTENING + server.getLocalPort());
+        out.flush();
+        debugInput = new LineSource.Merged(in);
+        var session = DebugSession.listen(server, debugInput, definitionFiles(options));
+        var mirrored = new PrintStream(new MirroredOutput(out, text -> session.output(text, "stdout")), true,
+                StandardCharsets.UTF_8);
+        var exit = EXIT_ABORTED;
+        try {
+            exit = run(options, mirrored, session);
+            return exit;
+        } finally {
+            mirrored.flush();
+            session.finish(exit);
+        }
+    }
+
+    /** The line a debug run prints first, followed by the port: what an IDE waits for to connect. */
+    static final String LISTENING = "EventConductor debugger listening on 127.0.0.1:";
+
+    /** Where a debug run's console answers come from: stdin and the debugger's REPL. */
+    private LineSource.Merged debugInput;
+
+    /** The definition files of a run, by path, with the id each holds: where breakpoints and frames point. */
+    private Map<Path, String> definitionFiles(RunOptions options) {
+        var files = new LinkedHashMap<Path, String>();
+        var file = options.file();
+        if (file != null) {
+            for (var sibling : siblings(file)) {
+                putId(files, sibling, sibling.toAbsolutePath().getParent());
+            }
+            putId(files, file, file.toAbsolutePath().getParent());
+        }
+        for (var location : options.definitions()) {
+            if (Files.isDirectory(location)) {
+                try (Stream<Path> walk = Files.walk(location)) {
+                    walk.filter(Files::isRegularFile).filter(WorkflowRunner::looksLikeADefinition)
+                            .forEach(path -> putId(files, path, location.toAbsolutePath()));
+                } catch (IOException ignored) {
+                    // what cannot be listed has no breakpoints
+                }
+            } else if (Files.isRegularFile(location)) {
+                putId(files, location, location.toAbsolutePath().getParent());
+            }
+        }
+        return files;
+    }
+
+    private static void putId(Map<Path, String> files, Path file, Path root) {
+        try {
+            var declared = declaredId(file);
+            var absolute = file.toAbsolutePath();
+            files.put(absolute, declared != null ? declared : DerivedIds.forFile(root, absolute));
+        } catch (RuntimeException unreadable) {
+            // not a definition this run can point at
+        }
+    }
+
+    private static boolean looksLikeADefinition(Path path) {
+        var name = path.getFileName().toString();
+        return name.endsWith(".ec.yaml") || name.endsWith(".ec.yml") || name.endsWith(".ec") || name.endsWith(".json")
+                || name.endsWith(".workflow.yaml") || name.endsWith(".workflow.yml");
+    }
+
+    private int run(RunOptions options, PrintStream out, DebugSession session) {
         var file = options.file();
         if (file != null && !Files.isRegularFile(file)) {
             throw new RunOptions.InvalidArguments("No definition file at " + file.toAbsolutePath());
@@ -142,11 +220,28 @@ public final class WorkflowRunner {
             }
 
             observer.listen(new ConsoleReporter(out, steps, options.verbose()));
-            var prompter = options.interactive()
-                    ? new ConsolePrompter(new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)), out)
-                    : Prompter.NO_ONE;
+            Prompter prompter;
+            if (!options.interactive()) {
+                prompter = Prompter.NO_ONE;
+            } else if (session != null) {
+                prompter = new ConsolePrompter(debugInput, out);
+            } else {
+                prompter = new ConsolePrompter(new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)), out);
+            }
+            if (session != null) {
+                session.attach(runtime, context.getBean(io.mateu.workflow.application.out.ProcessRepository.class),
+                        context.getBean(io.mateu.workflow.application.out.StepExecutionRepository.class), steps);
+                observer.listen(session);
+                if (options.debugWait() && !session.awaitConfiguration()) {
+                    err.println("The debugger went away before the run started");
+                    return EXIT_ABORTED;
+                }
+            }
             var recorder = new ScenarioRecorder(steps);
             var run = new LocalRun(runtime, steps, prompter, observer, recorder, options.timeout());
+            if (session != null) {
+                run.stopWhen(session::terminateRequested);
+            }
 
             out.println("▶ " + (scenario != null ? "scenario '" + scenario.name() + "' — " : "") + "workflow '" + workflow
                     + "'" + (file == null ? "" : " from " + file) + (options.offline() ? " (offline)" : ""));
@@ -213,6 +308,16 @@ public final class WorkflowRunner {
 
     /** The id of the definition in {@code file}: the one it declares, or the one its name derives. */
     static String idOf(Path file) {
+        var declared = declaredId(file);
+        if (declared != null) {
+            return declared;
+        }
+        var absolute = file.toAbsolutePath();
+        return DerivedIds.forFile(absolute.getParent(), absolute);
+    }
+
+    /** The id {@code file} declares, or null. */
+    static String declaredId(Path file) {
         try {
             var text = Files.readString(file);
             var name = file.getFileName().toString().toLowerCase();
@@ -220,11 +325,10 @@ public final class WorkflowRunner {
             if (node != null && node.hasNonNull("id") && !node.get("id").asText().isBlank()) {
                 return node.get("id").asText();
             }
+            return null;
         } catch (IOException e) {
             throw new RunOptions.InvalidArguments("Cannot read " + file + ": " + e.getMessage());
         }
-        var absolute = file.toAbsolutePath();
-        return DerivedIds.forFile(absolute.getParent(), absolute);
     }
 
     private static List<Path> siblings(Path file) {

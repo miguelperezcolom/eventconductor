@@ -2,9 +2,11 @@ import * as vscode from "vscode";
 import * as yaml from "js-yaml";
 import { registerWorkflowExecution, GraphExecutionController, executionMarkup } from "./execution";
 import { registerTryStep } from "./tryStep";
+import { registerLocalDebug } from "./localDebug";
 import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
 import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
+import { registerImplementations } from "./implementationsHost";
 import {
   applicationYaml,
   artifactIdFor,
@@ -33,6 +35,8 @@ export function activate(context: vscode.ExtensionContext) {
     await view.execution.open(id);
   });
   registerTryStep(context, activeUri);
+  localDebug = registerLocalDebug(context, activeUri);
+  implementations = registerImplementations(context);
   context.subscriptions.push(
     // The .ec graph editor and the .ecform visual editor share the same webview machinery, differing
     // only in the component they host and the default new-document body — see EditorConfig.
@@ -71,6 +75,11 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+/** Run / Debug locally (the workflow-runner over DAP) and the graph's node breakpoints. */
+let localDebug: ReturnType<typeof registerLocalDebug> | undefined;
+/** Go to / create the code behind an ACTION step (graph editor, CodeLens). */
+let implementations: ReturnType<typeof registerImplementations> | undefined;
 
 function reloadAgentCatalogues() {
   for (const panel of graphPanels) panel.webview.postMessage({ type: "reloadAgentCatalogue" });
@@ -390,6 +399,8 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
     const execution = this.config.tag === GRAPH_CONFIG.tag
       ? new GraphExecutionController(this.context, webviewPanel, document, () => pendingDocumentEdit) : undefined;
     if (execution) graphExecutions.set(document.uri.toString(), { panel: webviewPanel, execution });
+    const debugGraph = this.config.tag === GRAPH_CONFIG.tag ? localDebug?.attachGraph(document, webview) : undefined;
+    const implementationGraph = this.config.tag === GRAPH_CONFIG.tag ? implementations?.attachGraph(document, webview) : undefined;
 
     const pushAgentCatalogue = async () => {
       const requestId = ++catalogueRequestId;
@@ -450,11 +461,17 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel.onDidDispose(() => {
       disposed = true;
       changeSub.dispose();
+      debugGraph?.dispose();
+      implementationGraph?.dispose();
       graphPanels.delete(webviewPanel);
       if (graphExecutions.get(document.uri.toString())?.panel === webviewPanel) graphExecutions.delete(document.uri.toString());
     });
 
     webview.onDidReceiveMessage(async (msg) => {
+      // Breakpoint toggles and Run / Debug locally; `ready` also goes on to the handlers below.
+      if (debugGraph && !disposed && await debugGraph.message(msg)) return;
+      // Go to / create the code behind an ACTION; `ready` also goes on.
+      if (implementationGraph && !disposed && await implementationGraph.message(msg)) return;
       if (msg?.type === "ready") {
         pushToWebview();
         await execution?.message(msg);
@@ -560,7 +577,7 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
 <body>
   <div id="error"></div>
   <!-- no-expand: the custom editor already fills the pane, so expanding it means nothing -->
-  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution" : ""}></${tag}>
+  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution host-local-run" : ""}></${tag}>
   <script nonce="${nonce}" type="module" src="${bundle}"></script>
   ${graph ? executionMarkup() + `<script nonce="${nonce}" src="${media("graph-state.js")}"></script><script nonce="${nonce}" src="${media("execution.js")}"></script>` : ""}
   <script nonce="${nonce}" src="${main}"></script>

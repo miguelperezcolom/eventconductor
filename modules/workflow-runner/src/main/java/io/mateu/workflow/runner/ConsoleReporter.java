@@ -100,7 +100,7 @@ final class ConsoleReporter implements RunListener {
     }
 
     private String name(StepExecution execution) {
-        var label = steps.label(execution.getProcessId(), execution.getWorkflowDefinitionId(), execution.getStepId());
+        var label = steps.label(execution);
         var iteration = execution.getItemIndex() == null ? ""
                 : " #" + execution.getItemIndex() + (execution.getItemLabel() == null ? "" : " \"" + execution.getItemLabel() + "\"");
         return String.format("%-16s %s%s", execution.getStepId(), label, iteration);

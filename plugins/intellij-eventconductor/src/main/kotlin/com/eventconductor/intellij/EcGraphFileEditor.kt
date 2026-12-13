@@ -28,6 +28,13 @@ import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.ui.UIUtil
+import com.intellij.xdebugger.breakpoints.XBreakpoint
+import com.intellij.xdebugger.breakpoints.XBreakpointListener
+import com.eventconductor.intellij.debug.NodeBreakpoints
+import com.eventconductor.intellij.implementation.CreateImplementation
+import com.eventconductor.intellij.implementation.ProjectImplementations
+import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.util.Alarm
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
@@ -54,7 +61,15 @@ class EcGraphFileEditor(
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
-    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project))
+    private val onDebug = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val nodeBreakpoints = NodeBreakpoints(project, file)
+    // Go to / create the code behind an ACTION: the page asks through onImpl; the list is searched off the EDT.
+    private val onImpl = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val implementationsAlarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
+    /** The refs last sent to the page: the only ones it may ask to open. */
+    @Volatile private var implementationRefs: Set<String> = emptySet()
+    @Volatile private var breakpointsQueued = false
+    private val execution = ExecutionHost({ RunTargets.engineForRun(project, file) }, ExecutionUi(project))
     @Volatile private var runOnLoad = false
     @Volatile private var disposed = false
 
@@ -64,6 +79,8 @@ class EcGraphFileEditor(
     private val documentListener = object : DocumentListener {
         override fun documentChanged(event: DocumentEvent) {
             if (!applyingFromGraph) pushToBrowser()
+            pushBreakpoints() // lines moved: the same breakpoints may now sit in other steps
+            pushImplementations()
         }
     }
 
@@ -95,14 +112,52 @@ class EcGraphFileEditor(
             null
         }
 
+        // Graph -> debugger: a node's breakpoint dot (or F9), and the toolbar's Run / Debug locally.
+        onDebug.addHandler { payload ->
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed || project.isDisposed) return@invokeLater
+                when {
+                    payload.startsWith("toggle:") -> nodeBreakpoints.toggle(payload.removePrefix("toggle:"))
+                    payload == "run" || payload == "debug" -> {
+                        FileDocumentManager.getInstance().saveAllDocuments()
+                        WorkflowRuns.launch(project, file, payload == "debug")
+                    }
+                }
+            }
+            null
+        }
+        // Graph -> IDE: "open:<ref>" (one of the refs sent) or "create:<stepId>".
+        onImpl.addHandler { payload ->
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed || project.isDisposed) return@invokeLater
+                when {
+                    payload.startsWith("open:") -> payload.removePrefix("open:").takeIf { it in implementationRefs }
+                        ?.let { ProjectImplementations.navigate(project, it) }
+                    payload.startsWith("create:") -> CreateImplementation.start(project, file, payload.removePrefix("create:"))
+                }
+            }
+            null
+        }
+        // Any code change may add or remove an implementation: search again, coalesced.
+        project.messageBus.connect(this).subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener { pushImplementations() })
+        project.messageBus.connect(this).subscribe(XBreakpointListener.TOPIC, object : XBreakpointListener<XBreakpoint<*>> {
+            override fun breakpointAdded(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+            override fun breakpointRemoved(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+            override fun breakpointChanged(breakpoint: XBreakpoint<*>) = pushBreakpoints()
+        })
+
         browser.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
             override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
                 exec("window.__ecOnEdit = function(t){ ${onEdit.inject("t")} };")
                 exec("window.__ecOnExport = function(p){ ${onExport.inject("p")} };")
                 exec("window.__ecHostQuery = function(p){ ${onHost.inject("p")} };")
+                exec("window.__ecOnDebug = function(p){ ${onDebug.inject("p")} };")
+                exec("window.__ecOnImpl = function(p){ ${onImpl.inject("p")} };")
                 exec("window.__ecSetTheme(${isDarkTheme()});")
                 pageReady = true
                 pushToBrowser()
+                pushBreakpoints()
+                pushImplementations()
                 if (runOnLoad) { runOnLoad = false; runWorkflow() }
             }
         }, browser.cefBrowser)
@@ -126,6 +181,53 @@ class EcGraphFileEditor(
         if (!pageReady) { runOnLoad = true; return }
         exec("window.__ecRunWorkflow && window.__ecRunWorkflow();")
     }
+
+    /**
+     * A local debug run's step states on this graph (the overlay the execution dock uses: stepId → `{state, active}`),
+     * or null to clear it. The page drops it by itself when the definition is edited.
+     */
+    fun showDebugOverlay(json: String?) {
+        if (!pageReady) return
+        exec("window.__ecSetDebugOverlay && window.__ecSetDebugOverlay(${b64(json)});")
+    }
+
+    /** The step a debug session of this file is stopped at (amber border, execution arrow), or null when it runs on. */
+    fun showDebugStopped(stepId: String?) {
+        if (!pageReady) return
+        exec("window.__ecSetDebugStopped && window.__ecSetDebugStopped(${b64(stepId)});")
+    }
+
+    /** The node breakpoints: the steps with an EventConductor line breakpoint in their item. Coalesced, off the EDT's way. */
+    private fun pushBreakpoints() {
+        if (breakpointsQueued) return
+        breakpointsQueued = true
+        ApplicationManager.getApplication().invokeLater {
+            breakpointsQueued = false
+            if (disposed || !pageReady || project.isDisposed) return@invokeLater
+            val json = MAPPER.writeValueAsString(nodeBreakpoints.current())
+            exec("window.__ecSetBreakpoints && window.__ecSetBreakpoints(${b64(json)});")
+        }
+    }
+
+    /** The code behind each ACTION step (stepId -> [{label, kind, ref, weak}]), searched in a read action off the EDT. */
+    private fun pushImplementations() {
+        if (disposed) return
+        implementationsAlarm.cancelAllRequests()
+        implementationsAlarm.addRequest({
+            if (disposed || !pageReady || project.isDisposed) return@addRequest
+            val text = runReadAction { document?.text } ?: return@addRequest
+            val found = try { runReadAction { ProjectImplementations.find(project, text) } }
+                catch (e: com.intellij.openapi.progress.ProcessCanceledException) { pushImplementations(); return@addRequest }
+            implementationRefs = found.values.flatten().map { it.ref }.toSet()
+            val json = MAPPER.writeValueAsString(found.mapValues { (_, list) ->
+                list.map { mapOf("label" to it.label, "kind" to it.kind, "ref" to it.ref, "weak" to it.weak) }
+            })
+            exec("window.__ecSetImplementations && window.__ecSetImplementations(${b64(json)});")
+        }, 400)
+    }
+
+    private fun b64(text: String?): String =
+        text?.let { "\"" + Base64.getEncoder().encodeToString(it.toByteArray(StandardCharsets.UTF_8)) + "\"" } ?: "null"
 
     // Monitoring polls only while the graph is on screen, as in VS Code.
     override fun selectNotify() { if (pageReady) exec("window.__ecSetVisible && window.__ecSetVisible(true);") }
@@ -241,7 +343,7 @@ class EcGraphFileEditor(
             </style><style>$dockCss</style></head>
             <body>
             <!-- no-expand: this editor pane is already the whole surface the graph can have -->
-            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution></eventconductor-workflow-graph>
+            <eventconductor-workflow-graph no-expand host-connector-catalogue host-execution host-local-run></eventconductor-workflow-graph>
             <script>$yamlEdit</script>
             <script type="module">$bundle</script>
             <script>customElements.whenDefined('eventconductor-workflow-graph').then(function(){
@@ -265,7 +367,15 @@ class EcGraphFileEditor(
         emptyList()
     }
 
-    private companion object { val MAPPER = com.fasterxml.jackson.databind.ObjectMapper() }
+    companion object {
+        private val MAPPER = com.fasterxml.jackson.databind.ObjectMapper()
+
+        /** The open graph editors of [file] (alone or as the preview half of the split editor). */
+        fun graphsOf(project: Project, file: VirtualFile): List<EcGraphFileEditor> =
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getAllEditors(file).mapNotNull {
+                it as? EcGraphFileEditor ?: (it as? com.intellij.openapi.fileEditor.TextEditorWithPreview)?.previewEditor as? EcGraphFileEditor
+            }
+    }
 
     private fun readResource(path: String): String =
         javaClass.getResourceAsStream(path)?.use { it.readBytes().toString(StandardCharsets.UTF_8) }
@@ -285,6 +395,8 @@ class EcGraphFileEditor(
     override fun dispose() {
         disposed = true
         Disposer.dispose(onHost)
+        Disposer.dispose(onDebug)
+        Disposer.dispose(onImpl)
         Disposer.dispose(onEdit)
         Disposer.dispose(onExport)
     }

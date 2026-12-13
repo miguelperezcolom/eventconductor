@@ -1,0 +1,6 @@
+<idea-plugin>
+    <!-- Loaded only when the Java plugin is there (see plugin.xml). -->
+    <extensions defaultExtensionNs="io.mateu.eventconductor">
+        <implementationFinder implementation="com.eventconductor.intellij.implementation.JavaImplementationFinder"/>
+    </extensions>
+</idea-plugin>
