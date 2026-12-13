@@ -66,7 +66,8 @@ public class UnkeyedEventRouter {
                 event.taskExecutionId(), processId);
         upstreamEventPublisher.publish(new TaskStatusChanged(
                 event.taskExecutionId(), event.status(), event.variables(), processId,
-                event.nonRetryable(), event.attempt(), event.invocationId(), event.reviewResolved(), event.stateSequence()));
+                event.nonRetryable(), event.attempt(), event.invocationId(), event.reviewResolved(), event.stateSequence(),
+                event.workerId()));
         return true;
     }
 

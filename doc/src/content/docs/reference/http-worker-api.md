@@ -24,7 +24,7 @@ Long-polls for tasks and leases them to the caller.
 
 | Field | Default | |
 |---|---|---|
-| `workerId` | required | Who is asking (≤ 255 chars); recorded on the lease, shown in logs. |
+| `workerId` | required | Who is asking (≤ 255 chars); recorded on the lease and, since 2.49, on the step it is working on (shown in the console and the API). |
 | `topics` | required | Step topics this worker serves. |
 | `maxTasks` | `1` | At most this many tasks (capped by `max-tasks`). Ask for as many as you have free slots. |
 | `leaseMs` | `default-lease` | How long the tasks are yours without a heartbeat (1 s … `max-lease`). |
@@ -47,6 +47,14 @@ Answer `200`, possibly with no tasks when the wait ran out:
 ```
 
 Variables are the engine's strings; a structured value is its JSON text.
+
+Each task handed out is reported to the engine as started (2.49): its step goes `RUNNING` and the
+step execution's `workerId` becomes the activation's `workerId` — what the console and the processes
+API show. When `delivery` > 1 the process log first gets *Task redelivered to worker … (delivery n)*.
+The report changes nothing in this API: the answer, the lease and every reply's checks are as before,
+and an activation is answered even if the engine cannot take the report at that moment (the step then
+shows `PENDING` until the worker replies). An expired lease leaves the step `RUNNING` with its last
+holder until the task is taken again — see [Leases](/guides/http-workers/#how-it-behaves).
 
 ## `POST /tasks/{id}/complete`
 
@@ -110,6 +118,8 @@ Errors are RFC 9457 problem details with a `reason`:
 ## Guarantees
 
 - **At least once.** A task is redelivered when its lease expires; a worker must be idempotent.
+- **Visible.** A leased task's step is `RUNNING` on the worker that holds it; a redelivery names the
+  new holder and is logged on the process.
 - **No lost replies.** A reply the engine does not take answers `503` and the task stays queued.
 - **No late replies.** A reply for an abandoned attempt never reaches the process.
 - **No duplicate leases.** Concurrent activations — on any number of nodes — never get the same

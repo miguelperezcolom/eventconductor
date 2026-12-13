@@ -31,4 +31,29 @@ class TaskStatusChangedEventHandlerTest {
         handler.handle(event);
         verify(updateStepExecutionUseCase).handle(any());
     }
+
+    @Test
+    void aRunningReportNamingItsWorkerCarriesTheHolderAndALogLine() {
+        handler.handle(TaskStatusChanged.running("se-1", "p-1", 2, "py-1"));
+
+        var command = org.mockito.ArgumentCaptor.forClass(
+                io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand.class);
+        verify(updateStepExecutionUseCase).handle(command.capture());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().workerId()).isEqualTo("py-1");
+        org.assertj.core.api.Assertions.assertThat(command.getValue().attempt()).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(command.getValue().log()).isEqualTo("Running on worker py-1");
+        org.assertj.core.api.Assertions.assertThat(command.getValue().status())
+                .isEqualTo(io.mateu.workflow.domain.aggregates.StepExecutionStatus.RUNNING);
+    }
+
+    @Test
+    void aReportWithoutAWorkerSaysNothingMoreThanBefore() {
+        handler.handle(new TaskStatusChanged("se-1", TaskStatus.RUNNING, List.of(), "p-1", false, 1));
+
+        var command = org.mockito.ArgumentCaptor.forClass(
+                io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand.class);
+        verify(updateStepExecutionUseCase).handle(command.capture());
+        org.assertj.core.api.Assertions.assertThat(command.getValue().workerId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(command.getValue().log()).isEmpty();
+    }
 }
