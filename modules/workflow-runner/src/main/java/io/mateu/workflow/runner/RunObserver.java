@@ -28,6 +28,7 @@ final class RunObserver implements BeanPostProcessor {
     private final List<RunListener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, StepExecutionStatus> lastStatus = new ConcurrentHashMap<>();
     private final Map<String, Long> firstSeen = new ConcurrentHashMap<>();
+    private volatile StepExecutionRepository executions;
 
     void listen(RunListener listener) {
         listeners.add(listener);
@@ -40,6 +41,7 @@ final class RunObserver implements BeanPostProcessor {
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
         if (bean instanceof StepExecutionRepository repository && !Proxy.isProxyClass(bean.getClass())) {
+            executions = repository;
             return wrap(StepExecutionRepository.class, repository, "save", argument -> {
                 if (argument instanceof StepExecution execution) {
                     stored(execution);
@@ -76,6 +78,35 @@ final class RunObserver implements BeanPostProcessor {
         if (execution.getId() == null || execution.getStatus() == null) {
             return;
         }
+        changedBefore(execution);
+        changed(execution);
+    }
+
+    /**
+     * The engine may store a step's successors before the step itself: completing a USER_TASK activates what
+     * follows it, and only then saves the task. The in-memory store holds the instances the engine mutates, so a
+     * step it already changed but has not saved yet shows there: told first, a run reads in the order it happened
+     * (the task completed, then the steps after it ran) and not "END, then the task completed".
+     */
+    private void changedBefore(StepExecution execution) {
+        var store = executions;
+        if (store == null || execution.getProcessId() == null) {
+            return;
+        }
+        try {
+            for (var other : store.findByProcessId(execution.getProcessId())) {
+                if (other != execution && other.getId() != null && !other.getId().equals(execution.getId())
+                        && other.getStatus() != null && lastStatus.containsKey(other.getId())
+                        && lastStatus.get(other.getId()) != other.getStatus()) {
+                    changed(other);
+                }
+            }
+        } catch (RuntimeException notNow) {
+            // only the order of the lines is at stake
+        }
+    }
+
+    private void changed(StepExecution execution) {
         var now = System.nanoTime();
         var started = firstSeen.putIfAbsent(execution.getId(), now);
         var previous = lastStatus.put(execution.getId(), execution.getStatus());
