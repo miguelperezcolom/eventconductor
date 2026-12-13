@@ -381,8 +381,11 @@ function describeMoment(moment: Moment | undefined): string {
         .filter(part => part && part.length > 0).join(" ");
 }
 
-/** The kind of connection being drawn, by drag gesture. */
-type LinkKind = "precondition" | "compensation" | "timeout";
+/**
+ * The kind of connection being drawn: by drag gesture (precondition, compensation, on-timeout) or
+ * from the palette's relations, which add the loop back-edge the properties panel can also set.
+ */
+type LinkKind = "precondition" | "compensation" | "timeout" | "loop";
 
 /**
  * Collapses however a definition says it is out of service into the one field the engine reads.
@@ -850,6 +853,25 @@ function isTaskStepType(t: StepType): boolean {
         || t === "WAIT_FOR_MESSAGE" || t === "PROCESS" || t === "DYNAMIC" || t === "HTTP_CALL"
         || t === "LLM_CALL" || t === "AGENT";
 }
+/** Steps that may carry a `loopBack` — every one but START, END, REPLY and CONTINUE_AS_NEW (the panel's rule). */
+function canLoopBackFrom(t: StepType): boolean {
+    return t !== "START" && t !== "END" && t !== "REPLY" && t !== "CONTINUE_AS_NEW";
+}
+/** Whether a link of this kind may start at a step of this type: the rules the modifier drags apply. */
+function canStartLink(kind: LinkKind, t: StepType): boolean {
+    if (kind === "compensation" || kind === "timeout") return isTaskStepType(t);
+    if (kind === "loop") return canLoopBackFrom(t);
+    return true;
+}
+/** The palette's relations: what each draws, its shortcut, and which steps it may start from. */
+const RELATIONS: {kind: LinkKind; label: string; shortcut: string; from: string}[] = [
+    {kind: "precondition", label: "Sequence", shortcut: "Shift+drag from a node", from: "any step"},
+    {kind: "compensation", label: "Compensation", shortcut: "Alt+drag from a node", from: "a task step"},
+    {kind: "timeout", label: "On timeout", shortcut: "Shift+Alt+drag from a node", from: "a task step"},
+    {kind: "loop", label: "Loop back", shortcut: "'Loop back to' in the step's panel", from: "any step but START, END, REPLY and CONTINUE_AS_NEW"},
+];
+function relationOf(kind: LinkKind) { return RELATIONS.find(r => r.kind === kind)!; }
+
 /** A timeout in ms as a short human string: 30000 → "30s", 90000 → "1m 30s", 120000 → "2m". */
 function formatTimeout(ms: number): string {
     if (!ms || ms <= 0) return "—";
@@ -939,6 +961,24 @@ function paletteIcon(t: StepType) {
         <g transform="translate(5, 5)" fill="none" stroke="${st.stroke}" stroke-width="1.2"
            stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
     </svg>`;
+}
+
+/**
+ * A 22×22 icon of a relation, drawn like the edge it creates on the canvas: the sequence line in
+ * the edge colour, compensation red dashes, on-timeout amber dash-dot, the loop violet dashes
+ * bending back.
+ */
+function relationIcon(kind: LinkKind) {
+    const look = kind === "compensation" ? {stroke: "#dc2626", dash: "3 2.5"}
+        : kind === "timeout" ? {stroke: "#d97706", dash: "4 1.6 1 1.6"}
+        : kind === "loop" ? {stroke: "#7c3aed", dash: "2.6 2"}
+        : {stroke: "var(--ec-edge)", dash: "0"};
+    const line = kind === "loop"
+        ? svg`<path d="M18 16 Q18 7 11 7 H7" fill="none" stroke="${look.stroke}" stroke-width="1.6" stroke-dasharray="${look.dash}"/>
+              <path d="M8 3.5 L2.5 7 L8 10.5 Z" style="fill:${look.stroke}"/>`
+        : svg`<path d="M2 11 H15" fill="none" stroke="${look.stroke}" stroke-width="1.6" stroke-dasharray="${look.dash}"/>
+              <path d="M14 7.5 L20 11 L14 14.5 Z" style="fill:${look.stroke}"/>`;
+    return svg`<svg class="palette-icon" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${line}</svg>`;
 }
 
 /** Short caption shown above each node — the step's salient reference, modux-style. */
@@ -1819,6 +1859,16 @@ export class MateuWorkflowElk extends LitElement {
     @state() private linkCursor: Pt | null = null;
     /** The node currently hovered as a drop target while drawing. */
     @state() private linkHoverId: string | null = null;
+    /**
+     * The relation picked in the palette, while its link mode is on: a press on a step that may
+     * start it begins the line (the same {@link startLink} as the modifier drags), released over
+     * another step it links them; a click leaves the line on the cursor until a click on the target.
+     */
+    @state() private paletteLink: LinkKind | null = null;
+    /** Palette link mode: the source was clicked (not dragged), so the next release picks the target. */
+    private linkSticky = false;
+    /** The click that ends a palette-link gesture must not also select the step under it. */
+    private swallowNodeClick = false;
 
     // ── Zoom / pan viewport ─────────────────────────────────────────────────────
     /** Scene→screen transform: screen = scene * zoomK + pan. */
@@ -2335,6 +2385,7 @@ export class MateuWorkflowElk extends LitElement {
     private startPaletteDrag(e: MouseEvent, type: StepType) {
         if (this.readOnly) return;
         e.preventDefault();
+        if (this.paletteLink) this.cancelPaletteLink();
         this.palettePlacing = type;
         this.paletteGhost = {x: e.clientX, y: e.clientY};
         this.paletteHoverNode = null;
@@ -2460,6 +2511,11 @@ export class MateuWorkflowElk extends LitElement {
                 : e.key === "0" || e.code === "Numpad0" ? () => this.zoomToFit() : null;
             if (zoom) { e.preventDefault(); e.stopPropagation(); zoom(); return; }
         }
+        if (e.key === "Escape" && (this.paletteLink || this.linkingFrom)) {
+            e.preventDefault();
+            this.cancelPaletteLink();
+            return;
+        }
         if (e.key === "Escape" && this.pinnedId) {
             e.preventDefault();
             this.pinnedId = null;
@@ -2484,16 +2540,28 @@ export class MateuWorkflowElk extends LitElement {
 
     private onNodeMouseDown(e: MouseEvent, id: string) {
         this.nodePressed = true;
+        this.swallowNodeClick = false;
+        const type = this.wf.steps.find(s => s.id === id)?.type;
+        // A relation picked in the palette: the press starts its line, from a step that may have it.
+        // While a clicked source waits for its target, the press is left to the release that follows.
+        if (this.paletteLink && !this.readOnly) {
+            if (!this.linkingFrom && type && canStartLink(this.paletteLink, type)) {
+                this.startLink(e, id, this.paletteLink);
+            } else {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            return;
+        }
         // shift+drag = precondition; alt+drag = compensation; shift+alt+drag = on-timeout. The two
         // task-only links start only from a step type that can have them (does work / can time out).
-        const type = this.wf.steps.find(s => s.id === id)?.type;
         if (e.shiftKey && e.altKey) {
-            if (!this.readOnly && type && isTaskStepType(type)) this.startLink(e, id, "timeout");
+            if (!this.readOnly && type && canStartLink("timeout", type)) this.startLink(e, id, "timeout");
             return;
         }
         if (e.shiftKey) { if (!this.readOnly) this.startLink(e, id, "precondition"); return; }
         if (e.altKey) {
-            if (!this.readOnly && type && isTaskStepType(type)) this.startLink(e, id, "compensation");
+            if (!this.readOnly && type && canStartLink("compensation", type)) this.startLink(e, id, "compensation");
             return;
         }
         if (this.readOnly) return;
@@ -2563,18 +2631,58 @@ export class MateuWorkflowElk extends LitElement {
 
     private onLinkUp = () => {
         const from = this.linkingFrom, to = this.linkHoverId, kind = this.linkingKind;
+        const fromPalette = this.paletteLink !== null;
+        // Palette link mode, released before reaching another step (a click on the source): the
+        // line stays on the cursor and the next release, over the target, completes it.
+        if (fromPalette && from && !to && !this.linkSticky) {
+            this.linkSticky = true;
+            this.swallowNodeClick = true;
+            return;
+        }
+        this.endLink();
+        if (fromPalette) {                 // one relation per pick, like one step per palette drag
+            this.paletteLink = null;
+            this.swallowNodeClick = true;
+        }
+        if (from && to && from !== to) {
+            if (kind === "compensation") this.createCompensationLink(from, to);
+            else if (kind === "timeout") this.createTimeoutLink(from, to);
+            else if (kind === "loop") this.createLoopBackLink(from, to);
+            else this.createLink(from, to);
+        }
+    };
+
+    /** Drops the line being drawn, if any, and stops following the pointer. */
+    private endLink() {
         this.linkingFrom = null;
         this.linkingKind = "precondition";
         this.linkCursor = null;
         this.linkHoverId = null;
+        this.linkSticky = false;
         window.removeEventListener("mousemove", this.onLinkMove);
         window.removeEventListener("mouseup", this.onLinkUp);
-        if (from && to && from !== to) {
-            if (kind === "compensation") this.createCompensationLink(from, to);
-            else if (kind === "timeout") this.createTimeoutLink(from, to);
-            else this.createLink(from, to);
-        }
-    };
+    }
+
+    /** Leaves palette link mode (Escape, a click on the empty canvas, a second click on the item). */
+    private cancelPaletteLink() {
+        this.endLink();
+        this.paletteLink = null;
+    }
+
+    /**
+     * Picks a relation in the palette (or drops it, picked again). Plain mouse events, like the
+     * step drag: native drag-and-drop is unreliable in IntelliJ's JCEF webview. The press would
+     * keep focus off the editor, so it is handed to the root here: Escape has to reach it.
+     */
+    private togglePaletteLink(e: MouseEvent, kind: LinkKind) {
+        if (this.readOnly || e.button !== 0) return;
+        e.preventDefault();
+        const next = this.paletteLink === kind ? null : kind;
+        this.cancelPaletteLink();
+        this.paletteLink = next;
+        (this.renderRoot as unknown as ParentNode)
+            .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+    }
 
     /** The step whose box contains the point (for the drop target), excluding the link source. */
     private nodeAt(pt: Pt): string | null {
@@ -2625,6 +2733,17 @@ export class MateuWorkflowElk extends LitElement {
         const patch: Partial<WorkflowStep> = {onTimeoutStepId: to};
         if (!fromStep.timeout || fromStep.timeout <= 0) patch.timeout = 30000;
         this.updateStep(from, patch);
+    }
+
+    /**
+     * Make {@code from} loop back to {@code to} — what "Loop back to" in the properties panel sets,
+     * keeping the block's while / maxIterations / delay. Only a step that may carry a loopBack, and
+     * never to itself.
+     */
+    private createLoopBackLink(from: string, to: string) {
+        const fromStep = this.wf.steps.find(s => s.id === from);
+        if (!fromStep || from === to || !canLoopBackFrom(fromStep.type)) return;
+        this.updateStep(from, {loopBack: {...(fromStep.loopBack ?? {}), to}});
     }
 
     /** All transitive preconditions (ancestors) of a step. */
@@ -3361,6 +3480,8 @@ export class MateuWorkflowElk extends LitElement {
         // because a click that starts a node drag has to focus too.
         (this.renderRoot as unknown as ParentNode)
             .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+        // Palette link mode: a press on the empty canvas (nodes stop theirs) leaves it.
+        if (this.paletteLink && !this.linkingFrom && e.button === 0) { this.cancelPaletteLink(); return; }
         if (this.draggingId || this.linkingFrom || e.button !== 0 || e.shiftKey || e.altKey
                 || e.ctrlKey || e.metaKey) return; // node drag / link / focus click
         this.panning = true; this.panMoved = false;
@@ -3566,6 +3687,7 @@ export class MateuWorkflowElk extends LitElement {
     private onNodeClick(e: MouseEvent, id: string) {
         e.stopPropagation();
         this.nodePressed = false;
+        if (this.swallowNodeClick) { this.swallowNodeClick = false; return; }
         // In a monitoring view a click pins the step's card open (and a second click unpins it):
         // hover only shows it while the pointer is there, and the card is what the click was for.
         if (this.hasStateOverlay() && !e.shiftKey) {
@@ -3942,7 +4064,7 @@ export class MateuWorkflowElk extends LitElement {
         const b = this.boxForId(this.linkingFrom);
         if (!b) return nothing;
         const start = borderTowards(b, this.linkCursor.x, this.linkCursor.y);
-        return svg`<line class="link-draft ${this.linkingKind === "compensation" ? "comp" : this.linkingKind === "timeout" ? "timeout" : ""}" x1="${start.x}" y1="${start.y}"
+        return svg`<line class="link-draft ${this.linkingKind === "compensation" ? "comp" : this.linkingKind === "timeout" ? "timeout" : this.linkingKind === "loop" ? "loop" : ""}" x1="${start.x}" y1="${start.y}"
                          x2="${this.linkCursor.x}" y2="${this.linkCursor.y}"/>`;
     }
 
@@ -4136,7 +4258,8 @@ export class MateuWorkflowElk extends LitElement {
                     <div class="canvas-wrap">
                         ${this.renderBodyCrumbs()}
                         ${this.renderViewbar()}
-                        <svg width="100%" height="100%" class="canvas ${this.panning ? "panning" : ""}"
+                        ${this.paletteLink && !this.readOnly ? html`<div class="link-hint ${(this.bodyFrames?.length ?? 0) ? "below-crumbs" : ""}" role="status">${this.linkHint()}</div>` : nothing}
+                        <svg width="100%" height="100%" class="canvas ${this.panning ? "panning" : ""} ${this.paletteLink && !this.readOnly ? "linking" : ""}"
                              @mousedown="${this.onCanvasMouseDown}">
                             <defs>
                                 <!-- The arrowhead is what tells you which way a line runs. Filled
@@ -4204,20 +4327,49 @@ export class MateuWorkflowElk extends LitElement {
             </div>`;
     }
 
-    /** The left rail: one draggable chip per step type. Drag a chip onto the canvas to create it. */
+    /**
+     * The left rail, in two columns: one draggable chip per step type, then the relations — pick
+     * one, then a source step and its target (the modifier drags do the same without the palette).
+     */
     private renderPalette() {
         return html`
             <div class="palette" aria-label="Step palette">
-                <div class="palette-title">Palette</div>
-                ${STEP_TYPES.map(t => html`
-                    <div class="palette-item"
-                         title="Drag onto the canvas to add a ${t} step (drop on a node to connect it)"
-                         @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
-                        ${paletteIcon(t)}
-                        <span class="palette-label">${t}</span>
-                    </div>`)}
+                <div class="palette-title">Steps</div>
+                <div class="palette-grid">
+                    ${STEP_TYPES.map(t => html`
+                        <div class="palette-item" data-type="${t}"
+                             title="${t} — drag onto the canvas to add one (drop on a node to connect it)"
+                             @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
+                            ${paletteIcon(t)}
+                            <span class="palette-label">${t.split("_").map((part, i) => i ? html`_<wbr>${part}` : part)}</span>
+                        </div>`)}
+                </div>
+                <div class="palette-title palette-group">Relations</div>
+                <div class="palette-grid">
+                    ${RELATIONS.map(r => html`
+                        <div class="palette-item palette-link ${this.paletteLink === r.kind ? "active" : ""}"
+                             role="button" aria-pressed="${this.paletteLink === r.kind ? "true" : "false"}" data-link="${r.kind}"
+                             title="${r.label} — or ${r.shortcut}. Click it, then a source step (${r.from}), then the target."
+                             @mousedown="${(e: MouseEvent) => this.togglePaletteLink(e, r.kind)}">
+                            ${relationIcon(r.kind)}
+                            <span class="palette-label">${r.label}</span>
+                        </div>`)}
+                </div>
             </div>
         `;
+    }
+
+    /** The canvas hint while a palette relation is picked: what to click next, or why a step cannot start it. */
+    private linkHint(): string {
+        const kind = this.paletteLink;
+        if (!kind) return "";
+        const r = relationOf(kind);
+        if (this.linkingFrom) return `${r.label} from ${this.linkingFrom}: now click the target step · Esc cancels`;
+        const hovered = this.hoverId ? this.wf.steps.find(s => s.id === this.hoverId) : undefined;
+        if (hovered && !canStartLink(kind, hovered.type)) {
+            return `A ${hovered.type} step cannot start a ${r.label.toLowerCase()} link — it starts from ${r.from}`;
+        }
+        return `${r.label}: click the source step (${r.from}), then the target — or drag between them · Esc or a click on the empty canvas cancels`;
     }
 
     /**
@@ -4356,6 +4508,7 @@ export class MateuWorkflowElk extends LitElement {
                 ${row("Shift + drag", "draw a precondition line (node → node)")}
                 ${row("Alt + drag", "draw a compensation line (from a task step)")}
                 ${row("Shift + Alt + drag", "draw an on-timeout line (from a task step)")}
+                ${row("Relations in palette", "pick one, click the source step, then the target · Esc cancels")}
                 ${row("Click a line", "edit that link's precondition")}
                 ${row("Delete", "remove the selected step or line")}
                 ${row("Drag a node", "move it · drag the canvas to pan · wheel to zoom")}
@@ -4883,7 +5036,9 @@ export class MateuWorkflowElk extends LitElement {
                 <path class="trigger-spark" d="M 1 -5 L -3 1 H 0 L -1 5 L 4 -1 H 1 Z"/>
             </g>` : nothing;
 
-        const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`;
+        const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`
+            + (this.paletteLink && !this.linkingFrom && !this.readOnly
+                ? (canStartLink(this.paletteLink, step.type) ? " link-allowed" : " link-denied") : "");
         // An expanded forEach is never dimmed: it was opened to be read, and its iterations carry
         // their own states (the container may still read PENDING while they run).
         const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) ? "mon-dim" : "";
@@ -5706,7 +5861,7 @@ export class MateuWorkflowElk extends LitElement {
     private renderLoopFields(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
         const ro = this.readOnly;
         const repeatable = ["ACTION", "USER_TASK", "PROCESS", "HTTP_CALL", "LLM_CALL", "RULE"].includes(step.type);
-        const canLoopBack = !["START", "END", "REPLY", "CONTINUE_AS_NEW"].includes(step.type);
+        const canLoopBack = canLoopBackFrom(step.type);
         const clean = <T extends object>(o: T): T | undefined => {
             const kept = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== "" && !(typeof v === "number" && isNaN(v))));
             return Object.keys(kept).length ? kept as T : undefined;
@@ -6025,23 +6180,37 @@ export class MateuWorkflowElk extends LitElement {
         .meta-grid > input[type="checkbox"] {justify-self: start; margin: .45rem 0 0;}
 
         /* workspace */
-        .workspace {display: flex; flex: 1; overflow: hidden;}
+        .workspace {display: flex; flex: 1; overflow: hidden; container: ec-workspace / inline-size;}
         .canvas-wrap {flex: 1; overflow: hidden; position: relative; background: var(--ec-canvas-bg);}
 
         /* Left palette: one draggable chip per step type. */
         .palette {
-            width: 132px; flex-shrink: 0; overflow-y: auto;
+            width: 252px; flex-shrink: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
             border-right: 1px solid var(--ec-border); background: var(--ec-surface);
             display: flex; flex-direction: column; gap: .2rem; padding: .5rem .4rem;
         }
+        /* two columns of chips: the step types, then the relations, each a group of its own */
+        .palette-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .15rem;}
         .palette-title {
             font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
             color: var(--ec-text-dim); padding: .1rem .3rem .3rem;
         }
+        .palette-title.palette-group {margin-top: .4rem; padding-top: .55rem; border-top: 1px solid var(--ec-border);}
         .palette-item {
-            display: flex; align-items: center; gap: .45rem; padding: .3rem .4rem;
-            border-radius: 6px; cursor: grab; font-size: .74rem; color: var(--ec-text);
+            display: flex; align-items: center; gap: .35rem; padding: .28rem .3rem; min-width: 0;
+            border-radius: 6px; cursor: grab; font-size: .7rem; color: var(--ec-text);
             user-select: none; border: 1px solid transparent;
+        }
+        .palette-link {cursor: pointer;}
+        .palette-link:active {cursor: pointer;}
+        .palette-link.active {
+            background: color-mix(in srgb, var(--ec-primary) 14%, transparent);
+            border-color: var(--ec-primary); color: var(--ec-text);
+        }
+        /* a narrow editor pane: back to one column, so the canvas keeps most of the width */
+        @container ec-workspace (max-width: 560px) {
+            .palette {width: 132px;}
+            .palette-grid {grid-template-columns: minmax(0, 1fr);}
         }
         .palette-item:hover {background: var(--ec-hover); border-color: var(--ec-border);}
         .palette-item:active {cursor: grabbing;}
@@ -6053,7 +6222,8 @@ export class MateuWorkflowElk extends LitElement {
             border: 1px solid var(--ec-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, .18); opacity: .96;
         }
         .palette-icon {flex-shrink: 0; display: block;}
-        .palette-label {white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+        /* a long type name wraps at its underscores (a <wbr> follows each) rather than being cut */
+        .palette-label {min-width: 0; line-height: 1.2; overflow-wrap: anywhere;}
 
         /* Connection (edge) properties panel. */
         .edge-route {
@@ -6336,6 +6506,18 @@ export class MateuWorkflowElk extends LitElement {
         .link-draft {stroke: var(--ec-primary); stroke-width: 2; stroke-dasharray: 5 4; fill: none; pointer-events: none;}
         .link-draft.comp {stroke: #dc2626; stroke-dasharray: 6 5;}
         .link-draft.timeout {stroke: #d97706; stroke-dasharray: 7 3 1 3;}
+        .link-draft.loop {stroke: #7c3aed; stroke-dasharray: 5 4;}
+        /* palette link mode: steps that may start the picked relation, and those that may not */
+        .canvas.linking, .node.link-allowed {cursor: crosshair;}
+        .node.link-denied {cursor: not-allowed; opacity: .4;}
+        .link-hint {
+            position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 6;
+            max-width: calc(100% - 2rem); box-sizing: border-box; pointer-events: none;
+            padding: .3rem .7rem; border-radius: 6px; font-size: .74rem; line-height: 1.35; text-align: center;
+            background: var(--ec-surface); color: var(--ec-text);
+            border: 1px solid var(--ec-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, .18);
+        }
+        .link-hint.below-crumbs {top: 2.8rem;}
         /* Arrowheads filled here (not via context-stroke, which JCEF ignores). */
         marker#ec-arrow > path {fill: var(--ec-edge);}
         marker#ec-arrow-comp > path {fill: #dc2626;}
