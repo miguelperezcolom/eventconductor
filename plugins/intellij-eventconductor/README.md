@@ -35,6 +35,13 @@ same document.
   Every trigger with `poll:` gets the run icon too: it renders or executes the poll's call
   (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a first poll) or the cursor the last
   executed poll of it left; nothing is marked seen and no process starts.
+- **Go to / create the code behind an ACTION**: a `</>` badge on each ACTION node and an **Implementation**
+  field in its properties, a gutter icon on its `id:` line in the YAML and Ctrl/Cmd+click on the id. The
+  project (every module) is searched with the Java PSI when the Java plugin is there (inheritors of the
+  generated `<Id>V<n>Task`, handlers given to `new TaskRegistration<>("<id>", …)`; optional dependency,
+  `eventconductor-java.xml`) and with a text reading of Java and Kotlin (`case "<id>"`, `equals`, Kotlin).
+  *Create implementation…* (a dialog) writes a task contract + handler, or a `TaskHandler` + a separate
+  registration, into the definition's module (`implementation/`).
 - **Run a workflow**: the graph's **▶ Run workflow** (or *EventConductor: Run Workflow* in the editor and
   project-view menus) opens an execution dock under the graph, the same as the VS Code extension's: input
   variables prefilled from what the definition reads, **Execute workflow** (a test run of the definition as

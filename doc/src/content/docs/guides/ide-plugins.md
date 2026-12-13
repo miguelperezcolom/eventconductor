@@ -50,6 +50,15 @@ opening a file shows the graph by default, backed by the underlying text documen
   line, click a node to select it and filter the graph to what it is connected to, wheel to zoom,
   drag the background to pan, plus fit-to-view and a minimap. A token-flow **simulation** animates
   the paths (and pauses on an AND-join to show it synchronising on all its branches).
+- **Palette** — the step types sit in themed sections (Flow, Work, People & AI, Decisions &
+  branches, Waiting & time, Integrations & messages, Composition, Concurrency), then the
+  **Relations** (Sequence, Compensation, On timeout, Loop back). Drag a step onto the canvas to add
+  it (onto a node to connect it); click a relation, then a source step and its target. A section
+  header folds it away, and the editor remembers which are folded. The **search box** on top (**/**
+  from the graph puts the caret there) filters as you type by name, type id or a related word, in
+  English or Spanish and without minding case or accents (`delay`, `approve`, `api`, `esperar`,
+  `decidir`, `aprobar`…); **Esc** clears it, and **Enter** picks the first match when it is a
+  relation.
 - **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
   and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
   value. The operations come from the connector pack the extension ships and the workspace's own
@@ -150,6 +159,47 @@ disk.
 Install from the Marketplace (search *EventConductor*), or from the `.vsix` in the
 [GitHub releases](https://github.com/miguelperezcolom/eventconductor/releases): Extensions view →
 `…` menu → **Install from VSIX…**.
+
+## Go to, or create, the code behind an ACTION step
+
+Both plugins answer "what runs this step?" the way a Java IDE answers *Go to implementation*, and write the code
+when there is none. They read the step the way a worker does ([How a worker finds the
+handler](/reference/task-contracts/#how-a-worker-finds-the-handler)): by its `task:` reference (`greet@2` exactly,
+`greet` any version) or, without one, by the step id. What they find, strongest first:
+
+| Found | Shown as |
+|---|---|
+| a class implementing the `<Id>V<n>Task` interface generated from a `.ectask` | `GreetHandler · implements GreetV1Task` |
+| a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)` — a method reference goes to the method | `EnviarSaludo · TaskHandler · Tareas.java:14`, `Registro.apuntar · …` |
+| the id as a string literal in a `case` label (`switch (paso) { case "enviar" -> … }`, a Kotlin `when`) or an `equals` / `==` — a hand-written worker; a weaker match, shown muted | `Tareas.java:46 · case "enviar"` |
+
+The search covers the whole workspace / project, not only the module of the definition: a worker service in another
+module or folder is found too (in IntelliJ, open it in the same project, e.g. as another Maven module).
+
+- **In the graph** — an ACTION node carries a small `</>` badge: solid when there is code (click it, or double-click
+  the node, to open it; with several, the properties panel lists them), muted when there is none (click: create
+  one). The properties panel has an **Implementation** field with **Go to** per entry and **Create implementation…**.
+  Not in read-only views (an execution, a snapshot).
+- **In the YAML** — VS Code shows a CodeLens on the ACTION's `id:` line (**→ EnviarSaludo**, or **Create
+  implementation**); IntelliJ a gutter icon there (go to it, a list when several, or create), and Ctrl/Cmd+click on
+  the id goes to it.
+- **Create implementation…** asks how (IntelliJ: a dialog; VS Code: quick picks), the package (default: where the
+  module's handlers are, else the application's package) and the class name (`enviar` → `EnviarHandler`), and writes
+  into `src/main/java` of the module that holds the definition (the nearest `pom.xml` / `build.gradle` upward):
+  - **Task contract + handler** — *recommended to share the task between embedded and remote workers*: writes
+    `src/main/resources/tasks/<id>.ectask` (unless the contract exists) and a `@Component` implementing the generated
+    `<Id>V<n>Task`. The interface comes from the workflow-maven-plugin's `generate-worker-sources` goal: wired if the
+    module inherits `task-module-parent` / `task-service-parent` or declares the goal, otherwise add it (the plugins
+    say so).
+  - **TaskHandler + registration** — a `@Component` implementing `TaskHandler<Input, Output>` and, apart, a
+    `@Configuration` with the `TaskRegistration` bean under the step's id (or its `task:` id).
+
+  The records come from what the step is known to exchange: its `input` / `output` mappings when it declares them,
+  else the definition's variables for the input (a guess to trim) and an empty output with a TODO.
+
+The code written depends on `worker-api` alone (`TaskHandler`, `TaskContext`, `TaskRegistration`, the generated
+interface) — never on engine classes — and the registration is never in the handler, so the same class
+[moves to a remote worker](/guides/workers/#move-a-handler-to-a-remote-worker) unchanged.
 
 ## IntelliJ IDEA
 
