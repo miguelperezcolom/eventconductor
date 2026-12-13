@@ -19,7 +19,8 @@ EventConductor supports three deployment modes controlled by two independent pro
 
 Default mode. No Kafka, no database. Everything runs in-process. Ideal for **unit tests**, **local development**, and **embedding in other applications**.
 
-Two working examples are available:
+Working examples:
+- `examples/empty-embedded` — the smallest application there is (the [Quick Start](/guides/quickstart/)'s): `workflow-engine` and nothing else, built and tested by CI on every commit
 - `testbench/workflow-embedded` — embedded mode with an HTTP server and MCP endpoint
 - `testbench/workflow-embedded-headless` — embedded mode with **no HTTP server** (pure background process)
 
@@ -27,6 +28,14 @@ Two working examples are available:
 workflow.mode=embedded
 workflow.persistence=memory
 ```
+
+`workflow-engine` is the only dependency this mode needs. It brings Spring MVC and an embedded Tomcat
+(`spring-boot-starter-webmvc` became a regular dependency after 2.48.1; it was optional, and an
+application without it did not start), so the application serves the engine's REST API on
+`server.port`; set `spring.main.web-application-type=none` for one with no server — the engine runs the
+same. Memory persistence needs no JDBC, JPA or database driver, and no worker is needed to start: an
+application with no `EmbeddedTaskExecutor` bean starts, and an `ACTION` step waits in `PENDING` with a
+log line saying how to serve it (see [Workers](/guides/workers/#embedded-worker-mode-embedded)).
 
 > Kafka and JPA autoconfiguration classes are excluded **automatically** by `workflow-engine` when `workflow.mode=embedded`. No manual `spring.autoconfigure.exclude` configuration is needed.
 
@@ -119,6 +128,11 @@ public class MyApplication {
     }
 }
 ```
+
+The admin console reads the engine's tables, so it is available in this mode (and in mode 3), not in
+mode 1. The [Quick Start](/guides/quickstart/#the-admin-console) has the complete recipe for an
+embedded application: `spring-boot-starter-data-jpa`, a database, `@EnableWorkflowUi` and the two
+annotations below. It needs no Vaadin dependency or frontend build.
 
 To show the engine's UI in this application — your own `@UI` mounts `WorkflowMenu` (or `FormsMenu`, `RulesMenu`) — add `@EnableWorkflowUi` beside `@WorkflowEmbeddedApplication`; `workflow.ui.enabled=false` still removes it, and the console access rule still applies (see [Mounting the admin UI](/reference/configuration/#http-security)). Scan your own extra packages through an imported class, not a `@ComponentScan` on the application class: declared there, it replaces the embedded annotation's scans instead of adding to them.
 

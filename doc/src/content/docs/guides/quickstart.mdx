@@ -22,6 +22,57 @@ This guide gets you from zero to a running workflow in under 10 minutes using th
 
 <Dependency />
 
+That one dependency is all the engine needs: it brings Spring MVC and an embedded Tomcat with it (it
+serves its REST API, webhooks and consoles over HTTP), and memory persistence needs no database
+driver, JDBC or JPA. The whole `pom.xml` of a new project:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.0</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.example</groupId>
+  <artifactId>my-workflows</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+
+  <properties>
+    <java.version>21</java.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.mateu.workflow</groupId>
+      <artifactId>workflow-engine</artifactId>
+      <version><!-- the version above --></version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+```
+
+:::note[This guide is built on every commit]
+The project this page describes — this `pom.xml`, the files below, verbatim — lives in the repository
+as [`examples/empty-embedded`](https://github.com/miguelperezcolom/eventconductor/tree/main/examples/empty-embedded),
+and CI builds it and runs its tests against the engine of each commit. Up to 2.48.1 such a project
+did not start until it also added `spring-boot-starter-webmvc`, `spring-jdbc` and an
+`EmbeddedTaskExecutor` bean; the releases after it need nothing more.
+:::
+
 ## 2. Configure embedded mode
 
 In `src/main/resources/application.properties`:
@@ -32,9 +83,10 @@ workflow.persistence=memory
 ```
 
 :::note[An HTTP-facing app without Spring Security]
-This guide starts its process from code, so nothing is served over HTTP. As soon as the application
-serves the engine's REST API (since 2.27.0) or its admin UI, MCP or rule-read endpoints (since
-2.28.0) without Spring Security, those refuse anonymous requests. For a local try-out add
+This guide starts its process from code, but the application listens on port 8080 all the same
+(`server.port` changes it; `spring.main.web-application-type=none` runs it with no server at all).
+Without Spring Security the engine's REST API refuses anonymous requests (`401`, since 2.27.0), and so
+do the admin UI, MCP and rule-read endpoints (`403`, since 2.28.0). For a local try-out add
 `workflow.message-api.allow-anonymous=true`; anywhere reachable on a network, protect the
 application with Spring Security instead — see [HTTP security](/reference/configuration/#http-security).
 :::
@@ -64,7 +116,14 @@ steps:
 
 ## 4. Create the application class
 
+`src/main/java/com/example/MyApplication.java`:
+
 ```java
+package com.example;
+
+import io.mateu.workflow.autoconfigure.WorkflowEmbeddedApplication;
+import org.springframework.boot.SpringApplication;
+
 @WorkflowEmbeddedApplication
 public class MyApplication {
     public static void main(String[] args) {
@@ -76,9 +135,21 @@ public class MyApplication {
 ## 5. Implement a worker
 
 The engine hands every `ACTION` step to the `EmbeddedTaskExecutor` bean; declare it in a
-`@Configuration` class:
+`@Configuration` class, `src/main/java/com/example/WorkerConfig.java`:
 
 ```java
+package com.example;
+
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.dtos.Variable;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
+
 @Configuration
 public class WorkerConfig {
 
@@ -94,7 +165,8 @@ public class WorkerConfig {
 
         updateStepExecution.handle(new UpdateStepExecutionCommand(
             request.taskExecutionId(),
-            List.of(new Variable("greeting", "Hello, " + name + "!")),
+            // The engine's own Variable here, not the event's: the two share a simple name.
+            List.of(new io.mateu.workflow.domain.aggregates.Variable("greeting", "Hello, " + name + "!")),
             "",
             StepExecutionStatus.COMPLETED
         ));
@@ -103,13 +175,42 @@ public class WorkerConfig {
 }
 ```
 
+:::caution[Two records called `Variable`]
+The events — `TaskExecutionRequested` (what `request` is), `ProcessCreationRequested`,
+`TaskStatusChanged` — carry `io.mateu.workflow.dtos.Variable`. `UpdateStepExecutionCommand` takes the
+engine's `io.mateu.workflow.domain.aggregates.Variable`. Both have `name()` and `value()`, so code that
+only reads them compiles with either; building a command's list with the event's one does not.
+:::
+
+A workflow whose steps are all `START`, `TRANSFORM`, `END` (or other steps the engine runs itself)
+needs no worker: without an `EmbeddedTaskExecutor` bean the application starts all the same. An
+`ACTION` step it reaches then waits in `PENDING` — as a task no worker consumes does in Kafka mode —
+until a worker reports on it or the step's `timeout` fires, and the log says which step it is and how
+to serve it: an `EmbeddedTaskExecutor` bean like this one, `io.mateu.workflow:worker-embedded` with
+[task handlers](/guides/workers/#generating-a-worker-from-a-task-contract), or
+[workers over HTTP](/guides/http-workers/).
+
 ## 6. Start a process
 
 Something has to start the process — a REST controller, a scheduled job, a message listener. For
 this guide, an `ApplicationRunner` starts one as soon as the application is up (the definitions in
 `classpath:/workflows/` are loaded by then):
 
+`src/main/java/com/example/HelloWorldStarter.java`:
+
 ```java
+package com.example;
+
+import io.mateu.workflow.dtos.Variable;
+import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
 @Component
 public class HelloWorldStarter implements ApplicationRunner {
 
@@ -144,6 +245,57 @@ mvn spring-boot:run
 ```
 
 You should see `Hello, Alice!` in the logs, and the process will complete automatically.
+
+A few warnings at startup are expected in a project this small, and none of them stops it: the memory
+persistence is not durable, the REST API refuses anonymous calls (see the note in step 2), there is no
+`classpath:/tasks/` directory, and Mateu found no UI to serve — the admin console is not mounted (see
+below).
+
+## The admin console
+
+The console (`/_workflow`, `/_workflow-admin`) is optional and is not part of this minimal project. It
+reads the engine's tables, so it needs `workflow.persistence=jpa` — with memory persistence there is
+nothing for it to show. To add it to an embedded application:
+
+1. Add `org.springframework.boot:spring-boot-starter-data-jpa` and a database — `com.h2database:h2`
+   (`runtime` scope) is enough on a laptop.
+2. Configure it:
+
+   ```properties
+   workflow.mode=embedded
+   workflow.persistence=jpa
+   spring.datasource.url=jdbc:h2:mem:workflows;DB_CLOSE_DELAY=-1
+   # Laptop only: lets you in without a login. Never on anything reachable from a network.
+   workflow.message-api.allow-anonymous=true
+   ```
+
+3. Mount it and point Spring Data at the engine's entities:
+
+   ```java
+   package com.example;
+
+   import io.mateu.workflow.autoconfigure.EnableWorkflowUi;
+   import io.mateu.workflow.autoconfigure.WorkflowEmbeddedApplication;
+   import org.springframework.boot.SpringApplication;
+   import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
+   import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+
+   @WorkflowEmbeddedApplication
+   @EnableWorkflowUi
+   @EnableJpaRepositories(basePackages = "io.mateu.workflow.infra.out.persistence")
+   @AutoConfigurationPackage(basePackages = "io.mateu.workflow.infra.out.persistence")
+   public class MyApplication {
+       public static void main(String[] args) {
+           SpringApplication.run(MyApplication.class, args);
+       }
+   }
+   ```
+
+Then open `http://localhost:8080/_workflow`. Nothing else is needed: the console's frontend ships
+inside the engine (Mateu's web components), so there is no Vaadin dependency and no frontend build.
+For production, add `org.flywaydb:flyway-core` so the engine applies its schema and indexes (see
+[Deployment modes](/guides/deployment-modes/#mode-2--semi-embedded-embedded--jpa)), and Spring
+Security instead of `allow-anonymous`.
 
 ## Next steps
 

@@ -251,7 +251,23 @@ The bean also receives the built-in tasks — `http-call@1`, `llm-call@1` and `p
 
 Output variables produced by a step are automatically included in `request.variables()` for all subsequent steps, so later steps can read values written by earlier ones.
 
+**Without such a bean** the application still starts (since the release after 2.48.1; before, it
+failed with "required a bean of type 'EmbeddedTaskExecutor'" even when no workflow had a task). The
+engine then uses a stand-in that serves nothing: a task it is given stays `PENDING` — as a task on a
+topic no worker consumes does in Kafka mode, and as the worker SDK treats a task it has no handler
+for — until a worker reports on it or the step's `timeout` fires, and the log names the step, the
+workflow and the process and says how to provide a worker. Workflows without tasks run as usual.
+
 ```java
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the command's Variable; request.variables() holds io.mateu.workflow.dtos.Variable
+import org.springframework.context.annotation.Bean;
+
+import java.util.List;
+
 @Bean
 public EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase updateStepExecution) {
     return request -> {
@@ -294,7 +310,9 @@ public EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase updateStepEx
 }
 ```
 
-A working example with two sequential steps is available in `testbench/workflow-embedded-headless`.
+A working example with two sequential steps is available in `testbench/workflow-embedded-headless`,
+and the smallest complete application — the [Quick Start](/guides/quickstart/)'s, built by CI on every
+commit — in `examples/empty-embedded`.
 
 ### The thread the worker runs on
 
@@ -360,6 +378,17 @@ and the engine validates the whole batch and fails the `DYNAMIC` step if it is r
 For long-running tasks, the worker can return immediately and report completion later. `UpdateStepExecutionUseCase` is a Spring bean available anywhere in the application context:
 
 ```java
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // not io.mateu.workflow.dtos.Variable
+import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
 @Component
 @RequiredArgsConstructor
 public class AsyncWorkerBean {

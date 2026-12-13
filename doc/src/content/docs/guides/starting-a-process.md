@@ -30,6 +30,14 @@ The `businessKey` is an optional human-readable identifier (e.g. an order number
 Inject `ProcessUpstreamEventUseCase` and call it directly:
 
 ```java
+import io.mateu.workflow.dtos.Variable;   // the events' Variable, not io.mateu.workflow.domain.aggregates.Variable
+import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.util.List;
+
 @Autowired
 ProcessUpstreamEventUseCase processUpstreamEventUseCase;
 
