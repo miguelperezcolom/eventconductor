@@ -50,6 +50,15 @@ opening a file shows the graph by default, backed by the underlying text documen
   line, click a node to select it and filter the graph to what it is connected to, wheel to zoom,
   drag the background to pan, plus fit-to-view and a minimap. A token-flow **simulation** animates
   the paths (and pauses on an AND-join to show it synchronising on all its branches).
+- **Palette** — the step types sit in themed sections (Flow, Work, People & AI, Decisions &
+  branches, Waiting & time, Integrations & messages, Composition, Concurrency), then the
+  **Relations** (Sequence, Compensation, On timeout, Loop back). Drag a step onto the canvas to add
+  it (onto a node to connect it); click a relation, then a source step and its target. A section
+  header folds it away, and the editor remembers which are folded. The **search box** on top (**/**
+  from the graph puts the caret there) filters as you type by name, type id or a related word, in
+  English or Spanish and without minding case or accents (`delay`, `approve`, `api`, `esperar`,
+  `decidir`, `aprobar`…); **Esc** clears it, and **Enter** picks the first match when it is a
+  relation.
 - **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
   and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
   value. The operations come from the connector pack the extension ships and the workspace's own

@@ -720,7 +720,7 @@ function iterationTip(item: IterationItem): string {
         item.childProcessId ? "Double-click to open its child process" : ""].filter(Boolean).join("\n");
 }
 
-const STEP_TYPES: StepType[] = [
+export const STEP_TYPES: StepType[] = [
     "START", "ACTION", "USER_TASK", "RULE", "TIMER",
     "WAIT_FOR_MESSAGE", "SEND_MESSAGE", "FORK", "JOIN", "CHOICE", "PROCESS", "END", "DYNAMIC",
     "LOCK", "UNLOCK", "REPLY", "PUBLISH_EVENT", "HTTP_CALL", "LLM_CALL", "TRANSFORM", "CONTINUE_AS_NEW", "AGENT",
@@ -871,6 +871,83 @@ const RELATIONS: {kind: LinkKind; label: string; shortcut: string; from: string}
     {kind: "loop", label: "Loop back", shortcut: "'Loop back to' in the step's panel", from: "any step but START, END, REPLY and CONTINUE_AS_NEW"},
 ];
 function relationOf(kind: LinkKind) { return RELATIONS.find(r => r.kind === kind)!; }
+
+/**
+ * The palette's step sections, in the order they are shown: every type of {@link STEP_TYPES}
+ * appears in exactly one. The relations follow as a section of their own ("relations").
+ */
+export const PALETTE_SECTIONS: {id: string; label: string; types: StepType[]}[] = [
+    {id: "flow", label: "Flow", types: ["START", "END", "REPLY", "CONTINUE_AS_NEW"]},
+    {id: "work", label: "Work", types: ["ACTION", "RULE", "TRANSFORM"]},
+    {id: "people-ai", label: "People & AI", types: ["USER_TASK", "LLM_CALL", "AGENT"]},
+    {id: "decisions", label: "Decisions & branches", types: ["CHOICE", "FORK", "JOIN"]},
+    {id: "waiting", label: "Waiting & time", types: ["TIMER", "WAIT_FOR_MESSAGE"]},
+    {id: "integrations", label: "Integrations & messages", types: ["HTTP_CALL", "SEND_MESSAGE", "PUBLISH_EVENT"]},
+    {id: "composition", label: "Composition", types: ["PROCESS", "DYNAMIC"]},
+    {id: "concurrency", label: "Concurrency", types: ["LOCK", "UNLOCK"]},
+];
+export const RELATIONS_SECTION = {id: "relations", label: "Relations"};
+const PALETTE_COLLAPSED_KEY = "ec-graph-palette-collapsed";
+
+/**
+ * Words a palette search also finds each item by, besides its label and type id — what an author
+ * might type for it, in English and Spanish. Matched without case or accents.
+ */
+const PALETTE_KEYWORDS: Record<StepType | LinkKind, string[]> = {
+    START: ["begin", "trigger", "entry", "inicio", "empezar", "comienzo", "arranque"],
+    END: ["finish", "stop", "done", "exit", "fin", "final", "terminar", "acabar"],
+    REPLY: ["respond", "response", "answer", "return", "sync", "responder", "respuesta", "devolver"],
+    CONTINUE_AS_NEW: ["restart", "chain", "next run", "reiniciar", "continuar", "encadenar"],
+    ACTION: ["task", "worker", "job", "do", "execute", "service", "tarea", "accion", "ejecutar", "trabajo"],
+    RULE: ["business rule", "dmn", "evaluate", "regla", "evaluar"],
+    TRANSFORM: ["map", "mapping", "data", "jexl", "assign", "set", "variables", "datos", "mapear", "transformar", "asignar"],
+    USER_TASK: ["human", "person", "approve", "approval", "form", "review", "manual", "persona", "humano", "aprobar", "aprobacion", "formulario", "revisar"],
+    LLM_CALL: ["ai", "llm", "gpt", "prompt", "model", "chat", "ia", "modelo", "llamada", "pregunta"],
+    AGENT: ["ai", "agent", "tools", "assistant", "ia", "agente", "asistente", "herramientas"],
+    CHOICE: ["decision", "decide", "if", "else", "condition", "branch", "switch", "gateway", "xor", "decidir", "si", "condicion", "rama"],
+    FORK: ["parallel", "split", "branch", "concurrent", "and", "paralelo", "dividir", "rama", "bifurcar"],
+    JOIN: ["merge", "sync", "synchronize", "gather", "wait all", "unir", "juntar", "sincronizar", "esperar"],
+    TIMER: ["wait", "delay", "sleep", "pause", "schedule", "cron", "time", "esperar", "espera", "retraso", "pausa", "tiempo", "temporizador"],
+    WAIT_FOR_MESSAGE: ["wait", "event", "message", "receive", "callback", "signal", "esperar", "mensaje", "evento", "recibir"],
+    HTTP_CALL: ["rest", "api", "http", "request", "webhook", "url", "connector", "email", "sms", "slack", "llamada", "peticion", "conector"],
+    SEND_MESSAGE: ["message", "send", "notify", "emit", "kafka", "enviar", "mensaje", "notificar"],
+    PUBLISH_EVENT: ["event", "publish", "broadcast", "notify", "kafka", "publicar", "evento", "notificar"],
+    PROCESS: ["subprocess", "sub-process", "child", "call", "workflow", "foreach", "loop", "subproceso", "hijo", "proceso", "llamada"],
+    DYNAMIC: ["generate", "generator", "inject", "dynamic", "generar", "dinamico", "inyectar"],
+    LOCK: ["mutex", "serialize", "lock", "exclusive", "bloquear", "bloqueo", "cerrojo"],
+    UNLOCK: ["release", "unlock", "lock", "liberar", "desbloquear"],
+    precondition: ["link", "arrow", "connect", "next", "then", "edge", "enlace", "flecha", "conectar", "secuencia", "siguiente"],
+    compensation: ["undo", "rollback", "saga", "revert", "compensate", "deshacer", "compensar", "revertir"],
+    timeout: ["timeout", "deadline", "expire", "late", "caducar", "plazo", "vencimiento"],
+    loop: ["loop", "retry", "repeat", "again", "while", "bucle", "repetir", "reintentar", "volver"],
+};
+
+/** Lower case, accents off: how palette labels, keywords and the query are compared. */
+export function foldForSearch(s: string): string {
+    return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/**
+ * Whether a palette item matches a search: every word of the query starts a word of its label, of
+ * its type id (whole, or a part between underscores) or of one of its keywords. Prefixes, not
+ * substrings, so "if" does not find "notify". An empty query matches everything.
+ */
+export function paletteItemMatches(query: string, id: StepType | LinkKind, label: string): boolean {
+    const words = foldForSearch(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const tokens = foldForSearch([label, id, ...(PALETTE_KEYWORDS[id] ?? [])].join(" "))
+        .split(/[^a-z0-9_&-]+/).filter(Boolean);
+    const all = [...tokens, ...tokens.flatMap(t => t.split(/[_-]/))];
+    return words.every(w => all.some(t => t.startsWith(w)));
+}
+
+/** The sections the reader folded away last time; none when storage cannot be read. */
+function readPaletteCollapsed(): Set<string> {
+    try {
+        const raw = JSON.parse(window.localStorage.getItem(PALETTE_COLLAPSED_KEY) ?? "[]");
+        return new Set(Array.isArray(raw) ? raw.filter((x: unknown) => typeof x === "string") : []);
+    } catch { return new Set(); }
+}
 
 /** A timeout in ms as a short human string: 30000 → "30s", 90000 → "1m 30s", 120000 → "2m". */
 function formatTimeout(ms: number): string {
@@ -1806,6 +1883,10 @@ export class MateuWorkflowElk extends LitElement {
     @state() private paletteGhost: Pt | null = null;
     /** The node the cursor is over during a palette drag — dropping there connects the new node. */
     @state() private paletteHoverNode: string | null = null;
+    /** What is typed in the palette's search box: items that do not match it are hidden. */
+    @state() private paletteQuery = "";
+    /** The palette sections folded away (by id), remembered across editors in localStorage. */
+    @state() private paletteCollapsed: Set<string> = readPaletteCollapsed();
     /** Node the pointer is over in monitoring view — drives the diagnostic hover tooltip. */
     @state() private hoverId: string | null = null;
     /**
@@ -2558,6 +2639,12 @@ export class MateuWorkflowElk extends LitElement {
                 : e.key === "0" || e.code === "Numpad0" ? () => this.zoomToFit() : null;
             if (zoom) { e.preventDefault(); e.stopPropagation(); zoom(); return; }
         }
+        // "/" puts the caret in the palette's search box (no field has focus here: see above).
+        if (e.key === "/" && !this.readOnly && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            this.focusPaletteSearch();
+            return;
+        }
         if (e.key === "Escape" && (this.paletteLink || this.linkingFrom)) {
             e.preventDefault();
             this.cancelPaletteLink();
@@ -2730,11 +2817,16 @@ export class MateuWorkflowElk extends LitElement {
     private togglePaletteLink(e: MouseEvent, kind: LinkKind) {
         if (this.readOnly || e.button !== 0) return;
         e.preventDefault();
-        const next = this.paletteLink === kind ? null : kind;
+        if (this.paletteLink === kind) this.cancelPaletteLink();
+        else this.pickPaletteLink(kind);
+    }
+
+    /** Enters a relation's link mode, focus on the editor so Escape reaches it (the press, or Enter in the search, took it). */
+    private pickPaletteLink(kind: LinkKind) {
+        if (this.readOnly) return;
         this.cancelPaletteLink();
-        this.paletteLink = next;
-        (this.renderRoot as unknown as ParentNode)
-            .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+        this.paletteLink = kind;
+        this.focusRoot();
     }
 
     /** The step whose box contains the point (for the drop target), excluding the link source. */
@@ -4390,35 +4482,126 @@ export class MateuWorkflowElk extends LitElement {
     }
 
     /**
-     * The left rail, in two columns: one draggable chip per step type, then the relations — pick
+     * The palette's sections as they are shown now: with a search, only the matching items, only the
+     * sections that have one, all unfolded; without one, every item, each section folded or not as
+     * the reader left it.
+     */
+    private visiblePaletteSections(): {id: string; label: string; collapsed: boolean;
+            items: ({kind: "step"; type: StepType} | {kind: "link"; link: LinkKind})[]}[] {
+        const q = this.paletteQuery.trim();
+        const sections = [
+            ...PALETTE_SECTIONS.map(sec => ({id: sec.id, label: sec.label,
+                items: sec.types.filter(t => paletteItemMatches(q, t, t)).map(t => ({kind: "step" as const, type: t}))})),
+            {id: RELATIONS_SECTION.id, label: RELATIONS_SECTION.label,
+                items: RELATIONS.filter(r => paletteItemMatches(q, r.kind, r.label)).map(r => ({kind: "link" as const, link: r.kind}))},
+        ];
+        return q
+            ? sections.filter(sec => sec.items.length).map(sec => ({...sec, collapsed: false}))
+            : sections.map(sec => ({...sec, collapsed: this.paletteCollapsed.has(sec.id)}));
+    }
+
+    /** Folds a palette section away, or opens it again; remembered for the next editor. */
+    private togglePaletteSection(id: string) {
+        const next = new Set(this.paletteCollapsed);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        this.paletteCollapsed = next;
+        try { window.localStorage.setItem(PALETTE_COLLAPSED_KEY, JSON.stringify([...next])); } catch { /* not remembered */ }
+    }
+
+    private onPaletteSearchInput(e: Event) {
+        this.paletteQuery = (e.target as HTMLInputElement).value;
+    }
+
+    /**
+     * Keys in the search box. Escape clears it (and, already empty, hands focus back to the graph);
+     * Enter picks the first match when that is a relation — the palette's only click-to-pick item:
+     * step types are added by dragging them onto the canvas, which a key cannot stand in for.
+     */
+    private onPaletteSearchKeyDown(e: KeyboardEvent) {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (this.paletteQuery) this.paletteQuery = "";
+            else this.focusRoot();
+            return;
+        }
+        if (e.key === "Enter") {
+            e.preventDefault();
+            if (!this.paletteQuery.trim()) return;
+            const first = this.visiblePaletteSections()[0]?.items[0];
+            if (first?.kind === "link" && this.paletteLink !== first.link) this.pickPaletteLink(first.link);
+        }
+    }
+
+    /** Puts the caret in the palette's search box ("/" in the graph), selecting what is typed there. */
+    private focusPaletteSearch() {
+        const input = (this.renderRoot as unknown as ParentNode)
+            .querySelector<HTMLInputElement>(".palette-search input");
+        input?.focus({preventScroll: true});
+        input?.select();
+    }
+
+    private focusRoot() {
+        (this.renderRoot as unknown as ParentNode)
+            .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+    }
+
+    /**
+     * The left rail: a search box, then the step types in themed sections and the relations — pick
      * one, then a source step and its target (the modifier drags do the same without the palette).
+     * Each section folds under its header; chips sit in two columns (one in a narrow editor).
      */
     private renderPalette() {
+        const sections = this.visiblePaletteSections();
+        const filtering = this.paletteQuery.trim() !== "";
         return html`
             <div class="palette" aria-label="Step palette">
-                <div class="palette-title">Steps</div>
-                <div class="palette-grid">
-                    ${STEP_TYPES.map(t => html`
-                        <div class="palette-item" data-type="${t}"
-                             title="${t} — drag onto the canvas to add one (drop on a node to connect it)"
-                             @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
-                            ${paletteIcon(t)}
-                            <span class="palette-label">${t.split("_").map((part, i) => i ? html`_<wbr>${part}` : part)}</span>
-                        </div>`)}
+                <div class="palette-search">
+                    <input type="search" placeholder="Search steps  /" aria-label="Search the palette"
+                           spellcheck="false" autocomplete="off"
+                           .value="${this.paletteQuery}"
+                           @input="${this.onPaletteSearchInput}"
+                           @keydown="${this.onPaletteSearchKeyDown}">
                 </div>
-                <div class="palette-title palette-group">Relations</div>
-                <div class="palette-grid">
-                    ${RELATIONS.map(r => html`
-                        <div class="palette-item palette-link ${this.paletteLink === r.kind ? "active" : ""}"
-                             role="button" aria-pressed="${this.paletteLink === r.kind ? "true" : "false"}" data-link="${r.kind}"
-                             title="${r.label} — or ${r.shortcut}. Click it, then a source step (${r.from}), then the target."
-                             @mousedown="${(e: MouseEvent) => this.togglePaletteLink(e, r.kind)}">
-                            ${relationIcon(r.kind)}
-                            <span class="palette-label">${r.label}</span>
-                        </div>`)}
-                </div>
+                ${filtering && !sections.length ? html`<div class="palette-empty" role="status">No matches</div>` : nothing}
+                ${sections.map(sec => html`
+                    <div class="palette-section" data-section="${sec.id}">
+                        <button class="palette-title palette-header" type="button"
+                                aria-expanded="${sec.collapsed ? "false" : "true"}"
+                                ?disabled="${filtering}"
+                                title="${filtering ? sec.label : (sec.collapsed ? "Show" : "Hide") + " " + sec.label}"
+                                @click="${() => this.togglePaletteSection(sec.id)}">
+                            <span class="palette-chevron" aria-hidden="true">${sec.collapsed ? "▸" : "▾"}</span>${sec.label}
+                        </button>
+                        ${sec.collapsed ? nothing : html`
+                            <div class="palette-grid">
+                                ${sec.items.map(item => item.kind === "step" ? this.renderPaletteStep(item.type) : this.renderPaletteLink(item.link))}
+                            </div>`}
+                    </div>`)}
             </div>
         `;
+    }
+
+    private renderPaletteStep(t: StepType) {
+        return html`
+            <div class="palette-item" data-type="${t}"
+                 title="${t} — drag onto the canvas to add one (drop on a node to connect it)"
+                 @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
+                ${paletteIcon(t)}
+                <span class="palette-label">${t.split("_").map((part, i) => i ? html`_<wbr>${part}` : part)}</span>
+            </div>`;
+    }
+
+    private renderPaletteLink(kind: LinkKind) {
+        const r = relationOf(kind);
+        return html`
+            <div class="palette-item palette-link ${this.paletteLink === r.kind ? "active" : ""}"
+                 role="button" aria-pressed="${this.paletteLink === r.kind ? "true" : "false"}" data-link="${r.kind}"
+                 title="${r.label} — or ${r.shortcut}. Click it, then a source step (${r.from}), then the target."
+                 @mousedown="${(e: MouseEvent) => this.togglePaletteLink(e, r.kind)}">
+                ${relationIcon(r.kind)}
+                <span class="palette-label">${r.label}</span>
+            </div>`;
     }
 
     /** The canvas hint while a palette relation is picked: what to click next, or why a step cannot start it. */
@@ -6275,7 +6458,7 @@ export class MateuWorkflowElk extends LitElement {
         .workspace {display: flex; flex: 1; overflow: hidden; container: ec-workspace / inline-size;}
         .canvas-wrap {flex: 1; overflow: hidden; position: relative; background: var(--ec-canvas-bg);}
 
-        /* Left palette: one draggable chip per step type. */
+        /* Left palette: a search box, then one draggable chip per step type, in themed sections. */
         .palette {
             width: 252px; flex-shrink: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
             border-right: 1px solid var(--ec-border); background: var(--ec-surface);
@@ -6287,7 +6470,25 @@ export class MateuWorkflowElk extends LitElement {
             font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
             color: var(--ec-text-dim); padding: .1rem .3rem .3rem;
         }
-        .palette-title.palette-group {margin-top: .4rem; padding-top: .55rem; border-top: 1px solid var(--ec-border);}
+        /* the search box on top, then one foldable section per theme, a rule between sections */
+        .palette-search {padding: 0 .1rem .3rem;}
+        .palette-search input {
+            width: 100%; box-sizing: border-box; padding: .28rem .45rem;
+            border: 1px solid var(--ec-border); border-radius: 6px; outline: none;
+            font: inherit; font-size: .72rem; color: var(--ec-text); background: var(--ec-canvas-bg);
+        }
+        .palette-search input::placeholder {color: var(--ec-text-faint);}
+        .palette-search input:focus {border-color: var(--ec-primary);}
+        .palette-empty {font-size: .72rem; color: var(--ec-text-faint); padding: .3rem .35rem;}
+        .palette-section + .palette-section {margin-top: .15rem; padding-top: .3rem; border-top: 1px solid var(--ec-border);}
+        .palette-header {
+            display: flex; align-items: center; gap: .25rem; width: 100%; text-align: left;
+            background: none; border: none; border-radius: 4px; cursor: pointer; font-family: inherit;
+        }
+        .palette-header:hover:not(:disabled) {background: var(--ec-hover); color: var(--ec-text);}
+        .palette-header:disabled {cursor: default;}
+        .palette-header:focus-visible {outline: 1px solid var(--ec-primary);}
+        .palette-chevron {display: inline-block; width: .7rem; font-size: .65rem;}
         .palette-item {
             display: flex; align-items: center; gap: .35rem; padding: .28rem .3rem; min-width: 0;
             border-radius: 6px; cursor: grab; font-size: .7rem; color: var(--ec-text);
