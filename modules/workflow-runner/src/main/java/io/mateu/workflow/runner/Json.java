@@ -67,6 +67,11 @@ final class Json {
         return trimmed;
     }
 
+    /** A value as the engine holds it (text), shown as what it is: JSON when it is JSON, else the text. */
+    static Object typedText(String value) {
+        return value == null ? null : typed(value);
+    }
+
     /** Text the engine holds (a variable value, an output) shown on one line, cut at {@code max} characters. */
     static String brief(String text, int max) {
         if (text == null) {
