@@ -14,11 +14,14 @@
   new MutationObserver(applyTheme).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
   let applying = false;
+  // A local debug session's step statuses (the runner's eventconductor.step events), shown on the draft while it
+  // runs; an engine execution's own overlay (snapshot, or a draft that has one) wins.
+  let debugOverlay = "";
   const projection = window.ecCreateGraphProjection();
   const applyGraph = () => {
     const view = projection.view();
     el.readOnly = view.readOnly;
-    el.overlay = view.overlay;
+    el.overlay = overlayOf(view);
     if (el.getAttribute("value") !== view.value) {
       applying = true;
       el.setAttribute("value", view.value);
@@ -26,6 +29,10 @@
     }
     return view;
   };
+  function overlayOf(view) {
+    const empty = !view.overlay || view.overlay === "{}";
+    return debugOverlay && view.mode === "draft" && empty ? debugOverlay : view.overlay;
+  }
   const execution = window.ecExecutionBridge({ vscode, graph: el, projection, applyGraph });
 
   window.addEventListener("message", (event) => {
@@ -51,6 +58,15 @@
       customElements.whenDefined("eventconductor-workflow-graph").then(() => {
         el.setConnectorCatalogue(msg.entries, msg.error);
       });
+    } else if (msg.type === "debugState") {
+      // Node breakpoints (step ids) and where a local debug session is stopped; setting `breakpoints` at all is what
+      // turns the gutter on.
+      el.breakpoints = Array.isArray(msg.breakpoints) ? msg.breakpoints : [];
+      el.debugStoppedStepId = msg.stoppedStepId || "";
+      if ((msg.overlay || "") !== debugOverlay) {
+        debugOverlay = msg.overlay || "";
+        el.overlay = overlayOf(projection.view());
+      }
     } else if (msg.type === "reloadAgentCatalogue") {
       vscode.postMessage({ type: "requestAgentCatalogue" });
     }
@@ -62,12 +78,16 @@
     projection.setDraft(e.detail.value);
     vscode.postMessage({ type: "edit", value: e.detail.value });
     // Polls change only the overlay while editing: preserve selection, layout and property focus.
-    el.overlay = projection.view().overlay;
+    el.overlay = overlayOf(projection.view());
     execution.updateNotice();
   });
 
   // The host binds execution to this editor's document, never to a URI supplied by the webview.
   el.addEventListener("ec-run-workflow", () => vscode.postMessage({ type: "runWorkflow" }));
+  // Run / Debug locally: the host starts the workflow-runner on this editor's document.
+  el.addEventListener("ec-run-local", (e) => vscode.postMessage({ type: "runLocal", debug: !!(e.detail && e.detail.debug) }));
+  // A node's breakpoint dot (or F9): the host adds or removes the function breakpoint and sends `debugState` back.
+  el.addEventListener("ec-breakpoint-toggle", (e) => vscode.postMessage({ type: "toggleBreakpoint", stepId: e.detail && e.detail.stepId }));
 
   // The extension host owns network access and credentials. The webview requests only a reload.
   el.addEventListener("ec-agent-catalogue-request", () => {

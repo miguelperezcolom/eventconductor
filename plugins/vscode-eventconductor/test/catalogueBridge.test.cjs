@@ -18,6 +18,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
   const runs = [];
   const errors = [];
   const secretReads = [];
+  const debugGraphs = [];
   const authorization = 'Basic private-test-credential';
   const uri = value => ({ path: value, toString: () => value });
   const context = {
@@ -63,6 +64,23 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
       };
       if (name === './connectorCatalogue') return require('../out/connectorCatalogue.js');
       if (name === './tryStep') return { registerTryStep() {} };
+      // The real one is localDebug.ts (vscode.debug); here it records which document each graph was bound to.
+      if (name === './localDebug') return {
+        registerLocalDebug: () => ({
+          attachGraph(document) {
+            const graph = { uri: document.uri.toString(), received: [], disposed: false };
+            debugGraphs.push(graph);
+            return {
+              async message(msg) {
+                if (!['toggleBreakpoint', 'runLocal'].includes(msg?.type)) return false;
+                graph.received.push(normal(msg));
+                return true;
+              },
+              dispose() { graph.disposed = true; },
+            };
+          },
+        }),
+      };
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
         GraphExecutionController: class {
@@ -96,13 +114,13 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
     }, panel);
     return { webview, messages, receive: message => receive(message), dispose: () => dispose() };
   }
-  return { open, fetched, secretReads, authorization, runs, errors, doc };
+  return { open, fetched, secretReads, authorization, runs, errors, doc, debugGraphs };
 }
 
 test('graph opts into the host bridge and uses only configured endpoint and SecretStorage auth', async () => {
   const host = extensionHost();
   const graph = host.open();
-  assert.match(graph.webview.html, /<eventconductor-workflow-graph no-expand host-agent-catalogue host-connector-catalogue host-execution>/);
+  assert.match(graph.webview.html, /<eventconductor-workflow-graph no-expand host-agent-catalogue host-connector-catalogue host-execution host-local-run>/);
   await graph.receive({
     type: 'requestAgentCatalogue',
     url: 'https://attacker.invalid/collect',
@@ -199,6 +217,7 @@ function webviewBridge() {
   const catalogues = [];
   const windowListeners = new Map();
   const el = {
+    breakpoints: null, debugStoppedStepId: '', overlay: '',
     addEventListener: (name, handler) => listeners.set(name, handler),
     getAttribute: name => attributes.get(name),
     setAttribute: (name, value) => attributes.set(name, value),
@@ -223,7 +242,7 @@ function webviewBridge() {
   };
   vm.runInNewContext(fs.readFileSync(path.join(extensionRoot, 'media/main.js'), 'utf8'), sandbox);
   return {
-    messages, catalogues,
+    messages, catalogues, el,
     emit: (name, event) => listeners.get(name)(event),
     receive: message => windowListeners.get('message')({ data: message }),
   };
@@ -306,4 +325,38 @@ test('a graph edit rewrites only what changed: comments, quoting and untouched l
     '',
   ].join('\n'));
   assert.equal(h.doc.text.includes('layout'), false);
+});
+
+test('graphs, not forms, are bound to the local debugger with their own document; it goes on closing', async () => {
+  const host = extensionHost();
+  const graph = host.open();
+  host.open('eventconductor.formEditor');
+  assert.deepEqual(host.debugGraphs.map(g => g.uri), ['/workflow.ec']);
+  await graph.receive({ type: 'runLocal', debug: true, uri: 'https://attacker.invalid/x.ec' });
+  await graph.receive({ type: 'toggleBreakpoint', stepId: 'charge' });
+  assert.deepEqual(host.debugGraphs[0].received, [{ type: 'runLocal', debug: true, uri: 'https://attacker.invalid/x.ec' },
+    { type: 'toggleBreakpoint', stepId: 'charge' }]);
+  assert.deepEqual(host.runs, [], 'Run locally is not the engine run');
+  graph.dispose();
+  assert.equal(host.debugGraphs[0].disposed, true);
+  await graph.receive({ type: 'runLocal', debug: false });
+  assert.equal(host.debugGraphs[0].received.length, 2, 'a closed graph runs nothing');
+});
+
+test('webview: debug state sets breakpoints and the stopped step; the component\'s events go to the host', () => {
+  const bridge = webviewBridge();
+  assert.equal(bridge.el.breakpoints, null, 'off until the host says otherwise');
+  bridge.receive({ type: 'setValue', value: '{"name":"x","steps":[{"id":"charge","type":"ACTION"}]}' });
+  bridge.receive({ type: 'debugState', breakpoints: ['charge'], stoppedStepId: 'charge', overlay: '{"charge":{"state":"PENDING"}}' });
+  assert.deepEqual(bridge.el.breakpoints, ['charge']);
+  assert.equal(bridge.el.debugStoppedStepId, 'charge');
+  assert.equal(bridge.el.overlay, '{"charge":{"state":"PENDING"}}', 'the run\'s statuses on the draft');
+  bridge.receive({ type: 'debugState', breakpoints: [], stoppedStepId: '', overlay: '' });
+  assert.equal(bridge.el.debugStoppedStepId, '');
+  assert.notEqual(bridge.el.overlay, '{"charge":{"state":"PENDING"}}');
+  bridge.emit('ec-breakpoint-toggle', { detail: { stepId: 'charge' } });
+  bridge.emit('ec-run-local', { detail: { debug: true } });
+  bridge.emit('ec-run-local', { detail: {} });
+  assert.deepEqual(bridge.messages.slice(1), [{ type: 'toggleBreakpoint', stepId: 'charge' }, { type: 'runLocal', debug: true },
+    { type: 'runLocal', debug: false }]);
 });
