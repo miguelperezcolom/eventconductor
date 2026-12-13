@@ -128,11 +128,13 @@ final class LocalRun {
             }
             if (next.isPresent()) {
                 var from = runtime.now();
-                runtime.advanceTimeTo(next.get());
-                if (Duration.between(from, runtime.now()).toMillis() >= 1000) {
+                var to = next.get().isAfter(from) ? next.get() : from;
+                if (Duration.between(from, to).toMillis() >= 1000) {
+                    // Told before it moves, so the line comes before what falls due then.
                     // (The millisecond after a deadline, when it expires, is not news.)
-                    observer.clockMoved(from, runtime.now());
+                    observer.clockMoved(from, to);
                 }
+                runtime.advanceTimeTo(next.get());
                 recorder.clockMoved(Duration.between(from, runtime.now()));
                 continue;
             }
