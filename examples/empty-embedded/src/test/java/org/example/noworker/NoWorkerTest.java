@@ -27,8 +27,9 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * An application that declares no worker at all — outside {@code com.example}, so the Quick Start's
- * {@code WorkerConfig} is not scanned. It starts, its workflows without tasks run, and an ACTION step
- * waits with a message that names it and says how to serve it.
+ * {@code WorkerConfig} is not scanned, and with worker-embedded's auto-configuration left out, so the
+ * engine alone is what an application with only {@code workflow-engine} gets. It starts, its workflows
+ * without tasks run, and an ACTION step waits with a message that names it and says how to serve it.
  */
 @ExtendWith(OutputCaptureExtension.class)
 class NoWorkerTest {
@@ -41,7 +42,9 @@ class NoWorkerTest {
     void startsWithoutAWorkerAndAnActionStepWaitsSayingHowToServeIt(CapturedOutput output) {
         try (var context = new SpringApplicationBuilder(NoWorkerApplication.class)
                 .web(WebApplicationType.NONE)
-                .properties("workflow.mode=embedded", "workflow.persistence=memory")
+                .properties("workflow.mode=embedded", "workflow.persistence=memory",
+                        // This project has worker-embedded for the Quick Start; an engine-only one does not.
+                        "spring.autoconfigure.exclude=io.mateu.workflow.worker.embedded.WorkerEmbeddedAutoConfiguration")
                 .run()) {
             // The engine's own stand-in, which serves nothing.
             assertThat(context.getBeansOfType(EmbeddedTaskExecutor.class)).containsOnlyKeys(

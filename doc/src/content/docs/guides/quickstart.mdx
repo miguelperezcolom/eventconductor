@@ -24,7 +24,8 @@ This guide gets you from zero to a running workflow in under 10 minutes using th
 
 That one dependency is all the engine needs: it brings Spring MVC and an embedded Tomcat with it (it
 serves its REST API, webhooks and consoles over HTTP), and memory persistence needs no database
-driver, JDBC or JPA. The whole `pom.xml` of a new project:
+driver, JDBC or JPA. The whole `pom.xml` of a new project (step 5 adds one more dependency, for the
+worker):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -134,60 +135,88 @@ public class MyApplication {
 
 ## 5. Implement a worker
 
-The engine hands every `ACTION` step to the `EmbeddedTaskExecutor` bean; declare it in a
-`@Configuration` class, `src/main/java/com/example/WorkerConfig.java`:
+The `greet` step is an `ACTION`: the engine hands it to a worker. The simplest is a task handler in
+this same application. Add the embedded worker runtime to the `pom.xml`'s `<dependencies>`:
+
+```xml
+<dependency>
+  <groupId>io.mateu.workflow</groupId>
+  <artifactId>worker-embedded</artifactId>
+  <version><!-- the same version as workflow-engine --></version>
+</dependency>
+```
+
+The handler is a plain class with a record for the variables it reads and one for the variables it
+writes back into the process, `src/main/java/com/example/Greet.java`:
 
 ```java
 package com.example;
 
-import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
-import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
-import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
-import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
-import io.mateu.workflow.dtos.Variable;
+import io.mateu.workflow.worker.api.TaskContext;
+import io.mateu.workflow.worker.api.TaskHandler;
+
+public class Greet implements TaskHandler<Greet.Input, Greet.Output> {
+
+    /** The process variables the step reads. */
+    public record Input(String name) {}
+
+    /** The variables it writes back into the process. */
+    public record Output(String greeting) {}
+
+    @Override
+    public Output handle(Input input, TaskContext context) {
+        String name = input.name() != null ? input.name() : "World";
+        System.out.println("Hello, " + name + "!");
+        return new Output("Hello, " + name + "!");
+    }
+}
+```
+
+and its binding to the step, `src/main/java/com/example/WorkerConfig.java`:
+
+```java
+package com.example;
+
+import io.mateu.workflow.worker.api.TaskRegistration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import java.util.List;
 
 @Configuration
 public class WorkerConfig {
 
-  @Bean
-  public EmbeddedTaskExecutor greetWorker(UpdateStepExecutionUseCase updateStepExecution) {
-    return request -> {
-        String name = request.variables().stream()
-            .filter(v -> "name".equals(v.name()))
-            .map(Variable::value)
-            .findFirst().orElse("World");
-
-        System.out.println("Hello, " + name + "!");
-
-        updateStepExecution.handle(new UpdateStepExecutionCommand(
-            request.taskExecutionId(),
-            // The engine's own Variable here, not the event's: the two share a simple name.
-            List.of(new io.mateu.workflow.domain.aggregates.Variable("greeting", "Hello, " + name + "!")),
-            "",
-            StepExecutionStatus.COMPLETED
-        ));
-    };
-  }
+    /** "greet" is the step's id: this is what tells the engine that Greet does that step. */
+    @Bean
+    public TaskRegistration<Greet.Input, Greet.Output> greet() {
+        return new TaskRegistration<>("greet", 1, null, Greet.Input.class, Greet.Output.class, new Greet());
+    }
 }
 ```
 
-:::caution[Two records called `Variable`]
-The events — `TaskExecutionRequested` (what `request` is), `ProcessCreationRequested`,
-`TaskStatusChanged` — carry `io.mateu.workflow.dtos.Variable`. `UpdateStepExecutionCommand` takes the
-engine's `io.mateu.workflow.domain.aggregates.Variable`. Both have `name()` and `value()`, so code that
-only reads them compiles with either; building a command's list with the event's one does not.
+The registration's id is the step's `id` (or, for a step that names a contract with `task:`, that
+contract's id): that is how the engine knows which class does which step. A step without a handler
+is not given to `Greet` by accident: it waits, and the log says no handler is registered for it.
+The same `Greet` class runs unchanged in a separate worker service: with `io.mateu.workflow:worker-kafka`
+instead of `worker-embedded`, the same `TaskRegistration` bean is served from the Kafka task topic (see
+[Workers](/guides/workers/)).
+
+Next step: describe the task in a contract (a `.ectask` file) and let the Maven plugin generate the
+interface and its registration — you implement one method and nothing has to be bound by hand. See
+[Generating a worker from a task contract](/guides/workers/#generating-a-worker-from-a-task-contract).
+
+:::note[Low level: `EmbeddedTaskExecutor`]
+Under `worker-embedded` sits the engine's port, `io.mateu.workflow.application.out.EmbeddedTaskExecutor`:
+one bean that receives **every** task of every workflow — its bean name means nothing — so a
+hand-written one has to dispatch on `request.stepId()` / `request.taskId()` and report each result
+through `UpdateStepExecutionUseCase` (with the engine's `io.mateu.workflow.domain.aggregates.Variable`,
+not the events' `io.mateu.workflow.dtos.Variable`). That is what `worker-embedded` implements for you;
+see [Embedded worker](/guides/workers/#embedded-worker-mode-embedded) if you need it.
 :::
 
 A workflow whose steps are all `START`, `TRANSFORM`, `END` (or other steps the engine runs itself)
-needs no worker: without an `EmbeddedTaskExecutor` bean the application starts all the same. An
-`ACTION` step it reaches then waits in `PENDING` — as a task no worker consumes does in Kafka mode —
-until a worker reports on it or the step's `timeout` fires, and the log says which step it is and how
-to serve it: an `EmbeddedTaskExecutor` bean like this one, `io.mateu.workflow:worker-embedded` with
-[task handlers](/guides/workers/#generating-a-worker-from-a-task-contract), or
+needs no worker at all: with only `workflow-engine` the application starts all the same. An `ACTION`
+step it reaches then waits in `PENDING` — as a task no worker consumes does in Kafka mode — until a
+worker reports on it or the step's `timeout` fires, and the log says which step it is and how to serve
+it: `worker-embedded` with a handler like `Greet`, an `EmbeddedTaskExecutor` bean, or
 [workers over HTTP](/guides/http-workers/).
 
 ## 6. Start a process

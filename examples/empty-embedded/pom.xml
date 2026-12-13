@@ -3,7 +3,8 @@
   The smallest application that embeds EventConductor, and the guard that keeps it that small.
 
   Its pom is the one the Quick Start (doc/src/content/docs/guides/quickstart.mdx) tells a new
-  project to write: Spring Boot's parent, the engine, the Spring Boot Maven plugin. Nothing else on
+  project to write: Spring Boot's parent, the engine, worker-embedded (for its task handler), the
+  Spring Boot Maven plugin. Nothing else on
   purpose: no spring-boot-starter-webmvc, no spring-jdbc, no workflow-test (whose own dependencies
   would put the servlet API and spring-jdbc on the test classpath and hide exactly what this project
   is here to catch). Its Java sources are the Quick Start's snippets verbatim, so the guide compiles
@@ -37,6 +38,12 @@
         <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>workflow-engine</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
+        <!-- Runs the application's task handlers in the engine's JVM (the Quick Start's Greet). -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-embedded</artifactId>
             <version>${eventconductor.version}</version>
         </dependency>
 
