@@ -19,7 +19,7 @@ class LocalEngineJarTest : TestCase() {
     private val jarBytes = "not really a jar".toByteArray()
     private val jarSha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jarBytes))
 
-    private class FakeDownloader(val bytes: ByteArray, val sha: String) : LocalEngineJar.Downloader {
+    private class FakeDownloader(val bytes: ByteArray, val sha: String) : ReleaseJar.Downloader {
         val requested = mutableListOf<String>()
         override fun toFile(url: String, target: Path) { requested += url; Files.write(target, bytes) }
         override fun text(url: String): String { requested += url; return sha }
