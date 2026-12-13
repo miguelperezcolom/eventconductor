@@ -105,6 +105,15 @@ class WorkflowRunnerTest {
     }
 
     @Test
+    void aFailureThatRollsBackRunsItsCompensationsBeforeTheRunEnds() {
+        var exit = run("\n:fail CARD_DECLINED final\n\n", RUNS + "saga.ec.yaml");
+
+        assertThat(exit).as(output()).isEqualTo(WorkflowRunner.EXIT_ENDED);
+        assertThat(output()).contains("✗ pay").contains("'Release the room' (ACTION) is waiting")
+                .contains("✓ release").contains("■ COMPENSATED");
+    }
+
+    @Test
     void offlineAnHttpCallNothingStubsFails() {
         var exit = run("", RUNS + "quote.ec.yaml", "--offline", "--variables", "{\"room\": \"101\"}");
 

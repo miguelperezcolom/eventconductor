@@ -23,7 +23,7 @@ import java.util.Set;
 final class LocalRun {
 
     static final Set<ProcessStatus> ENDED = EnumSet.of(ProcessStatus.COMPLETED, ProcessStatus.CANCELLED,
-            ProcessStatus.ERROR, ProcessStatus.COMPENSATED);
+            ProcessStatus.ERROR, ProcessStatus.COMPENSATED, ProcessStatus.COMPENSATION_FAILED);
     private static final Set<StepExecutionStatus> WAITING = EnumSet.of(StepExecutionStatus.PENDING,
             StepExecutionStatus.RUNNING, StepExecutionStatus.CREATED);
     /** Answers, messages and clock moves one run may take before it is taken for a loop no one will leave. */
@@ -89,7 +89,10 @@ final class LocalRun {
         String lettingTimePassOn = null;
         for (var round = 0; round < MAX_ROUNDS; round++) {
             var status = process.status();
-            if (ENDED.contains(status)) {
+            // A failure that starts a saga rollback leaves the process in ERROR while its compensations run: it
+            // has ended only once nothing of it is still waiting to be done.
+            var rollingBack = status == ProcessStatus.ERROR && !runtime.waitingTasks(process).isEmpty();
+            if (ENDED.contains(status) && !rollingBack) {
                 recorder.ended(process);
                 return new Result(status == ProcessStatus.COMPLETED ? Outcome.COMPLETED : Outcome.ENDED, process,
                         status.name());
