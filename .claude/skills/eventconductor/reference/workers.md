@@ -10,6 +10,7 @@ is at-least-once). The engine owns retries, timeouts and compensation. Canonical
 | in the engine's JVM, simplest | one `EmbeddedTaskExecutor` bean (low-level) |
 | in the engine's JVM, typed, alongside built-in HTTP_CALL/LLM_CALL/PUBLISH_EVENT | `worker-embedded` (or `builtin-workers`) + `TaskRegistration`/generated `TaskHandler` beans |
 | another JVM service over Kafka | `worker-kafka` + the same `TaskHandler`s, or a raw Spring Cloud Stream consumer + `WorkerReply` |
+| another JVM service over HTTP, no broker (2.49) | `worker-remote` + the same `TaskHandler`s; `eventconductor.worker.remote.url` / `.api-key` (engine: `workflow.workers.http.*`) |
 | any language over HTTP | `/workflow/api/workers` long-poll (Python SDK in `sdks/python`) |
 
 ## 1. Embedded, low level: `EmbeddedTaskExecutor`

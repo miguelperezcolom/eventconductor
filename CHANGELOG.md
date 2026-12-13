@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Remote workers in Java: `worker-remote`.** The same `TaskHandler`/`TaskRegistration` code that runs embedded (`worker-embedded`) or over Kafka (`worker-kafka`) now runs in a separate Spring Boot application that serves it to an engine over HTTP — add the `io.mateu.workflow:worker-remote` artifact and set `eventconductor.worker.remote.url` and `.api-key`. It long-polls the engine's existing worker API (`/workflow/api/workers`, no engine change), asks for as many tasks as it has free slots (`concurrency`), heartbeats running tasks (`lease`, `heartbeat-interval`), honours cancellations (`TaskContext.isCancelled()`), retries replies while the engine answers `503`, backs off with jitter while the engine is unreachable (also at startup), and on shutdown lets running tasks finish for `shutdown-grace` and never acknowledges one it did not finish (an interrupted task sends nothing, not even a failure, and is redelivered when its lease expires). Delivery guarantees — the engine queue as source of truth, at least once, first reply wins, credit-based flow control — are spelled out in the guide and required of every future transport. A handler exception fails the task retryably (the step's `retries`), a `TaskFailure` with its code, a non-retryable one at once — the shared `TaskDispatcher` does the mapping, as in the other transports. Extra headers (`headers.*`) and the key's header name (`api-key-header`) are configurable for gateways in front of the engine; topics default to those of the registrations. The transport is a small SPI (`RemoteTaskTransport`) chosen by `eventconductor.worker.remote.transport` (`http`); SSE, WebSocket and gRPC are designed in `WORKER-TRANSPORTS-PLAN.md` and fail fast at startup for now. Guide: *Implementing Workers → Choosing a transport / Remote worker*; example: `examples/remote-worker` (one tasks module, run embedded and remote).
+
 ## [2.48.1] - 2026-12-12
 
 ### Added

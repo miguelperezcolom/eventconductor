@@ -65,6 +65,23 @@ def charge(task):
 worker.run()
 ```
 
+### Java: `worker-remote`
+
+A Java worker does not need to speak the protocol by hand: write ordinary `TaskHandler`s (or implement a
+[generated task contract](/guides/workers/#generating-a-worker-from-a-task-contract)) and add `worker-remote` —
+the same handlers that run embedded or over Kafka:
+
+```properties
+eventconductor.worker.remote.url=http://localhost:8080
+eventconductor.worker.remote.api-key=my-worker-key
+# eventconductor.worker.remote.topics=payments      (default: the topics of your TaskRegistrations)
+# eventconductor.worker.remote.headers.X-Gateway-Key=...   (a proxy's own credential, if one is in front)
+```
+
+It long-polls with as many `maxTasks` as it has free slots, heartbeats running tasks, retries replies on `503`,
+backs off while the engine is down and lets running tasks finish on shutdown. See
+[Remote worker](/guides/workers/#remote-worker-worker-remote) for every property, and `examples/remote-worker`.
+
 ### Anything else
 
 The protocol is five POSTs; a minimal worker with `curl`:

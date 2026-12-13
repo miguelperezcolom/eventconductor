@@ -5,7 +5,7 @@ description: How to implement workers that handle ACTION steps in your workflows
 
 A worker performs the business logic of an `ACTION` step: it is handed the process variables, does its work, and reports the outcome and any output variables back to the engine. Workers are **stateless** — the orchestrator handles retries, timeouts and error tracking.
 
-Workers run embedded in the engine, consume a Kafka topic, or — in any language — [long-poll the engine over HTTP](/guides/http-workers/). There are two ways to write a Java one. The **recommended** way is to declare a *task contract* and let EventConductor generate the typed interface you implement — you write only the business logic, and the same handler runs unchanged over Kafka or embedded in the engine. Underneath it sits a **low-level protocol** (`WorkerReply`, `EmbeddedTaskExecutor`) that you can still use directly when you need to; it is documented in full further down.
+Workers run embedded in the engine, consume a Kafka topic, or — in Java with `worker-remote`, or in any language — [long-poll the engine over HTTP](/guides/http-workers/). There are two ways to write a Java one. The **recommended** way is to declare a *task contract* and let EventConductor generate the typed interface you implement — you write only the business logic, and the same handler runs unchanged embedded in the engine, over Kafka, or as a remote worker over HTTP. Underneath it sits a **low-level protocol** (`WorkerReply`, `EmbeddedTaskExecutor`) that you can still use directly when you need to; it is documented in full further down.
 
 ## Generating a worker from a task contract
 
@@ -83,10 +83,120 @@ Return normally to complete the step; throw a generated `TaskFailure` subclass (
 
 The host decides the transport; the handler does not change:
 
+- add **`worker-embedded`** to run the handler in-process inside an embedded engine;
 - add **`worker-kafka`** for a service that talks to the engine over Kafka (the `consumeWorkerEvent` binding, the `upstream`/task topics and cancellation are wired automatically);
-- add **`worker-embedded`** to run the handler in-process inside an embedded engine.
+- add **`worker-remote`** for a separate service that talks to the engine over HTTP — no broker, nothing but a URL and a worker key (see [Remote worker](#remote-worker-worker-remote) below).
 
-`worker-api`, which the generated code depends on, never puts Spring Cloud Stream on your classpath. The in-repo `modules/sample-worker` is a full Kafka example, and `examples/greetings-tasks` is the minimal task module.
+`worker-api`, which the generated code depends on, never puts Spring Cloud Stream on your classpath. The in-repo `modules/sample-worker` is a full Kafka example, `examples/greetings-tasks` is the minimal task module, and `examples/remote-worker` runs one set of handlers both embedded and as a remote worker.
+
+#### Choosing a transport
+
+| | Embedded (`worker-embedded`) | Kafka (`worker-kafka`) | Remote over HTTP (`worker-remote`) | SSE / WebSocket / gRPC |
+|---|---|---|---|---|
+| Where the handler runs | In the engine's JVM | A separate service | A separate service, anywhere that can reach the engine's URL | A separate service |
+| What it needs | Nothing | A Kafka cluster shared with the engine | The engine's URL and a worker key (`workflow.workers.http.*` on the engine) | — |
+| Who connects to whom | — | Both to the broker | The worker to the engine (outbound HTTPS: works behind NAT, from a laptop, through an ingress) | The worker to the engine |
+| Scaling | With the engine | Partitions of the task topic | Add instances; each asks for as many tasks as it has free slots | — |
+| Long tasks | The step's `timeout` | Within `max.poll.interval.ms`, or asynchronous | Heartbeats extend the lease while the handler runs | — |
+| Cancellation | Engine-side | Over the task topic | On the next heartbeat | — |
+| Status | Available | Available | **Available (2.49)** | **Planned** — see `WORKER-TRANSPORTS-PLAN.md` |
+
+The same `TaskHandler`s, `TaskFailure`s (retryable or not) and `TaskContext` work identically on all three: the
+transports share one dispatcher (`TaskDispatcher` in `worker-api`), so a handler that throws is retried per the
+step's `retries`, a `TaskFailure` fails it with its code, and a non-retryable one fails the step at once.
+
+#### Remote worker (`worker-remote`)
+
+A Spring Boot application with your task handlers and `worker-remote` serves them to an engine elsewhere over
+the engine's [HTTP worker API](/reference/http-worker-api/). On the engine, serve the topics over HTTP and give
+the worker a key:
+
+```properties
+# the engine
+workflow.workers.http.enabled=true
+workflow.workers.http.topics=payments
+workflow.workers.http.api-keys.payments-worker=${PAYMENTS_WORKER_KEY}
+```
+
+In the worker, the dependency and the URL — nothing else changes from an embedded or Kafka worker:
+
+```xml
+<dependency>
+    <groupId>io.mateu.workflow</groupId>
+    <artifactId>worker-remote</artifactId>
+    <version>${eventconductor.version}</version>
+</dependency>
+```
+
+```properties
+# the remote worker
+spring.main.web-application-type=none
+eventconductor.worker.remote.url=https://engine.example.com
+eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
+```
+
+| Property (`eventconductor.worker.remote.`) | Default | |
+|---|---|---|
+| `url` | — | The engine's root URL. **Setting it is what turns the remote worker on.** |
+| `transport` | `http` | `http` (long-polling). `sse`, `websocket`, `grpc` are planned and fail at startup today. |
+| `api-key` | — | The worker credential: one of the engine's `workflow.workers.http.api-keys` (or its `workflow.message-api.api-key`). |
+| `api-key-header` | `X-Api-Key` | The header the key travels in. |
+| `headers.<name>` | — | Extra headers on every request — a gateway's or proxy's own key in front of the engine, say. |
+| `api-path` | `/workflow/api/workers` | Where the worker API is under `url`, for a gateway that remaps it. |
+| `topics` | the topics of the `TaskRegistration`s | The step topics to serve; required when no registration declares one. |
+| `worker-id` | host name + random suffix | How the engine names this worker on leases and in logs. |
+| `concurrency` | `4` | Tasks run at once; the worker only asks for as many as it has free. |
+| `wait` | `20s` | How long one long-poll waits (capped by the engine's `max-wait`). Keep it under your proxies' read timeout. |
+| `lease` | `60s` | How long a task is the worker's without a heartbeat (capped by `max-lease`). |
+| `heartbeat-interval` | a third of `lease` | How often a running task's lease is extended. |
+| `backoff-initial` / `backoff-max` | `500ms` / `30s` | Back-off, with jitter, while the engine cannot be reached. |
+| `reply-attempts` | `10` | How many times a reply is sent while the engine answers `503` or cannot be reached. |
+| `shutdown-grace` | `30s` | How long stopping waits for running tasks. |
+| `connect-timeout` / `request-timeout` | `10s` / `30s` | HTTP timeouts (the long-poll gets `wait` + `request-timeout`). |
+| `enabled` | `true` | `false` keeps the configuration but does not start the worker. |
+
+Delivery guarantees (the same for every remote transport; see the
+[HTTP worker API](/reference/http-worker-api/#guarantees)):
+
+- **The engine's queue is the source of truth.** A task stays in the engine's durable queue until this
+  worker's `complete` or `fail` for the current attempt removes it; being handed out only *leases* it.
+- **A lost worker is an expired lease.** If the worker dies, hangs or loses the network, nothing is
+  reported: the lease runs out and the engine hands the task to the next worker that asks. Delivery is
+  therefore **at least once** — make handlers idempotent, keyed by `TaskContext.taskExecutionId()`
+  (stable across redeliveries and retries).
+- **First reply wins.** A second reply for the same attempt finds the task gone (`404`); a reply for an
+  attempt the engine replaced (retry, timeout, restart) is refused (`409 STALE_ATTEMPT`). The worker drops
+  both without retrying, and the process never sees them.
+- **Flow control.** The worker only asks for as many tasks as it has free slots (`concurrency`), so tasks
+  never pile up leased behind a busy worker: what it did not ask for stays available to the others.
+- **No worker running.** Tasks wait in the queue and their steps stay `PENDING`; nothing fails by itself.
+  A step `timeout` still applies end to end (and its `retries`). Watch `eventconductor.workers.http.*`
+  (queue size and age, waiting activations) and `eventconductor.steps.stalled` for steps without a timeout.
+- **Several workers on one topic** are competing consumers: each task is leased to one worker at a time,
+  on any node of the engine. Scale by adding instances.
+- **Shutdown never acknowledges unfinished work** (below): a task interrupted past the grace sends nothing,
+  not even a failure, and is redelivered when its lease expires.
+
+How it behaves:
+
+- **Concurrency and leases.** It asks for as many tasks as it has free slots, runs each through the shared
+  dispatcher, and extends the lease of every running task every `heartbeat-interval`; `TaskContext.progress(...)`
+  extends it at once.
+- **Cancellation.** A heartbeat that finds the task cancelled (or its lease lost to another worker) flags it:
+  `TaskContext.isCancelled()` turns true and nothing is reported for it.
+- **The engine is down.** At startup or later, the worker keeps trying with exponential back-off and logs when it
+  loses the engine and when it reaches it again; a reply the engine cannot take (`503`, a network error) is
+  retried while the lease is kept alive, and one that never gets through is left to the lease, which expires and
+  redelivers the task. Delivery is at least once: make handlers idempotent.
+- **Shutdown.** Stopping the application stops asking for tasks, lets running ones finish for `shutdown-grace`
+  (still heartbeating them and sending their replies), then interrupts the rest without reporting anything for
+  them — their leases expire and another worker gets them, without spending a retry.
+- **Sensitive variables** arrive sealed, as to a Kafka worker: with the engine's keys
+  (`workflow.encryption.keys.*`) the worker opens them for the handler and seals its answer.
+- **Not carried over HTTP:** the engine's trace context (the handler's span starts a new trace) and variables
+  reported *with a failure* (`TaskFailure.reporting(...)`, e.g. `__usage`), which the HTTP `fail` call has no
+  field for. Unhandled tasks follow `eventconductor.worker.strict` as elsewhere; with the default (`false`) a task
+  of a served topic that no handler resolves is left to its lease and redelivered, so prefer `strict=true` here.
 
 ### What the runtime adds to your application
 

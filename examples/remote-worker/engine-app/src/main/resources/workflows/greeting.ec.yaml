@@ -1,0 +1,18 @@
+id: greeting
+name: Greeting
+steps:
+  - id: start
+    type: START
+    name: Start
+
+  - id: greet                 # served by the "greet" task handler (GreetingTasks), wherever it runs
+    type: ACTION
+    name: Greet
+    topic: greetings
+    retries: 2
+    preconditionStepId: start
+
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: greet

@@ -443,6 +443,15 @@ Serve the tasks of some topics to workers in any language that long-poll `/workf
 
 With `workflow.persistence=jpa` the queue is the `http_task` table (migration `V50`), shared by every node; in memory mode it is in the heap.
 
+### Remote worker (`eventconductor.worker.remote.*`, in whatever runs `worker-remote`)
+
+The worker side of the table above: a Spring Boot application with `worker-remote` serves its
+`TaskRegistration`s to the engine over HTTP. `url` turns it on; `api-key` (in `api-key-header`, default
+`X-Api-Key`), `headers.*`, `topics` (default: the registrations' topics), `concurrency` (`4`), `wait`
+(`20s`), `lease` (`60s`), `heartbeat-interval` (a third of the lease), `backoff-initial`/`backoff-max`
+(`500ms`/`30s`), `reply-attempts` (`10`), `shutdown-grace` (`30s`), `transport` (`http`). Every property,
+with its meaning, in [Implementing Workers → Remote worker](/guides/workers/#remote-worker-worker-remote).
+
 ### Flow control and worker rate limits (`workflow.flow-control.*`, `workflow.workers.rate-limits.*`)
 
 See [Flow control](/guides/flow-control/).
