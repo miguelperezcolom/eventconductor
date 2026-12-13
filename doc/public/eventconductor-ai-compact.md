@@ -28,7 +28,9 @@ Spring Boot 4.1, Java 21. Full reference: `eventconductor-ai-full.md`. Examples 
     <executions><execution><goals><goal>validate</goal></goals></execution></executions></plugin>
 </plugins></build>
 ```
-Add only what you use: `spring-boot-starter-webmvc` (serve REST/UI/MCP — optional in the engine),
+The engine brings `spring-boot-starter-webmvc` (REST/UI/MCP are served; `spring.main.web-application-type=none`
+for no server). Add only what you use: `spring-boot-starter-data-jpa` + a database (`workflow.persistence=jpa`, also
+needed by the admin console),
 `forms-engine` (USER_TASK), `rule-engine`/`rule-runtime` (RULE), `worker-embedded` (typed `TaskHandler`s
 in-process; also serves PUBLISH_EVENT), `worker-http` + `worker-embedded` (HTTP_CALL in-process), `worker-llm` +
 `worker-embedded` + `spring-ai-anthropic`/`spring-ai-openai` (LLM_CALL) — or `builtin-workers` (all built-in

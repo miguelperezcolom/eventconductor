@@ -3,13 +3,10 @@ package io.mateu.workflow.infra.in.scheduler;
 import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.services.ProcessRetentionService;
 import io.mateu.workflow.infra.config.ProcessRetentionProperties;
-import io.mateu.workflow.infra.out.persistence.DbLockDialect;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -41,8 +38,8 @@ public class ProcessRetentionJob implements SchedulerPass {
 
     final ProcessRetentionService service;
     final ProcessRetentionProperties properties;
-    final ObjectProvider<JdbcTemplate> jdbcTemplate;
-    final ObjectProvider<DbLockDialect> dbLockDialect;
+    /** One node at a time on a shared database; {@link SchedulerLock#LOCAL} when there is none. */
+    final ObjectProvider<SchedulerLock> lock;
 
     private ScheduledExecutorService purger;
 
@@ -50,11 +47,10 @@ public class ProcessRetentionJob implements SchedulerPass {
     boolean background = true;
 
     public ProcessRetentionJob(ProcessRetentionService service, ProcessRetentionProperties properties,
-                               ObjectProvider<JdbcTemplate> jdbcTemplate, ObjectProvider<DbLockDialect> dbLockDialect) {
+                               ObjectProvider<SchedulerLock> lock) {
         this.service = service;
         this.properties = properties;
-        this.jdbcTemplate = jdbcTemplate;
-        this.dbLockDialect = dbLockDialect;
+        this.lock = lock;
     }
 
     @PostConstruct
@@ -88,23 +84,8 @@ public class ProcessRetentionJob implements SchedulerPass {
 
     void purgeQuietly() {
         try {
-            var jdbc = jdbcTemplate.getIfAvailable();
-            var dialect = dbLockDialect.getIfAvailable();
-            if (jdbc == null || dialect == null) {
-                purgeOnce();
-                return;
-            }
-            jdbc.execute((ConnectionCallback<Void>) con -> {
-                if (!dialect.tryLock(con, LOCK_ID)) {
-                    return null; // another pod is purging
-                }
-                try {
-                    purgeOnce();
-                } finally {
-                    dialect.unlock(con, LOCK_ID);
-                }
-                return null;
-            });
+            // Another pod holding the lock is purging: nothing to do here this time.
+            lock().runExclusively(LOCK_ID, this::purgeOnce);
         } catch (Exception e) {
             log.warn("Process retention pass failed, will try again next interval", e);
         }
@@ -119,23 +100,13 @@ public class ProcessRetentionJob implements SchedulerPass {
         if (!properties.getPurge().isEnabled()) {
             return 0;
         }
-        var purged = new java.util.concurrent.atomic.AtomicInteger();
-        var jdbc = jdbcTemplate.getIfAvailable();
-        var dialect = dbLockDialect.getIfAvailable();
-        if (jdbc == null || dialect == null) {
-            return (int) purgeOnce().total();
-        }
-        jdbc.execute((ConnectionCallback<Void>) con -> {
-            if (dialect.tryLock(con, LOCK_ID)) {
-                try {
-                    purged.set((int) purgeOnce().total());
-                } finally {
-                    dialect.unlock(con, LOCK_ID);
-                }
-            }
-            return null;
-        });
-        return purged.get();
+        var purged = new int[1];
+        lock().runExclusively(LOCK_ID, () -> purged[0] = (int) purgeOnce().total());
+        return purged[0];
+    }
+
+    private SchedulerLock lock() {
+        return lock.getIfAvailable(() -> SchedulerLock.LOCAL);
     }
 
     /** One pass, logged when it deleted or kept anything. */

@@ -5,6 +5,7 @@ import io.mateu.workflow.application.services.ProcessRetentionService;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.infra.config.ProcessRetentionProperties;
 import io.mateu.workflow.infra.out.persistence.DbLockDialect;
+import io.mateu.workflow.infra.out.persistence.JdbcSchedulerLock;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,8 +35,7 @@ class ProcessRetentionJobTest {
 
     ProcessRetentionJob job() {
         when(service.policy()).thenReturn(ProcessRetentionPolicy.of(properties));
-        return new ProcessRetentionJob(service, properties,
-                beans.getBeanProvider(JdbcTemplate.class), beans.getBeanProvider(DbLockDialect.class));
+        return new ProcessRetentionJob(service, properties, beans.getBeanProvider(SchedulerLock.class));
     }
 
     static ProcessRetentionService.PurgeReport report(int purged, int kept) {
@@ -85,8 +85,11 @@ class ProcessRetentionJobTest {
         var database = new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2).generateUniqueName(true).build();
         try {
             var dialect = mock(DbLockDialect.class);
-            beans.addBean("jdbc", new JdbcTemplate(database));
-            beans.addBean("dialect", dialect);
+            var jdbcBeans = new StaticListableBeanFactory();
+            jdbcBeans.addBean("jdbc", new JdbcTemplate(database));
+            jdbcBeans.addBean("dialect", dialect);
+            beans.addBean("schedulerLock", new JdbcSchedulerLock(jdbcBeans.getBeanProvider(JdbcTemplate.class),
+                    jdbcBeans.getBeanProvider(DbLockDialect.class)));
             when(service.purgeDue(any())).thenReturn(report(1, 0));
             var job = job();
 

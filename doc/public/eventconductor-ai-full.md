@@ -29,7 +29,7 @@ or BOM: a project is a Spring Boot app with these dependencies.
 
 | Add | When |
 |---|---|
-| `org.springframework.boot:spring-boot-starter-webmvc` | to serve the REST API, admin UI or MCP (optional in workflow-engine) |
+| `org.springframework.boot:spring-boot-starter-data-jpa` + a database | `workflow.persistence=jpa`; also what the admin console needs (it reads the engine's tables). `spring-boot-starter-webmvc` is not on this list: workflow-engine brings it (since after 2.48.1) |
 | `forms-engine` | `USER_TASK` steps (forms, task inbox) |
 | `rule-engine` / `rule-runtime` | `RULE` steps |
 | `worker-embedded` | typed `TaskHandler`s in the engine's JVM (needed for the built-in tasks below when embedded; brings `worker-events`, which serves `PUBLISH_EVENT`) |
@@ -1100,7 +1100,7 @@ There is no start-process tool: start over REST, with a trigger (`publishInbound
 - Both go through ports with no-op defaults (`WorkflowMetrics`, `WorkflowTracing`), so the engine
   libraries run with no observability dependencies at all.
 
-## 15. Minimal fully-embedded example (needs `spring-boot-starter-webmvc` only to serve HTTP)
+## 15. Minimal fully-embedded example (`workflow-engine` is the only dependency; see `examples/empty-embedded`)
 
 `src/main/resources/application.properties`:
 ```properties
@@ -1117,6 +1117,16 @@ workflow.persistence=memory
 ```
 Application:
 ```java
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.autoconfigure.WorkflowEmbeddedApplication;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the command's Variable, not io.mateu.workflow.dtos.Variable
+import org.springframework.boot.SpringApplication;
+import org.springframework.context.annotation.Bean;
+import java.util.List;
+
 @WorkflowEmbeddedApplication
 public class App {
     public static void main(String[] a) { SpringApplication.run(App.class, a); }

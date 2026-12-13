@@ -16,9 +16,11 @@ mvn spring-boot:run          # app from the eventconductor-scaffold skill; port 
 ```
 - Local access: `workflow.message-api.allow-anonymous=true` (or `workflow.message-api.api-key=dev-key`
   and send `X-Api-Key: dev-key`). Without either, `/workflow/api/**` answers 401 and `/_workflow` 403.
-- The REST API, UI and MCP need `spring-boot-starter-webmvc` on the classpath.
+- The engine brings `spring-boot-starter-webmvc` itself (a regular dependency after 2.48.1), so the REST API is
+  served with no extra dependency; `spring.main.web-application-type=none` runs it without a server.
 - Admin UI: `http://localhost:8080/_workflow` (needs the UI layer: a `@SpringBootApplication` under
-  `io.mateu.workflow`, or `@EnableWorkflowUi` + your own Mateu UI mounting `WorkflowMenu`).
+  `io.mateu.workflow`, or `@EnableWorkflowUi`; and `workflow.persistence=jpa` + `spring-boot-starter-data-jpa`,
+  since the console reads the engine's tables).
 
 Start and inspect a process:
 ```bash

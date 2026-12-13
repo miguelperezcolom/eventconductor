@@ -66,7 +66,7 @@ Add only what you use:
 
 | You use | Add |
 |---|---|
-| the REST API, admin UI or MCP (anything over HTTP) | `org.springframework.boot:spring-boot-starter-webmvc` (optional in workflow-engine) |
+| the admin UI | `workflow.persistence=jpa` + `org.springframework.boot:spring-boot-starter-data-jpa` + a database, and `@EnableWorkflowUi` (the REST API needs nothing: workflow-engine brings `spring-boot-starter-webmvc`) |
 | `USER_TASK` (forms, task inbox) | `io.mateu.workflow:forms-engine` |
 | `RULE` steps | `io.mateu.workflow:rule-engine` (catalog) and/or `rule-runtime` |
 | `HTTP_CALL` / `LLM_CALL` / `PUBLISH_EVENT` in-process (simplest) | `io.mateu.workflow:builtin-workers` (= worker-embedded + worker-events + worker-http + worker-llm; LLM_CALL still needs a Spring AI provider). `PUBLISH_EVENT` needs `worker-embedded` (which brings worker-events) or `builtin-workers`, or a hand-written `EmbeddedTaskExecutor` that serves `publish-event@1` |
@@ -76,7 +76,9 @@ Add only what you use:
 | `workflow.persistence=jpa` | `org.flywaydb:flyway-core` (+ `flyway-database-postgresql`) and a JDBC driver |
 | `workflow.mode=kafka` + event `triggers` / `onEvent` | `io.mateu.workflow:inbound-events-kafka` |
 
-Without `spring-boot-starter-webmvc` the app is headless: processes run, nothing is served.
+The engine always brings Spring MVC and Tomcat; `spring.main.web-application-type=none` makes the app headless
+(processes run, nothing is served). No `EmbeddedTaskExecutor` bean is needed to start: an ACTION step then waits
+in `PENDING` with a log line saying how to serve it.
 
 ## 2. Main class
 
