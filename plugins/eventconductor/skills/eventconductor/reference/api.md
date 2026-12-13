@@ -10,6 +10,7 @@ import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
 
+// inject ProcessUpstreamEventUseCase (a controller, a listener, an ApplicationRunner, a @Scheduled…)
 processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(
     new ProcessCreationRequested("order-processing", "order-123",
         List.of(new Variable("amount", "99.90")))));
@@ -32,6 +33,53 @@ Live-process operations (`application.usecases.process.operate`): `SetProcessVar
 `reason` and `requestedBy`. Higher level: `io.mateu.workflow.application.services.ProcessOperationsService`
 (what REST/MCP use; `start(...)` honours `startPolicy`/`businessKeyPolicy`).
 
+## User tasks without forms-engine
+
+Embedded without `forms-engine`, a `USER_TASK` dispatches task `complete-form` that no handler takes, so it stays
+`PENDING` (the `No task handler registered for task 'complete-form'` warning is expected). Your own inbox lists and
+completes it — by **step execution id**, with the command's (domain) `Variable`:
+
+```java
+package com.example.greetings;
+
+import io.mateu.workflow.application.out.StepExecutionRepository;
+import io.mateu.workflow.application.usecases.process.operate.CompleteStepManuallyCommand;
+import io.mateu.workflow.application.usecases.process.operate.CompleteStepManuallyUseCase;
+import io.mateu.workflow.domain.aggregates.Variable;      // NOT io.mateu.workflow.dtos.Variable
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+class Inbox {
+    private final StepExecutionRepository steps;
+    private final CompleteStepManuallyUseCase complete;
+
+    Inbox(StepExecutionRepository steps, CompleteStepManuallyUseCase complete) {
+        this.steps = steps;
+        this.complete = complete;
+    }
+
+    @GetMapping("/tasks")
+    List<Map<String, String>> tasks() {
+        return steps.findPendingOrRunning().stream()
+                .filter(s -> "review".equals(s.getStepId()))                  // your USER_TASK step ids
+                .map(s -> Map.of("id", s.getId(), "process", s.getProcessId(), "step", s.getStepId()))
+                .toList();
+    }
+
+    @PostMapping("/tasks/{id}")
+    String answer(@PathVariable String id, @RequestParam boolean approved) {
+        var step = steps.findById(id).orElseThrow();
+        complete.handle(new CompleteStepManuallyCommand(step.getProcessId(), id,
+                List.of(new Variable("approved", String.valueOf(approved))), "answered in the inbox", "inbox"));
+        return "done";
+    }
+}
+```
+REST equivalent: `POST /workflow/api/processes/{id}/steps/{stepExecutionId}/complete {variables, reason}` ([operations.md](operations.md)). With forms-engine its task inbox does this.
+
 Synchronous invocation in code: `SyncInvocationService.start(...)` / `.await(...)`.
 Inbound domain events (embedded): `InboundEventService.receive(...)` or publish a Spring `InboundEvent`.
 
@@ -48,7 +96,7 @@ updateStepExecutionUseCase.handle(new UpdateStepExecutionCommand(
 
 Two `Variable` records exist: `io.mateu.workflow.dtos.Variable` (events: `TaskExecutionRequested`,
 `TaskStatusChanged`, `ProcessCreationRequested`) and `io.mateu.workflow.domain.aggregates.Variable`
-(`UpdateStepExecutionCommand`). Mixing them does not compile.
+(`UpdateStepExecutionCommand`, `CompleteStepManuallyCommand`). Mixing them does not compile.
 
 ## Reading state
 

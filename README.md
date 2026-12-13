@@ -328,9 +328,21 @@ workflow definitions and workers:
   generation. Paste it into Claude Projects, Cursor Rules, Gemini Gems, etc.
 - **[AI reference — full](doc/public/eventconductor-ai-full.md)** — the complete DSL,
   deployment modes, Kafka topics, full Java API, sagas, git-import, forms and MCP.
-- **Claude Code / Claude Agent SDK** — bundled skills under
-  [`.claude/skills/`](.claude/skills/) (`eventconductor`, `eventconductor-scaffold`,
-  `eventconductor-run`) auto-activate for EventConductor tasks.
+- **Claude Code plugin** — the `eventconductor` plugin bundles three skills that auto-activate
+  for EventConductor tasks: `eventconductor` (definitions, patterns, task handlers, testing,
+  operations), `eventconductor-scaffold` (a Spring Boot 4 project with the embedded engine,
+  tasks in their own module, a remote worker) and `eventconductor-run` (run and debug a
+  workflow locally, the app, the distributed stack). Install it in any project:
+
+  ```
+  /plugin marketplace add miguelperezcolom/eventconductor
+  /plugin install eventconductor@eventconductor
+  ```
+
+  (or in one step on Claude Code ≥ 2.1.275: `/plugin install eventconductor --marketplace miguelperezcolom/eventconductor`;
+  from a shell: `claude plugin marketplace add …` / `claude plugin install …`). The skills live in
+  [`plugins/eventconductor/skills/`](plugins/eventconductor/skills/); sessions inside this repo load
+  them through the `.claude/skills/` links. See *For AI assistants → Claude Code plugin* in the docs.
 - **[Workflow definition JSON Schema](modules/workflow-engine/src/main/resources/workflow-definition-schema.json)**
   — add it via `$schema` for editor autocomplete and validation of your definitions.
 

@@ -1,6 +1,6 @@
 ---
 name: eventconductor
-description: Design, test and operate business processes with EventConductor — the Java/Spring event-driven workflow & saga orchestration engine (io.mateu.workflow). Use when writing a workflow definition (YAML/JSON steps), choosing a step type or pattern (saga/compensation, human approval, HTTP integration, event-triggered flows, request/response, forEach fan-out, agents with tools, process updates), implementing workers (embedded, Kafka, HTTP/Python), testing definitions with the workflow-test kit, validating them with the Maven plugin, calling the engine over REST/MCP, or operating running processes (incidents, retries, batch operations, migration). Triggers on workflow-engine, WorkflowDefinition, EmbeddedTaskExecutor, UpdateStepExecutionUseCase, ProcessUpstreamEventUseCase, @EventConductorTest, WorkflowTestRuntime, eventconductor:validate, /workflow/api, START/ACTION/USER_TASK/RULE/TIMER/WAIT_FOR_MESSAGE/HTTP_CALL/LLM_CALL/AGENT_CALL/PUBLISH_EVENT/REPLY/CHOICE/FORK/JOIN/PROCESS/CONTINUE_AS_NEW steps, workflow.mode, workflow.persistence.
+description: Design, test and operate business processes with EventConductor — the Java/Spring event-driven workflow & saga orchestration engine (io.mateu.workflow, release 2.49). Use when writing a workflow definition (*.ec.yaml steps), choosing a step type or pattern (saga/compensation, human approval, HTTP integration, event-triggered flows, request/response, forEach fan-out, agents, step input/output mappings, process updates), implementing task handlers (TaskHandler + TaskRegistration, in their own module with worker-api, hosted by worker-embedded, worker-kafka or worker-remote over HTTP, or Python HTTP workers), testing definitions with the workflow-test kit (mocked or real handlers), running or debugging one locally with the workflow runner (Run / Debug Workflow Locally), validating with the Maven plugin, calling the engine over REST/MCP/Java, or operating running processes (incidents, retries, batch operations, migration). Triggers on workflow-engine, *.ec.yaml, TaskHandler, TaskRegistration, worker-api, worker-embedded, worker-remote, workflow-runner, eventconductor-runner, Run Workflow Locally, ProcessUpstreamEventUseCase, CompleteStepManuallyUseCase, @EventConductorTest, WorkflowTestRuntime, eventconductor:validate, /workflow/api, START/ACTION/USER_TASK/RULE/TIMER/WAIT_FOR_MESSAGE/HTTP_CALL/LLM_CALL/AGENT/TRANSFORM/PUBLISH_EVENT/REPLY/CHOICE/FORK/JOIN/PROCESS/CONTINUE_AS_NEW/END steps, workflow.mode, workflow.persistence.
 ---
 
 # EventConductor
@@ -10,32 +10,42 @@ them. The engine schedules steps, enforces retries/timeouts/deadlines and runs c
 **Business logic lives in stateless workers** (or in built-in steps: HTTP_CALL, LLM_CALL,
 PUBLISH_EVENT…). Never hand-roll a state machine, scheduler or retry loop — declare it on the step.
 
-Current release: **2.33.0** (`io.mateu.workflow:*`, Spring Boot 4.1, Java 21) — if Maven Central does not
-serve it yet, use the newest `<release>` in
-`https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml` (2.33-only
-features: `updates`, `startPolicy`, `businessKeyPolicy`, `CONTINUE_AS_NEW`, `priority`, rate limits).
+Current release: **2.49.0** (`io.mateu.workflow:*`, one version for every artifact; Spring Boot **4.2.x**,
+Java 21) — if Maven Central does not serve it yet, use the newest `<release>` in
+`https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`. 2.49-only: the
+engine starting with nothing but `workflow-engine` (no webmvc/spring-jdbc additions, no executor bean),
+`worker-remote`, the local runner's debugger and the IDE Run/Debug Locally actions.
 
 ## Workflow for a newcomer
 
-1. **Scaffold** the project → `eventconductor-scaffold` skill (pom, main class, properties).
-2. **Write the definition** in `src/main/resources/workflows/<id>.ec.yaml` → [patterns.md](reference/patterns.md) (copy-paste examples), [workflow-definitions.md](reference/workflow-definitions.md) (every field).
+1. **Scaffold** a Spring Boot 4 app with the embedded engine → `eventconductor-scaffold` skill (pom, main class,
+   properties, who starts processes, multi-module layout).
+2. **Write the definition** in `src/main/resources/workflows/<id>.ec.yaml` → [patterns.md](reference/patterns.md)
+   (copy-paste examples), [workflow-definitions.md](reference/workflow-definitions.md) (every field).
 3. **Validate** → `mvn eventconductor:validate` (also runs in `mvn verify`).
-4. **Test** with `workflow-test` (`@EventConductorTest`, mocks, `advanceTime`) → [testing.md](reference/testing.md).
-5. **Implement workers** → [workers.md](reference/workers.md).
-6. **Run** embedded or with docker-compose → `eventconductor-run` skill.
-7. **Call & operate** over REST/MCP/Java (start, messages, updates, incidents, batch, migration) → [operations.md](reference/operations.md), [api.md](reference/api.md).
-8. **Secure** it (API key, Spring Security, HTTP credentials, sensitive variables) → [security.md](reference/security.md).
-9. **Before shipping / upgrading** → [gotchas.md](reference/gotchas.md) (rules, validation errors, breaking changes, modes).
+4. **Try it without the app** → `java -jar eventconductor-runner-<v>.jar <file>.ec.yaml` or the IDE's
+   *Run / Debug Workflow Locally* → `eventconductor-run` skill.
+5. **Implement the ACTION steps** as `TaskHandler`s registered with `TaskRegistration` beans, in a module of their
+   own that depends on `worker-api` only → [workers.md](reference/workers.md).
+6. **Test** with `workflow-test` (`@EventConductorTest`: mocks, real handlers, a clock you move) →
+   [testing.md](reference/testing.md).
+7. **Run** the app (`mvn spring-boot:run`), then move handlers to a **remote worker** (`worker-remote`) or Kafka
+   (`worker-kafka`) without changing them → `eventconductor-run`, [workers.md](reference/workers.md).
+8. **Call & operate** over REST/MCP/Java (start, messages, user tasks, updates, incidents, batch, migration) →
+   [operations.md](reference/operations.md), [api.md](reference/api.md).
+9. **Secure** it (API key, Spring Security, HTTP credentials, sensitive variables) → [security.md](reference/security.md).
+10. **Before shipping / upgrading** → [gotchas.md](reference/gotchas.md) (traps, validation errors, breaking changes, modes).
 
 ## Which step type / pattern?
 
 | You want | Use |
 |---|---|
-| automated work in your code | `ACTION` (+ a worker; `topic` routes it, `task` names a contract) |
+| automated work in your code | `ACTION` + a `TaskHandler` registered under the step id (or `task:` contract id); `topic` routes it to Kafka / HTTP workers |
+| say exactly what a worker/form/rule/child gets and returns | step `input:` (name → template) / `output:` (name → JEXL over the result) on ACTION, USER_TASK, RULE, PROCESS |
 | call a REST API without a worker | `HTTP_CALL` (`http: {connection, path, …}`; embedded: needs `worker-http` or `builtin-workers`; kafka: the orchestrator serves it) |
 | classify / extract / summarize with a model | `LLM_CALL` (`llm: {connection, prompt, …}`; embedded: needs `worker-llm` or `builtin-workers` + a Spring AI provider; kafka: the orchestrator serves it) |
 | run a governed agent (tools, RAG, peers) published in the IA catalogue | `AGENT` (`agent: {ref, taskPrompt?, input?, outputVariable}`; the IA runtime serves `agent-calls`) |
-| human approval / data entry | `USER_TASK` (`formId`, `assignment`, `escalation`; forms-engine) |
+| human approval / data entry | `USER_TASK` (`formId`, `assignment`, `escalation`; forms-engine, or your own inbox with `CompleteStepManuallyUseCase` — [api.md](reference/api.md#user-tasks-without-forms-engine)) |
 | pick ONE branch by data | `CHOICE` + guarded `preconditions` links, converge with `JOIN joinType: XOR` |
 | run branches in parallel, then wait for all | `FORK` … `JOIN` (`preconditionStepIds` = branch ends) |
 | run only when a condition holds | `preconditions: [{stepId, expression, onFalse}]` or `preconditionExpression` |
@@ -101,16 +111,18 @@ steps:
 ## Non-negotiable rules
 
 - **Every step has `id`, `type` and `name`** (the schema requires `name`).
-- **Exactly one `START`; every other step needs a precondition** — except compensation steps
+- **At most one `START`; every other step needs a precondition** — except compensation steps
   and a `WAIT_FOR_MESSAGE` beginning a flow.
 - **Order is data flow, not array order.** A step runs when ALL its preconditions completed (and its
   guards hold); all eligible steps run concurrently. `parallel` is ignored.
 - **No precondition cycles** — use `repeat` / `loopBack`.
-- **One `END`**; funnel branches through a `JOIN` (`AND` after FORK, `XOR` after CHOICE).
+- **Reaching any `END` finishes the process** (what is still running is cancelled). Several ENDs are fine (one per
+  outcome); to continue after branches, merge them with a `JOIN` (`AND` after FORK, `XOR` after CHOICE).
 - **Variables are strings** (JSON text for structures); worker outputs merge into the process.
 - **Compensation steps declare no preconditions**; the step they undo sets `compensable: true`
   (`rollbackable` is the old spelling).
-- **Report worker results with `taskExecutionId`**, never the step id.
+- **Workers are `TaskHandler`s** found by step id (or `task:` id) — not one hand-written `EmbeddedTaskExecutor`;
+  delivery is at-least-once, so make them idempotent (key: `TaskContext.taskExecutionId()`).
 - **No secrets in definitions**: HTTP credentials via named profiles / `${secret:NAME}`, LLM keys in config.
 - **Secure by default**: the REST API needs `X-Api-Key`/Spring Security (401), the consoles need
   Spring Security (403); `workflow.message-api.allow-anonymous=true` only for local dev.

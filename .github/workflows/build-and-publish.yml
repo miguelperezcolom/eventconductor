@@ -41,6 +41,13 @@ jobs:
           APP_VERSION=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' charts/eventconductor/Chart.yaml)
           [ "$APP_VERSION" = "$RELEASE_VERSION" ] || { echo "::error file=charts/eventconductor/Chart.yaml::appVersion is '$APP_VERSION' but this release is '$RELEASE_VERSION'. Bump appVersion (and the chart version) in charts/eventconductor/Chart.yaml before releasing."; exit 1; }
 
+      - name: Check the Claude Code plugin's version matches the release
+        # A warning, not a gate: installed plugins only update when this version changes, so a stale one
+        # leaves users on the previous release's skills, but it should not hold an engine release back.
+        run: |
+          PLUGIN_VERSION=$(sed -n 's/^ *"version": *"\([^"]*\)".*$/\1/p' plugins/eventconductor/.claude-plugin/plugin.json)
+          [ "$PLUGIN_VERSION" = "$RELEASE_VERSION" ] || echo "::warning file=plugins/eventconductor/.claude-plugin/plugin.json::The Claude Code plugin is version '$PLUGIN_VERSION' but this release is '$RELEASE_VERSION'. Bump it (and review the skills) so installed plugins pick up the release."
+
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:

@@ -1,5 +1,45 @@
 # Gotchas, validation errors, upgrades, modes
 
+## Embedded app and Java API traps (2.49)
+
+- **Two `Variable` types.** `io.mateu.workflow.dtos.Variable` for events (`ProcessCreationRequested`,
+  `TaskExecutionRequested`); `io.mateu.workflow.domain.aggregates.Variable` for commands
+  (`UpdateStepExecutionCommand`, `CompleteStepManuallyCommand`, `SetProcessVariables…`). The wrong one does not compile.
+- **Package names an IDE will not guess**: `ProcessUpstreamEventUseCase` / `ProcessUpstreamEventCommand` in
+  `io.mateu.workflow.infra.in.async.processupstreamevent`; `ProcessCreationRequested` in
+  `io.mateu.workflow.dtos.events.integration`; `CompleteStepManuallyUseCase` / `Command` in
+  `io.mateu.workflow.application.usecases.process.operate`; `@WorkflowEmbeddedApplication` in
+  `io.mateu.workflow.autoconfigure`; `TaskHandler`, `TaskRegistration`, `TaskContext`, `TaskFailure` in
+  `io.mateu.workflow.worker.api`; the kit in `io.mateu.workflow.test`.
+- **`@SpringBootApplication` instead of `@WorkflowEmbeddedApplication`** in embedded mode → engine beans missing.
+  The annotation scans `io.mateu.workflow` and the app's own package only: `@Import` a tasks module's
+  `@Configuration` (or scan its package) or its handlers are never registered.
+- **`builtin-workers` is a pom** — declare it with `<type>pom</type>` or Maven cannot resolve it.
+- **USER_TASK without forms-engine** (embedded): the step dispatches task `complete-form`, worker-embedded logs
+  `No task handler registered for task 'complete-form'` (expected) and the step stays `PENDING` — that is how your
+  own inbox finds and completes it (`CompleteStepManuallyUseCase`, [api.md](api.md#user-tasks-without-forms-engine)).
+- **Completing a user task by `formId`** — tests (`completeUserTask`), the runner and `CompleteStepManuallyCommand`
+  take the **step** (step id in tests, step-execution id in the use case), not the form.
+- **Retries and TIMERs in a running app are not instant**: due steps are picked up by a scan every
+  `workflow.timeout-scan-interval-ms` (10 s) on top of the backoff (`workflow.retry.backoff-base-ms` 1 s ×2, max
+  60 s, ±20 % jitter), so an `HTTP_CALL` with `retries: 3` against a flaky service takes tens of seconds. For a
+  demo lower the scan (`workflow.timeout-scan-interval-ms=1000`); tests and the local runner skip time anyway.
+- **An `HTTP_CALL` to `localhost` by absolute `url`** is refused by the HTTP worker's SSRF guard: use a named
+  connection (`workflow.http.connections.<name>.base-url=http://localhost:8080/...`, `connection: <name>` + `path`).
+- **A topic routed to HTTP workers leaves the in-process handler**: with `workflow.workers.http.topics=greetings`
+  the embedded app no longer runs those steps itself; with no remote worker up they wait `PENDING` (by design).
+- **Spring Boot 4.2** is the supported line (4.2.0 tested); since 2.44 the engine's environment post-processors use
+  `org.springframework.boot.EnvironmentPostProcessor` — move your own off the removed `...boot.env` one.
+
+### Fixed in 2.49 (remove the workarounds)
+
+- `spring-boot-starter-webmvc` is a regular dependency of `workflow-engine`: no need to add it, and no
+  `FileNotFoundException: jakarta/servlet/Filter.class`. Headless: `spring.main.web-application-type=none`.
+- No `spring-jdbc` with `workflow.persistence=memory` (`TypeNotPresentException: JdbcTemplate` is gone).
+- No `EmbeddedTaskExecutor` bean required to start: without one, ACTION steps wait `PENDING` and a log line says
+  how to serve them.
+- Up to 2.48 keep those three workarounds (webmvc + spring-jdbc dependencies, a worker-embedded or executor bean).
+
 ## Definition mistakes
 
 - **Missing `name` on a step** — the schema requires `id`, `type` AND `name` on every step (the Maven
@@ -48,15 +88,16 @@
   `parent:<stepExecutionId>` — but inside an **inline body** (`steps:`) templates and guards read
   `${businessKey}` as the parent's. Under `forEach` a child also gets `as`/`indexAs`, the item read as
   structure in its templates (`${room.number}`).
-- **USER_TASK** needs forms-engine with the form loaded from `forms.directory-import.directories` or git —
+- **USER_TASK with forms-engine** needs the form loaded from `forms.directory-import.directories` or git —
   forms are NOT read from the classpath. Embedded: forms-engine in the same app takes the USER_TASK in
-  process (no broker, no StreamBridge; up to 2.39.0 the app failed to start). In tests, `completeUserTask`
-  needs no forms-engine (the kit sets `forms.embedded.serve-user-tasks=false` when it is there).
+  process. Without forms-engine, see the trap above. In tests, `completeUserTask` needs no forms-engine.
 - **Secrets in definitions** — literal HTTP credentials, `${secret:}` outside an inline `auth` block, or an
   LLM key in a definition fail validation.
-- **Embedded `topic`** — ignored; one `EmbeddedTaskExecutor` gets every task (no per-topic beans).
-  A hand-written executor also receives the built-in HTTP/LLM tasks — use `TaskHandler`s (worker-embedded) then.
-- **Reporting with `stepId`** instead of `taskExecutionId` silently does nothing.
+- **A hand-written `EmbeddedTaskExecutor`** replaces worker-embedded's: it receives every task (built-in HTTP/LLM/
+  PUBLISH_EVENT/`complete-form` too) and your `TaskHandler`s stop being called. Use `TaskRegistration`s.
+- **Reporting with `stepId`** instead of `taskExecutionId` (low-level API) silently does nothing.
+- **Non-idempotent handlers** — delivery is at-least-once (lease expiry, redelivery): key side effects on
+  `TaskContext.taskExecutionId()`.
 - **Throwing in a Kafka worker** instead of replying `ERROR` — use `WorkerReply.failed(…, reason)`.
 - **A paused definition still creates instances** (born `PAUSED`); `DISABLE` it to refuse them.
 
@@ -109,7 +150,7 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 Flyway migrations target PostgreSQL and H2; MariaDB/Oracle use `ddl-auto` and hand-made indexes.
 With jpa always add `flyway-core` (without it the engine warns and runs without indexes).
 
-## Kafka consumer behaviour (on main after 2.33.0 — #565, next release)
+## Kafka consumer behaviour (since 2.33.1)
 
 - A retryable failure (optimistic-lock conflict, deadlock, DB/broker away) is **redelivered with
   exponential back-off, without limit**, from the failed record; earlier records of the batch are
@@ -125,10 +166,15 @@ With jpa always add `flyway-core` (without it the engine warns and runs without 
 - Don't rewire the engine's bindings; if you do: `batch-mode=true` and a distinct group for
   `consumeUpstream-in-0` and `consumeOutbox-in-0`.
 
-## Breaking changes and upgrade notes (2.27 → 2.33)
+## Breaking changes and upgrade notes (2.27 → 2.49)
 
 | Version | What changed | Action |
 |---|---|---|
+| 2.49.0 | `workflow-engine` depends on `spring-boot-starter-webmvc` (no longer optional) | drop your own webmvc/spring-jdbc workarounds; `spring.main.web-application-type=none` for headless |
+| 2.44.0 | Spring Boot 4.2 + Spring Cloud 2026.0; `org.springframework.boot.env.EnvironmentPostProcessor` gone | move to Boot 4.2.x; re-register own post-processors under `org.springframework.boot.EnvironmentPostProcessor` |
+| 2.42.0 | `WebhookProvider` → `WebhookDeliveryProvider` | rename in custom webhook providers |
+| 2.35.0 | `PUBLISH_EVENT` is a task (`publish-event@1`) | hand-written `EmbeddedTaskExecutor`s must serve it — or use worker-embedded |
+| 2.34.0 | `AGENT_CALL` removed | use `AGENT` (`agent: {ref, …}`) |
 | 2.27.0 | `${secret:NAME}` resolves only from `workflow.http.secrets.<NAME>` | list secrets, or `workflow.http.secrets-from-environment=true` |
 | 2.27.0 | `/workflow/api/**` refuses anonymous (401) | `workflow.message-api.api-key` / Spring Security / `allow-anonymous=true` (dev); webhook gateway `rest` transport needs `ENGINE_API_KEY` |
 | 2.27.0 | migrations V43 (analytics), V44 (outbox index, not concurrent) | with `workflow.analytics.rollup=true` stop all 2.26 pods first (Recreate); big outbox: pre-create `idx_outbox_key_status_ts` |
