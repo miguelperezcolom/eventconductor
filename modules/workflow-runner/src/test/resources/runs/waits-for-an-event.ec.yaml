@@ -1,0 +1,11 @@
+id: waits-for-an-event
+name: Waits for a message no one sends, with no deadline
+steps:
+  - { id: start, type: START, name: Start }
+  - id: wait
+    type: WAIT_FOR_MESSAGE
+    name: Wait forever
+    preconditionStepId: start
+    messageName: never
+    correlationExpression: businessKey
+  - { id: end, type: END, name: End, preconditionStepId: wait }
