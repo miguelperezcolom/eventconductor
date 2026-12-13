@@ -73,6 +73,24 @@ public final class WorkflowTestRuntime {
 
     // ---------------------------------------------------------------- lifecycle (the extension's)
 
+    /**
+     * For a program that drives the runtime itself rather than a JUnit test — the local runner
+     * ({@code workflow-runner}): installs the clock and forgets every mock, as each test begins. A test never
+     * calls it; {@link EventConductorTest} does.
+     */
+    public void begin() {
+        beginTest();
+    }
+
+    /**
+     * Whether an {@code HTTP_CALL}, {@code LLM_CALL} or {@code AGENT} step that nothing stubs reaches its real
+     * handler — the network, a model — instead of failing. Off in a test, where nothing leaves the JVM; the local
+     * runner turns it on, so a run behaves as the workflow does in production except where it is stubbed.
+     */
+    public void liveCalls(boolean live) {
+        executor.live(live);
+    }
+
     /** Called before each test: installs the clock, forgets the previous test's mocks, catches up. */
     void beginTest() {
         EngineClock.set(clock);
@@ -213,6 +231,11 @@ public final class WorkflowTestRuntime {
         return handle(process);
     }
 
+    /** The process with this id — a child a PROCESS step started, the process a {@link WaitingTask} belongs to. */
+    public TestProcess processById(String id) {
+        return handle(processState(id));
+    }
+
     /** Every process of {@code definitionId}, oldest first — what a cron schedule or a trigger started. */
     public List<TestProcess> processes(String definitionId) {
         return repository(ProcessRepository.class).findAll().stream()
@@ -276,6 +299,17 @@ public final class WorkflowTestRuntime {
         }
         clock.advanceTo(target);
         runUntilIdle();
+    }
+
+    /**
+     * The next moment something falls due — a TIMER, a step timeout, a retry backoff, a debounce window — with no
+     * limit on how far ahead; empty when nothing is scheduled at all, so only an outside event (a task answered, a
+     * message, an event) can move the engine on. {@link #advanceTimeTo(LocalDateTime)} to it lets it happen.
+     */
+    public java.util.Optional<LocalDateTime> nextDueMoment() {
+        runUntilIdle();
+        var next = nextDueMoment(clock.instant().plus(Duration.ofDays(365L * 1000)));
+        return java.util.Optional.ofNullable(next).map(moment -> LocalDateTime.ofInstant(moment, clock.getZone()));
     }
 
     /** The earliest moment after now and not after {@code target} at which something is due. */
@@ -560,6 +594,26 @@ public final class WorkflowTestRuntime {
         return context.getBean(io.mateu.workflow.application.aiusage.AiUsageService.class).usageOf(process.id());
     }
 
+    /** The tasks dispatched and not answered yet (USER_TASKs, tasks nothing serves), oldest first. */
+    public List<WaitingTask> waitingTasks() {
+        return executor.parked().stream().map(request -> new WaitingTask(request.processId(),
+                request.workflowDefinitionId(), request.stepId(), request.taskId(), request.attempt(),
+                variablesOf(request))).toList();
+    }
+
+    /** {@link #waitingTasks()} of one process. */
+    public List<WaitingTask> waitingTasks(TestProcess process) {
+        return waitingTasks().stream().filter(task -> process.id().equals(task.processId())).toList();
+    }
+
+    private static Map<String, String> variablesOf(io.mateu.workflow.dtos.events.integration.TaskExecutionRequested request) {
+        var variables = new java.util.LinkedHashMap<String, String>();
+        if (request.variables() != null) {
+            request.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
+        }
+        return variables;
+    }
+
     /** Every task dispatch the kit intercepted during this test, in order. */
     public List<TaskInvocation> invocations() {
         return executor.invocations();
@@ -578,6 +632,23 @@ public final class WorkflowTestRuntime {
      */
     public TestProcess run(Scenario scenario) {
         return new ScenarioRunner(this, scenario).run();
+    }
+
+    /**
+     * A {@link Scenario} up to its expectations: its stubs set, its process started, its {@code then} actions
+     * played. For a program that goes on with the process itself — the local runner answers what is left and only
+     * then {@link #checkExpectations checks} — rather than a test, which uses {@link #run(Scenario)}.
+     */
+    public TestProcess startScenario(Scenario scenario) {
+        var runner = new ScenarioRunner(this, scenario);
+        var process = runner.arrangeAndStart();
+        runner.play(process);
+        return process;
+    }
+
+    /** Checks a {@link Scenario}'s {@code expect} against {@code process}, throwing an {@link AssertionError} when one does not hold. */
+    public void checkExpectations(Scenario scenario, TestProcess process) {
+        new ScenarioRunner(this, scenario).expect(process);
     }
 
     /**

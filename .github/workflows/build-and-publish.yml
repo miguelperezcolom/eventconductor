@@ -295,3 +295,17 @@ jobs:
           cp "$jar" "$RUNNER_TEMP/$name"
           (cd "$RUNNER_TEMP" && sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" --clobber
+
+      # The local runner (modules/workflow-runner): runs one workflow in a process of its own and exits, as an
+      # IDE's Run does with a main class. The plugins download it like the dev engine, checked by its SHA-256.
+      - name: Attach the local runner jar to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          jar=$(ls modules/workflow-runner/target/workflow-runner-*-exec.jar | head -1)
+          [ -n "$jar" ] || { echo "::error::modules/workflow-runner produced no executable jar"; exit 1; }
+          name="eventconductor-runner-${RELEASE_VERSION}.jar"
+          cp "$jar" "$RUNNER_TEMP/$name"
+          (cd "$RUNNER_TEMP" && sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" --clobber

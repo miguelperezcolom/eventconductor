@@ -1,0 +1,29 @@
+# No id: a run derives it from the file name, as an import does ("approval").
+name: A manager approves, then a day later the requester is told
+steps:
+  - { id: start, type: START, name: Request received }
+  - id: approve
+    type: USER_TASK
+    name: Approve the request
+    formId: approval-form
+    preconditionStepId: start
+  - id: decision
+    type: CHOICE
+    name: Approved?
+    preconditionStepId: approve
+  - id: wait-a-day
+    type: TIMER
+    name: Wait a day
+    duration: P1D
+    preconditions:
+      - { stepId: decision, expression: "approved == true" }
+  - id: notify
+    type: ACTION
+    name: Tell the requester
+    preconditionStepId: wait-a-day
+  - id: rejected
+    type: END
+    name: Rejected
+    preconditions:
+      - { stepId: decision, expression: "approved != true" }
+  - { id: done, type: END, name: Done, preconditionStepId: notify }
