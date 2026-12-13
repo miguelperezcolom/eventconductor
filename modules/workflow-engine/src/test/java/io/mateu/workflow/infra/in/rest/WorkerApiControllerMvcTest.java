@@ -43,7 +43,10 @@ class WorkerApiControllerMvcTest {
     static final ObjectMapper JSON = new ObjectMapper();
 
     InMemoryHttpTaskQueue queue = new InMemoryHttpTaskQueue();
+    /** The worker's replies, as the engine gets them. */
     List<DomainEvent> published = new ArrayList<>();
+    /** What activations reported (2.49): RUNNING for the holder, a redelivery's log line before it. */
+    List<DomainEvent> reports = java.util.Collections.synchronizedList(new ArrayList<>());
     boolean engineDown;
     HttpTaskSignal signal = new HttpTaskSignal();
     HttpTaskInbox inbox = new HttpTaskInbox(queue, signal, HttpWorkerMetrics.none(), Clock.systemUTC());
@@ -51,8 +54,13 @@ class WorkerApiControllerMvcTest {
         if (engineDown) {
             throw new IllegalStateException("down");
         }
-        published.add(event);
+        (isActivationReport(event) ? reports : published).add(event);
     }, HttpWorkerMetrics.none(), Clock.systemUTC());
+
+    static boolean isActivationReport(DomainEvent event) {
+        return event instanceof TaskStatusChanged changed && changed.status() == TaskStatus.RUNNING
+                || event instanceof TaskLogEmitted line && line.message().startsWith("Task redelivered to worker");
+    }
     HttpWorkersProperties properties = new HttpWorkersProperties();
     MessageApiProperties apiProperties = new MessageApiProperties();
     HttpTaskWaiters waiters;
@@ -281,5 +289,77 @@ class WorkerApiControllerMvcTest {
 
         apiProperties.setAllowAnonymous(true);
         assertThat(activate(null, "w", 0).path("tasks")).isEmpty();
+    }
+
+    // --- 2.49: what an activation tells the engine ---
+
+    private JsonNode activateWithLease(String workerId, long leaseMs) throws Exception {
+        var result = call("/activate", WORKER_KEY, "{\"workerId\": \"" + workerId + "\", \"topics\": [\"payments\"],"
+                + " \"maxTasks\": 1, \"leaseMs\": " + leaseMs + ", \"waitMs\": 2000}");
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        return json(result).path("tasks").get(0);
+    }
+
+    @Test
+    void activateReportsRunningLeaseExpiryRedeliversToANewHolderAndOnlyTheFirstReplyCounts() throws Exception {
+        dispatch("se-1", 1);
+
+        // Activate: the engine hears RUNNING on py-1, for this dispatch.
+        var first = activateWithLease("py-1", 1_000);
+        assertThat(first.path("delivery").asInt()).isEqualTo(1);
+        assertThat(reports).singleElement().isInstanceOfSatisfying(TaskStatusChanged.class, running -> {
+            assertThat(running.status()).isEqualTo(TaskStatus.RUNNING);
+            assertThat(running.workerId()).isEqualTo("py-1");
+            assertThat(running.attempt()).isEqualTo(1);
+            assertThat(running.processId()).isEqualTo("p-se-1");
+        });
+
+        // The lease (the 1 s minimum) runs out without a heartbeat: the task goes back to the queue,
+        // and nothing is reported until somebody takes it.
+        Thread.sleep(1_100);
+        assertThat(reports).hasSize(1);
+        var second = activateWithLease("py-2", 30_000);
+        assertThat(second.path("id").asText()).isEqualTo("se-1");
+        assertThat(second.path("delivery").asInt()).isEqualTo(2);
+        assertThat(reports).hasSize(3);
+        assertThat(((TaskLogEmitted) reports.get(1)).message()).startsWith("Task redelivered to worker py-2 (delivery 2)");
+        assertThat(((TaskStatusChanged) reports.get(2)).workerId()).isEqualTo("py-2");
+
+        // The first worker lost its lease: its heartbeat says so.
+        var lost = call("/tasks/se-1/heartbeat", WORKER_KEY,
+                "{\"leaseToken\": \"" + first.path("leaseToken").asText() + "\"}");
+        assertThat(lost.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(lost).path("reason").asText()).isEqualTo("LEASE_LOST");
+
+        // The new holder completes: the engine gets COMPLETED, after the RUNNING reports.
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1, \"variables\": {\"by\": \"py-2\"}}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(published).singleElement().isInstanceOfSatisfying(TaskStatusChanged.class,
+                reply -> assertThat(reply.status()).isEqualTo(TaskStatus.COMPLETED));
+
+        // The first worker's late reply finds the task answered, as before.
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1, \"variables\": {\"by\": \"py-1\"}}")
+                .getResponse().getStatus()).isEqualTo(404);
+        assertThat(published).hasSize(1);
+        assertThat(reports).as("replies report nothing more").hasSize(3);
+    }
+
+    @Test
+    void afterARedeliveryAReplyForAReplacedDispatchIsStill409() throws Exception {
+        dispatch("se-1", 1);
+        activateWithLease("py-1", 1_000);
+        Thread.sleep(1_100);
+        activateWithLease("py-2", 30_000);
+        dispatch("se-1", 2); // the step timed out and was dispatched again
+
+        var stale = call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1}");
+        assertThat(stale.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(stale).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
+        assertThat(published).isEmpty();
+
+        var third = activateWithLease("py-3", 30_000);
+        assertThat(third.path("attempt").asInt()).isEqualTo(2);
+        assertThat(((TaskStatusChanged) reports.getLast()).attempt()).isEqualTo(2);
+        assertThat(((TaskStatusChanged) reports.getLast()).workerId()).isEqualTo("py-3");
     }
 }

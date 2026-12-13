@@ -141,7 +141,7 @@ public final class ProcessApi {
                     + " review; its process is PAUSED), AWAITING_RETRY, COMPLETED, ERROR, TIMEOUT or CANCELLED.")
             String status,
             @Schema(description = "Position in the process.") long order,
-            @Schema(description = "Worker that ran it, when one did.") String workerId,
+            @Schema(description = "Worker that holds or ran it, when one says: an HTTP worker's activation names it (2.49), and a redelivery replaces it.") String workerId,
             @Schema(description = "Attempts made so far.") int attemptCount,
             String startedAt,
             String finishedAt,

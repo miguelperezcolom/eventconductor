@@ -20,6 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.CANCELLED;
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.INVALID;
@@ -51,9 +56,23 @@ import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason
  *
  * <p><b>Order.</b> The reply is published first and the task removed after, so a reply the engine
  * would not take leaves the task where it was (503, the worker retries) rather than lost.
+ *
+ * <p><b>Activation is RUNNING (2.49).</b> Leasing a task reports it {@link TaskStatus#RUNNING} for the
+ * worker that took it — the very {@link TaskStatusChanged} a Kafka worker sends when it starts, with
+ * the dispatch's {@code attempt} and the {@code workerId}, so the console shows the step running and
+ * on whom. A redelivery (a lease that expired, or was given back, and was taken again) first logs
+ * {@code "Task redelivered to worker … (delivery n)"} on the step, then reports RUNNING for the new
+ * holder. A lease that expires does not take the step back to PENDING: nothing watches for the
+ * moment it expires (the task simply becomes claimable again), and PENDING/RUNNING are the same to
+ * every rule that decides anything — timeouts count from the step's start, the stalled-step report
+ * and cancellation take both — so the step stays RUNNING, naming its last holder, until a worker
+ * takes it again or the step ends. The reports go through the engine's own path, so an attempt the
+ * engine has replaced, or a step that already ended (the worker answered first), drops them there.
+ * They are sent off the dispatcher thread ({@code reports}): an activation never waits on the engine,
+ * and a report the engine could not take is logged and lost — it is visibility, never the outcome.
  */
 @Slf4j
-public class HttpTaskService {
+public class HttpTaskService implements AutoCloseable {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -61,13 +80,62 @@ public class HttpTaskService {
     private final UpstreamEventPublisher upstream;
     private final HttpWorkerMetrics metrics;
     private final Clock clock;
+    private final Executor reports;
 
+    /** Reports activations on the calling thread: for tests and hand-built services. */
     public HttpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
                            Clock clock) {
+        this(queue, upstream, metrics, clock, Runnable::run);
+    }
+
+    /**
+     * @param reports where activations are reported to the engine (RUNNING); production passes
+     *                {@link #reportExecutor()}, so the long-poll dispatcher never waits on the engine
+     */
+    public HttpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
+                           Clock clock, Executor reports) {
         this.queue = queue;
         this.upstream = upstream;
         this.metrics = metrics;
         this.clock = clock;
+        this.reports = reports;
+    }
+
+    /**
+     * One daemon thread, so reports reach the engine in the order the leases were taken (a
+     * redelivery's after the first delivery's), with a bounded backlog: past it a report is dropped
+     * and logged — the step then shows PENDING until the worker answers, as before 2.49.
+     */
+    public static ExecutorService reportExecutor() {
+        var executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(10_000),
+                runnable -> {
+                    var thread = new Thread(runnable, "http-workers-activation-reports");
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                (runnable, pool) -> {
+                    if (!pool.isShutdown()) {
+                        log.warn("Too many HTTP worker activations waiting to be reported; one is dropped "
+                                + "(its step shows PENDING until the worker answers)");
+                    }
+                });
+        return executor;
+    }
+
+    /** Stops the report thread, if this service owns one; pending reports are given a moment to go out. */
+    @Override
+    public void close() {
+        if (reports instanceof ExecutorService executor) {
+            executor.shutdown();
+            try {
+                if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                executor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /** The lease clock's now (wall clock, UTC in production). */
@@ -89,7 +157,43 @@ public class HttpTaskService {
                         task.id(), task.stepId(), task.processId(), workerId, task.deliveries());
             }
         }
+        reportActivated(workerId, tasks);
         return tasks;
+    }
+
+    /**
+     * Tells the engine the tasks are being worked on, by whom (see the class comment). Before the
+     * tasks are handed over, so a report is always published ahead of the worker's answer; the engine
+     * drops one that arrives after it anyway.
+     */
+    private void reportActivated(String workerId, List<HttpTask> tasks) {
+        for (var task : tasks) {
+            if (io.mateu.workflow.application.detached.DetachedTasks.isDetached(task.id())) {
+                continue; // not a step's: there is no step to show running
+            }
+            try {
+                reports.execute(() -> report(workerId, task));
+            } catch (RuntimeException e) {
+                log.warn("Could not report task {} running on worker {}: {}", task.id(), workerId, e.toString());
+            }
+        }
+    }
+
+    private void report(String workerId, HttpTask task) {
+        try {
+            if (task.deliveries() > 1) {
+                upstream.publish(new TaskLogEmitted(task.id(), MessageType.Info, redeliveredLine(workerId, task)));
+            }
+            upstream.publish(TaskStatusChanged.running(task.id(), task.processId(), task.attempt(), workerId));
+        } catch (RuntimeException e) {
+            log.warn("The engine did not take the RUNNING report of task {} (worker {}): {}", task.id(), workerId,
+                    e.toString());
+        }
+    }
+
+    static String redeliveredLine(String workerId, HttpTask task) {
+        return "Task redelivered to worker " + workerId + " (delivery " + task.deliveries()
+                + "): the previous lease expired, or was given back, without an answer";
     }
 
     /** Gives back leases an activation could not hand to anybody. */

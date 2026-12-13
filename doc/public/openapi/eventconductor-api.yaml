@@ -3583,7 +3583,8 @@ components:
             \ a restart discarded it): history, not the step's current execution."
         workerId:
           type: string
-          description: "Worker that ran it, when one did."
+          description: "Worker that holds or ran it, when one says: an HTTP worker's\
+            \ activation names it (2.49), and a redelivery replaces it."
     SummaryRow:
       type: object
       properties:

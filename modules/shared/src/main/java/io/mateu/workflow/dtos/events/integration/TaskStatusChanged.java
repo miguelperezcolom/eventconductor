@@ -18,6 +18,11 @@ import java.util.List;
  *                  restarted, a step retried after a timeout) is not taken for the running one's.
  *                  Null from a worker that does not echo it, and such a reply is applied unchecked,
  *                  as before.
+ * @param workerId  who is working on the task, on a {@link TaskStatus#RUNNING} report (2.49): the engine
+ *                  records it on the step execution, where the console and the API show it. The HTTP
+ *                  worker API sends it when a worker activates (leases) a task; null from a worker that
+ *                  does not say, and then the step's holder is left as it was. Appended to the record
+ *                  and left out of the JSON when null, so older readers and writers are unaffected.
  */
 public record TaskStatusChanged(String taskExecutionId, TaskStatus status, List<Variable> variables,
                                 String processId, boolean nonRetryable, Integer attempt,
@@ -26,7 +31,23 @@ public record TaskStatusChanged(String taskExecutionId, TaskStatus status, List<
                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
                                 boolean reviewResolved,
                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                Long stateSequence) implements DomainEvent {
+                                Long stateSequence,
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String workerId) implements DomainEvent {
+
+    /** The shape before the worker was named (2.49): no holder recorded. */
+    public TaskStatusChanged(String taskExecutionId, TaskStatus status, List<Variable> variables,
+                             String processId, boolean nonRetryable, Integer attempt, String invocationId,
+                             boolean reviewResolved, Long stateSequence) {
+        this(taskExecutionId, status, variables, processId, nonRetryable, attempt, invocationId, reviewResolved,
+                stateSequence, null);
+    }
+
+    /** A worker's RUNNING report for the given dispatch, naming who holds the task. */
+    public static TaskStatusChanged running(String taskExecutionId, String processId, Integer attempt, String workerId) {
+        return new TaskStatusChanged(taskExecutionId, TaskStatus.RUNNING, List.of(), processId, false, attempt, null,
+                false, null, workerId);
+    }
 
     /** The shape before the attempt was echoed: the reply is applied without the attempt check. */
     public TaskStatusChanged(String taskExecutionId, TaskStatus status, List<Variable> variables,

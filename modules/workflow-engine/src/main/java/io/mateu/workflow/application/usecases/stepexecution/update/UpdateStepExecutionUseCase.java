@@ -165,7 +165,7 @@ public class UpdateStepExecutionUseCase {
             }
             command = new UpdateStepExecutionCommand(command.stepId(), usage.variables(), command.log(),
                     command.status(), command.nonRetryable(), command.attempt(), command.invocationId(),
-                    command.reviewResolved(), command.stateSequence());
+                    command.reviewResolved(), command.stateSequence(), command.workerId());
         }
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED && execution.getInvocationId() == null) return;
         if (execution.getInvocationId() != null && command.stateSequence() != null
@@ -315,6 +315,10 @@ public class UpdateStepExecutionUseCase {
         // A worker that says its failure is final (FailureMarkers) spares the step its retries.
         var nonRetryable = (StepExecutionStatus.ERROR.equals(command.status()) || StepExecutionStatus.TIMEOUT.equals(command.status()))
                 && (command.nonRetryable() || io.mateu.workflow.worker.FailureMarkers.isNonRetryable(command.log()));
+        if (StepExecutionStatus.RUNNING.equals(command.status())) {
+            // Who holds the task now (an HTTP worker's activation names it; a redelivery replaces it).
+            execution.assignWorker(command.workerId());
+        }
         execution.updateStatus(command.status(), nonRetryable);
         // A failure with retries left is parked for its retry here, in the same transaction that
         // records it, so no reader ever sees it as a final ERROR in between (see AutoRetryService).

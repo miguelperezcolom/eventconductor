@@ -322,4 +322,67 @@ class UpdateStepExecutionUseCaseTest {
             assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
         }
     }
+
+    // --- 2.49: a RUNNING report that names its worker records the holder ---
+
+    @Test
+    void aRunningReportNamingItsWorkerRecordsTheHolderAndARedeliveryReplacesIt() {
+        var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.PENDING)
+                .dispatchCount(2).build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process("p-1")));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "Running on worker py-1",
+                StepExecutionStatus.RUNNING, false, 2, null, false, null, "py-1"));
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(se.getWorkerId()).isEqualTo("py-1");
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "Running on worker py-2",
+                StepExecutionStatus.RUNNING, false, 2, null, false, null, "py-2"));
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(se.getWorkerId()).isEqualTo("py-2");
+
+        var saved = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(LogMessage::getMessage)
+                .containsExactly("Running on worker py-1", "Running on worker py-2");
+        verify(workflowMetrics, never()).stepExecutionFinished(any(), any(), any());
+    }
+
+    @Test
+    void aRunningReportForAReplacedAttemptOrAFinishedStepChangesNothing() {
+        var replaced = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.PENDING)
+                .dispatchCount(3).build();
+        var finished = StepExecution.builder().id("se-2").processId("p-1").status(StepExecutionStatus.COMPLETED)
+                .workerId("py-1").dispatchCount(1).build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(replaced));
+        when(repository.findById("se-2")).thenReturn(Optional.of(finished));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", StepExecutionStatus.RUNNING, false, 2,
+                null, false, null, "py-9"));
+        useCase.handle(new UpdateStepExecutionCommand("se-2", List.of(), "", StepExecutionStatus.RUNNING, false, 1,
+                null, false, null, "py-9"));
+
+        assertThat(replaced.getStatus()).isEqualTo(StepExecutionStatus.PENDING);
+        assertThat(replaced.getWorkerId()).isNull();
+        assertThat(finished.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(finished.getWorkerId()).isEqualTo("py-1");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void aCompletionKeepsTheHolderWhoRanIt() {
+        var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.RUNNING)
+                .workerId("py-2").build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process("p-1")));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", StepExecutionStatus.COMPLETED));
+
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(se.getWorkerId()).isEqualTo("py-2");
+    }
 }
