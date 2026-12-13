@@ -147,15 +147,131 @@ the Spring context (and its processes) is shared across tests.
 | `whenLlmCall("step").thenAnswer(text)` | stubs LLM_CALL; the answer is validated against `responseSchema` — a refused stub fails the test (`LLM_STUB_INVALID`). `.thenInvalidAnswer(text)` = a bad model answer on purpose (`LLM_INVALID_OUTPUT`, retried) |
 | `whenAgent("step").thenOutput(json)` / `.thenReviewRequired()` / `.thenFail(code, msg)` / `.thenCancelled()` / `.thenNoReply()` | stubs AGENT (one answer per invocation; a forEach has one per item); every reference is taken as published, no catalogue is contacted; `resolveAgentReview(process, step)` reconciles a held invocation with the next answer; `.lastRequest()` |
 
-Unmocked tasks wait (or run your real `TaskHandler`s if booted: `@EventConductorTest(classes = {MyApp.class})`
-with `worker-embedded`). Answer by hand: `completeTask(process, stepId, vars)`,
-`failTask(process, stepId, code, retryable)`, `completeUserTask(process, stepId, values)` (USER_TASK
-always waits unless answered; forms-engine not needed).
+Unmocked tasks wait. Answer them by hand: `completeTask(process, stepId, vars)`, `failTask(process, stepId, code,
+retryable)`, `completeUserTask(process, stepId, values)` — always the **step id** (`"review"`), never the
+`formId`; a USER_TASK always waits unless mocked or answered (no forms-engine needed). `waitingTasks(process)`
+lists what is parked.
+
+### The scaffold's `greeting` workflow, mocked
+
+```java
+package com.example.tests;
+
+import io.mateu.workflow.test.EventConductorTest;
+import io.mateu.workflow.test.WorkflowTestRuntime;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.Map;
+
+import static io.mateu.workflow.test.WorkflowAssertions.assertThat;
+
+@EventConductorTest
+class GreetingTest {
+
+    WorkflowTestRuntime runtime;
+
+    @BeforeEach
+    void mocks(WorkflowTestRuntime runtime) {
+        this.runtime = runtime;
+        runtime.whenTask("record").thenComplete(Map.of("count", 1));
+        runtime.whenTask("unrecord").thenComplete(Map.of("count", 0));
+        runtime.whenHttpCall("check-mailbox").thenRespond(200, "{\"attempts\": 1}");
+    }
+
+    @Test
+    void anApprovedGreetingIsSent() {
+        runtime.whenTask("send").thenComplete(Map.of("sentAt", "10:00"));
+
+        var p = runtime.start("greeting", "greet-ana", Map.of("name", "Ana"));
+        assertThat(p).isWaitingAt("review").hasVariable("greeting", "Hello, Ana.");
+
+        runtime.completeUserTask(p, "review", Map.of("approved", true));   // the step id, not the formId
+        runtime.advanceTime(Duration.ofSeconds(10));                       // the TIMER fires
+
+        assertThat(p).isCompleted().hasPassedSteps("wait", "check-mailbox", "record", "send");
+    }
+
+    @Test
+    void aRejectedGreetingEndsThere() {
+        var p = runtime.start("greeting", "greet-bob", Map.of("name", "Bob"));
+        runtime.completeUserTask(p, "review", Map.of("approved", false));
+
+        assertThat(p).isCompleted().hasPassedSteps("rejected").hasNotPassedSteps("record", "send");
+    }
+
+    @Test
+    void aSendThatFailsForGoodUndoesTheRecord() {
+        runtime.whenTask("send").thenFail("NO_MAILBOX", false);           // final: no retries
+
+        var p = runtime.start("greeting", "greet-err", Map.of("name", "Err"));
+        runtime.completeUserTask(p, "review", Map.of("approved", true));
+        runtime.advanceTime(Duration.ofSeconds(10));
+
+        assertThat(p).isCompensated().hasCompensated("record").hasPassedSteps("unrecord");
+    }
+}
+```
+
+### Real handlers (`classes = …`)
+
+The default context is the engine alone (`WorkflowTestApplication`, no application beans). To have your
+`TaskHandler`s answer every task no mock answers, add their configuration next to it — the test classpath needs
+`worker-embedded` (the app usually has it as a compile dependency):
+
+```java
+package com.example.tests;
+
+import com.example.tasks.Ledger;
+import com.example.tasks.SendGreeting;
+import com.example.tasks.Tasks;
+import io.mateu.workflow.test.EventConductorTest;
+import io.mateu.workflow.test.WorkflowTestApplication;
+import io.mateu.workflow.test.WorkflowTestRuntime;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.time.Duration;
+import java.util.Map;
+
+import static io.mateu.workflow.test.WorkflowAssertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
+
+@EventConductorTest(classes = {WorkflowTestApplication.class, Tasks.class, SendGreeting.class, Ledger.class})
+class GreetingWithRealTasksTest {
+
+    @Autowired Ledger ledger;                       // the real bean the handlers wrote to
+
+    @Test
+    void theRealHandlersRecordAndSend(WorkflowTestRuntime runtime) {
+        runtime.whenHttpCall("check-mailbox").thenRespond(200, "{\"attempts\": 1}");   // only the HTTP call is mocked
+
+        var p = runtime.start("greeting", "greet-eva", Map.of("name", "Eva"));
+        runtime.completeUserTask(p, "review", Map.of("approved", true));             // the step id
+        runtime.advanceTime(Duration.ofSeconds(10));                                 // past the TIMER
+
+        assertThat(p).isCompleted().hasPassedSteps("record", "send");
+    }
+}
+```
+
+- `classes` lists the `@Configuration` with the `TaskRegistration`s **and** the `@Component` handlers it injects
+  (nothing is component-scanned from your packages) — or name your own `@WorkflowEmbeddedApplication` instead.
+- **Mocks win**: precedence per task is HTTP/LLM/AGENT stub (an unstubbed built-in call fails) → `whenStep(id)` →
+  `whenTask(taskId | stepId)` → topic → **your real handler** → parked. Mock one step and let the others run for real.
+- `@Autowired` works on fields of the test class (the context is Spring's); `WorkflowTestRuntime` comes as a
+  test-method (or `@BeforeEach`) parameter.
+- Unit-test handlers without any of this: they are plain classes (`new SendGreeting().handle(in, null)`).
 
 ### Time, messages, events, updates
 
-- `advanceTime(Duration)` / `advanceTimeTo(LocalDateTime)` — stops at every TIMER, timeout (+1 ms),
-  retry backoff, repeat/loopBack delay, escalation, cron occurrence, flow-control window.
+- **Clock**: the engine reads a test clock only the test moves; nothing waits in real time. `advanceTime(Duration)`
+  / `advanceTimeTo(LocalDateTime)` stop at every TIMER, timeout (+1 ms: a 1 h timeout has fired after 61 min, not
+  at 60), retry backoff, repeat/loopBack delay, escalation, cron occurrence, flow-control window, and let the
+  engine act there. `now()`, `clock()`, `nextDueMoment()`, `runUntilIdle()`. Time only moves forward and the clock
+  carries on across tests sharing a context — assert on durations, not absolute dates. A retried step needs
+  `advanceTime` to pass its backoff (`workflow.retry.backoff-*`, 1 s, 2 s, 4 s … capped at 60 s, ±20 % jitter).
 - `sendMessage(name, correlationKey, vars)`, `publishEvent(destination, type, data)` (starts triggers,
   resumes `onEvent` waits / `awaitReply`), `publishedEvents(process)`, `cancel(process)`.
 - `update(process, name, payload)` → `UpdateOutcome`; `updateWithStart(defId, key, vars, name, payload)`.
@@ -188,6 +304,8 @@ always waits unless answered; forms-engine not needed).
   (first match). File-level keys are defaults; `scenarios:` lists the cases.
 - Run them: `@ParameterizedTest(name = "{0}") @ScenarioSource("src/test/scenarios") void s(Scenario s,
   WorkflowTestRuntime runtime) { runtime.run(s); }` — or `@TestFactory` returning `runtime.scenarios(dir)`.
+- From a local run: `java -jar eventconductor-runner-<v>.jar flow.ec.yaml --save-scenario src/test/scenarios/x.yaml`
+  writes what you answered at the console as a scenario (calls that went out for real are listed to be stubbed).
 - Coverage is recorded by every kit test, written to `target/eventconductor-coverage/coverage.{json,txt}`:
   steps run, and branches taken (CHOICE branches, guards, timeout routes, compensations, loop-backs).
   `WorkflowCoverage.current().report()` in a test; `eventconductor:verify` enforces floors.

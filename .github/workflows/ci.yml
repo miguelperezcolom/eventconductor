@@ -205,6 +205,30 @@ jobs:
         working-directory: examples/remote-worker
         run: mvn -B -ntp verify
 
+  claude-plugin:
+    name: Claude Code plugin (marketplace, skills, links)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the marketplace, the plugin and the .claude/skills links
+        # The skills have one copy, in plugins/eventconductor/skills (what `/plugin install` copies);
+        # .claude/skills/<name> are symlinks to it so the repo's own sessions load the same files.
+        run: |
+          set -eu
+          jq -e '.name and .owner.name and (.plugins | length > 0)' .claude-plugin/marketplace.json > /dev/null
+          jq -e '.name == "eventconductor" and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' plugins/eventconductor/.claude-plugin/plugin.json > /dev/null
+          for dir in plugins/eventconductor/skills/*/; do
+            name=$(basename "$dir")
+            grep -q "^name: $name$" "$dir/SKILL.md" || { echo "::error file=$dir/SKILL.md::frontmatter name must be '$name'"; exit 1; }
+            link=".claude/skills/$name"
+            [ -L "$link" ] || { echo "::error file=$link::must be a symlink to ../../plugins/eventconductor/skills/$name"; exit 1; }
+            [ "$(readlink "$link")" = "../../plugins/eventconductor/skills/$name" ] || { echo "::error file=$link::points to $(readlink "$link")"; exit 1; }
+            [ -f "$link/SKILL.md" ] || { echo "::error file=$link::does not resolve"; exit 1; }
+          done
+          for link in .claude/skills/*; do
+            [ -d "plugins/eventconductor/skills/$(basename "$link")" ] || { echo "::error file=$link::no such skill in the plugin"; exit 1; }
+          done
+
   helm-lint:
     name: Helm chart lint
     runs-on: ubuntu-latest

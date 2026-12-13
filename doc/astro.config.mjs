@@ -195,6 +195,7 @@ export default defineConfig({
 				{
 					label: 'For AI assistants',
 					items: [
+						{ label: 'Claude Code plugin', slug: 'guides/claude-code-plugin' },
 						{ label: 'llms.txt', link: '/llms.txt', attrs: { target: '_blank' } },
 						{ label: 'AI reference (compact)', link: '/eventconductor-ai-compact.md', attrs: { target: '_blank' } },
 						{ label: 'AI reference (full)', link: '/eventconductor-ai-full.md', attrs: { target: '_blank' } },

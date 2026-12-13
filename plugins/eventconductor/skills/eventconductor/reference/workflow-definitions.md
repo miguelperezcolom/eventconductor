@@ -48,6 +48,8 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `priority` | ACTION, HTTP_CALL, LLM_CALL, RULE | 0–100, default 50 |
 | `topic` | worker steps | Kafka destination (default `downstream`; `http-calls`/`llm-calls`/`event-publications` for built-ins); embedded ignores it |
 | `task` | ACTION | task contract `<id>` or `<id>@<version>` (`.ectask`) |
+| `input` | ACTION, USER_TASK, RULE, PROCESS | name → structured template (`amount: "${booking.total}"` keeps its type; JSON fields read directly); the worker/form/rule/child gets **only** these. Null render fails the step. Guide `step-inputs-and-outputs` |
+| `output` | ACTION, USER_TASK, RULE, PROCESS | process variable → JEXL **expression** (no `${}`) over what the step returned (`id`, `result.amount`); **only** these reach the process. Exclusive with `outputVariables`. HTTP_CALL/LLM_CALL/AGENT map in their own block instead |
 | `formId`, `assignment`, `escalation` | USER_TASK | see below |
 | `ruleId` | RULE | rule from the rule catalog; outputs → variables |
 | `duration` / `untilVariable` / `until` | TIMER | exactly one |
@@ -118,7 +120,9 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 - **DYNAMIC** — a worker that injects steps at runtime (advanced; `workers` guide).
 - **CONTINUE_AS_NEW** — end this run (`COMPLETED`, outcome `continued`) and start a fresh run with the
   same business key; nothing may follow it.
-- **END** — completes the process; one per definition. Running branches are cancelled.
+- **END** — completes the process as soon as it is reached; whatever is still waiting or running is cancelled.
+  Several ENDs are fine (one per outcome). `compensate: true` / `compensateAbandoned: true` above. Optional: a
+  process with nothing left to run completes implicitly.
 
 **Late completion.** A compensable step cancelled while running (end of a rollback, END in another
 branch, XOR join with `compensateLosers`) whose work completes anyway is kept as completed and undone:
@@ -136,7 +140,7 @@ steps without compensation, nor processes an operator cancelled.
    completed compensable steps in reverse order → process `COMPENSATED` (or `COMPENSATION_FAILED`),
    or `ERROR` when there is nothing to compensate. Work that completes after its step was cancelled
    is compensated too.
-5. The process completes at `END`, or when nothing is runnable any more.
+5. The process completes at the first `END` reached, or when nothing is runnable any more.
 
 ## Variables, JEXL and templates
 

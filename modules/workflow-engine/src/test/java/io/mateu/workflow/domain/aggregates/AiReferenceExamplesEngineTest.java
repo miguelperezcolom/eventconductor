@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The engine's half of {@code AiReferenceExamplesTest} (workflow-maven-plugin): every whole workflow
- * definition shown in the Claude Code skills ({@code .claude/skills/**}) and the published AI reference
+ * definition shown in the Claude Code skills ({@code plugins/eventconductor/skills/**}) and the published AI reference
  * files ({@code doc/public/eventconductor-ai-*.md}) a set of doc pages and every workshop page must be accepted by the engine as it loads a file —
  * the schema on the document as written, then binding and {@link WorkflowDefinition#checkInvariants()} —
  * so an example cannot teach an assistant something the engine would refuse at import.
@@ -97,7 +97,8 @@ class AiReferenceExamplesEngineTest {
 
     private static List<Path> aiFiles() throws IOException {
         List<Path> files = new ArrayList<>();
-        Path skills = REPO.resolve(".claude/skills");
+        // The skills live in the Claude Code plugin; .claude/skills only links to them.
+        Path skills = REPO.resolve("plugins/eventconductor/skills");
         if (Files.isDirectory(skills)) {
             try (Stream<Path> walk = Files.walk(skills)) {
                 walk.filter(p -> p.toString().endsWith(".md")).sorted().forEach(files::add);

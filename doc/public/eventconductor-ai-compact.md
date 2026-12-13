@@ -6,20 +6,22 @@ the engine schedules steps, enforces retries/timeouts/deadlines and runs compens
 logic to **workers** (or to built-in steps: HTTP_CALL, LLM_CALL, PUBLISH_EVENT…). The same
 definitions run in one JVM with no dependencies or on a Kafka + PostgreSQL cluster.
 
-Artifacts: `io.mateu.workflow:*`, one version for all (2.33.0 at the time of writing; if Central does not
+Artifacts: `io.mateu.workflow:*`, one version for all (2.49.0 at the time of writing; if Central does not
 serve it yet, use the newest `<release>` of `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`).
-Spring Boot 4.1, Java 21. Full reference: `eventconductor-ai-full.md`. Examples of every pattern:
-`.claude/skills/eventconductor/reference/patterns.md` in the repo.
+Spring Boot 4.2, Java 21. Full reference: `eventconductor-ai-full.md`. Examples of every pattern:
+`plugins/eventconductor/skills/eventconductor/reference/patterns.md` in the repo (the Claude Code plugin:
+`/plugin marketplace add miguelperezcolom/eventconductor`, `/plugin install eventconductor@eventconductor`).
 
 ---
 
 ## Set up a project (no archetype, no BOM)
 
 ```xml
-<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.1.1</version></parent>
-<properties><java.version>21</java.version><eventconductor.version>2.33.0</eventconductor.version></properties>
+<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.2.0</version></parent>
+<properties><java.version>21</java.version><eventconductor.version>2.49.0</eventconductor.version></properties>
 <dependencies>
   <dependency><groupId>io.mateu.workflow</groupId><artifactId>workflow-engine</artifactId><version>${eventconductor.version}</version></dependency>
+  <dependency><groupId>io.mateu.workflow</groupId><artifactId>worker-embedded</artifactId><version>${eventconductor.version}</version></dependency>
   <dependency><groupId>io.mateu.workflow</groupId><artifactId>workflow-test</artifactId><version>${eventconductor.version}</version><scope>test</scope></dependency>
 </dependencies>
 <build><plugins>
@@ -29,12 +31,12 @@ Spring Boot 4.1, Java 21. Full reference: `eventconductor-ai-full.md`. Examples 
 </plugins></build>
 ```
 The engine brings `spring-boot-starter-webmvc` (REST/UI/MCP are served; `spring.main.web-application-type=none`
-for no server). Add only what you use: `spring-boot-starter-data-jpa` + a database (`workflow.persistence=jpa`, also
-needed by the admin console),
+for no server) and needs nothing else to start (2.49: no spring-jdbc, no executor bean). Add only what you use:
+`spring-boot-starter-data-jpa` + a database (`workflow.persistence=jpa`, also needed by the admin console),
 `forms-engine` (USER_TASK), `rule-engine`/`rule-runtime` (RULE), `worker-embedded` (typed `TaskHandler`s
 in-process; also serves PUBLISH_EVENT), `worker-http` + `worker-embedded` (HTTP_CALL in-process), `worker-llm` +
 `worker-embedded` + `spring-ai-anthropic`/`spring-ai-openai` (LLM_CALL) — or `builtin-workers` (all built-in
-steps in one dependency; LLM_CALL still needs a provider), `inbound-events-kafka` (kafka mode with
+steps in one dependency, `<type>pom</type>`; LLM_CALL still needs a provider), `inbound-events-kafka` (kafka mode with
 triggers/`onEvent`), `flyway-core` (jpa).
 
 ```java
@@ -49,7 +51,13 @@ workflow.persistence=memory       # memory | jpa
 workflow.message-api.allow-anonymous=true   # LOCAL DEV ONLY — see Security
 ```
 Definitions: `src/main/resources/workflows/<id>.ec.yaml` (recommended; also `.ec`, `.workflow.yaml`, `.yaml/.yml/.json`; `events.yaml`
-and `cron.yaml` there hold triggers/schedules). Loop: `mvn eventconductor:validate` → `mvn test` → `mvn spring-boot:run`.
+and `cron.yaml` there hold triggers/schedules). Loop: `mvn eventconductor:validate` → `mvn test` →
+`java -jar eventconductor-runner-<v>.jar flow.ec.yaml` (one run, no app: real HTTP calls, USER_TASKs and tasks
+answered at the console, timers skipped, `--save-scenario`, `--debug <port>` over DAP; the IDE plugins' *Run /
+Debug Workflow Locally*) → `mvn spring-boot:run`. Start processes from your code with
+`ProcessUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new ProcessCreationRequested(defId, key,
+List.of(new io.mateu.workflow.dtos.Variable("name", "Ana")))))` (packages `io.mateu.workflow.infra.in.async.processupstreamevent`,
+`io.mateu.workflow.dtos.events.integration`).
 
 ## Deployment modes
 
@@ -236,29 +244,39 @@ steps:
 
 ## Workers
 
-- **Embedded, low level:** ONE `EmbeddedTaskExecutor` bean gets every task (topic ignored); branch on `stepId()`;
-  report with `UpdateStepExecutionUseCase` using `taskExecutionId` (not the step id) and
-  `io.mateu.workflow.domain.aggregates.Variable` (events use `io.mateu.workflow.dtos.Variable`). It runs on the
-  dispatching thread — use timeouts; `workflow.embedded.worker-threads` for a pool. It also receives built-in
-  HTTP/LLM tasks, so with those use typed handlers.
+- **Recommended — `TaskHandler` + `TaskRegistration`** (`io.mateu.workflow.worker.api`, artifact `worker-api`): a
+  handler with input/output records bound to process variables by name, registered under the ACTION's step id (or
+  its `task:` contract id). Return = completed; `TaskFailure(code, reason, retryable)` = business failure
+  (`false`: no retries); any other exception = retryable. Keep handlers in a module with only `worker-api` +
+  `spring-context`, testable alone; host them with `worker-embedded` (in the engine's JVM), `worker-kafka` or
+  `worker-remote` (a separate service long-polling the engine over HTTP: `eventconductor.worker.remote.url`,
+  `.api-key`, `.topics`; engine side `workflow.workers.http.enabled/topics/api-keys.<name>`).
 ```java
+public record GreetIn(String name) {}
+public record GreetOut(String greeting) {}
+
 @Bean
-EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase update) {
-    return req -> update.handle(new UpdateStepExecutionCommand(
-            req.taskExecutionId(), List.of(new Variable("chargeId", "ch-1")), "",
-            StepExecutionStatus.COMPLETED));                 // RUNNING | COMPLETED | ERROR
+TaskRegistration<GreetIn, GreetOut> greet() {            // serves the ACTION step "greet"
+    return new TaskRegistration<>("greet", 1, null, GreetIn.class, GreetOut.class,
+            (in, ctx) -> new GreetOut("Hello, " + in.name()));
 }
 ```
-- **Typed:** a `.ectask` contract + `generate-worker-sources` → implement `<Id>V1Task`; or a hand-made
-  `TaskRegistration<In, Out>` bean (`new TaskRegistration<>("charge", 1, "payments", In.class, Out.class, (in, ctx) -> out)`),
-  matched by task id or, for an ACTION with no `task`, its step id. Runs with `worker-embedded`, `worker-kafka` or `worker-remote` (HTTP to a remote engine).
-  Throw `TaskFailure(code, reason, retryable)` for business failures.
+- **Delivery** (HTTP/remote and Kafka): the engine's queue is the source of truth, tasks are leased and
+  heartbeated, an expired lease redelivers (at-least-once — idempotent handlers keyed by
+  `TaskContext.taskExecutionId()`), first reply wins, no worker → the step waits `PENDING`, several workers on a
+  topic compete. SSE/WebSocket/gRPC transports are planned.
+- **Typed from a contract:** a `.ectask` contract + `generate-worker-sources` → implement `<Id>V1Task`.
+- **USER_TASK without forms-engine** (embedded): dispatches `complete-form`, stays `PENDING`; complete it from your
+  inbox with `CompleteStepManuallyUseCase` / `CompleteStepManuallyCommand(processId, stepExecutionId,
+  List<io.mateu.workflow.domain.aggregates.Variable>, reason, requestedBy)`.
 - **Kafka raw:** consume `TaskExecutionRequested` (`taskExecutionId, processId, workflowDefinitionId, stepId,
   taskId, variables, attempt, priority`) from `downstream`/the topic; reply with `WorkerReply.completed(bridge, req,
-  vars)` / `WorkerReply.failed(bridge, req, vars, reason)` — never ignore `bridge.send`'s `false`. Idempotent handlers.
-- **HTTP, any language:** `workflow.workers.http.enabled=true`, `.topics=payments`, `.api-keys.<name>=<key>`;
-  `POST /workflow/api/workers/activate` (long poll), `/tasks/{id}/complete|fail|heartbeat`; Python SDK
-  `sdks/python/eventconductor-worker` (`Worker(url, api_key=…)`, `@worker.task("payments")`, `worker.run()`).
+  vars)` / `WorkerReply.failed(bridge, req, vars, reason)` — never ignore `bridge.send`'s `false`.
+- **HTTP, any language:** `POST /workflow/api/workers/activate` (long poll), `/tasks/{id}/complete|fail|heartbeat`;
+  Python SDK `sdks/python/eventconductor-worker` (`Worker(url, api_key=…)`, `@worker.task("payments")`, `worker.run()`).
+- **Low level (avoid):** one `EmbeddedTaskExecutor` bean receives every task, built-ins included, and replaces
+  worker-embedded's executor; report with `UpdateStepExecutionUseCase` by `taskExecutionId` and
+  `io.mateu.workflow.domain.aggregates.Variable` (events use `io.mateu.workflow.dtos.Variable`).
 
 ## Validate and test
 
@@ -289,11 +307,14 @@ class BookingSagaTest {
   `.whenRequest(pred)` scoped stubs per forEach item), `whenLlmCall(step).thenAnswer(text)` (validated against `responseSchema`;
   `.thenInvalidAnswer(text)` for a bad model answer);
   `whenAgent(step).thenOutput(json)` / `.thenReviewRequired()` (+ `resolveAgentReview(p, step)`) / `.thenFail(code, msg)`;
-  `completeUserTask(p, step, values)`,
+  `completeUserTask(p, stepId, values)` (the step id, not the formId),
   `sendMessage`, `publishEvent`, `update`, `updateWithStart`, `advanceTime`. Assertions (`WorkflowAssertions.assertThat`):
   `isCompleted/isCompensated/isFailed/isWaitingAt/hasPassedSteps/hasVariable/hasReplied/hasPublishedEvent`,
   `hasCompensated/hasCompensatedInOrder/hasNoCompensations`, `hasEscalated(step[, n])`,
   `iterations(step).hasSize/hasOnlyFailed/hasCompensated/iteration(index|label|item)`.
+  Real handlers: `@EventConductorTest(classes = {WorkflowTestApplication.class, Tasks.class, MyHandler.class})`
+  (+ `worker-embedded` on the classpath) runs your `TaskHandler`s for every task no mock answers — mocks win;
+  `@Autowired` works in the test class. The clock moves only with `advanceTime` (timers, timeouts, retry backoffs).
   Unique business key per test; don't run kit tests in parallel in one JVM.
 
 ## Call and operate (REST `/workflow/api`, MCP)
@@ -343,10 +364,14 @@ class BookingSagaTest {
 - `forEach.onIterationFailure`: `failFast` (default) | `continue` (step completes; `output` elements `{status, value|error}`) | `compensateAll` (wait all; any failure → fail + compensate all completed; needs `completion: all`). `forEach.label` (JEXL) names iterations in the console / `itemLabel`.
 - Compensations and workers must be idempotent: a cancelled step's late `COMPLETED` is compensated.
 - Cancelling a process (operator) only cancels — children included; rollback happens only when the engine cuts a child short.
-- Kafka consumers (main after 2.33.0) redeliver retryable failures with unlimited back-off
+- Kafka consumers (since 2.33.1) redeliver retryable failures with unlimited back-off
   (`workflow.consumer.retry.*`); records are never discarded, only parked on `dead-letter` when defective.
 - 2.27: secrets from `workflow.http.secrets`, API refuses anonymous. 2.28: consoles refuse anonymous,
   `@EnableWorkflowUi`, HTTP credentials host-bound, signed git webhooks, `SECURITY_PASSWORD`. 2.31: upgrade forms
   engines and workers before using `escalation`. 2.32: sensitive variables need keys. 2.33: don't import
   `CONTINUE_AS_NEW`/reusing `businessKeyPolicy` definitions until every pod runs 2.33; `TaskExecutionRequested`
-  gained `priority` (record patterns).
+  gained `priority` (record patterns). 2.34: `AGENT_CALL` removed (use `AGENT`). 2.35: a hand-written
+  `EmbeddedTaskExecutor` must serve `publish-event@1`. 2.44: Spring Boot 4.2. 2.49: workflow-engine depends on
+  webmvc; drop spring-jdbc / webmvc / executor-bean workarounds.
+- Reaching any `END` completes the process (several ENDs are fine). Retries and TIMERs in a running app fire on a
+  10 s scan (`workflow.timeout-scan-interval-ms`). HTTP_CALL to `localhost` needs a named connection (SSRF guard).
