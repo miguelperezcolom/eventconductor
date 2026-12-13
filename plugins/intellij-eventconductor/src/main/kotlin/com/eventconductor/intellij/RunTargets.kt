@@ -6,15 +6,18 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.fileChooser.FileChooser
-import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.vfs.VirtualFile
 
-/** Where a run or a try goes: a local engine the plugin starts on the fly, or the configured remote test engine. */
-internal enum class RunTarget { LOCAL, REMOTE }
+/**
+ * Where a run or a try goes: a local engine the plugin starts on the fly, or the configured remote test engine. A
+ * whole-workflow run from the graph may also go to a process of its own (the local runner, run or debugged).
+ */
+internal enum class RunTarget { LOCAL, REMOTE, PROCESS, PROCESS_DEBUG }
 
 /**
  * The explicit choice between the two targets. It is asked each time a run or a try starts, with the last
@@ -31,21 +34,37 @@ internal object RunTargets {
     fun last(project: Project): RunTarget? =
         PropertiesComponent.getInstance(project).getValue(KEY)?.let { runCatching { RunTarget.valueOf(it) }.getOrNull() }
 
-    /** Asks on the EDT; returns null when cancelled. */
-    fun choose(project: Project, title: String): RunTarget? {
+    /** Thrown when the run went to a local process instead: the dock stays closed, quietly. */
+    const val HANDED_OFF = "The workflow runs as a local process."
+
+    /**
+     * Asks on the EDT; returns null when cancelled. [processes] adds the local runner (run or debug a process of its
+     * own) — only for a whole-workflow run, not for a try.
+     */
+    fun choose(project: Project, title: String, processes: Boolean = false): RunTarget? {
         val remote = TestEngineSettings.url()
         val local = LocalEngineService.of(project).runningEndpoint
-        val options = arrayOf(
-            if (local != null) "Local engine (running at $local)" else "Local engine (start on the fly)",
-            if (remote != null) "Remote: $remote" else "Remote engine (configure…)",
-            "Cancel")
-        val default = if (last(project) == RunTarget.REMOTE) 1 else 0
+        val targets = buildList {
+            add(RunTarget.LOCAL); add(RunTarget.REMOTE)
+            if (processes) { add(RunTarget.PROCESS); add(RunTarget.PROCESS_DEBUG) }
+        }
+        val options = (targets.map {
+            when (it) {
+                RunTarget.LOCAL -> if (local != null) "Local engine (running at $local)" else "Local engine (start on the fly)"
+                RunTarget.REMOTE -> if (remote != null) "Remote: $remote" else "Remote engine (configure…)"
+                RunTarget.PROCESS -> "Run locally (process)"
+                RunTarget.PROCESS_DEBUG -> "Debug locally (process)"
+            }
+        } + "Cancel").toTypedArray()
+        val default = targets.indexOf(last(project)).coerceAtLeast(0)
         val message = "Where should it run?\n\n" +
             "Local: an engine started by the IDE on 127.0.0.1, in memory, gone when it stops" +
             " (settings from ${LocalEngineJar.PROJECT_PROPERTIES} in the project root, if present).\n" +
-            "Remote: the test engine set in EventConductor: Configure Test Engine."
+            "Remote: the test engine set in EventConductor: Configure Test Engine." +
+            (if (processes) "\nLocally (process): the local runner runs this workflow in a process of its own and exits," +
+                " like a main — its console asks for USER_TASKs; Debug stops at breakpoints in the definition." else "")
         val choice = Messages.showDialog(project, message, title, options, default, Messages.getQuestionIcon())
-        val target = when (choice) { 0 -> RunTarget.LOCAL; 1 -> RunTarget.REMOTE; else -> return null }
+        val target = targets.getOrNull(choice) ?: return null
         if (target == RunTarget.REMOTE && remote == null) {
             TestEngineSettings.configure(project)
             if (TestEngineSettings.url() == null) return null
@@ -55,9 +74,9 @@ internal object RunTargets {
     }
 
     /** [choose] from a background thread. */
-    fun chooseFromBackground(project: Project, title: String): RunTarget? {
+    fun chooseFromBackground(project: Project, title: String, processes: Boolean = false): RunTarget? {
         var picked: RunTarget? = null
-        ApplicationManager.getApplication().invokeAndWait({ picked = choose(project, title) }, ModalityState.defaultModalityState())
+        ApplicationManager.getApplication().invokeAndWait({ picked = choose(project, title, processes) }, ModalityState.defaultModalityState())
         return picked
     }
 
@@ -65,11 +84,24 @@ internal object RunTargets {
     fun client(project: Project, target: RunTarget): TryStepClient = when (target) {
         RunTarget.LOCAL -> TryStepClient(LocalEngineService.of(project).ensureRunning(), null, null)
         RunTarget.REMOTE -> TestEngineSettings.client()
+        RunTarget.PROCESS, RunTarget.PROCESS_DEBUG -> throw IllegalArgumentException("A local process is not an engine.")
     }
 
-    /** What the graph's execution dock runs on: asks for the target, then resolves it. */
-    fun engineForRun(project: Project): ExecutionHost.Engine {
-        val target = chooseFromBackground(project, "Run Workflow") ?: throw IllegalStateException(NOT_CHOSEN)
+    /**
+     * What the graph's execution dock runs on: asks for the target, then resolves it. A local process instead starts
+     * [file]'s run configuration (Run or Debug) and ends the dock's request with [HANDED_OFF].
+     */
+    fun engineForRun(project: Project, file: VirtualFile): ExecutionHost.Engine {
+        val target = chooseFromBackground(project, "Run Workflow", processes = true) ?: throw IllegalStateException(NOT_CHOSEN)
+        if (target == RunTarget.PROCESS || target == RunTarget.PROCESS_DEBUG) {
+            ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) {
+                    FileDocumentManager.getInstance().saveAllDocuments() // the runner reads the file from disk
+                    WorkflowRuns.launch(project, file, target == RunTarget.PROCESS_DEBUG)
+                }
+            }
+            throw IllegalStateException(HANDED_OFF)
+        }
         return ExecutionHost.engineOf(client(project, target))
     }
 }
@@ -104,24 +136,6 @@ class StopLocalEngineAction : AnAction() {
 /** The engine version to download, or a jar of your own (an engine built from source, or offline). */
 class ConfigureLocalEngineAction : AnAction() {
     override fun actionPerformed(e: AnActionEvent) {
-        val project = e.project
-        val current = LocalEngineSettings.jarOverride
-        val choice = Messages.showDialog(project,
-            "The local engine is downloaded from the EventConductor release (version ${LocalEngineSettings.version})" +
-                (current?.let { ", unless a jar is set: currently $it" } ?: "") + ".",
-            "Local Engine", arrayOf("Use a Jar…", "Download a Version…", "Use the Default Download", "Cancel"), 0, null)
-        when (choice) {
-            0 -> {
-                val descriptor = FileChooserDescriptorFactory.createSingleFileDescriptor("jar").withTitle("Local Engine Jar")
-                FileChooser.chooseFile(descriptor, project, null)?.let { LocalEngineSettings.jarOverride = it.path }
-            }
-            1 -> {
-                val value = Messages.showInputDialog(project, "Engine version (a release with the dev engine jar):",
-                    "Local Engine", null, LocalEngineSettings.version, null) ?: return
-                try { LocalEngineSettings.version = value; LocalEngineSettings.jarOverride = null }
-                catch (error: IllegalArgumentException) { Messages.showErrorDialog(project, error.message, "Local Engine") }
-            }
-            2 -> { LocalEngineSettings.jarOverride = null; LocalEngineSettings.version = LocalEngineJar.defaultVersion }
-        }
+        LocalEngineSettings.configure(e.project, LocalEngineJar.JAR, "Local Engine")
     }
 }

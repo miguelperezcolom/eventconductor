@@ -29,6 +29,8 @@ dependencies {
         bundledModule("com.intellij.modules.json")
         // YAML support so .ec (parsed as YAML) gets highlighting + schema validation.
         bundledPlugin("org.jetbrains.plugins.yaml")
+        // Java PSI for "go to / create the implementation of an ACTION" (optional at runtime: eventconductor-java.xml).
+        bundledPlugin("com.intellij.java")
         // Headless platform tests (`./gradlew test`): file types, schema association, validation.
         testFramework(TestFrameworkType.Platform)
         // The Marketplace ZIP Signer `signPlugin` runs before `publishPlugin` (CI sets the

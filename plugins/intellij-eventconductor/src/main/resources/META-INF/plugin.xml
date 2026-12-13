@@ -22,6 +22,14 @@
          visible anyway; when JCEF is missing or disabled, Jcef.isAvailable() makes the providers
          step aside and the file opens in the plain YAML editor. -->
     <depends optional="true" config-file="eventconductor-jcef.xml">com.intellij.modules.jcef</depends>
+    <!-- Java PSI for "go to / create the implementation of an ACTION step" (inheritors of the generated task
+         interfaces, TaskRegistration handlers). Without Java the text reading still finds them. -->
+    <depends optional="true" config-file="eventconductor-java.xml">com.intellij.java</depends>
+
+    <extensionPoints>
+        <!-- A language's PSI reading of the code behind an ACTION step (see ProjectImplementations). -->
+        <extensionPoint name="implementationFinder" interface="com.eventconductor.intellij.implementation.ImplementationFinder" dynamic="true"/>
+    </extensionPoints>
 
     <extensions defaultExtensionNs="com.intellij">
         <notificationGroup id="EventConductor" displayType="BALLOON"/>
@@ -47,6 +55,20 @@
              YAML to the IDE, JSON ones too). -->
         <codeInsight.lineMarkerProvider language="yaml"
                                         implementationClass="com.eventconductor.intellij.TryStepLineMarkerProvider"/>
+        <!-- Run / Debug a workflow locally, like a main: the local runner (eventconductor-runner-<version>.jar) runs one
+             definition in a process of its own, its console answers USER_TASKs, and Debug speaks DAP to it
+             (modules/workflow-runner/DEBUG-PROTOCOL.md). -->
+        <!-- The code behind each ACTION step: a gutter icon on its id line (go to it, or create it), and Ctrl/Cmd+click
+             on the id. -->
+        <codeInsight.lineMarkerProvider language="yaml"
+                                        implementationClass="com.eventconductor.intellij.implementation.ImplementationLineMarkerProvider"/>
+        <gotoDeclarationHandler implementation="com.eventconductor.intellij.implementation.ImplementationGotoDeclarationHandler"/>
+        <configurationType implementation="com.eventconductor.intellij.WorkflowConfigurationType"/>
+        <runConfigurationProducer implementation="com.eventconductor.intellij.WorkflowRunConfigurationProducer"/>
+        <runLineMarkerContributor language="yaml" implementationClass="com.eventconductor.intellij.WorkflowRunLineMarkerContributor"/>
+        <programRunner implementation="com.eventconductor.intellij.debug.WorkflowDebugRunner"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowLineBreakpointType"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowFailureBreakpointType"/>
     </extensions>
 
     <!-- Validate/complete .ec and .ecform against their JSON schemas (applies to YAML too).
@@ -119,6 +141,12 @@
                 class="com.eventconductor.intellij.ConfigureLocalEngineAction"
                 text="EventConductor: Configure Local Engine"
                 description="Choose the engine version the local engine downloads, or a jar of your own.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="eventconductor.configureLocalRunner"
+                class="com.eventconductor.intellij.ConfigureLocalRunnerAction"
+                text="EventConductor: Configure Local Runner"
+                description="Choose the version the local runner (Run / Debug a workflow as a process) downloads, or a jar of your own.">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <!-- Where "Try a step" sends its requests: a development engine with workflow.try.enabled. -->

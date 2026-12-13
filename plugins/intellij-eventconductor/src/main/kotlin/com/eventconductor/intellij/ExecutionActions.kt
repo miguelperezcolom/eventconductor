@@ -43,8 +43,8 @@ internal class ExecutionUi(private val project: Project) : ExecutionHost.Ui {
     }
 
     override fun notify(message: String) = onEdt {
-        if (message == RunTargets.NOT_CHOSEN) {
-            // The user closed the engine chooser: nothing went wrong.
+        if (message == RunTargets.NOT_CHOSEN || message == RunTargets.HANDED_OFF) {
+            // The user closed the engine chooser, or the run went to a local process: nothing went wrong.
         } else if (message.contains("Configure Test Engine")) {
             val choice = Messages.showOkCancelDialog(project, message, "Run Workflow", "Configure Test Engine…", "Cancel", null)
             if (choice == Messages.OK) TestEngineSettings.configure(project)

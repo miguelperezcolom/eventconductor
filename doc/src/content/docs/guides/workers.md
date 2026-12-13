@@ -88,6 +88,17 @@ The host decides the transport; the handler does not change:
 
 `worker-api`, which the generated code depends on, never puts Spring Cloud Stream on your classpath. The in-repo `modules/sample-worker` is a full Kafka example, and `examples/greetings-tasks` is the minimal task module.
 
+### Move a handler to a remote worker
+
+Both transports build the same `TaskRegistry` from every `TaskRegistration` bean in the application — the ones the
+generated auto-configuration declares for your contract handlers and the ones you declare by hand — and dispatch
+through the same `TaskDispatcher`. So a handler written against `worker-api` alone (a generated `<Id>V<n>Task`, or a
+`TaskHandler` plus its `TaskRegistration` in a configuration of its own) moves from the engine's application to a
+worker service as is: copy the class (and its registration, or the contract) into a service with **`worker-kafka`**
+instead of `worker-embedded`, and route the step's topic there. The IDE plugins' *Create implementation…* writes
+handlers this way. (Workers over HTTP long-poll the engine with their own SDK — Python today — and do not run Java
+`TaskHandler`s.)
+
 ### What the runtime adds to your application
 
 - **Beans, namespaced and backing off.** Every bean the SDK contributes has an `eventconductor…`
