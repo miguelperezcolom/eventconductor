@@ -228,7 +228,7 @@ The process stops at the approval, drawn yellow; everything after it waits, fade
 
 ## Approve it
 
-The **forms engine** runs inside the app (the `forms-engine` dependency): it reads the `booking-approval` form from `forms/booking-approval.ecform` at startup (`forms.directory-import.directories` in `application.properties`), takes the USER_TASK from the engine — no broker in between — and puts it in the **task inbox** of the `front-desk-managers` group. A manager claims the task and submits the form; the form's values (`approved`, `comment`) become process variables.
+The **forms engine** runs inside the app (the `forms-engine` dependency): it reads the `booking-approval` form from `forms/booking-approval.ecform.yaml` at startup (`forms.directory-import.directories` in `application.properties`), takes the USER_TASK from the engine — no broker in between — and puts it in the **task inbox** of the `front-desk-managers` group. A manager claims the task and submits the form; the form's values (`approved`, `comment`) become process variables.
 
 The console shows that inbox under **Forms → Tasks** (the workshop's console mounts the forms engine's `FormsOperationsMenu` beside the engine's `WorkflowMenu`, in `ui/Home.java`). The approval is offered to `front-desk-managers` only, so the inbox looks empty until you are one of them.
 

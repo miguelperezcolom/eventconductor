@@ -116,7 +116,7 @@ steps:
 The submitted form values (here `decision`) become process variables. In a test:
 `runtime.completeUserTask(process, "approve", Map.of("decision", "APPROVE"))` (no forms-engine needed).
 At runtime forms are loaded by `forms.directory-import.directories` or git import — NOT from
-`classpath:/forms/`. Minimal form (`expense-approval.ecform`):
+`classpath:/forms/`. Minimal form (`expense-approval.ecform.yaml`):
 
 ```json
 { "id": "expense-approval", "name": "Expense approval",

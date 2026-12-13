@@ -1,0 +1,5 @@
+steps:
+  - id: charge
+    type: ACTION
+    <spot>input</spot>:
+      amount: "${total}"

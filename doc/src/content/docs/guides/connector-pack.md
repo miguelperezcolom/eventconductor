@@ -3,7 +3,7 @@ title: Connector Pack
 description: The bundled connectors — Slack, Microsoft Teams, Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot, Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion and Airtable — their operations, inputs, outputs and named errors, with an example definition for each.
 ---
 
-The **connector pack** is the opt-in module `connectors`: a jar of [`.ecconnector`](/guides/connectors/) files for the APIs integrations use most, released with the engine. It holds data only — no code — so with it on the classpath beside `integration-connectors`, a step names an operation and the engine expands it on import into a plain `HTTP_CALL`:
+The **connector pack** is the opt-in module `connectors`: a jar of [`.ecconnector.yaml`](/guides/connectors/) files for the APIs integrations use most, released with the engine. It holds data only — no code — so with it on the classpath beside `integration-connectors`, a step names an operation and the engine expands it on import into a plain `HTTP_CALL`:
 
 ```yaml
 - id: hold

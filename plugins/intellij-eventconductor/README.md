@@ -67,7 +67,7 @@ same document.
   cached until it nearly expires) or a pasted bearer token.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
-  `.ec`, `.ecform`, `.ecrule` and `.ectask` are an **EventConductor** file type of their own whose
+  `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` are an **EventConductor** file type of their own whose
   language is YAML — not extra extensions on the YAML file type, which a stale
   `<removed_mapping ext="ec" type="YAML"/>` in the IDE's `filetypes.xml` could strip on every start.
 

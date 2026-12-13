@@ -1,0 +1,39 @@
+# The sample task every project under examples/workers/ is generated from: hold a room for a stay.
+id: reservar-habitacion
+version: 1
+group: reservas
+topic: reservas
+description: Hold a room of a type for a stay and return the booking reference and the price.
+input:
+  roomType:
+    type: string
+    required: true
+    description: STANDARD, DOUBLE or SUITE
+  checkIn:
+    type: date
+    required: true
+  checkOut:
+    type: date
+    required: true
+  guests:
+    type: integer
+    required: true
+  extras:
+    type: array
+    items:
+      type: string
+    description: requests for the room, such as a cot or a late check-out
+output:
+  reference:
+    type: string
+  nights:
+    type: integer
+  total:
+    type: number
+  confirmed:
+    type: boolean
+errors:
+  - code: NO_AVAILABILITY
+    description: no room of that type is free for those dates
+  - code: TOO_MANY_GUESTS
+    description: more guests than the room type takes

@@ -78,6 +78,12 @@
         "selector": [
           {
             "filenamePattern": "*.ecform"
+          },
+          {
+            "filenamePattern": "*.ecform.yaml"
+          },
+          {
+            "filenamePattern": "*.ecform.yml"
           }
         ],
         "priority": "default"
@@ -89,11 +95,19 @@
         "url": "./schema/ec.schema.json"
       },
       {
-        "fileMatch": "*.ecrule",
+        "fileMatch": [
+          "*.ecrule",
+          "*.ecrule.yaml",
+          "*.ecrule.yml"
+        ],
         "url": "./schema/rule.schema.json"
       },
       {
-        "fileMatch": "*.ectask",
+        "fileMatch": [
+          "*.ectask",
+          "*.ectask.yaml",
+          "*.ectask.yml"
+        ],
         "url": "./schema/task.schema.json"
       }
     ],
@@ -109,15 +123,27 @@
         "url": "./schema/ec.schema.json"
       },
       {
-        "fileMatch": "*.ecform",
+        "fileMatch": [
+          "*.ecform",
+          "*.ecform.yaml",
+          "*.ecform.yml"
+        ],
         "url": "./schema/form-schema.json"
       },
       {
-        "fileMatch": "*.ecrule",
+        "fileMatch": [
+          "*.ecrule",
+          "*.ecrule.yaml",
+          "*.ecrule.yml"
+        ],
         "url": "./schema/rule.schema.json"
       },
       {
-        "fileMatch": "*.ectask",
+        "fileMatch": [
+          "*.ectask",
+          "*.ectask.yaml",
+          "*.ectask.yml"
+        ],
         "url": "./schema/task.schema.json"
       },
       {
@@ -206,6 +232,10 @@
         "command": "eventconductor.tryStep",
         "title": "EventConductor: Try Step",
         "icon": "$(debug-alt-small)"
+      },
+      {
+        "command": "eventconductor.generateWorker",
+        "title": "EventConductor: Generate Worker…"
       }
     ],
     "menus": {
@@ -225,18 +255,23 @@
       ],
       "explorer/context": [
         {
+          "command": "eventconductor.generateWorker",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
+          "group": "eventconductor@3"
+        },
+        {
           "command": "eventconductor.createTaskModule",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@1"
         },
         {
           "command": "eventconductor.createTaskService",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@2"
         },
         {
           "command": "eventconductor.addTaskDependency",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@3"
         },
         {
@@ -253,17 +288,17 @@
       "editor/context": [
         {
           "command": "eventconductor.createTaskModule",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@1"
         },
         {
           "command": "eventconductor.createTaskService",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@2"
         },
         {
           "command": "eventconductor.addTaskDependency",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.ectask(\\.ya?ml)?$/i",
           "group": "eventconductor@3"
         }
       ],
@@ -313,6 +348,11 @@
     "configuration": {
       "title": "EventConductor",
       "properties": {
+        "eventconductor.workerGenerator.pluginVersion": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Version of `io.mateu.workflow:workflow-maven-plugin` whose `generate-worker` goal *Generate Worker…* runs (worker-codegen, the same generator IntelliJ and the console use). Empty: the latest release."
+        },
         "eventconductor.agentCatalogueUrl": {
           "type": "string",
           "default": "",

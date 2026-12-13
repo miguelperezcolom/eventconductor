@@ -140,8 +140,8 @@ abstract class CreateTaskProjectAction(
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
-        if (file.extension?.equals("ectask", ignoreCase = true) != true) {
-            Messages.showErrorDialog(project, "Run this on a .ectask task contract.", templatePresentation.text)
+        if (!EcFiles.isTask(file)) {
+            Messages.showErrorDialog(project, "Run this on a task contract (.ectask.yaml).", templatePresentation.text)
             return
         }
         val contractText = VfsUtil.loadText(file)
@@ -172,7 +172,7 @@ abstract class CreateTaskProjectAction(
 
     override fun update(event: AnActionEvent) {
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
-        event.presentation.isEnabledAndVisible = file?.extension?.equals("ectask", ignoreCase = true) == true
+        event.presentation.isEnabledAndVisible = file != null && EcFiles.isTask(file)
     }
 }
 
@@ -188,7 +188,7 @@ class AddTaskDependencyAction : AnAction() {
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
-        val group = if (file.extension?.equals("ectask", ignoreCase = true) == true) {
+        val group = if (EcFiles.isTask(file)) {
             TaskProjectScaffolder.group(TaskProjectScaffolder.parseContract(VfsUtil.loadText(file)))
         } else {
             Messages.showInputDialog(project, "Task group", templatePresentation.text, null, "", null)

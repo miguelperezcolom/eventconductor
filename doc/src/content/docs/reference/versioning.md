@@ -71,7 +71,7 @@ is the 1.0 format.
 
 ## Task contracts
 
-A [task contract](/reference/step-types/#action) (`.ectask`, schema
+A [task contract](/reference/step-types/#action) (`.ectask.yaml`, schema
 `urn:eventconductor:task-contract-schema:1`) is the shape an ACTION step commits to. Unlike a
 workflow, a form or a rule — each stored as a single current definition — **contracts are versioned
 and append-only**: the store keeps every `id@version` it has imported, and nothing prunes them,
@@ -88,7 +88,7 @@ because an in-flight process may still be running against one.
 - **An `id` belongs to exactly one `group`** (one generated worker module), for its whole life;
   moving it to another group is a breaking change, not a new version. The build-time `validateTasks`
   goal enforces this, the uniqueness of each `id@version`, and that every referenced contract exists.
-- Removing a `.ectask` file from its source does **not** delete the contract: a version a process is
+- Removing a `.ectask.yaml` file from its source does **not** delete the contract: a version a process is
   pinned to must remain resolvable. Retiring a version is therefore a deliberate operation, not a
   side effect of deleting a file.
 

@@ -47,7 +47,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `compensable` + `compensationStepId` | worker steps | saga undo; compensation step has NO preconditions (`rollbackable` = old spelling) |
 | `priority` | ACTION, HTTP_CALL, LLM_CALL, RULE | 0–100, default 50 |
 | `topic` | worker steps | Kafka destination (default `downstream`; `http-calls`/`llm-calls`/`event-publications` for built-ins); embedded ignores it |
-| `task` | ACTION | task contract `<id>` or `<id>@<version>` (`.ectask`) |
+| `task` | ACTION | task contract `<id>` or `<id>@<version>` (`.ectask.yaml`) |
 | `formId`, `assignment`, `escalation` | USER_TASK | see below |
 | `ruleId` | RULE | rule from the rule catalog; outputs → variables |
 | `duration` / `untilVariable` / `until` | TIMER | exactly one |
@@ -66,7 +66,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `replyVariables` \| `replyExpression` \| `replyTemplate` | REPLY | at most one |
 | `set`, `unset` | TRANSFORM | `set`: variable → payload template (function library: `sum(items, i -> i.price)`, `filter`, `groupBy`, `formatDate`…); `unset`: names to remove. At least one; no `forEach`; names not `__*`/`process`/`step`/`now`/`businessKey` |
 | `event` | PUBLISH_EVENT | `{destination, type, key?, payload \| payloadTemplate \| payloadVariables, format?}` |
-| `http` | HTTP_CALL | `{connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn, errorWhen, errors}` — `auth`: a profile name, an inline block with `${secret:NAME}`, or `{ credential: NAME }` (a stored credential); `errorWhen`: JEXL over `{status, headers, body}` failing a 2xx (`HTTP_ERROR`); `errors: {name: {when, retryable}}` named errors (the name is the code). Or a connector operation (`integration-connectors`): `{operation: slack/chat.postMessage, input: {...}, auth, connection?, output?}` — expanded on import, pinned; no method/url/path/body then. `mvn …:generate-connector -Deventconductor.connector.spec=openapi.yaml` writes an `.ecconnector` from OpenAPI |
+| `http` | HTTP_CALL | `{connection + path \| url, method, query, headers, body \| bodyTemplate, successStatus, output, auth, retryOn, errorWhen, errors}` — `auth`: a profile name, an inline block with `${secret:NAME}`, or `{ credential: NAME }` (a stored credential); `errorWhen`: JEXL over `{status, headers, body}` failing a 2xx (`HTTP_ERROR`); `errors: {name: {when, retryable}}` named errors (the name is the code). Or a connector operation (`integration-connectors`): `{operation: slack/chat.postMessage, input: {...}, auth, connection?, output?}` — expanded on import, pinned; no method/url/path/body then. `mvn …:generate-connector -Deventconductor.connector.spec=openapi.yaml` writes an `.ecconnector.yaml` from OpenAPI |
 | `agent` | AGENT | `{ref, taskPrompt?, input?, outputVariable, mcp?, rag?, peers?, allowSensitiveVariables?}` — `ref` must be published in the IA catalogue (checked at import); `retries: 0`; default `timeout` 5 min |
 | `llm` | LLM_CALL | `{connection, model?, system?, prompt, temperature?, maxTokens?, responseSchema?, output? \| outputVariable?, usageVariable?, allowSensitiveVariables?}` |
 | `continueAsNew` | CONTINUE_AS_NEW | `{version?: same\|latest, variables?: [names] \| {name: template}}` |

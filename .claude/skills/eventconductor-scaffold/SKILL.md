@@ -144,9 +144,9 @@ Forms and rules persist separately: `forms.persistence=jpa` / `rules.persistence
 src/main/resources/workflows/order.ec.yaml         # definitions: name them *.ec.yaml (also .ec, *.workflow.yaml, .yaml/.yml/.json)
 src/main/resources/workflows/events.yaml           # optional event triggers (never read as a definition)
 src/main/resources/workflows/cron.yaml             # optional schedules (never read as a definition)
-forms/expense-approval.ecform                      # USER_TASK forms: NOT read from the classpath —
+forms/expense-approval.ecform.yaml                      # USER_TASK forms: NOT read from the classpath —
                                                    # forms.directory-import.directories=forms (or git import)
-src/main/resources/tasks/                          # .ectask task contracts (optional)
+src/main/resources/tasks/                          # .ectask.yaml task contracts (optional)
 src/test/java/.../OrderWorkflowTest.java           # @EventConductorTest
 ```
 Write the definition with the `eventconductor` skill (`reference/patterns.md`), a test with

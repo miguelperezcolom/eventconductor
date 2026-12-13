@@ -143,6 +143,7 @@ public class ImportRulesFromDirectoryUseCase {
      */
     static boolean isDefinitionFile(Path path) {
         String name = path.toString().toLowerCase();
+        if (io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(path.getFileName().toString(), io.mateu.workflow.analysis.EcFileKinds.Kind.RULE)) return false;
         return name.endsWith(".json") || name.endsWith(".yaml") || name.endsWith(".yml")
                 || name.endsWith(".ecrule");
     }

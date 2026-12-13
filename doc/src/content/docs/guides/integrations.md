@@ -56,8 +56,8 @@ More complete ones are in the [example gallery](/guides/integration-examples/).
 | **`TRANSFORM` + function library** | Reshape data in the engine: `map`, `filter`, `sum`, `groupBy`, `formatDate`, `urlEncode`, `formEncode`… in any template and guard | engine | [Transforming Data](/guides/transforming-data/) |
 | **Stored credentials** | API keys, tokens, basic and OAuth2 client credentials created and rotated at runtime, encrypted, bound to hosts, audited; a step names one: `auth: { credential: NAME }` | `integration-credentials` | [Stored Credentials](/guides/credentials/) |
 | **OAuth2 authorization code** | A person consents in a browser; the engine refreshes the token (one refresher, rotated refresh tokens kept); `NEEDS_REAUTH` becomes an incident | `integration-credentials` | [OAuth2](/guides/credentials/#oauth2-authorization-code) |
-| **Connectors** | `.ecconnector` files describing an HTTP API's typed operations; a step names `slack/chat.postMessage` and is expanded on import into a plain `HTTP_CALL`, pinned to a version | `integration-connectors` | [Connectors](/guides/connectors/) |
-| **Connector generator** | An `.ecconnector` from an OpenAPI 3 document: Maven goal `generate-connector` or a CLI jar | `connector-generator`, Maven plugin | [Generating from OpenAPI](/guides/connectors/#generating-a-connector-from-openapi) |
+| **Connectors** | `.ecconnector.yaml` files describing an HTTP API's typed operations; a step names `slack/chat.postMessage` and is expanded on import into a plain `HTTP_CALL`, pinned to a version | `integration-connectors` | [Connectors](/guides/connectors/) |
+| **Connector generator** | An `.ecconnector.yaml` from an OpenAPI 3 document: Maven goal `generate-connector` or a CLI jar | `connector-generator`, Maven plugin | [Generating from OpenAPI](/guides/connectors/#generating-a-connector-from-openapi) |
 | **Connector pack** | Slack, Microsoft Teams, Microsoft Outlook, Google Sheets, Gmail, Google Calendar, Jira, GitHub, Stripe, HubSpot, Salesforce, Shopify, Zendesk, Twilio, SendGrid, Notion, Airtable | `connectors` | [Connector Pack](/guides/connector-pack/) |
 | **Polling triggers** | One process per new item of an API that cannot push: cursor, de-duplication, back-off, incidents; a poll can name a connector operation | `integration-polling` (+ `http-poll@1` in `worker-http`) | [Polling Triggers](/guides/polling-triggers/) |
 | **`errorWhen` and named errors** | An API's own failures by name (`channel_not_found`, `card_declined`), retried only when the rule says so | engine + `worker-http` | [HTTP Calls](/guides/http-calls/#responses-failures-and-retries) |
@@ -114,7 +114,7 @@ The standalone orchestrator image (`orchestrator-standalone-app`, the compose de
 ## How an integration is built
 
 1. **Credentials** — an operator creates them (`POST /workflow/api/credentials`), or a person consents to an OAuth2 app (`POST /workflow/api/oauth2/authorizations`, open the URL).
-2. **Connectors** — use the pack, generate one from the API's OpenAPI document, or write an `.ecconnector` by hand. `eventconductor:validate` checks steps against them at build time.
+2. **Connectors** — use the pack, generate one from the API's OpenAPI document, or write an `.ecconnector.yaml` by hand. `eventconductor:validate` checks steps against them at build time.
 3. **The definition** — a trigger (polling, [domain event](/guides/domain-event-triggers/), [webhook](/guides/webhooks/), [schedule](/guides/scheduling-and-deadlines/)), then steps: connector calls, `TRANSFORM`, `CHOICE`, `USER_TASK`, `LLM_CALL`, compensation where something must be undone.
 4. **Try it** — ▶ on a step in VS Code or IntelliJ, against samples kept next to the definition; or `POST /workflow/api/try/poll` for a poll's call.
 5. **Operate it** — incidents (a refused OAuth2 refresh, a named error), retries, the Events page (a failing poll), the audit of every credential.

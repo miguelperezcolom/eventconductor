@@ -364,7 +364,9 @@ public class GenerateMojo extends AbstractMojo {
 
     private static boolean isDefinitionFile(Path path) {
         var name = path.getFileName().toString().toLowerCase();
-        return DEFINITION_EXTENSIONS.stream().anyMatch(name::endsWith);
+        // charge.ectask.yaml is a .yaml; a file that says it is another kind is not a contract.
+        return DEFINITION_EXTENSIONS.stream().anyMatch(name::endsWith)
+                && !io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(name, io.mateu.workflow.analysis.EcFileKinds.Kind.TASK);
     }
 
     private static JsonNode parse(Path file) throws IOException {

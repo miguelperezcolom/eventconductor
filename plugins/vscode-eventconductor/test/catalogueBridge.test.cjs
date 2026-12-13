@@ -54,6 +54,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
       if (name === 'js-yaml') return { load: JSON.parse, dump: JSON.stringify };
       if (name === './taskProject') return {};
       if (name === './yamlEdit') return require('../out/yamlEdit');
+      if (name === './fileKinds') return require('../out/fileKinds.js');
       if (name === './agentCatalogue') return {
         catalogueEndpoint: value => new URL(value),
         fetchAgentCatalogue: async (...args) => {
@@ -63,6 +64,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
       };
       if (name === './connectorCatalogue') return require('../out/connectorCatalogue.js');
       if (name === './tryStep') return { registerTryStep() {} };
+      if (name === './generateWorker') return { registerGenerateWorker() {} };
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
         GraphExecutionController: class {

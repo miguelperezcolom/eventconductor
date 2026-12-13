@@ -83,7 +83,7 @@ class ConnectorPackTest {
     }
 
     static Stream<Path> packFiles() {
-        return list(PACK, ".ecconnector");
+        return list(PACK, ".ecconnector.yaml");
     }
 
     static Stream<Path> examples() {
@@ -107,7 +107,7 @@ class ConnectorPackTest {
         packFiles().forEach(file -> {
             var connector = parse(file);
             assertThat(refs.add(connector.ref())).as("%s is declared once", connector.ref()).isTrue();
-            assertThat(file.getFileName().toString()).isEqualTo(connector.id() + ".ecconnector");
+            assertThat(file.getFileName().toString()).isEqualTo(connector.id() + ".ecconnector.yaml");
         });
     }
 

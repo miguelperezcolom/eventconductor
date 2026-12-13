@@ -59,7 +59,7 @@ const packTo = path.join(root, "connectors");
 if (fs.existsSync(packFrom)) {
   fs.rmSync(packTo, { recursive: true, force: true });
   fs.mkdirSync(packTo, { recursive: true });
-  const files = fs.readdirSync(packFrom).filter(f => f.endsWith(".ecconnector"));
+  const files = fs.readdirSync(packFrom).filter(f => /\.ecconnector(\.ya?ml)?$/.test(f));
   for (const f of files) fs.copyFileSync(path.join(packFrom, f), path.join(packTo, f));
   console.log(`[sync-assets] connectors/ (${files.length} connectors)`);
 } else {

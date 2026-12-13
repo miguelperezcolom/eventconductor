@@ -14,8 +14,8 @@ import java.util.Map;
  */
 public record GeneratedConnector(String id, Map<String, Object> document, String text, List<String> notes) {
 
-    /** The file name: {@code <id>.ecconnector}. */
+    /** The file name: {@code <id>.ecconnector.yaml} (the bare {@code .ecconnector} still loads). */
     public String fileName() {
-        return id + ".ecconnector";
+        return id + ".ecconnector.yaml";
     }
 }

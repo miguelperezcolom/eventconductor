@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 /**
  * The only thing a worker developer writes: the business logic, typed to the generated contract.
  * {@link GreetV1Task}, {@link GreetV1Input} and {@link GreetV1Output} are generated from
- * {@code greet.ectask} into {@code target/generated-sources} — never edited.
+ * {@code greet.ectask.yaml} into {@code target/generated-sources} — never edited.
  */
 @Component
 public class GreetV1Impl implements GreetV1Task {

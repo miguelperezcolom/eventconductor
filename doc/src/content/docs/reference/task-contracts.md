@@ -1,17 +1,23 @@
 ---
 title: "Task contracts and the worker protocol"
-description: The .ectask task contract format and the wire protocol between the engine and a worker, documented so workers — and worker generators — can be built in any language.
+description: The .ectask.yaml task contract format and the wire protocol between the engine and a worker, documented so workers — and worker generators — can be built in any language.
 ---
 
 A **task contract** is the shape an `ACTION` step commits to when it references a task by id. It
-lives in a `.ectask` file (JSON or YAML) and is shared by everything that needs it: the engine
+lives in a `.ectask.yaml` file (JSON or YAML) and is shared by everything that needs it: the engine
 pins its version onto a step at import and routes by its default topic, the
 [Maven plugin](/reference/maven-plugin/) validates it, and the code generator turns it into typed
 interfaces. This page documents the format and the underlying wire protocol so a worker — or a
 generator for another language — can be built against them directly. The canonical schema is
 `task-contract-schema.json` (`urn:eventconductor:task-contract-schema:1`).
 
-## The `.ectask` format
+## The `.ectask.yaml` format
+
+The file name ends in `.ectask.yaml` (or `.ectask.yml`), so every editor reads it as YAML. The bare `.ectask`
+of earlier releases still works everywhere; a JSON contract is fine under either name. A file that says it is
+another kind — `*.ec.yaml`, `*.ecform.yaml`, `*.ecconnector.yaml` — is never read as a contract, and a contract is
+never read as a workflow. [Generating Workers](/guides/generating-workers/) turns a contract into a worker in
+any of nine targets.
 
 ```yaml
 id: greet                 # stable identifier, unique across all groups
@@ -145,9 +151,9 @@ on.
 
 ## Building a worker in another language
 
-Everything above is language-agnostic: the `.ectask` schema, the type mapping, the three events and
+Everything above is language-agnostic: the `.ectask.yaml` schema, the type mapping, the three events and
 their topics, and the at-least-once reply contract. A generator for another language would read the
-same `.ectask` files, emit that language's equivalents of the input/output types, the handler
+same `.ectask.yaml` files, emit that language's equivalents of the input/output types, the handler
 interface and the typed errors, and provide a small runtime that consumes `TaskExecutionRequested`,
 binds the variables, invokes the handler, and publishes `TaskStatusChanged` with the same
 retry-or-fail discipline. The JVM implementation (`worker-api`, `worker-kafka`, `worker-embedded`)

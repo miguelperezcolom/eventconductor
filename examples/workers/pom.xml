@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <!--
+      Builds and tests the Java example workers in one go (CI: example-workers.yml). Not part of the root
+      reactor: each example is a standalone project, generated from contract/reservar-habitacion.ectask.yaml,
+      exactly as a team would get it. The Spring and embedded ones need the EventConductor modules of this
+      commit in the local repository first (`mvn install` at the root).
+    -->
+    <groupId>com.example.workers</groupId>
+    <artifactId>example-workers</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>spring-module</module>
+        <module>spring-service</module>
+        <module>java-http</module>
+        <module>quarkus</module>
+        <module>micronaut</module>
+        <module>java-embedded</module>
+        <module>java-kafka</module>
+    </modules>
+
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+</project>

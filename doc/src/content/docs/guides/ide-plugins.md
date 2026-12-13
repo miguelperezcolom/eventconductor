@@ -53,7 +53,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
   and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
   value. The operations come from the connector pack the extension ships and the workspace's own
-  `*.ecconnector` files (a workspace file replaces a pack one with the same id and version). See
+  `*.ecconnector.yaml` files (a workspace file replaces a pack one with the same id and version). See
   [Connectors](/guides/connectors/#in-the-graph-editor).
 - **Loops and multi-instance** — a `forEach` step is drawn as a stack of cards with what it runs
   over (`∥ rooms`, `⇣` when sequential), a `repeat` step carries a `↻ until …` chip, and a
@@ -87,7 +87,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Graph ↔ text** — the graph is backed by the text document, so graphical edits update the file
   and text edits refresh the graph. Use the editor title button **Show YAML/JSON side-by-side**, or
   the commands **EventConductor: Open as Text** / **Open as Graph** (Command Palette).
-- **Schema validation** — `.ec`, `.ecform`, `.ecrule` and `.ectask` are associated with the YAML
+- **Schema validation** — `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` are associated with the YAML
   language, and their schemas are contributed to the Red Hat **YAML** extension (`yamlValidation`)
   for those extensions and for `*.workflow.yaml` / `*.ec.yaml`, so the text view gives validation
   and completion. Install the **YAML** extension by Red Hat (recommended automatically via the
@@ -136,12 +136,12 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
   (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
   [Deploying Definitions over HTTP](/guides/deploying-definitions/).
-- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
+- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector.yaml`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included.
 - **Schema validation** — `*.ec.yaml` (and `.ec`, parsed as YAML, a JSON superset) is validated
   against the workflow-definition schema; the status bar shows the applied schema (**EventConductor**).
-  `.ec`, `.ecform`, `.ecrule` and `.ectask` have a file type of their own, **EventConductor**
+  `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` have a file type of their own, **EventConductor**
   (language YAML), under *Settings → Editor → File Types*.
 
 :::tip[An `.ec` opens as plain text, without validation]
@@ -150,7 +150,7 @@ removed from YAML — it keeps that in `filetypes.xml` as
 `<removed_mapping ext="ec" type="YAML" approved="true"/>` — it stripped the association again on
 every start, whatever the plugin version, and `.ec` lost highlighting and validation. Current
 versions register their own **EventConductor** file type, which that entry does not affect.
-On an older version, add `*.ec` (and `*.ecform`) back under *Settings → Editor → File Types →
+On an older version, add `*.ec` (and `*.ecform.yaml`) back under *Settings → Editor → File Types →
 YAML*.
 :::
 - **Theme** — the graph follows the IDE's light/dark theme.

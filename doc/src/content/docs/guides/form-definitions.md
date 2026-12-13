@@ -3,7 +3,7 @@ title: Form Definitions
 description: Defining forms for user tasks in the EventConductor forms engine. Supports JSON and YAML.
 ---
 
-The forms engine manages form definitions and form executions. Forms can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.ecform`, which the visual editor and the IDE plugins write), stored in version control, and referenced by `USER_TASK` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importFormsFromGit`, or automatically via a **GitHub webhook**.
+The forms engine manages form definitions and form executions. Forms can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.ecform.yaml`, which the visual editor and the IDE plugins write), stored in version control, and referenced by `USER_TASK` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importFormsFromGit`, or automatically via a **GitHub webhook**.
 
 ## Form definition format
 
@@ -66,7 +66,7 @@ fields:
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique form identifier (referenced by `USER_TASK` steps). Optional: a file that omits it is imported under an id derived from its path relative to the scan root — `checkin/walk.ecform` becomes `checkin.walk` — so re-importing the file updates the form it created rather than adding another. A form referenced by a `USER_TASK` step is better off declaring one, since moving the file would otherwise change what the step points at |
+| `id` | string | Unique form identifier (referenced by `USER_TASK` steps). Optional: a file that omits it is imported under an id derived from its path relative to the scan root — `checkin/walk.ecform.yaml` becomes `checkin.walk` — so re-importing the file updates the form it created rather than adding another. A form referenced by a `USER_TASK` step is better off declaring one, since moving the file would otherwise change what the step points at |
 | `name` | string | Human-readable form name |
 | `description` | string | Optional description of the form |
 | `fields` | array | The fields, in the order they are shown. At least one |
@@ -210,7 +210,7 @@ forms:
 
 or, in the standalone app, `FORMS_DEFINITIONS_DIRS=/definitions/forms` (comma-separated).
 
-Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.ecform` files, and every
+Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.ecform.yaml` files, and every
 file that has both `name` and `fields` is imported — so a directory holding workflow definitions
 next to forms is harmless. A directory that is not there is reported as an error rather than passed
 over in silence.
@@ -225,7 +225,7 @@ directory while authoring a form, at a repository when shipping it.
 
 ## Importing from Git
 
-The forms engine can clone one or more Git repositories at startup and import every `.json` / `.yaml` / `.yml` / `.ecform` file that contains a valid form definition (i.e. has both `name` and `fields` fields).
+The forms engine can clone one or more Git repositories at startup and import every `.json` / `.yaml` / `.yml` / `.ecform.yaml` file that contains a valid form definition (i.e. has both `name` and `fields` fields).
 
 ### Configuration
 

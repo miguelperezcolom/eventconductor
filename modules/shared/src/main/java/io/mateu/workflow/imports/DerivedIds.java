@@ -65,7 +65,7 @@ public final class DerivedIds {
      */
     private static final List<String> DEFINITION_EXTENSIONS =
             List.of(".workflow.yaml", ".workflow.yml",
-                    ".ec", ".ecform", ".ecrule", ".json", ".yaml", ".yml");
+                    ".ec", ".ecform", ".ecrule", ".ectask", ".ecconnector", ".json", ".yaml", ".yml");
 
     /**
      * The stable id for a file that declares none: its path relative to the scan root, without the

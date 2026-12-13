@@ -50,8 +50,30 @@ object EcFiles {
      */
     val WORKFLOW_SUFFIXES = listOf(".ec", ".workflow.yaml", ".workflow.yml", ".ec.yaml", ".ec.yml")
 
-    fun isWorkflow(file: VirtualFile): Boolean {
-        val name = file.name.lowercase()
-        return WORKFLOW_SUFFIXES.any { name.endsWith(it) }
+    fun isWorkflow(file: VirtualFile): Boolean = isWorkflowName(file.name)
+
+    fun isWorkflowName(fileName: String): Boolean {
+        val name = fileName.lowercase()
+        return WORKFLOW_SUFFIXES.any { name.endsWith(it) && name.length > it.length }
     }
+
+    /** `charge.ectask.yaml` / `.yml`, or the older bare `charge.ectask` (the engine's `EcFileKinds`). */
+    fun isTask(file: VirtualFile): Boolean = isKind(file.name, "ectask")
+
+    /** `checkout.ecform.yaml` / `.yml`, or the older bare `checkout.ecform`. */
+    fun isForm(file: VirtualFile): Boolean = isKind(file.name, "ecform")
+
+    /** `pricing.ecrule.yaml` / `.yml`, or the older bare `pricing.ecrule`. */
+    fun isRule(file: VirtualFile): Boolean = isKind(file.name, "ecrule")
+
+    /** `slack.ecconnector.yaml` / `.yml`, or the older bare `slack.ecconnector`. */
+    fun isConnectorName(fileName: String): Boolean = isKind(fileName, "ecconnector")
+
+    fun isKind(fileName: String, marker: String): Boolean {
+        val name = fileName.lowercase()
+        return listOf(".$marker", ".$marker.yaml", ".$marker.yml").any { name.endsWith(it) && name.length > it.length }
+    }
+
+    /** The name new files of a kind get: `<base>.ectask.yaml`. */
+    fun preferredName(base: String, marker: String): String = "$base.$marker.yaml"
 }

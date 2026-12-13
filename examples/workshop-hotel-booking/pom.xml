@@ -51,7 +51,7 @@
             <type>pom</type>
         </dependency>
         <!-- USER_TASK: the forms engine, in the same application. It serves the approval form
-             (forms/booking-approval.ecform) and the task inbox, and takes the USER_TASKs of the
+             (forms/booking-approval.ecform.yaml) and the task inbox, and takes the USER_TASKs of the
              embedded engine in process: no broker. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

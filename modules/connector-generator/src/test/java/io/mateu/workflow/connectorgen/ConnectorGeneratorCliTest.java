@@ -33,7 +33,7 @@ class ConnectorGeneratorCliTest {
         var code = run("connector", "import", "--spec", fixture("reservations-oauth2.yaml"), "--id", "acme-reservations",
                 "--operations", "createReservation,reservations.addNote");
         assertThat(code).isZero();
-        var written = work.resolve("acme-reservations.ecconnector");
+        var written = work.resolve("acme-reservations.ecconnector.yaml");
         assertThat(Files.readString(written)).isEqualTo(Files.readString(Path.of("src/test/resources/golden/reservations-write.ecconnector")));
         assertThat(out.toString()).contains("Wrote ").contains("(acme-reservations@1, 2 operations)");
 

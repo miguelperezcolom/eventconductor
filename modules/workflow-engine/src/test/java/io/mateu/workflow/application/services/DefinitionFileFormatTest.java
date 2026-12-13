@@ -19,6 +19,12 @@ class DefinitionFileFormatTest {
         assertThat(DefinitionFileFormat.isDefinitionFileName("order.yaml")).isTrue();
         assertThat(DefinitionFileFormat.isDefinitionFileName("order.yml")).isTrue();
         assertThat(DefinitionFileFormat.isDefinitionFileName("ORDER.EC")).isTrue(); // case-insensitive
+        // The other kinds' YAML suffixes are YAML, but never workflows: a contract left among them is skipped.
+        assertThat(DefinitionFileFormat.isDefinitionFileName("order.ec.yaml")).isTrue();
+        assertThat(DefinitionFileFormat.isDefinitionFileName("workflows/charge.ectask.yaml")).isFalse();
+        assertThat(DefinitionFileFormat.isDefinitionFileName("checkout.ecform.yaml")).isFalse();
+        assertThat(DefinitionFileFormat.isDefinitionFileName("slack.ecconnector.yml")).isFalse();
+        assertThat(DefinitionFileFormat.isDefinitionFileName("pricing.ecrule.yaml")).isFalse();
         assertThat(DefinitionFileFormat.isDefinitionFileName("readme.md")).isFalse();
         assertThat(DefinitionFileFormat.isDefinitionFileName(null)).isFalse();
     }

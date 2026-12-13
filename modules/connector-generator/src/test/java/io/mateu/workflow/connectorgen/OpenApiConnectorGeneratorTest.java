@@ -55,7 +55,7 @@ class OpenApiConnectorGeneratorTest {
     void takesTheIdFromTheTitleAndTheBaseUrlFromTheFirstServer() {
         var connector = generate(MINIMAL);
         assertThat(connector.id()).isEqualTo("front-desk");
-        assertThat(connector.fileName()).isEqualTo("front-desk.ecconnector");
+        assertThat(connector.fileName()).isEqualTo("front-desk.ecconnector.yaml");
         assertThat(connector.document()).containsEntry("baseUrl", "https://frontdesk.example.com/api")
                 .containsEntry("version", 1).doesNotContainKey("auth");
         assertThat(operations(connector)).containsOnlyKeys("getGuest", "listRooms", "postRoomsByRoomIdNotes");

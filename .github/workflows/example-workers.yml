@@ -1,0 +1,102 @@
+# Builds and tests the example workers (examples/workers: one project per generated target, all from one task
+# contract), the TypeScript client and the generator behind them, on every pull request that touches them.
+# Unit tests only — no engine, no broker: the Kafka example runs on kafka-clients' mock consumer and producer.
+# It also regenerates every example with the Maven goal and fails if that changes a generated file, so the
+# committed examples never drift from what the IDEs, the goal and the console produce.
+name: Example workers
+
+on:
+  pull_request:
+    paths:
+      - 'examples/workers/**'
+      - 'sdks/**'
+      - 'modules/worker-codegen/**'
+      - 'modules/worker-api/**'
+      - 'modules/workflow-maven-plugin/**'
+      - '.github/workflows/example-workers.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'examples/workers/**'
+      - 'sdks/**'
+      - 'modules/worker-codegen/**'
+      - 'modules/worker-api/**'
+      - 'modules/workflow-maven-plugin/**'
+      - '.github/workflows/example-workers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: example-workers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    name: Java examples (Spring, plain HTTP, Quarkus, Micronaut, embedded, Kafka)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+          cache: maven
+      - name: Install the modules the examples use (unit tests run in the CI build job)
+        run: mvn -B -ntp -pl modules/workflow-maven-plugin,modules/worker-api,modules/worker-embedded,modules/workflow-test,parents/task-module-parent,parents/task-service-parent -am -DskipTests -Djacoco.skip=true install
+      - name: The committed examples are what the generator produces
+        run: |
+          examples/workers/regenerate.sh
+          git status --porcelain examples/workers
+          test -z "$(git status --porcelain examples/workers)"
+      - name: Build and test
+        run: mvn -B -ntp -f examples/workers/pom.xml verify
+
+  python:
+    name: Python example
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.13']
+    defaults:
+      run:
+        working-directory: examples/workers/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install -e ../../../sdks/python/eventconductor-worker -e '.[test]'
+      - name: Test
+        run: python -m pytest -v
+
+  node:
+    name: TypeScript client and example
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Test the client (Node >= 18, no dependencies)
+        working-directory: sdks/typescript/eventconductor-worker
+        run: npm test
+      - name: Test and type-check the example (TypeScript run as it is, Node >= 22.18)
+        working-directory: examples/workers/typescript
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run typecheck
