@@ -961,6 +961,11 @@ Send a `ProcessCreationRequested` event to the `upstream` topic:
 Inject `ProcessUpstreamEventUseCase` and call it directly:
 
 ```java
+import io.mateu.workflow.dtos.Variable;   // the events' Variable
+import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+
 @Autowired ProcessUpstreamEventUseCase processUpstreamEventUseCase;
 
 processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(
@@ -1013,9 +1018,16 @@ record TaskStatusChanged(
 
 ### Embedded worker (mode: embedded)
 
-Provide a bean implementing `EmbeddedTaskExecutor`:
+Provide a bean implementing `EmbeddedTaskExecutor` (without one the application still starts, and an
+ACTION step waits in `PENDING` with a log line saying how to serve it):
 
 ```java
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the command's Variable, not io.mateu.workflow.dtos.Variable
+
 @Bean
 public EmbeddedTaskExecutor myWorker(UpdateStepExecutionUseCase updateStepExecution) {
     return request -> {

@@ -63,6 +63,25 @@ final class Steps {
         }
     }
 
+    /**
+     * How a step execution's step is named: from its definition, or — when its process is not stored yet (the engine
+     * creates a process's executions before it saves it) — from the step as the execution carries it.
+     */
+    String label(io.mateu.workflow.domain.aggregates.StepExecution execution) {
+        var found = find(execution.getProcessId(), execution.getWorkflowDefinitionId(), execution.getStepId());
+        if (found.isEmpty() && execution.getStepJson() != null) {
+            try {
+                var step = Json.JSON.readTree(execution.getStepJson());
+                var name = step.path("name").asText("");
+                var type = step.path("type").asText("");
+                return "'" + (name.isBlank() ? execution.getStepId() : name) + "'" + (type.isBlank() ? "" : " (" + type + ")");
+            } catch (java.io.IOException | RuntimeException unreadable) {
+                // its id, below
+            }
+        }
+        return label(execution.getProcessId(), execution.getWorkflowDefinitionId(), execution.getStepId());
+    }
+
     /** How a step is named on the console: {@code 'Name' (TYPE)}, or its id when it has no definition. */
     String label(String processId, String definitionId, String stepId) {
         return find(processId, definitionId, stepId)

@@ -28,14 +28,22 @@ class HttpTaskServiceTest {
 
     MutableClock clock = new MutableClock(Instant.parse("2026-10-18T10:00:00Z"));
     InMemoryHttpTaskQueue queue = new InMemoryHttpTaskQueue();
+    /** The worker's replies, as the engine gets them. */
     List<DomainEvent> published = new ArrayList<>();
+    /** What activations reported (2.49): RUNNING for the holder, and a redelivery's log line before it. */
+    List<DomainEvent> reports = new ArrayList<>();
     boolean engineDown;
     UpstreamEventPublisher upstream = event -> {
         if (engineDown) {
             throw new IllegalStateException("engine down");
         }
-        published.add(event);
+        (isActivationReport(event) ? reports : published).add(event);
     };
+
+    static boolean isActivationReport(DomainEvent event) {
+        return event instanceof TaskStatusChanged changed && changed.status() == TaskStatus.RUNNING
+                || event instanceof TaskLogEmitted line && line.message().startsWith("Task redelivered to worker");
+    }
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
     HttpWorkerMetrics metrics = new HttpWorkerMetrics(() -> registry);
     HttpTaskSignal signal = new HttpTaskSignal();
@@ -290,5 +298,96 @@ class HttpTaskServiceTest {
             }
         }, upstream, HttpWorkerMetrics.none(), clock);
         failing.release(List.of(HttpTask.queued("x", "p", "wd", "s", "", "payments", List.of(), 1, service.now())));
+    }
+
+    // --- 2.49: activation reports the step RUNNING, naming its holder ---
+
+    @Test
+    void activatingATaskReportsItRunningForTheWorkerWithTheAttempt() {
+        dispatch("se-1", 3);
+        lease("w1");
+
+        assertThat(reports).hasSize(1);
+        var running = (TaskStatusChanged) reports.get(0);
+        assertThat(running.taskExecutionId()).isEqualTo("se-1");
+        assertThat(running.status()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(running.processId()).as("keyed by process, like any reply").isEqualTo("p-se-1");
+        assertThat(running.attempt()).as("so the engine drops it for a replaced dispatch").isEqualTo(3);
+        assertThat(running.workerId()).isEqualTo("w1");
+        assertThat(running.variables()).isEmpty();
+        assertThat(published).as("an activation is no reply").isEmpty();
+    }
+
+    @Test
+    void aRedeliveryLogsItAndReportsTheNewHolder() {
+        dispatch("se-1", 1);
+        lease("w1");
+        clock.advance(Duration.ofSeconds(61));
+        lease("w2");
+
+        assertThat(reports).hasSize(3);
+        var line = (TaskLogEmitted) reports.get(1);
+        assertThat(line.taskExecutionId()).isEqualTo("se-1");
+        assertThat(line.messageType()).isEqualTo(MessageType.Info);
+        assertThat(line.message()).isEqualTo("Task redelivered to worker w2 (delivery 2): the previous lease "
+                + "expired, or was given back, without an answer");
+        assertThat(((TaskStatusChanged) reports.get(2)).workerId()).isEqualTo("w2");
+        assertThat(((TaskStatusChanged) reports.get(2)).attempt()).isEqualTo(1);
+    }
+
+    @Test
+    void anActivationTheEngineCannotHearStillHandsOutTheTask() {
+        dispatch("se-1", 1);
+        engineDown = true;
+
+        var task = lease("w1");
+
+        assertThat(task.workerId()).isEqualTo("w1");
+        assertThat(reports).isEmpty();
+        engineDown = false;
+        service.complete("se-1", 1, Map.of());
+        assertThat(published).hasSize(1);
+    }
+
+    @Test
+    void reportsGoThroughTheGivenExecutorAndARefusedOneIsOnlyLogged() {
+        var queued = new ArrayList<Runnable>();
+        var deferred = new HttpTaskService(queue, upstream, metrics, clock, queued::add);
+        dispatch("se-1", 1);
+        deferred.claim("w1", List.of("payments"), 1, Duration.ofSeconds(60));
+        assertThat(reports).as("nothing reported on the claiming thread").isEmpty();
+        queued.forEach(Runnable::run);
+        assertThat(((TaskStatusChanged) reports.get(0)).workerId()).isEqualTo("w1");
+
+        var refusing = new HttpTaskService(queue, upstream, metrics, clock, runnable -> {
+            throw new java.util.concurrent.RejectedExecutionException("full");
+        });
+        dispatch("se-2", 1);
+        assertThat(refusing.claim("w1", List.of("payments"), 5, Duration.ofSeconds(60))).hasSize(1);
+    }
+
+    @Test
+    void theReportExecutorRunsReportsInOrderAndStops() throws Exception {
+        var executor = HttpTaskService.reportExecutor();
+        var owning = new HttpTaskService(queue, upstream, metrics, clock, executor);
+        dispatch("se-1", 1);
+        owning.claim("w1", List.of("payments"), 1, Duration.ofSeconds(60));
+        clock.advance(Duration.ofSeconds(61));
+        owning.claim("w2", List.of("payments"), 1, Duration.ofSeconds(60));
+        owning.close();
+        assertThat(executor.isShutdown()).isTrue();
+        synchronized (reports) {
+            assertThat(reports).hasSize(3);
+            assertThat(((TaskStatusChanged) reports.get(0)).workerId()).isEqualTo("w1");
+            assertThat(((TaskStatusChanged) reports.get(2)).workerId()).isEqualTo("w2");
+        }
+    }
+
+    @Test
+    void aDetachedTaskIsNotReported() {
+        inbox.dispatched(new TaskExecutionRequested(io.mateu.workflow.application.detached.DetachedTasks.PREFIX
+                + "poll:t-1", null, null, "poll", "http-poll@1", List.of(), 1), "payments");
+        assertThat(service.claim("w1", List.of("payments"), 1, Duration.ofSeconds(60))).hasSize(1);
+        assertThat(reports).isEmpty();
     }
 }

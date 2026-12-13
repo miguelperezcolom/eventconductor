@@ -16,6 +16,11 @@ import Dependency from '../../../components/Dependency.astro';
 The main entry point for integration events. Handles process creation, task status updates, message delivery, and timeout/timer checks.
 
 ```java
+import io.mateu.workflow.dtos.Variable;   // the events' Variable
+import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+
 @Autowired
 ProcessUpstreamEventUseCase processUpstreamEventUseCase;
 
@@ -82,6 +87,11 @@ resumeWorkflowUseCase.handle(workflowDefinitionId);
 Reports task progress from workers. Available as a Spring bean — inject it anywhere.
 
 ```java
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the engine's Variable, not the events'
+
 @Autowired
 UpdateStepExecutionUseCase updateStepExecution;
 
@@ -181,7 +191,12 @@ public interface EmbeddedTaskExecutor {
 }
 ```
 
-Register **one** such bean. Embedded mode has no transport to route over, so every ACTION step goes
+It lives in `io.mateu.workflow.application.out`; `TaskExecutionRequested` in
+`io.mateu.workflow.dtos.events.integration` (artifact `shared`, which the engine brings).
+
+Register **one** such bean — or none: without one the application starts all the same, and a task it
+dispatches stays `PENDING`, with a log line naming the step and saying how to provide a worker, until
+a worker reports on it or the step's `timeout` fires. Embedded mode has no transport to route over, so every ACTION step goes
 to it regardless of the step's `topic` — the bean name is not matched against anything — and you
 branch on `request.stepId()` inside it. (Per-step routing by `topic` is a Kafka-mode feature.)
 

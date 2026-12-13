@@ -53,7 +53,8 @@ public class HttpWorkersConfiguration {
 
     @Bean
     HttpTaskService httpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics) {
-        return new HttpTaskService(queue, upstream, metrics, Clock.systemUTC());
+        // Activations are reported RUNNING off the long-poll dispatcher's thread; close() stops it.
+        return new HttpTaskService(queue, upstream, metrics, Clock.systemUTC(), HttpTaskService.reportExecutor());
     }
 
     @Bean(initMethod = "start", destroyMethod = "stop")

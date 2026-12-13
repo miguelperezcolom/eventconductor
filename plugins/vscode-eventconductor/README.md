@@ -25,6 +25,12 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   a new step on an unarranged graph, writes no coordinates. The first drag records every step's
   position (half an arrangement would let the unrecorded steps land on top of the recorded ones);
   after that, moving a node changes only that node's `x`/`y` lines. **Re-layout** removes the block.
+- **Go to / create the code behind an ACTION**: a `</>` badge on each ACTION node and an **Implementation**
+  field in its properties (Go to, Create implementation…), and a CodeLens on its `id:` line. The workspace's
+  Java and Kotlin sources (every folder and module) are searched for a class implementing the generated
+  `<Id>V<n>Task`, a `TaskHandler` given to `new TaskRegistration<>("<id>", …)`, and — weaker — `case "<id>"` /
+  `"<id>".equals(…)`. Create writes a task contract + handler, or a `TaskHandler` + a separate registration,
+  into the definition's module (`src/implementations.ts`, `src/implementationsHost.ts`).
 - **Run Workflow** is in the explorer context menu of every workflow file (`*.ec.yaml`, `.ec`,
   `*.workflow.yaml`, and their `.yml` twins) in a trusted workspace.
 - **Deploy to Engine** (graph editor title bar, explorer menu, command palette) publishes the workflow as it

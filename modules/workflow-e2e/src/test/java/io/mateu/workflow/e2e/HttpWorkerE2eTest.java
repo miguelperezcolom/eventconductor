@@ -254,6 +254,52 @@ class HttpWorkerE2eTest extends AbstractE2eTest {
         assertThat(HttpWorkerClient.json(http.heartbeat(again, 60_000)).path("cancelled").asBoolean()).isTrue();
     }
 
+    /**
+     * 2.49: an activation shows the step RUNNING on the worker that took it; a lease that runs out
+     * leaves it RUNNING (the queue just makes the task available again); the redelivery logs it and
+     * names the new holder; the holder's completion completes the step, and the first worker's late
+     * reply is refused as before.
+     */
+    @Test
+    void anActivatedStepIsRunningOnItsWorkerAndARedeliveryNamesTheNewHolder() throws Exception {
+        worker.on("ship", TestWorker.succeed());
+        createProcess("http-worker", "hw-10");
+        assertThat(step("hw-10", "charge").getStatus()).isEqualTo(StepExecutionStatus.PENDING);
+
+        var first = http.activate("py-1", "http-payments", 1, 1_000, 2_000).path("tasks").get(0);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            var charge = step("hw-10", "charge");
+            assertThat(charge.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+            assertThat(charge.getWorkerId()).isEqualTo("py-1");
+        });
+        assertThat(logsOf("hw-10")).contains("Running on worker py-1");
+        var startedAt = step("hw-10", "charge").getStartedAt();
+
+        // The 1 s lease runs out: the step stays RUNNING, its start (what its timeout counts from) untouched.
+        Thread.sleep(1_200);
+        assertThat(step("hw-10", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+
+        var second = http.next("py-2", "http-payments", 2_000);
+        assertThat(second.path("id").asText()).isEqualTo(first.path("id").asText());
+        assertThat(second.path("delivery").asInt()).isEqualTo(2);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(step("hw-10", "charge").getWorkerId()).isEqualTo("py-2"));
+        assertThat(step("hw-10", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(step("hw-10", "charge").getStartedAt()).isEqualTo(startedAt);
+        assertThat(logsOf("hw-10")).anySatisfy(line ->
+                assertThat(line).startsWith("Task redelivered to worker py-2 (delivery 2)"));
+        assertThat(http.heartbeat(first, 30_000).getResponse().getStatus()).as("py-1 lost its lease").isEqualTo(409);
+
+        assertThat(http.complete(second, Map.of("chargeId", "ch-2"))).isEqualTo(204);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(process("hw-10").getStatus()).isEqualTo(ProcessStatus.COMPLETED));
+        assertThat(step("hw-10", "charge").getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(step("hw-10", "charge").getWorkerId()).as("who ran it").isEqualTo("py-2");
+
+        assertThat(http.complete(first, Map.of("chargeId", "late"))).as("first reply wins").isEqualTo(404);
+        assertThat(processVariable("hw-10", "chargeId")).isEqualTo("ch-2");
+    }
+
     private String processVariable(String businessKey, String name) {
         return process(businessKey).getVariables().stream().filter(v -> name.equals(v.name()))
                 .map(io.mateu.workflow.domain.aggregates.Variable::value).findFirst().orElse(null);

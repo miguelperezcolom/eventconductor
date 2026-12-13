@@ -130,6 +130,30 @@ jobs:
         working-directory: examples/workshop-hotel-booking
         run: mvn -B -ntp verify
 
+  empty-embedded:
+    name: Empty embedded project (examples/empty-embedded)
+    runs-on: ubuntu-latest
+    # The Quick Start, verbatim: a Spring Boot project whose only addition is workflow-engine, with
+    # memory persistence. Built outside the reactor on purpose, as a user's project is, so an optional
+    # dependency the engine secretly needs (the servlet API, spring-jdbc, ...) or a bean only some
+    # applications declare fails here instead of in the first project someone starts.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+          cache: maven
+
+      - name: Build the engine and worker-embedded (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded -am -DskipTests -Djacoco.skip=true install
+
+      - name: Test the empty project
+        working-directory: examples/empty-embedded
+        run: mvn -B -ntp verify
+
   dist-e2e:
     name: Distributed suite (Testcontainers)
     runs-on: ubuntu-latest

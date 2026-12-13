@@ -100,6 +100,28 @@ needs longer **heartbeats**, which extends the lease. A lease that expires — t
 paused or lost the network — makes the task available again, and another worker gets it
 (`delivery` counts the hand-outs).
 
+What the console and the API show (2.49):
+
+| Moment | Step status | Worker | Process log |
+|---|---|---|---|
+| Queued, nobody has it yet | `PENDING` | — | — |
+| Activated by `py-1` | `RUNNING` | `py-1` | *Running on worker py-1* |
+| `py-1`'s lease expired, not yet taken again | `RUNNING` | `py-1` (the last holder) | — |
+| Redelivered to `py-2` | `RUNNING` | `py-2` | *Task redelivered to worker py-2 (delivery 2): …*, then *Running on worker py-2* |
+| `py-2` completes | `COMPLETED` | `py-2` (who ran it) | *Task status changed to COMPLETED* |
+
+The activation is reported exactly as a Kafka worker reports that it started — a `RUNNING` status
+change carrying the dispatch's `attempt`, through the same path a reply takes — so the engine drops it
+for an attempt it has replaced or a step that already ended, and nothing about the step's outcome
+depends on it. A lease that expires does **not** take the step back to `PENDING`: the engine does not
+watch for the moment a lease runs out (the task simply becomes available again), and `PENDING` and
+`RUNNING` are the same to everything that decides — the step's timeout counts from when the step
+started, not from the activation, and cancellation and the stalled-step report take both. So the step
+stays `RUNNING` with its last holder until another worker takes it (which logs the redelivery and
+names the new holder) or the step ends. The *Worker* is the step execution's `workerId` in the
+processes API (`GET /workflow/api/processes/{id}/steps`), the MCP tools and the process graph's
+hover card (*Running on worker py-1*).
+
 **Idempotency.** Delivery is therefore *at least once*: two workers may run the same task. Make the
 work idempotent — key side effects by the task `id`, which stays the same across redeliveries and
 retries. The engine protects itself:
@@ -143,7 +165,8 @@ chain so the key reaches the engine.
 `eventconductor.workers.http.*` meters count enqueued, activated, redelivered and cancelled tasks and
 replies by outcome, and gauge the waiting activations and the queue — see
 [Observability](/reference/observability/#workers-over-http). A task waiting in the queue keeps its
-step `PENDING`, so the stalled-step report (`eventconductor.steps.stalled`) still counts steps that
-have no timeout and no worker.
+step `PENDING`, and an activated one shows it `RUNNING` on its worker; the stalled-step report
+(`eventconductor.steps.stalled`) counts both alike, so it still counts steps that have no timeout and
+that nobody finishes — including one whose worker vanished and whose task nobody took again.
 
 See also: [Configuration](/reference/configuration/#workers-over-http-workflowworkershttp).

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The smallest application that embeds EventConductor, and the guard that keeps it that small.
+
+  Its pom is the one the Quick Start (doc/src/content/docs/guides/quickstart.mdx) tells a new
+  project to write: Spring Boot's parent, the engine, worker-embedded (for its task handler), the
+  Spring Boot Maven plugin. Nothing else on
+  purpose: no spring-boot-starter-webmvc, no spring-jdbc, no workflow-test (whose own dependencies
+  would put the servlet API and spring-jdbc on the test classpath and hide exactly what this project
+  is here to catch). Its Java sources are the Quick Start's snippets verbatim, so the guide compiles
+  and runs every time CI builds this.
+
+  CI builds it against the engine of the commit (the "Empty embedded project" job). Locally:
+    mvn -Djacoco.skip=true -DskipTests -pl modules/workflow-engine -am install   (at the root)
+    mvn verify                                                                    (here)
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>empty-embedded</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <name>empty-embedded</name>
+
+    <properties>
+        <java.version>21</java.version>
+        <eventconductor.version>1.0-SNAPSHOT</eventconductor.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>workflow-engine</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
+        <!-- Runs the application's task handlers in the engine's JVM (the Quick Start's Greet). -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-embedded</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
+
+        <!-- Tests only, and nothing that brings servlet or JDBC classes along. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <!-- The point of the project: fail the build if servlet, JDBC or JPA classes ever reach the
+                     test classpath through a test dependency, where they would mask an engine that needs them. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>no-hidden-dependencies</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <excludes>
+                                        <exclude>org.springframework:spring-jdbc</exclude>
+                                        <exclude>org.springframework.boot:spring-boot-starter-data-jpa</exclude>
+                                        <exclude>org.springframework.boot:spring-boot-starter-jdbc</exclude>
+                                        <exclude>jakarta.persistence:jakarta.persistence-api</exclude>
+                                        <exclude>org.hibernate.orm:hibernate-core</exclude>
+                                        <exclude>com.vaadin:*</exclude>
+                                    </excludes>
+                                    <message>examples/empty-embedded must stay an empty project: memory persistence needs no JDBC/JPA and the engine must not need Vaadin.</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

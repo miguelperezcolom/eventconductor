@@ -25,10 +25,14 @@ import java.util.List;
  */
 final class ConsolePrompter implements Prompter {
 
-    private final BufferedReader in;
+    private final LineSource in;
     private final PrintStream out;
 
     ConsolePrompter(BufferedReader in, PrintStream out) {
+        this(in::readLine, out);
+    }
+
+    ConsolePrompter(LineSource in, PrintStream out) {
         this.in = in;
         this.out = out;
     }

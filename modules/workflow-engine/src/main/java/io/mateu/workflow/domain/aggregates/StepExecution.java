@@ -1050,6 +1050,17 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * Records who holds this execution's task — the worker a RUNNING report names (an HTTP worker's
+     * activation does). A redelivery to another worker replaces it; a retry or a rerun clears it.
+     * Blank is ignored: the holder stays what it was.
+     */
+    public void assignWorker(String workerId) {
+        if (workerId != null && !workerId.isBlank()) {
+            this.workerId = workerId;
+        }
+    }
+
+    /**
      * Announces this execution's current status again, unchanged, so the process is looked at once
      * more by the handler of status changes — which derives everything from persisted state, so an
      * extra look is harmless. Used to wake a parent whose saga rollback waits on a child that has just

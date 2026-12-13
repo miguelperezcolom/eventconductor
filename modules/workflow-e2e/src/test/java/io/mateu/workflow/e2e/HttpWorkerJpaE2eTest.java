@@ -66,6 +66,11 @@ class HttpWorkerJpaE2eTest extends AbstractJpaE2eTest {
         createProcess("http-worker", "hwj-2");
 
         var abandoned = http.activate("crashed", "http-payments", 1, 1_000, 10_000).path("tasks").get(0);
+        // 2.49: the activation shows the step RUNNING on its worker, stored in the step execution's row.
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            assertThat(step("hwj-2", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+            assertThat(step("hwj-2", "charge").getWorkerId()).isEqualTo("crashed");
+        });
         assertThat(http.activate("py-2", "http-payments", 1, 30_000, 200).path("tasks"))
                 .as("still leased").isEmpty();
 
@@ -73,6 +78,9 @@ class HttpWorkerJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(redelivered.path("id").asText()).isEqualTo(abandoned.path("id").asText());
         assertThat(redelivered.path("delivery").asInt()).isEqualTo(2);
         assertThat(redelivered.path("attempt").asInt()).isEqualTo(abandoned.path("attempt").asInt());
+        await().atMost(TIMEOUT).untilAsserted(() ->
+                assertThat(step("hwj-2", "charge").getWorkerId()).isEqualTo("py-2"));
+        assertThat(step("hwj-2", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
 
         assertThat(http.complete(redelivered, Map.of())).isEqualTo(204);
         awaitStatus("hwj-2", ProcessStatus.COMPLETED);

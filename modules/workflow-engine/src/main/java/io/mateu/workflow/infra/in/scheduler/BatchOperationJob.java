@@ -2,13 +2,10 @@ package io.mateu.workflow.infra.in.scheduler;
 
 import io.mateu.workflow.application.services.BatchOperationService;
 import io.mateu.workflow.infra.config.BatchOperationProperties;
-import io.mateu.workflow.infra.out.persistence.DbLockDialect;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.Executors;
@@ -42,8 +39,8 @@ public class BatchOperationJob implements SchedulerPass {
 
     final BatchOperationService service;
     final BatchOperationProperties properties;
-    final ObjectProvider<JdbcTemplate> jdbcTemplate;
-    final ObjectProvider<DbLockDialect> dbLockDialect;
+    /** One node at a time on a shared database; {@link SchedulerLock#LOCAL} when there is none. */
+    final ObjectProvider<SchedulerLock> lock;
 
     private ScheduledExecutorService runner;
 
@@ -51,11 +48,10 @@ public class BatchOperationJob implements SchedulerPass {
     boolean background = true;
 
     public BatchOperationJob(BatchOperationService service, BatchOperationProperties properties,
-                             ObjectProvider<JdbcTemplate> jdbcTemplate, ObjectProvider<DbLockDialect> dbLockDialect) {
+                             ObjectProvider<SchedulerLock> lock) {
         this.service = service;
         this.properties = properties;
-        this.jdbcTemplate = jdbcTemplate;
-        this.dbLockDialect = dbLockDialect;
+        this.lock = lock;
     }
 
     @PostConstruct
@@ -104,21 +100,9 @@ public class BatchOperationJob implements SchedulerPass {
         if (!properties.isEnabled()) {
             return 0;
         }
-        var jdbc = jdbcTemplate.getIfAvailable();
-        var dialect = dbLockDialect.getIfAvailable();
-        if (jdbc == null || dialect == null) {
-            return service.runPage();
-        }
-        var worked = jdbc.execute((ConnectionCallback<Integer>) con -> {
-            if (!dialect.tryLock(con, LOCK_ID)) {
-                return 0; // another pod is running batches
-            }
-            try {
-                return service.runPage();
-            } finally {
-                dialect.unlock(con, LOCK_ID);
-            }
-        });
-        return worked == null ? 0 : worked;
+        var worked = new int[1];
+        // Another pod holding the lock is running batches: this one visited nothing.
+        lock.getIfAvailable(() -> SchedulerLock.LOCAL).runExclusively(LOCK_ID, () -> worked[0] = service.runPage());
+        return worked[0];
     }
 }

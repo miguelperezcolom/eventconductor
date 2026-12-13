@@ -27,8 +27,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
-            <!-- en librería suele ser mejor optional que provided -->
-            <optional>true</optional>
+            <!-- A real dependency, not optional: the engine is a Spring MVC application in every mode. It
+                 serves its REST API (/workflow/api/**), webhooks, HTTP workers and the consoles, and
+                 mateu-mvc (a compile dependency) component-scans servlet filters unconditionally, so
+                 without the servlet API on the classpath an application that only added this artifact
+                 failed at startup (FileNotFoundException: jakarta/servlet/Filter.class). A host that
+                 wants no HTTP server keeps the classes and sets spring.main.web-application-type=none,
+                 which the test kit and the local runner do. -->
         </dependency>
 
         <dependency>

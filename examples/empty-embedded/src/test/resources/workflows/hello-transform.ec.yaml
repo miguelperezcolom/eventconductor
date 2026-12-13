@@ -1,0 +1,17 @@
+# START -> TRANSFORM -> END: no task, so no worker is involved.
+id: hello-transform
+name: Hello, without a worker
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: greet
+    type: TRANSFORM
+    name: Prepare the greeting
+    preconditionStepId: start
+    set:
+      greeting: "Hello, ${name}."
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: greet

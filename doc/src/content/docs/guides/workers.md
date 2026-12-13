@@ -88,6 +88,17 @@ The host decides the transport; the handler does not change:
 
 `worker-api`, which the generated code depends on, never puts Spring Cloud Stream on your classpath. The in-repo `modules/sample-worker` is a full Kafka example, and `examples/greetings-tasks` is the minimal task module.
 
+### Move a handler to a remote worker
+
+Both transports build the same `TaskRegistry` from every `TaskRegistration` bean in the application — the ones the
+generated auto-configuration declares for your contract handlers and the ones you declare by hand — and dispatch
+through the same `TaskDispatcher`. So a handler written against `worker-api` alone (a generated `<Id>V<n>Task`, or a
+`TaskHandler` plus its `TaskRegistration` in a configuration of its own) moves from the engine's application to a
+worker service as is: copy the class (and its registration, or the contract) into a service with **`worker-kafka`**
+instead of `worker-embedded`, and route the step's topic there. The IDE plugins' *Create implementation…* writes
+handlers this way. (Workers over HTTP long-poll the engine with their own SDK — Python today — and do not run Java
+`TaskHandler`s.)
+
 ### What the runtime adds to your application
 
 - **Beans, namespaced and backing off.** Every bean the SDK contributes has an `eventconductor…`
@@ -251,7 +262,23 @@ The bean also receives the built-in tasks — `http-call@1`, `llm-call@1` and `p
 
 Output variables produced by a step are automatically included in `request.variables()` for all subsequent steps, so later steps can read values written by earlier ones.
 
+**Without such a bean** the application still starts (since the release after 2.48.1; before, it
+failed with "required a bean of type 'EmbeddedTaskExecutor'" even when no workflow had a task). The
+engine then uses a stand-in that serves nothing: a task it is given stays `PENDING` — as a task on a
+topic no worker consumes does in Kafka mode, and as the worker SDK treats a task it has no handler
+for — until a worker reports on it or the step's `timeout` fires, and the log names the step, the
+workflow and the process and says how to provide a worker. Workflows without tasks run as usual.
+
 ```java
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the command's Variable; request.variables() holds io.mateu.workflow.dtos.Variable
+import org.springframework.context.annotation.Bean;
+
+import java.util.List;
+
 @Bean
 public EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase updateStepExecution) {
     return request -> {
@@ -294,7 +321,9 @@ public EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase updateStepEx
 }
 ```
 
-A working example with two sequential steps is available in `testbench/workflow-embedded-headless`.
+A working example with two sequential steps is available in `testbench/workflow-embedded-headless`,
+and the smallest complete application — the [Quick Start](/guides/quickstart/)'s, built by CI on every
+commit — in `examples/empty-embedded`.
 
 ### The thread the worker runs on
 
@@ -360,6 +389,17 @@ and the engine validates the whole batch and fails the `DYNAMIC` step if it is r
 For long-running tasks, the worker can return immediately and report completion later. `UpdateStepExecutionUseCase` is a Spring bean available anywhere in the application context:
 
 ```java
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // not io.mateu.workflow.dtos.Variable
+import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
 @Component
 @RequiredArgsConstructor
 public class AsyncWorkerBean {
