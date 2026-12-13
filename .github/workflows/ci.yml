@@ -183,6 +183,28 @@ jobs:
         if: always()
         run: grep -rh "DIST-05 RESULT" modules/workflow-dist-e2e/target/surefire-reports/ | tee -a "$GITHUB_STEP_SUMMARY" || true
 
+  remote-worker-example:
+    name: Remote worker example (examples/remote-worker)
+    runs-on: ubuntu-latest
+    # One tasks module run embedded (worker-embedded) and as a remote worker (worker-remote): built
+    # outside the reactor, as a user's project is, against the engine and SDK of this commit.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+          cache: maven
+
+      - name: Build the engine, worker-embedded and worker-remote (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded,modules/worker-remote -am -DskipTests -Djacoco.skip=true install
+
+      - name: Test the example
+        working-directory: examples/remote-worker
+        run: mvn -B -ntp verify
+
   helm-lint:
     name: Helm chart lint
     runs-on: ubuntu-latest

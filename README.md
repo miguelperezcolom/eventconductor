@@ -353,6 +353,7 @@ eventconductor/
 │   ├── worker-api/            Worker SDK: task handlers and the transport-neutral dispatcher
 │   ├── worker-kafka/          Worker transport over Kafka
 │   ├── worker-embedded/       Worker transport in the engine's JVM (embedded mode)
+│   ├── worker-remote/         Worker transport to a remote engine over HTTP (long-polling the worker API)
 │   ├── worker-codegen/        Generates worker project skeletons from task contracts
 │   ├── worker-http/           Built-in http-call task (HTTP_CALL steps)
 │   ├── worker-llm/            Built-in llm-call task (LLM_CALL steps, Spring AI)

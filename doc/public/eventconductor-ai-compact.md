@@ -251,7 +251,7 @@ EmbeddedTaskExecutor taskExecutor(UpdateStepExecutionUseCase update) {
 ```
 - **Typed:** a `.ectask` contract + `generate-worker-sources` → implement `<Id>V1Task`; or a hand-made
   `TaskRegistration<In, Out>` bean (`new TaskRegistration<>("charge", 1, "payments", In.class, Out.class, (in, ctx) -> out)`),
-  matched by task id or, for an ACTION with no `task`, its step id. Runs with `worker-embedded` or `worker-kafka`.
+  matched by task id or, for an ACTION with no `task`, its step id. Runs with `worker-embedded`, `worker-kafka` or `worker-remote` (HTTP to a remote engine).
   Throw `TaskFailure(code, reason, retryable)` for business failures.
 - **Kafka raw:** consume `TaskExecutionRequested` (`taskExecutionId, processId, workflowDefinitionId, stepId,
   taskId, variables, attempt, priority`) from `downstream`/the topic; reply with `WorkerReply.completed(bridge, req,

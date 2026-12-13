@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  One set of task handlers, two ways to run them — and the only difference is a dependency and a few
+  properties:
+
+    tasks/        the handlers (GreetingTasks): plain worker-api code, no transport
+    engine-app/   the engine, embedded, with worker-embedded: runs the handlers in its own JVM.
+                  With the "remote-workers" profile it serves topic "greetings" over HTTP instead.
+    remote-app/   a separate process with worker-remote: serves the same handlers to the engine over HTTP
+
+  Built outside the main reactor, as a user's project is. CI builds it against the engine of the commit
+  (the "Remote worker example" job). Locally:
+    mvn -Djacoco.skip=true -DskipTests -pl modules/workflow-engine,modules/worker-embedded,modules/worker-remote -am install   (at the root)
+    mvn verify                                                                                                                (here)
+  In a project of your own, set eventconductor.version to the latest release on Maven Central.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>remote-worker-example</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>remote-worker-example</name>
+
+    <properties>
+        <java.version>21</java.version>
+        <eventconductor.version>1.0-SNAPSHOT</eventconductor.version>
+    </properties>
+
+    <modules>
+        <module>tasks</module>
+        <module>engine-app</module>
+        <module>remote-app</module>
+    </modules>
+</project>
