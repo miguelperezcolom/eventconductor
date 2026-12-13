@@ -228,6 +228,14 @@
       {
         "command": "eventconductor.configureLocalRunner",
         "title": "EventConductor: Configure Local Runner"
+      },
+      {
+        "command": "eventconductor.openImplementation",
+        "title": "EventConductor: Go to Step Implementation"
+      },
+      {
+        "command": "eventconductor.createImplementation",
+        "title": "EventConductor: Create Step Implementation…"
       }
     ],
     "menus": {
@@ -255,6 +263,14 @@
         {
           "command": "eventconductor.answerRunningWorkflow",
           "when": "inDebugMode && debugType == eventconductor"
+        },
+        {
+          "command": "eventconductor.openImplementation",
+          "when": "false"
+        },
+        {
+          "command": "eventconductor.createImplementation",
+          "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i"
         }
       ],
       "explorer/context": [

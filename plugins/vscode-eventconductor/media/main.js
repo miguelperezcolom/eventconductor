@@ -67,6 +67,10 @@
         debugOverlay = msg.overlay || "";
         el.overlay = overlayOf(projection.view());
       }
+    } else if (msg.type === "implementations") {
+      // The code behind each ACTION step (stepId -> [{label, kind, ref, weak}]); setting it at all turns the badge
+      // and the Implementation field on.
+      el.implementations = msg.value && typeof msg.value === "object" ? msg.value : {};
     } else if (msg.type === "reloadAgentCatalogue") {
       vscode.postMessage({ type: "requestAgentCatalogue" });
     }
@@ -88,6 +92,10 @@
   el.addEventListener("ec-run-local", (e) => vscode.postMessage({ type: "runLocal", debug: !!(e.detail && e.detail.debug) }));
   // A node's breakpoint dot (or F9): the host adds or removes the function breakpoint and sends `debugState` back.
   el.addEventListener("ec-breakpoint-toggle", (e) => vscode.postMessage({ type: "toggleBreakpoint", stepId: e.detail && e.detail.stepId }));
+
+  // Go to / create the code behind an ACTION step: the extension opens the file, or asks how to implement it.
+  el.addEventListener("ec-open-implementation", (e) => vscode.postMessage({ type: "openImplementation", stepId: e.detail && e.detail.stepId, ref: e.detail && e.detail.ref }));
+  el.addEventListener("ec-create-implementation", (e) => vscode.postMessage({ type: "createImplementation", stepId: e.detail && e.detail.stepId }));
 
   // The extension host owns network access and credentials. The webview requests only a reload.
   el.addEventListener("ec-agent-catalogue-request", () => {

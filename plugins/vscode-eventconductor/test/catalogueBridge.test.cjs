@@ -19,6 +19,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
   const errors = [];
   const secretReads = [];
   const debugGraphs = [];
+  const implementationGraphs = [];
   const authorization = 'Basic private-test-credential';
   const uri = value => ({ path: value, toString: () => value });
   const context = {
@@ -64,6 +65,24 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
       };
       if (name === './connectorCatalogue') return require('../out/connectorCatalogue.js');
       if (name === './tryStep') return { registerTryStep() {} };
+      // The real one is implementationsHost.ts (workspace search); here it records which documents got the graph's
+      // implementations and which messages it answered.
+      if (name === './implementationsHost') return {
+        registerImplementations: () => ({
+          attachGraph(document) {
+            const graph = { uri: document.uri.toString(), received: [], disposed: false };
+            implementationGraphs.push(graph);
+            return {
+              async message(msg) {
+                if (!['openImplementation', 'createImplementation'].includes(msg?.type)) return false;
+                graph.received.push(normal(msg));
+                return true;
+              },
+              dispose() { graph.disposed = true; },
+            };
+          },
+        }),
+      };
       // The real one is localDebug.ts (vscode.debug); here it records which document each graph was bound to.
       if (name === './localDebug') return {
         registerLocalDebug: () => ({
@@ -114,7 +133,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
     }, panel);
     return { webview, messages, receive: message => receive(message), dispose: () => dispose() };
   }
-  return { open, fetched, secretReads, authorization, runs, errors, doc, debugGraphs };
+  return { open, fetched, secretReads, authorization, runs, errors, doc, debugGraphs, implementationGraphs };
 }
 
 test('graph opts into the host bridge and uses only configured endpoint and SecretStorage auth', async () => {
@@ -343,6 +362,20 @@ test('graphs, not forms, are bound to the local debugger with their own document
   assert.equal(host.debugGraphs[0].received.length, 2, 'a closed graph runs nothing');
 });
 
+test('graphs, not forms, get the implementations of their own document; the open / create events go there', async () => {
+  const host = extensionHost();
+  const graph = host.open();
+  host.open('eventconductor.formEditor');
+  assert.deepEqual(host.implementationGraphs.map(g => g.uri), ['/workflow.ec']);
+  await graph.receive({ type: 'openImplementation', stepId: 'charge', ref: '/src/Charge.java:3' });
+  await graph.receive({ type: 'createImplementation', stepId: 'charge' });
+  assert.deepEqual(host.implementationGraphs[0].received.map(m => m.type), ['openImplementation', 'createImplementation']);
+  graph.dispose();
+  assert.equal(host.implementationGraphs[0].disposed, true);
+  await graph.receive({ type: 'createImplementation', stepId: 'charge' });
+  assert.equal(host.implementationGraphs[0].received.length, 2, 'a closed graph creates nothing');
+});
+
 test('webview: debug state sets breakpoints and the stopped step; the component\'s events go to the host', () => {
   const bridge = webviewBridge();
   assert.equal(bridge.el.breakpoints, null, 'off until the host says otherwise');
@@ -359,4 +392,15 @@ test('webview: debug state sets breakpoints and the stopped step; the component\
   bridge.emit('ec-run-local', { detail: {} });
   assert.deepEqual(bridge.messages.slice(1), [{ type: 'toggleBreakpoint', stepId: 'charge' }, { type: 'runLocal', debug: true },
     { type: 'runLocal', debug: false }]);
+});
+
+test('webview: implementations turn the badge on; open / create go to the host', () => {
+  const bridge = webviewBridge();
+  assert.equal(bridge.el.implementations, undefined, 'off until the host says otherwise');
+  bridge.receive({ type: 'implementations', value: { charge: [{ label: 'Charge', kind: 'TaskHandler', ref: '/src/Charge.java:3' }] } });
+  assert.equal(bridge.el.implementations.charge[0].label, 'Charge');
+  bridge.emit('ec-open-implementation', { detail: { stepId: 'charge', ref: '/src/Charge.java:3' } });
+  bridge.emit('ec-create-implementation', { detail: { stepId: 'charge', taskRef: '', stepJson: '{}' } });
+  assert.deepEqual(bridge.messages.slice(1), [{ type: 'openImplementation', stepId: 'charge', ref: '/src/Charge.java:3' },
+    { type: 'createImplementation', stepId: 'charge' }]);
 });

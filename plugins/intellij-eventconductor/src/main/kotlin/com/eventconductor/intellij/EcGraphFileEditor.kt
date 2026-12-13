@@ -31,6 +31,10 @@ import com.intellij.util.ui.UIUtil
 import com.intellij.xdebugger.breakpoints.XBreakpoint
 import com.intellij.xdebugger.breakpoints.XBreakpointListener
 import com.eventconductor.intellij.debug.NodeBreakpoints
+import com.eventconductor.intellij.implementation.CreateImplementation
+import com.eventconductor.intellij.implementation.ProjectImplementations
+import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.util.Alarm
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.handler.CefLoadHandlerAdapter
@@ -59,6 +63,11 @@ class EcGraphFileEditor(
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onDebug = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val nodeBreakpoints = NodeBreakpoints(project, file)
+    // Go to / create the code behind an ACTION: the page asks through onImpl; the list is searched off the EDT.
+    private val onImpl = JBCefJSQuery.create(browser as JBCefBrowserBase)
+    private val implementationsAlarm = Alarm(Alarm.ThreadToUse.POOLED_THREAD, this)
+    /** The refs last sent to the page: the only ones it may ask to open. */
+    @Volatile private var implementationRefs: Set<String> = emptySet()
     @Volatile private var breakpointsQueued = false
     private val execution = ExecutionHost({ RunTargets.engineForRun(project, file) }, ExecutionUi(project))
     @Volatile private var runOnLoad = false
@@ -71,6 +80,7 @@ class EcGraphFileEditor(
         override fun documentChanged(event: DocumentEvent) {
             if (!applyingFromGraph) pushToBrowser()
             pushBreakpoints() // lines moved: the same breakpoints may now sit in other steps
+            pushImplementations()
         }
     }
 
@@ -116,6 +126,20 @@ class EcGraphFileEditor(
             }
             null
         }
+        // Graph -> IDE: "open:<ref>" (one of the refs sent) or "create:<stepId>".
+        onImpl.addHandler { payload ->
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed || project.isDisposed) return@invokeLater
+                when {
+                    payload.startsWith("open:") -> payload.removePrefix("open:").takeIf { it in implementationRefs }
+                        ?.let { ProjectImplementations.navigate(project, it) }
+                    payload.startsWith("create:") -> CreateImplementation.start(project, file, payload.removePrefix("create:"))
+                }
+            }
+            null
+        }
+        // Any code change may add or remove an implementation: search again, coalesced.
+        project.messageBus.connect(this).subscribe(PsiModificationTracker.TOPIC, PsiModificationTracker.Listener { pushImplementations() })
         project.messageBus.connect(this).subscribe(XBreakpointListener.TOPIC, object : XBreakpointListener<XBreakpoint<*>> {
             override fun breakpointAdded(breakpoint: XBreakpoint<*>) = pushBreakpoints()
             override fun breakpointRemoved(breakpoint: XBreakpoint<*>) = pushBreakpoints()
@@ -128,10 +152,12 @@ class EcGraphFileEditor(
                 exec("window.__ecOnExport = function(p){ ${onExport.inject("p")} };")
                 exec("window.__ecHostQuery = function(p){ ${onHost.inject("p")} };")
                 exec("window.__ecOnDebug = function(p){ ${onDebug.inject("p")} };")
+                exec("window.__ecOnImpl = function(p){ ${onImpl.inject("p")} };")
                 exec("window.__ecSetTheme(${isDarkTheme()});")
                 pageReady = true
                 pushToBrowser()
                 pushBreakpoints()
+                pushImplementations()
                 if (runOnLoad) { runOnLoad = false; runWorkflow() }
             }
         }, browser.cefBrowser)
@@ -181,6 +207,23 @@ class EcGraphFileEditor(
             val json = MAPPER.writeValueAsString(nodeBreakpoints.current())
             exec("window.__ecSetBreakpoints && window.__ecSetBreakpoints(${b64(json)});")
         }
+    }
+
+    /** The code behind each ACTION step (stepId -> [{label, kind, ref, weak}]), searched in a read action off the EDT. */
+    private fun pushImplementations() {
+        if (disposed) return
+        implementationsAlarm.cancelAllRequests()
+        implementationsAlarm.addRequest({
+            if (disposed || !pageReady || project.isDisposed) return@addRequest
+            val text = runReadAction { document?.text } ?: return@addRequest
+            val found = try { runReadAction { ProjectImplementations.find(project, text) } }
+                catch (e: com.intellij.openapi.progress.ProcessCanceledException) { pushImplementations(); return@addRequest }
+            implementationRefs = found.values.flatten().map { it.ref }.toSet()
+            val json = MAPPER.writeValueAsString(found.mapValues { (_, list) ->
+                list.map { mapOf("label" to it.label, "kind" to it.kind, "ref" to it.ref, "weak" to it.weak) }
+            })
+            exec("window.__ecSetImplementations && window.__ecSetImplementations(${b64(json)});")
+        }, 400)
     }
 
     private fun b64(text: String?): String =
@@ -353,6 +396,7 @@ class EcGraphFileEditor(
         disposed = true
         Disposer.dispose(onHost)
         Disposer.dispose(onDebug)
+        Disposer.dispose(onImpl)
         Disposer.dispose(onEdit)
         Disposer.dispose(onExport)
     }

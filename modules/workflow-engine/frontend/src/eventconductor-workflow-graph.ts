@@ -62,6 +62,18 @@ export interface AgentCatalogueEntry {
     peers?: string[];
 }
 
+/** One piece of code an IDE host found behind an ACTION step (see the class comment). */
+export interface ImplementationEntry {
+    /** What to show: a class, a method, or `File.java:44`. */
+    label: string;
+    /** How it is bound: `TaskHandler`, `implements GreetV1Task`, `case "enviar"`… */
+    kind: string;
+    /** Where it is, for the host; opaque to the component. */
+    ref: string;
+    /** A weaker match: the id as a string literal (a `case`, an `equals`). */
+    weak?: boolean;
+}
+
 type StepType =
     | "START" | "ACTION" | "USER_TASK" | "RULE" | "TIMER"
     | "WAIT_FOR_MESSAGE" | "SEND_MESSAGE" | "FORK" | "JOIN" | "CHOICE" | "PROCESS" | "END" | "DYNAMIC"
@@ -1664,6 +1676,26 @@ function allPaths(steps: WorkflowStep[]): string[][] {
  * - `host-local-run` (boolean attribute, `hostLocalRun`) — adds **Run locally** and **Debug locally** to the
  *   toolbar, beside the engine's Run workflow. They fire `ec-run-local` with `detail: {debug: boolean}`; the host
  *   starts the runner on this editor's document. Hidden in read-only views, as the toolbar is.
+ *
+ * ## The code behind an ACTION (host API)
+ *
+ * Off unless a host opts in — an IDE, where there is project code to find. The console sets none of it.
+ *
+ * - `implementations: Record<stepId, ImplementationEntry[]> | null` (property; attribute `implementations` as JSON)
+ *   — what the host found for each ACTION step: `{label, kind, ref, weak?}`, e.g. `{label: "EnviarSaludo", kind:
+ *   "TaskHandler", ref: "/abs/EnviarSaludo.java:11"}`. `ref` is opaque to the component: it only hands it back.
+ *   `weak: true` marks a weaker match (the id as a string literal in a `case` or an `equals`), shown muted. A step
+ *   missing from the map (or with an empty list) has none. `null` (the default) turns the feature off: no badge, no
+ *   field. An object (even empty) turns it on.
+ * - With it on, each ACTION node carries a small `</>` badge — solid when the step has an implementation (click or
+ *   double-click the node: go to it; several: the properties panel lists them), muted when it has none (click:
+ *   create one). The properties panel of an ACTION gets an **Implementation** field: one row per entry with
+ *   **Go to**, "None found" otherwise, and **Create implementation…**.
+ * - `ec-open-implementation` (CustomEvent, bubbles, composed) — `detail: {stepId, ref}`: the host opens the code.
+ * - `ec-create-implementation` (CustomEvent, bubbles, composed) — `detail: {stepId, taskRef, stepJson}` (`taskRef`
+ *   the step's `task:` or "", `stepJson` the step as JSON): the host asks how to implement it, writes the files and
+ *   sets `implementations` again. Both are hidden in read-only views (an execution, a snapshot), where the
+ *   properties panel is not shown either.
  */
 @customElement("eventconductor-workflow-graph")
 export class MateuWorkflowElk extends LitElement {
@@ -1797,6 +1829,40 @@ export class MateuWorkflowElk extends LitElement {
 
     /** The step a debug session is stopped at, or "" (see the class comment). */
     @property({attribute: "debug-stopped-step-id"}) debugStoppedStepId = "";
+
+    /** What implements each ACTION step, as the host found it; null = the feature is off (see the class comment). */
+    @property({type: Object}) implementations: Record<string, ImplementationEntry[]> | null = null;
+
+    /** The implementations of a step, or null when the feature is off (or the view is read-only, or not an ACTION). */
+    private implementationsOf(step: WorkflowStep): ImplementationEntry[] | null {
+        if (!this.implementations || typeof this.implementations !== "object" || this.readOnly || step.type !== "ACTION") return null;
+        const list = this.implementations[step.id];
+        return Array.isArray(list) ? list.filter(entry => entry && typeof entry.ref === "string") : [];
+    }
+
+    /** Asks the host to open the code behind a step (one of the entries it found). */
+    public openImplementation(stepId: string, ref: string) {
+        if (!this.implementations || this.readOnly || !stepId || !ref) return;
+        this.dispatchEvent(new CustomEvent("ec-open-implementation", {detail: {stepId, ref}, bubbles: true, composed: true}));
+    }
+
+    /** Asks the host to create the code behind an ACTION step. */
+    public createImplementation(stepId: string) {
+        const step = (this.wf.steps ?? []).find(s => s.id === stepId);
+        if (!step || this.implementationsOf(step) === null) return;
+        this.dispatchEvent(new CustomEvent("ec-create-implementation", {
+            detail: {stepId, taskRef: step.task ?? "", stepJson: JSON.stringify(step)}, bubbles: true, composed: true}));
+    }
+
+    /** The node's code badge, or a double click: one implementation opens; several open the panel's list; none, create. */
+    private goToImplementation(stepId: string, createWhenNone: boolean) {
+        const step = (this.wf.steps ?? []).find(s => s.id === stepId);
+        const list = step ? this.implementationsOf(step) : null;
+        if (!list) return;
+        if (list.length === 1) this.openImplementation(stepId, list[0].ref);
+        else if (list.length > 1) { this.selectedId = stepId; this.selectedEdge = null; }
+        else if (createWhenNone) this.createImplementation(stepId);
+    }
 
     /** Asks the host to add or remove the breakpoint of a step; the host answers by setting `breakpoints`. */
     public toggleBreakpoint(stepId: string) {
@@ -3019,6 +3085,12 @@ export class MateuWorkflowElk extends LitElement {
     private onNodeDblClick(e: MouseEvent, id: string) {
         const step = (this.wf.steps ?? []).find(s => s.id === id);
         if (!step) return;
+        // In the editor, an ACTION with code behind it opens that code — "go to implementation".
+        if (!this.hasStateOverlay() && (this.implementationsOf(step)?.length ?? 0) > 0) {
+            e.stopPropagation();
+            this.goToImplementation(id, false);
+            return;
+        }
         // An inline PROCESS body opens in line, wherever there is nothing to edit — a run, or a
         // definition shown read-only. Its node has no one child to go to: each lane opens its own.
         // In the editor the gesture stays as it was; the body shows there as the node's badge.
@@ -5315,6 +5387,22 @@ export class MateuWorkflowElk extends LitElement {
             <g class="debug-pointer" transform="translate(-11, 11)" pointer-events="none">
                 <path d="M -7 -5 L 1 -5 L 7 0 L 1 5 L -7 5 Z"/>
             </g>` : nothing;
+        // The code behind an ACTION (only when a host sets `implementations`): a `</>` badge left of the type glyph,
+        // solid when there is code, muted when there is none. Its own press and click, like the breakpoint dot.
+        const impls = this.implementationsOf(step);
+        const implW = this.sizeOfStep(step).w;
+        const implBadge = impls ? svg`
+            <g class="impl-badge ${impls.length ? "impl-found" : "impl-none"}" data-implementation="${step.id}"
+               transform="translate(${implW - 46}, 8)"
+               @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+               @click="${(e: MouseEvent) => { e.stopPropagation(); this.goToImplementation(step.id, true); }}"
+               @dblclick="${(e: MouseEvent) => e.stopPropagation()}">
+                <title>${impls.length === 1 ? `Go to ${impls[0].label} (${impls[0].kind}) · double-click the node`
+                    : impls.length > 1 ? `${impls.length} implementations: list them in the properties panel`
+                    : `No code found for '${step.task || step.id}': create an implementation…`}</title>
+                <rect width="19" height="13" rx="3.5"/>
+                <text x="9.5" y="9.6" text-anchor="middle">&lt;/&gt;</text>
+            </g>` : nothing;
         const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
         return svg`
             <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""} ${debugStopped ? "debug-stopped" : ""} ${hasBp ? "has-breakpoint" : ""}"
@@ -5338,6 +5426,7 @@ export class MateuWorkflowElk extends LitElement {
                 ${iterationsBadge}
                 ${bpGutter}
                 ${debugPointer}
+                ${implBadge}
             </g>
         `;
     }
@@ -5830,6 +5919,26 @@ export class MateuWorkflowElk extends LitElement {
                 }}"/>`)}`;
     }
 
+    /** The ACTION's Implementation field: what the host found, Go to each, Create implementation… (see the class comment). */
+    private renderImplementationField(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
+        const list = this.implementationsOf(step);
+        if (!list) return nothing;
+        return field("Implementation", html`
+            <div class="impl-list" data-implementations="${step.id}">
+                ${list.length ? list.map(entry => html`
+                    <div class="impl-row ${entry.weak ? "impl-weak" : ""}"
+                         title="${entry.weak ? "A weaker match: the id appears as a string literal" : entry.kind}">
+                        <span class="impl-label">${entry.label}</span>
+                        <span class="impl-kind">${entry.kind}</span>
+                        <button class="impl-go" title="Open ${entry.label}"
+                                @click="${() => this.openImplementation(step.id, entry.ref)}">Go to</button>
+                    </div>`)
+                    : html`<div class="impl-none-found">None found for '${step.task || step.id}'</div>`}
+                <button class="impl-create" title="Write a handler for this step (and register it)"
+                        @click="${() => this.createImplementation(step.id)}">Create implementation…</button>
+            </div>`);
+    }
+
     private renderPanel() {
         const step = this.wf.steps.find(s => s.id === this.selectedId);
         if (!step) return "";
@@ -5911,6 +6020,7 @@ export class MateuWorkflowElk extends LitElement {
                                title="The task contract this step runs: <id> or <id>@<version>; a bare id is pinned on import"
                                .value="${step.task ?? ""}"
                                @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {task: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`) : nothing}
+                    ${this.renderImplementationField(step, field)}
                     ${WORKER_STEP_TYPES.has(step.type) ? field("Topic", html`
                         <input class="inp" ?readonly="${ro}"
                                placeholder="${step.type === "HTTP_CALL" ? "http-calls (default)" : step.type === "LLM_CALL" ? "llm-calls (default)" : step.type === "PUBLISH_EVENT" ? "event-publications (default)" : step.task ? "the contract's topic" : "downstream (default)"}"
@@ -6657,6 +6767,24 @@ export class MateuWorkflowElk extends LitElement {
         .node:hover .bp-gutter .bp-dot {fill: color-mix(in srgb, #e51400 35%, transparent);}
         .bp-gutter.bp-on .bp-dot, .node:hover .bp-gutter.bp-on .bp-dot {fill: #e51400; stroke: var(--ec-surface); stroke-width: 1.5;}
         .debug-pointer path {fill: #f5b301; stroke: #92400e; stroke-width: 1;}
+        /* The code behind an ACTION: a small </> badge (solid: found; muted, dashed: none yet) and the panel's list. */
+        .impl-badge {cursor: pointer;}
+        .impl-badge rect {fill: var(--ec-primary); stroke: none;}
+        .impl-badge text {fill: #fff; font-size: 8.5px; font-weight: 700; font-family: ui-monospace, Menlo, monospace;}
+        .impl-badge.impl-none rect {fill: transparent; stroke: var(--ec-text-faint); stroke-dasharray: 2 1.5;}
+        .impl-badge.impl-none text {fill: var(--ec-text-faint);}
+        .impl-badge.impl-none {opacity: .55;}
+        .node:hover .impl-badge.impl-none {opacity: 1;}
+        .impl-list {display: flex; flex-direction: column; gap: 4px;}
+        .impl-row {display: flex; align-items: center; gap: 6px; font-size: .78rem;}
+        .impl-label {font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+        .impl-kind {color: var(--ec-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;}
+        .impl-weak .impl-label, .impl-weak .impl-kind {color: var(--ec-text-faint); font-weight: 400;}
+        .impl-none-found {font-size: .78rem; color: var(--ec-text-faint);}
+        .impl-go, .impl-create {font: inherit; font-size: .75rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+                                border: 1px solid var(--ec-border); background: var(--ec-surface); color: var(--ec-text);}
+        .impl-go:hover, .impl-create:hover {background: var(--ec-hover);}
+        .impl-create {align-self: flex-start;}
         .node.debug-stopped .node-shape {stroke: #d97706 !important; stroke-width: 3 !important;
                                          filter: drop-shadow(0 0 6px rgba(245, 158, 11, .75));}
         :host([dark]) .node.debug-stopped .node-shape {stroke: #fbbf24 !important;}

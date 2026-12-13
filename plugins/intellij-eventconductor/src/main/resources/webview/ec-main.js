@@ -11,6 +11,8 @@
 //   window.__ecSetDebugOverlay(b64|null) -> a local debug run's step states (stepId -> {state, active}) on the draft
 //   window.__ecSetBreakpoints(b64 JSON array) / window.__ecSetDebugStopped(b64|null) -> node breakpoints, debug stop
 //   window.__ecOnDebug("toggle:<stepId>" | "run" | "debug") -> a node's breakpoint dot, Run / Debug locally (Kotlin)
+//   window.__ecSetImplementations(b64 JSON {stepId: [{label, kind, ref, weak}]}) -> the code behind each ACTION
+//   window.__ecOnImpl("open:<ref>" | "create:<stepId>") -> go to / create an ACTION's implementation (Kotlin)
 // The execution dock (ec-execution.js, execution.js, graph-state.js) shares the canvas: the graph
 // shows the draft (the file) or an executed snapshot through the same projection VS Code uses.
 (function () {
@@ -81,6 +83,17 @@
   });
   el.addEventListener("ec-run-local", function (e) {
     if (window.__ecOnDebug) window.__ecOnDebug(e.detail && e.detail.debug ? "debug" : "run");
+  });
+
+  // The code behind each ACTION step (the IDE searched the project); setting it turns the badge and the field on.
+  window.__ecSetImplementations = function (b64) {
+    try { el.implementations = JSON.parse(b64ToUtf8(b64)); } catch (_) { /* keep the last list */ }
+  };
+  el.addEventListener("ec-open-implementation", function (e) {
+    if (window.__ecOnImpl && e.detail && e.detail.ref) window.__ecOnImpl("open:" + e.detail.ref);
+  });
+  el.addEventListener("ec-create-implementation", function (e) {
+    if (window.__ecOnImpl && e.detail && e.detail.stepId) window.__ecOnImpl("create:" + e.detail.stepId);
   });
 
   window.__ecSetFileB64 = function (b64) {
