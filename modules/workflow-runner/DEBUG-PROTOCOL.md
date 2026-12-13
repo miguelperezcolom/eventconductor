@@ -46,7 +46,7 @@ Values are shown as the engine holds them, parsed as JSON when they are JSON (ob
 | Request | Notes |
 |---|---|
 | `initialize` | capabilities: `supportsConfigurationDoneRequest`, `supportsFunctionBreakpoints`, `supportsConditionalBreakpoints`, `supportsHitConditionalBreakpoints`, `supportsEvaluateForHovers`, `supportsSetVariable`, `supportsTerminateRequest`, `exceptionBreakpointFilters: [{filter:"failure", label:"Step failures", default:false}]` |
-| `launch`, `attach` | accepted, no arguments needed (the runner was started with its options) |
+| `launch`, `attach` | accepted, no arguments needed (the runner was started with its options). `launch` with `noDebug: true` (VS Code's *Run Without Debugging*) ignores every breakpoint and pause: a plain run that still mirrors the console over DAP |
 | `setBreakpoints` | `source.path` = a definition file; each line is mapped to the step whose item contains it (`- id: x` block or `- { id: x, … }` line). Answers `verified: true` with the step's `id` line, or `verified: false` + `message` when the line is in no step. `condition` = a boolean expression over the process variables (the engine's expression language, as in `preconditions`); `hitCondition` = a number (stop on the n-th time) |
 | `setFunctionBreakpoints` | `name` = a **step id** (what the graph editor sets when a node is clicked); `condition` / `hitCondition` as above. Unknown ids: `verified: false` |
 | `setExceptionBreakpoints` | filter `failure`: stop when a step fails, before retry / compensation |
