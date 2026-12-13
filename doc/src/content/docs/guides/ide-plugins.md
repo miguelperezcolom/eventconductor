@@ -100,6 +100,53 @@ opening a file shows the graph by default, backed by the underlying text documen
   [Trying a Step](/guides/trying-a-step/).
 - **Theme** — the graph follows VS Code's light/dark theme.
 
+### Run and debug a workflow locally (VS Code)
+
+A workflow runs on your machine like a Java `main`: **EventConductor: Run Workflow Locally** and **Debug Workflow
+Locally** — in the text editor's title bar, the CodeLens on the first line, the editor and explorer context menus,
+and the graph's toolbar (**Run locally** / **Debug locally**, beside the test engine's **Run workflow**). Both start
+the [workflow runner](/guides/running-a-workflow-locally/) in a process of its own, over the Debug Adapter Protocol;
+*Run* is VS Code's *Run Without Debugging* (breakpoints ignored). The file is saved first: the runner reads it from
+disk.
+
+- **Breakpoints on steps** — in the graph, click the dot left of a node's top-left corner (it shows on hover), or
+  select the node and press **F9**. A node breakpoint is a *function breakpoint* named with the step id (it is listed
+  in the Run and Debug view's *Breakpoints*, where it can be disabled or given a condition over the process variables,
+  e.g. `nights > 3`). A YAML line breakpoint inside a step's item stops at that step too, and shows on its node.
+- **Stopped** — the run stops just before the step runs (engine-internal steps — START, CHOICE, JOIN, END — right
+  after). The graph marks the step with an amber border and arrow, and colours the steps the run has been through.
+  The *Variables* view has the process variables (editable), the step, what it was sent and what it produced; the
+  call stack lists the steps that led there. Continue, Step Over (next step in this process), Step Into (into a child
+  process or a forEach iteration) and Step Out work as usual. *Step failures* in *Breakpoints* stops on a failed step.
+- **The console is the Debug Console** — the runner's trace comes out there, and when the run waits for an answer (a
+  USER_TASK, a task no worker here takes, a message) **type the answer in the Debug Console's input**: `key=value`
+  pairs, JSON, `:fail CODE`, `:wait` or `:abort`, as at the runner's console. *EventConductor: Answer the Running
+  Workflow* asks for it in an input box instead. While stopped, the Debug Console evaluates expressions over the
+  process variables (`nights * 2`, `guest.name`).
+- **`launch.json`** — the `eventconductor` debugger type: `program` (default `${file}`), `variables` (an object) or
+  `variablesFile`, `scenario` (`<file>[#name]`), `offline`, `timeout` (`PT2M` or seconds), `config` (default
+  `${workspaceFolder}/eventconductor-dev.properties`, the project's connections; skipped when missing), `args`
+  (more runner options, e.g. `["--verbose"]`), `vmArgs`, `java` and `cwd`. *Add Configuration…* offers a plain run
+  and a test-kit scenario.
+
+  ```json
+  {
+    "type": "eventconductor",
+    "request": "launch",
+    "name": "Book a room",
+    "program": "${workspaceFolder}/workflows/booking.ec.yaml",
+    "variables": { "guest": "Ann", "nights": 2 },
+    "offline": true
+  }
+  ```
+
+- **The runner jar** — downloaded once from the engine release (`eventconductor-runner-<version>.jar`, checked
+  against its published SHA-256, cached per version in the extension's storage). Settings:
+  `eventconductor.localRunner.version` (another release), `eventconductor.localRunner.jar` (a jar of your own — for
+  engine development, offline work, or a release that predates the runner) and `eventconductor.localRunner.java`
+  (Java 21 or later; default `JAVA_HOME`, then `java` on the `PATH`). The runner's own process output is in the
+  *EventConductor Runner* output channel. Running needs a trusted workspace.
+
 Install from the Marketplace (search *EventConductor*), or from the `.vsix` in the
 [GitHub releases](https://github.com/miguelperezcolom/eventconductor/releases): Extensions view →
 `…` menu → **Install from VSIX…**.
@@ -140,7 +187,7 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   by default), and can be shared from `.run/`. **Debug** stops at breakpoints on the definition's lines (the
   step that line belongs to; conditions over the process variables and hit counts), or on *Step failures*;
   each process is a thread, the steps that led here are the frames, the process variables are editable, and
-  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. The
+  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. In the graph, the dot left of a node (or F9) toggles that step's breakpoint — the same breakpoint as the line one on its `id` — and the step a session is stopped at is marked; the toolbar has *Run locally* and *Debug locally*. The
   runner jar is downloaded from the release (SHA-256 checked) or set in *Tools → EventConductor: Configure Local
   Runner*.
 - **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)
