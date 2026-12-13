@@ -54,7 +54,7 @@ class EcGraphFileEditor(
     private val onEdit = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onExport = JBCefJSQuery.create(browser as JBCefBrowserBase)
     private val onHost = JBCefJSQuery.create(browser as JBCefBrowserBase)
-    private val execution = ExecutionHost({ RunTargets.engineForRun(project) }, ExecutionUi(project))
+    private val execution = ExecutionHost({ RunTargets.engineForRun(project, file) }, ExecutionUi(project))
     @Volatile private var runOnLoad = false
     @Volatile private var disposed = false
 
@@ -125,6 +125,16 @@ class EcGraphFileEditor(
     fun runWorkflow() {
         if (!pageReady) { runOnLoad = true; return }
         exec("window.__ecRunWorkflow && window.__ecRunWorkflow();")
+    }
+
+    /**
+     * A local debug run's step states on this graph (the overlay the execution dock uses: stepId → `{state, active}`),
+     * or null to clear it. The page drops it by itself when the definition is edited.
+     */
+    fun showDebugOverlay(json: String?) {
+        if (!pageReady) return
+        val b64 = json?.let { Base64.getEncoder().encodeToString(it.toByteArray(StandardCharsets.UTF_8)) }
+        exec("window.__ecSetDebugOverlay && window.__ecSetDebugOverlay(${b64?.let { "\"$it\"" } ?: "null"});")
     }
 
     // Monitoring polls only while the graph is on screen, as in VS Code.
@@ -265,7 +275,15 @@ class EcGraphFileEditor(
         emptyList()
     }
 
-    private companion object { val MAPPER = com.fasterxml.jackson.databind.ObjectMapper() }
+    companion object {
+        private val MAPPER = com.fasterxml.jackson.databind.ObjectMapper()
+
+        /** The open graph editors of [file] (alone or as the preview half of the split editor). */
+        fun graphsOf(project: Project, file: VirtualFile): List<EcGraphFileEditor> =
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getAllEditors(file).mapNotNull {
+                it as? EcGraphFileEditor ?: (it as? com.intellij.openapi.fileEditor.TextEditorWithPreview)?.previewEditor as? EcGraphFileEditor
+            }
+    }
 
     private fun readResource(path: String): String =
         javaClass.getResourceAsStream(path)?.use { it.readBytes().toString(StandardCharsets.UTF_8) }

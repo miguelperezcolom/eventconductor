@@ -131,6 +131,18 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   workflow.http.connections.hotel.base-url=http://localhost:8080/fake/hotel
   workflow.http.connections.hotel.read-timeout=PT5S
   ```
+- **Run / Debug locally, like a `main`** — an **EventConductor Workflow** run configuration runs one definition
+  with the [local runner](/guides/running-a-workflow-locally/) in a process of its own. Right-click an
+  `*.ec.yaml` or use the ▶ on its first line for *Run / Debug '<name>'*; the graph's **▶ Run workflow** offers
+  *Run locally (process)* and *Debug locally (process)* too. The Run console asks for USER_TASKs (type the answer
+  there), ■ stops the run, and the exit code is explained. The configuration holds start variables, a scenario,
+  offline, a timeout, runner arguments, VM options and `--config` (the project's `eventconductor-dev.properties`
+  by default), and can be shared from `.run/`. **Debug** stops at breakpoints on the definition's lines (the
+  step that line belongs to; conditions over the process variables and hit counts), or on *Step failures*;
+  each process is a thread, the steps that led here are the frames, the process variables are editable, and
+  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. The
+  runner jar is downloaded from the release (SHA-256 checked) or set in *Tools → EventConductor: Configure Local
+  Runner*.
 - **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)
   publishes the file as it is in the editor on the local engine or the remote one, through the engine's
   deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser

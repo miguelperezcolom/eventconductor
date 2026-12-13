@@ -8,6 +8,7 @@
 //   window.__ecSetTheme(boolean)   -> follow the IDE light/dark theme
 //   window.__ecOnExport(payload)   -> save an exported SVG (installed by Kotlin)
 //   window.__ecHostQuery(json)     -> an engine/IDE operation of the execution dock (installed by Kotlin)
+//   window.__ecSetDebugOverlay(b64|null) -> a local debug run's step states (stepId -> {state, active}) on the draft
 // The execution dock (ec-execution.js, execution.js, graph-state.js) shares the canvas: the graph
 // shows the draft (the file) or an executed snapshot through the same projection VS Code uses.
 (function () {
@@ -16,13 +17,19 @@
   var applying = false;
   var projection = window.ecCreateGraphProjection ? window.ecCreateGraphProjection() : null;
   var execution = null;
+  // A local debug run's overlay (the IDE's debugger pushes it): shown on the draft while no execution snapshot is,
+  // dropped as soon as the definition changes — the states belong to the run, not to the edited workflow.
+  var debugOverlay = null;
+  function overlayOf(view) {
+    return debugOverlay && view.mode === "draft" && !view.hasSnapshot ? debugOverlay : view.overlay;
+  }
 
   // Puts the projection's view (draft or snapshot, with its execution overlay) on the canvas.
   function applyGraph() {
     if (!projection) return null;
     var view = projection.view();
     el.readOnly = view.readOnly;
-    el.overlay = view.overlay;
+    el.overlay = overlayOf(view);
     if (el.getAttribute("value") !== view.value) {
       applying = true;
       el.setAttribute("value", view.value);
@@ -57,8 +64,14 @@
     if (dark) el.setAttribute("dark", ""); else el.removeAttribute("dark");
   };
 
+  window.__ecSetDebugOverlay = function (b64) {
+    debugOverlay = b64 ? b64ToUtf8(b64) : null;
+    if (projection) applyGraph(); else el.overlay = debugOverlay || "";
+  };
+
   window.__ecSetFileB64 = function (b64) {
     var text = b64ToUtf8(b64);
+    if (text !== fileText) debugOverlay = null;
     fileText = text;
     var obj;
     try {
@@ -99,6 +112,7 @@
     if (projection) {
       projection.setDraft(obj);
       // Polls change only the overlay while editing: keep selection, layout and property focus.
+      debugOverlay = null;
       el.overlay = projection.view().overlay;
       if (execution) execution.updateNotice();
     }

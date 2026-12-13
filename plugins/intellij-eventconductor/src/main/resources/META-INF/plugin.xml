@@ -47,6 +47,15 @@
              YAML to the IDE, JSON ones too). -->
         <codeInsight.lineMarkerProvider language="yaml"
                                         implementationClass="com.eventconductor.intellij.TryStepLineMarkerProvider"/>
+        <!-- Run / Debug a workflow locally, like a main: the local runner (eventconductor-runner-<version>.jar) runs one
+             definition in a process of its own, its console answers USER_TASKs, and Debug speaks DAP to it
+             (modules/workflow-runner/DEBUG-PROTOCOL.md). -->
+        <configurationType implementation="com.eventconductor.intellij.WorkflowConfigurationType"/>
+        <runConfigurationProducer implementation="com.eventconductor.intellij.WorkflowRunConfigurationProducer"/>
+        <runLineMarkerContributor language="yaml" implementationClass="com.eventconductor.intellij.WorkflowRunLineMarkerContributor"/>
+        <programRunner implementation="com.eventconductor.intellij.debug.WorkflowDebugRunner"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowLineBreakpointType"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowFailureBreakpointType"/>
     </extensions>
 
     <!-- Validate/complete .ec and .ecform against their JSON schemas (applies to YAML too).
@@ -119,6 +128,12 @@
                 class="com.eventconductor.intellij.ConfigureLocalEngineAction"
                 text="EventConductor: Configure Local Engine"
                 description="Choose the engine version the local engine downloads, or a jar of your own.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="eventconductor.configureLocalRunner"
+                class="com.eventconductor.intellij.ConfigureLocalRunnerAction"
+                text="EventConductor: Configure Local Runner"
+                description="Choose the version the local runner (Run / Debug a workflow as a process) downloads, or a jar of your own.">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <!-- Where "Try a step" sends its requests: a development engine with workflow.try.enabled. -->
