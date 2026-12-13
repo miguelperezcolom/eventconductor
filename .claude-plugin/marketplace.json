@@ -1,0 +1,13 @@
+{
+  "name": "eventconductor",
+  "description": "Claude Code plugins for EventConductor, the Java/Spring event-driven workflow and saga orchestration engine.",
+  "owner": { "name": "Miguel Pérez Colom", "url": "https://github.com/miguelperezcolom" },
+  "plugins": [
+    {
+      "name": "eventconductor",
+      "source": "./plugins/eventconductor",
+      "description": "Skills to scaffold, write, test, run and debug EventConductor workflows and workers.",
+      "category": "development"
+    }
+  ]
+}
