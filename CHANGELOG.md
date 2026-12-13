@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Run a workflow locally, like a `main`.** A new module, `workflow-runner`, and a release asset, `eventconductor-runner-<version>.jar`: `java -jar eventconductor-runner-<v>.jar flow.ec.yaml` starts a process of its own, runs that one definition to its end and exits with a code a script can read (0 completed, 1 ended otherwise, 2 invalid, 3 waiting for input, 4 timed out). It is the test kit's engine in memory: `HTTP_CALL` and `LLM_CALL` go out for real (unless stubbed, or `--offline`), USER_TASKs, tasks whose worker is not in the run and awaited messages are asked at the console (`key=value`, JSON, `:fail CODE`, `:wait`, `:abort`), and timers, timeouts, backoffs and deadlines happen at once, the clock jumping to them. `--scenario` runs a test-kit scenario and goes on at the console; `--save-scenario` writes the run down as one, so a run tried by hand becomes a test. `--config eventconductor-dev.properties` reads the project's connections, as the IDE's local engine does. See *Running a Workflow Locally*.
+- **Test kit: an API for programs that drive the runtime themselves.** `WorkflowTestRuntime` gains `begin()`, `liveCalls(boolean)` (an unstubbed `HTTP_CALL` / `LLM_CALL` / `AGENT` reaches its real handler instead of failing), `waitingTasks()` (USER_TASKs and unanswered tasks, as `WaitingTask`), `nextDueMoment()`, `processById(id)`, and `startScenario` / `checkExpectations` to run a scenario in two goes. Tests are unchanged.
+
 ## [2.48.1] - 2026-12-12
 
 ### Added

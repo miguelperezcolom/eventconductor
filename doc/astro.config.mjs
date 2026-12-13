@@ -104,6 +104,7 @@ export default defineConfig({
 						{ label: 'Asynchronous Request/Response', slug: 'guides/request-response' },
 						{ label: 'HTTP Calls', slug: 'guides/http-calls' },
 						{ label: 'Trying a Step', slug: 'guides/trying-a-step' },
+						{ label: 'Running a Workflow Locally', slug: 'guides/running-a-workflow-locally' },
 						{ label: 'Deploying Definitions over HTTP', slug: 'guides/deploying-definitions' },
 						{ label: 'LLM Calls', slug: 'guides/llm-calls' },
 						{ label: 'Agents in Workflows', slug: 'guides/workflow-agents' },

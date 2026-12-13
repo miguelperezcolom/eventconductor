@@ -30,6 +30,14 @@ final class ScenarioRunner {
     }
 
     TestProcess run() {
+        var process = arrangeAndStart();
+        play(process);
+        expect(process);
+        return process;
+    }
+
+    /** Checks the scenario, sets its stubs and starts its process. */
+    TestProcess arrangeAndStart() {
         var spec = scenario.spec();
         spec.fieldNames().forEachRemaining(key -> {
             if (!KEYS.contains(key)) {
@@ -48,14 +56,21 @@ final class ScenarioRunner {
         objectOf(spec, "agents").properties().forEach(e -> agentAnswers(runtime.whenAgent(e.getKey()), e.getKey(), e.getValue()));
 
         var businessKey = spec.hasNonNull("businessKey") ? spec.get("businessKey").asText() : null;
-        var process = runtime.start(scenario.workflow(), businessKey, map(spec.get("variables")));
+        return runtime.start(scenario.workflow(), businessKey, map(spec.get("variables")));
+    }
+
+    /** Plays the scenario's {@code then} actions on {@code process}, in order. */
+    void play(TestProcess process) {
         var step = 0;
-        for (var action : listOf(spec, "then")) {
+        for (var action : listOf(scenario.spec(), "then")) {
             step++;
             act(process, action, step);
         }
-        expect(process, spec.path("expect"));
-        return process;
+    }
+
+    /** Checks the scenario's {@code expect} on {@code process}. */
+    void expect(TestProcess process) {
+        expect(process, scenario.spec().path("expect"));
     }
 
     // ---------------------------------------------------------------- answers

@@ -58,6 +58,9 @@ final class StubbingTaskExecutor implements EmbeddedTaskExecutor {
     // By step execution id, in dispatch order: a multi-instance step parks one task per instance.
     private final Map<String, TaskExecutionRequested> parked = java.util.Collections.synchronizedMap(new LinkedHashMap<>());
     private volatile Set<String> foreignProcesses = Set.of();
+    // A local run (workflow-runner), not a test: an HTTP_CALL / LLM_CALL / AGENT nothing stubs goes to its real
+    // handler, when this process has one, instead of failing.
+    private volatile boolean live;
     // What a stub got wrong (an LLM answer its step's responseSchema refuses …): the test fails on it.
     private final List<String> stubProblems = new CopyOnWriteArrayList<>();
     // The task ids the engine gives its built-in tasks (complete-form …): a step of such a type names no task.
@@ -91,6 +94,15 @@ final class StubbingTaskExecutor implements EmbeddedTaskExecutor {
         parked.clear();
         stubProblems.clear();
         foreignProcesses = Set.copyOf(foreign);
+    }
+
+    /** Whether built-in calls nothing stubs reach their real handlers (a local run) instead of failing (a test). */
+    void live(boolean live) {
+        this.live = live;
+    }
+
+    boolean live() {
+        return live;
     }
 
     TaskStub stepStub(String stepId) {
@@ -161,6 +173,10 @@ final class StubbingTaskExecutor implements EmbeddedTaskExecutor {
             return;
         }
         var base = baseTaskId(request.taskId());
+        if (live && BUILT_IN_CALLS.contains(base) && !stubbedBuiltIn(request, base) && servedByAHandler(request)) {
+            taskDispatcher.getObject().dispatch(request);
+            return;
+        }
         TaskOutcome outcome;
         if ("http-call".equals(base)) {
             outcome = builtIn(request, invocation, httpStubs.get(request.stepId()) == null ? null
@@ -207,9 +223,26 @@ final class StubbingTaskExecutor implements EmbeddedTaskExecutor {
         if (stub != null) {
             return stub.answer(invocation);
         }
+        if (live) {
+            return TaskOutcome.fail(kind + "_NOT_SERVED", kind + " step '" + request.stepId()
+                    + "' has no stub and nothing in this run serves it (is its worker module on the classpath?)", false);
+        }
         return TaskOutcome.fail(kind + "_NOT_STUBBED", kind + " step '" + request.stepId()
                 + "' has no stub, and a test does not reach the network: runtime." + method + "(\""
                 + request.stepId() + "\")", false);
+    }
+
+    /** The built-in tasks a test stubs and a local run sends to their real handlers. */
+    private static final Set<String> BUILT_IN_CALLS = Set.of("http-call", "llm-call", "run-agent");
+
+    private boolean stubbedBuiltIn(TaskExecutionRequested request, String base) {
+        var specific = switch (base) {
+            case "http-call" -> httpStubs.containsKey(request.stepId());
+            case "llm-call" -> llmStubs.containsKey(request.stepId());
+            case "run-agent" -> agentStubs.containsKey(request.stepId());
+            default -> false;
+        };
+        return specific || stepStubs.containsKey(request.stepId()) || taskStubs.containsKey(request.stepId());
     }
 
     void reply(TaskExecutionRequested request, TaskOutcome outcome) {

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>io.mateu.workflow</groupId>
+        <artifactId>eventconductor</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>workflow-runner</artifactId>
+    <packaging>jar</packaging>
+    <name>workflow-runner</name>
+    <description>Runs one workflow definition in a process of its own and exits, like a Java main: the engine in
+        memory (the test kit's runtime), real HTTP / LLM calls unless a scenario stubs them, USER_TASKs and other
+        unanswered tasks asked on the console, timers fast-forwarded. Exit code 0 when the process completes.
+        The -exec jar is what the IDE plugins' Run starts.</description>
+
+    <properties>
+        <jacoco.line.minimum>0.80</jacoco.line.minimum>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- The runtime it drives: the test kit's engine in memory, its clock and its stubs. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>workflow-test</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <!-- The built-in tasks a run performs for real: HTTP_CALL, LLM_CALL, PUBLISH_EVENT, and the embedded
+             dispatcher that serves them on the calling thread. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>builtin-workers</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <type>pom</type>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <version>4.2.0</version>
+                <configuration>
+                    <mainClass>io.mateu.workflow.runner.WorkflowRunner</mainClass>
+                    <!-- The plain jar stays a library (an IDE or the Maven plugin can run it on a project's classpath);
+                         the executable one is workflow-runner-<v>-exec.jar. -->
+                    <classifier>exec</classifier>
+                    <!-- Built, not attached: Maven Central gets the library; the executable jar is a release asset
+                         (eventconductor-runner-<version>.jar), as the dev engine's is. -->
+                    <attach>false</attach>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
