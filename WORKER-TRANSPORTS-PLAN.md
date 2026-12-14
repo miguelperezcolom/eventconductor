@@ -1,8 +1,12 @@
 # Plan: remote worker transports — one task gateway, several front doors (2.49+)
 
 > Status: **HTTP long-polling IMPLEMENTED** (2.49, `worker-remote`, branch `feat/worker-remote`).
-> **SSE, WebSocket and gRPC: DESIGN ONLY** — not implemented; `eventconductor.worker.remote.transport=sse|websocket|grpc`
-> fails at startup with a pointer to this file.
+> **SSE IMPLEMENTED** (2.50): shipped simpler than §3.4 — `GET /workflow/api/workers/stream?workerId&topics&maxTasks&leaseMs`
+> (no side-channel credits: the engine counts the stream's unanswered tasks against `maxTasks` itself), events
+> `open` / `task` / `ping`; client `eventconductor.worker.remote.delivery=sse` (`transport=sse` is an alias). No
+> `cancelled` push yet (cancellation still arrives on the heartbeat).
+> **WebSocket and gRPC: DESIGN ONLY** — `eventconductor.worker.remote.transport=websocket|grpc` fails at startup
+> with a pointer to this file.
 
 ## 1. Goal
 

@@ -138,7 +138,8 @@ eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
 | Property (`eventconductor.worker.remote.`) | Default | |
 |---|---|---|
 | `url` | — | The engine's root URL. **Setting it is what turns the remote worker on.** |
-| `transport` | `http` | `http` (long-polling). `sse`, `websocket`, `grpc` are planned and fail at startup today. |
+| `transport` | `http` | `http`. `sse` is short for `http` + `delivery=sse`; `websocket`, `grpc` are planned and fail at startup today. |
+| `delivery` | `polling` | How tasks arrive (2.50): `polling` long-polls `/activate`; `sse` holds a [task stream](/guides/http-workers/#task-streams-sse) the engine pushes tasks on (engine 2.50+). Replies, heartbeats and failures are the same HTTP calls either way, with the same `api-key` and `headers.*`. |
 | `api-key` | — | The worker credential: one of the engine's `workflow.workers.http.api-keys` (or its `workflow.message-api.api-key`). |
 | `api-key-header` | `X-Api-Key` | The header the key travels in. |
 | `headers.<name>` | — | Extra headers on every request — a gateway's or proxy's own key in front of the engine, say. |

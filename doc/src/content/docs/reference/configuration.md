@@ -439,6 +439,11 @@ Serve the tasks of some topics to workers in any language that long-poll `/workf
 | `workflow.workers.http.max-waiting` | `200` | Activations waiting per node; past it, 429. |
 | `workflow.workers.http.poll-interval` | `PT1S` | How often waiting activations look at the queue when nothing woke them (tasks queued on another node, expired leases). A task queued on the same node wakes them at once. |
 | `workflow.workers.http.maintenance-interval` | `PT30S` | How often cancelled and orphaned tasks are purged, the queue gauges refreshed and waiting workers woken for expired leases (a scheduler pass: with `workflow.schedulers.background=false` only the test kit runs it). |
+| `workflow.workers.http.sse.enabled` | `true` | Task streams over SSE (`GET /workflow/api/workers/stream`, 2.50), on whenever the HTTP worker API is. |
+| `workflow.workers.http.sse.keepalive` | `PT15S` | How often an idle stream sends `event: ping`; keep it under every proxy's idle timeout. |
+| `workflow.workers.http.sse.max-streams` | `100` | Streams open per node; past it, 429. A stream waiting for tasks also takes one of `max-waiting`. |
+| `workflow.workers.http.sse.max-duration` | `PT30M` | Then the engine ends the stream and the worker reconnects (rebalancing across nodes). `0`: never. |
+| `workflow.workers.http.sse.verify-interval` | `PT1S` | How often a full stream checks its tasks against the queue, for answers on other nodes and expired leases (answers on its own node free the slot at once). |
 | `workflow.workers.http.orphan-retention` | `P7D` | A queued task older than this, in engine (business) time, is purged (its step moved on without a cancellation). Leases are wall-clock time: skipping time in a test does not expire them. |
 
 With `workflow.persistence=jpa` the queue is the `http_task` table (migration `V50`), shared by every node; in memory mode it is in the heap.
@@ -449,7 +454,8 @@ The worker side of the table above: a Spring Boot application with `worker-remot
 `TaskRegistration`s to the engine over HTTP. `url` turns it on; `api-key` (in `api-key-header`, default
 `X-Api-Key`), `headers.*`, `topics` (default: the registrations' topics), `concurrency` (`4`), `wait`
 (`20s`), `lease` (`60s`), `heartbeat-interval` (a third of the lease), `backoff-initial`/`backoff-max`
-(`500ms`/`30s`), `reply-attempts` (`10`), `shutdown-grace` (`30s`), `transport` (`http`). Every property,
+(`500ms`/`30s`), `reply-attempts` (`10`), `shutdown-grace` (`30s`), `transport` (`http`), `delivery` (`polling`, or `sse` for a
+task stream, 2.50). Every property,
 with its meaning, in [Implementing Workers → Remote worker](/guides/workers/#remote-worker-worker-remote).
 
 ### Flow control and worker rate limits (`workflow.flow-control.*`, `workflow.workers.rate-limits.*`)

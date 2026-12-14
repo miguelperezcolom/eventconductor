@@ -56,6 +56,23 @@ and an activation is answered even if the engine cannot take the report at that 
 shows `PENDING` until the worker replies). An expired lease leaves the step `RUNNING` with its last
 holder until the task is taken again — see [Leases](/guides/http-workers/#how-it-behaves).
 
+## `GET /stream` (SSE, 2.50)
+
+The same activation, pushed: `GET /stream?workerId=…&topics=a,b&maxTasks=4&leaseMs=60000` with
+`Accept: text/event-stream` answers `text/event-stream`:
+
+| Event | `data` |
+|---|---|
+| `open` | `{"streamId", "maxTasks", "keepaliveMs"}`, once, first |
+| `task` | one element of `/activate`'s `tasks` (the event `id` is the task id) |
+| `ping` | empty; every `workflow.workers.http.sse.keepalive` while idle |
+
+Leasing, `attempt`, `leaseToken` and `delivery` are `/activate`'s. The stream never holds more than `maxTasks`
+(default 1, capped by `max-tasks`) tasks leased and unanswered; a task stops counting when it is completed,
+failed, its cancellation heard, or its lease expires. Answer with the endpoints below. Before the stream starts:
+`400`, `401`, `429` (`sse.max-streams` reached, `Retry-After`), `503` (shutting down). The engine ends a stream
+after `sse.max-duration`; reconnect. See [Workers over HTTP → Task streams](/guides/http-workers/#task-streams-sse).
+
 ## `POST /tasks/{id}/complete`
 
 ```json

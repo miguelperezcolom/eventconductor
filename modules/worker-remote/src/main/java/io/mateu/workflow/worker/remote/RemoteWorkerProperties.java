@@ -16,7 +16,8 @@ import java.util.Map;
  *   eventconductor:
  *     worker:
  *       remote:
- *         transport: http                 # http (long-polling) today; sse, websocket, grpc planned
+ *         transport: http                 # http today; websocket, grpc planned
+ *         delivery: polling               # or sse (2.50): tasks pushed on a Server-Sent Events stream
  *         url: https://engine.example.com # the engine's root URL
  *         api-key: ${WORKER_KEY}          # one of the engine's workflow.workers.http.api-keys
  *         api-key-header: X-Api-Key       # the header it travels in
@@ -35,8 +36,18 @@ public class RemoteWorkerProperties {
     /** Turns the remote worker off without removing its url (a profile, a test). */
     private boolean enabled = true;
 
-    /** How to reach the engine: {@code http} (long-polling). {@code sse}, {@code websocket}, {@code grpc}: planned. */
+    /**
+     * How to reach the engine: {@code http}. {@code sse} is short for {@code http} with {@code delivery=sse};
+     * {@code websocket}, {@code grpc}: planned.
+     */
     private String transport = "http";
+
+    /**
+     * How tasks reach the worker (2.50): {@code polling} (default) long-polls {@code /activate};
+     * {@code sse} holds a Server-Sent Events stream ({@code /stream}) the engine pushes tasks on. Replies,
+     * heartbeats and failures go over the same HTTP endpoints either way. {@code sse} needs an engine 2.50+.
+     */
+    private String delivery = "polling";
 
     /** The engine's root URL, e.g. {@code http://localhost:8080}; the worker API is under {@link #apiPath}. */
     private String url;
@@ -103,6 +114,14 @@ public class RemoteWorkerProperties {
 
     public void setTransport(String transport) {
         this.transport = transport;
+    }
+
+    public String getDelivery() {
+        return delivery;
+    }
+
+    public void setDelivery(String delivery) {
+        this.delivery = delivery;
     }
 
     public String getUrl() {

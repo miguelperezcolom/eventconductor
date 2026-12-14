@@ -79,7 +79,9 @@ eventconductor.worker.remote.api-key=my-worker-key
 ```
 
 It long-polls with as many `maxTasks` as it has free slots, heartbeats running tasks, retries replies on `503`,
-backs off while the engine is down and lets running tasks finish on shutdown. See
+backs off while the engine is down and lets running tasks finish on shutdown. With
+`eventconductor.worker.remote.delivery=sse` (2.50) it holds a [task stream](#task-streams-sse) instead of
+long-polling; everything else is the same. See
 [Remote worker](/guides/workers/#remote-worker-worker-remote) for every property, and `examples/remote-worker`.
 
 ### Anything else
@@ -111,6 +113,9 @@ until there is a task for one of its topics. A task queued on the node a worker 
 handed over at once; a task queued on another node is picked up within `poll-interval`. Waiting
 workers are served first come, first served, and tasks oldest first across topics. Each node caps
 waiting activations (`max-waiting`); past it, a `429` asks the worker to come back in a second.
+
+**Task streams (SSE).** Instead of long-polling, a worker can hold a stream open and be pushed its
+tasks — see [Task streams (SSE)](#task-streams-sse) below.
 
 **Leases.** An activated task is the worker's until its lease (`leaseMs`) expires. A worker that
 needs longer **heartbeats**, which extends the lease. A lease that expires — the worker crashed,
@@ -167,6 +172,69 @@ and answers each independently.
 
 The full request/response schemas are also in the engine's
 [OpenAPI description](/openapi/eventconductor-api.yaml) (tag `Workers`).
+
+## Task streams (SSE)
+
+Since 2.50 a worker can receive its tasks over **Server-Sent Events** instead of long-polling: one
+connection held open, tasks pushed the moment they are leased, no request per wait. Replies — `complete`,
+`fail`, `heartbeat`, `inject` — are the same POSTs as ever, so a worker can switch between the two without the
+engine caring.
+
+```bash
+curl -N "$ENGINE/stream?workerId=sh-1&topics=payments,refunds&maxTasks=4&leaseMs=60000" \
+     -H "X-Api-Key: $KEY" -H 'Accept: text/event-stream'
+```
+
+```text
+event:open
+data:{"streamId":"s-7","maxTasks":4,"keepaliveMs":15000}
+
+event:task
+id:4f1c…
+data:{"id":"4f1c…","processId":"…","stepId":"charge","topic":"payments","variables":{…},"attempt":1,"delivery":1,"leaseToken":"…","deadline":"2026-12-14T10:15:00Z"}
+
+event:ping
+data:
+```
+
+- **`GET /workflow/api/workers/stream`**, query parameters `workerId`, `topics` (comma-separated or
+  repeated), `maxTasks` (default 1, capped by `max-tasks`) and `leaseMs` (as `/activate`). Same credentials as
+  every worker endpoint.
+- **`event: task`**'s `data` is exactly one element of `/activate`'s `tasks`: same leasing, `attempt`,
+  `leaseToken`, `delivery`, `deadline`, the same `RUNNING` report. A stream is an activation that keeps going —
+  it uses the same queue, the same fairness between workers, and while it waits it takes one of the node's
+  `max-waiting` slots like a long-poll.
+- **Flow control.** A stream never holds more than `maxTasks` tasks leased and unanswered. A task stops
+  counting when it is completed, failed, its cancellation heard on a heartbeat, or its lease expires
+  (re-leased to someone else). An answer on the node holding the stream frees the slot at once; one that lands
+  on another node, or an expired lease, within `sse.verify-interval` (1 s). Set `maxTasks` to the tasks the
+  worker can run at once: it is pushed nothing it cannot start.
+- **`event: ping`** every `sse.keepalive` (15 s) while nothing else is sent, so proxies and load balancers
+  do not cut an idle stream; a client that hears nothing for a few keepalives should reconnect.
+- **Disconnects.** When the worker goes away the engine stops leasing to it (noticed at the latest on the
+  next ping). Tasks already pushed keep their leases: answered by the worker if it comes back in time, or
+  redelivered when the lease expires — at least once, as with long-polling. The engine ends a stream after
+  `sse.max-duration` (30 min) so connections rebalance across nodes; reconnect.
+- **Refusals** before the stream starts: `400` (no `workerId`/`topics`), `401`, `429` past `sse.max-streams`
+  streams on the node (`Retry-After`), `503` while it shuts down. `404`: an engine before 2.50, or
+  `workflow.workers.http.sse.enabled=false`.
+
+```properties
+# engine — defaults shown; on whenever workflow.workers.http.enabled=true
+workflow.workers.http.sse.enabled=true
+workflow.workers.http.sse.keepalive=15s
+workflow.workers.http.sse.max-streams=100
+workflow.workers.http.sse.max-duration=30m
+workflow.workers.http.sse.verify-interval=1s
+```
+
+Keep `keepalive` below every proxy's idle timeout, and make sure nothing in front of the engine buffers
+responses (`X-Accel-Buffering: no`, `proxy_buffering off` in nginx).
+
+With `worker-remote`, `eventconductor.worker.remote.delivery=sse` does all of this: it opens the stream with
+`maxTasks` = its free slots, sends `api-key` and every `headers.*` as the long-poll does, runs pushed tasks
+through the same dispatcher, heartbeats and replies, reconnects with its usual back-off when the stream breaks,
+and at once when the engine rotates it.
 
 ## Security
 

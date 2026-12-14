@@ -8,6 +8,7 @@ import io.mateu.workflow.worker.api.TransactionAwareReplySink;
 import io.mateu.workflow.worker.api.WorkerApiAutoConfiguration;
 import io.mateu.workflow.worker.api.WorkerProperties;
 import io.mateu.workflow.worker.remote.http.HttpLongPollTransport;
+import io.mateu.workflow.worker.remote.http.SseTaskTransport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,7 +29,8 @@ import java.util.UUID;
 /**
  * The remote worker: the application's {@code TaskRegistration}s — the same ones worker-embedded runs in the
  * engine's JVM and worker-kafka serves over Kafka — served from this process to an engine elsewhere, over the
- * transport {@code eventconductor.worker.remote.transport} names (HTTP long-polling today).
+ * transport {@code eventconductor.worker.remote.transport} names (HTTP), receiving tasks as
+ * {@code eventconductor.worker.remote.delivery} says: long-polling (default) or an SSE stream (2.50).
  *
  * <p>Active when {@code eventconductor.worker.remote.url} is set, so having the module on the classpath of an
  * application that does not configure it (an engine's own tests, say) changes nothing. Its dispatcher is its
@@ -52,16 +54,34 @@ public class WorkerRemoteAutoConfiguration {
     public RemoteTaskTransport remoteTaskTransport(RemoteWorkerProperties properties) {
         var transport = properties.getTransport() == null ? "http"
                 : properties.getTransport().trim().toLowerCase(Locale.ROOT);
+        if (transport.equals("sse")) {
+            transport = "http";
+            properties.setDelivery("sse");
+        }
         return switch (transport) {
-            case "http", "http-long-poll", "long-poll" -> new HttpLongPollTransport(new HttpLongPollTransport.Config(
-                    URI.create(properties.getUrl().trim()), properties.getApiPath(), properties.getApiKey(),
-                    properties.getApiKeyHeader(), properties.getHeaders(), workerId(properties),
-                    properties.getConnectTimeout(), properties.getRequestTimeout()));
-            case "sse", "websocket", "grpc" -> throw new IllegalStateException(
+            case "http", "http-long-poll", "long-poll" -> {
+                var config = new HttpLongPollTransport.Config(
+                        URI.create(properties.getUrl().trim()), properties.getApiPath(), properties.getApiKey(),
+                        properties.getApiKeyHeader(), properties.getHeaders(), workerId(properties),
+                        properties.getConnectTimeout(), properties.getRequestTimeout());
+                yield sse(properties) ? new SseTaskTransport(config) : new HttpLongPollTransport(config);
+            }
+            case "websocket", "grpc" -> throw new IllegalStateException(
                     "eventconductor.worker.remote.transport=" + transport + " is planned but not available in this "
                             + "version (see WORKER-TRANSPORTS-PLAN.md); use transport=http");
             default -> throw new IllegalStateException("Unknown eventconductor.worker.remote.transport '"
                     + properties.getTransport() + "': use http");
+        };
+    }
+
+    /** {@code delivery}: polling (default) or sse. */
+    static boolean sse(RemoteWorkerProperties properties) {
+        var delivery = properties.getDelivery() == null ? "" : properties.getDelivery().trim().toLowerCase(Locale.ROOT);
+        return switch (delivery) {
+            case "", "polling", "poll", "long-poll", "long-polling" -> false;
+            case "sse", "stream", "server-sent-events" -> true;
+            default -> throw new IllegalStateException("Unknown eventconductor.worker.remote.delivery '"
+                    + properties.getDelivery() + "': use polling or sse");
         };
     }
 

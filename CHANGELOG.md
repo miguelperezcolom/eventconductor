@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Workers over HTTP: task streams over SSE.** A worker can now be pushed its tasks on a Server-Sent Events stream instead of long-polling: `GET /workflow/api/workers/stream?workerId=…&topics=a,b&maxTasks=4&leaseMs=60000` (`text/event-stream`, the worker API's credentials). Each leased task arrives as `event: task` with exactly the JSON of one `/activate` task — same claim, lease, `attempt`, `leaseToken`, `delivery` and `RUNNING` report, through the same dispatcher (a waiting stream takes one of the node's `max-waiting` slots, like a long-poll). The stream never holds more than `maxTasks` tasks leased and unanswered: an answer on the same node frees the slot at once, one on another node or an expired lease within `workflow.workers.http.sse.verify-interval` (1 s). `event: ping` every `sse.keepalive` (15 s) keeps proxies from cutting it; a worker that goes away stops being leased to, and what it was already pushed keeps its lease (answered, or redelivered when it expires — at least once). The engine rotates a stream after `sse.max-duration` (30 min) so connections rebalance; at most `sse.max-streams` (100) per node, then `429`. On by default with `workflow.workers.http.enabled=true`; `workflow.workers.http.sse.enabled=false` turns it off. Replies, heartbeats and failures are the existing POSTs. See *Workers over HTTP → Task streams (SSE)*.
+- **`worker-remote`: `eventconductor.worker.remote.delivery=sse`.** The remote worker receives over the task stream instead of long-polling (default `polling`, unchanged): it opens the stream with `maxTasks` = its free slots (reopening it when it has room for more), sends `api-key` and every `headers.*` as the HTTP transport does, runs pushed tasks through the same dispatcher, heartbeats and replies over HTTP, reconnects with its usual back-off when the stream breaks or goes silent for three keepalives, and at once when the engine rotates it. JDK `HttpClient` and a small SSE parser, no new dependency. `transport=sse` is accepted as an alias. Needs an engine 2.50+.
+
 ## [2.49.0] - 2026-12-13
 
 ### Added
