@@ -239,16 +239,23 @@ class GrpcStreamTransportTest {
     }
 
     @Test
-    void aBufferedTaskWhoseLeaseRanOutIsDropped() throws Exception {
+    void aBufferedTaskIsKeptWhateverTheEngineClockSaysAndDroppedOnceItsLeaseRanOutHere() throws Exception {
         var t = connected();
-        engine.push(FakeGrpcEngine.task("old", 1).toBuilder().setDeadline(Instant.now().minusSeconds(1).toString()).build());
+        // The engine's clock four minutes behind this one: its deadline is already past here, the lease is not.
+        engine.push(FakeGrpcEngine.task("skewed", 1).toBuilder().setDeadline(Instant.now().minusSeconds(240).toString()).build());
         engine.push(FakeGrpcEngine.task("odd", 1).toBuilder().setDeadline("not a date").build());
         engine.push(FakeGrpcEngine.task("new", 1).toBuilder().clearAttempt().setDeadline("").setVariablesJson("").build());
         Thread.sleep(200);
         var tasks = t.receive(TOPICS, 3, LEASE, Duration.ofSeconds(1));
-        assertThat(tasks).extracting(RemoteTask::id).containsExactly("odd", "new");
-        assertThat(tasks.get(1).attempt()).isNull();
-        assertThat(tasks.get(1).deadline()).isNull();
+        assertThat(tasks).extracting(RemoteTask::id).containsExactly("skewed", "odd", "new");
+        assertThat(tasks.get(2).attempt()).isNull();
+        assertThat(tasks.get(2).deadline()).isNull();
+
+        // Pushed under a 100 ms lease and left in the buffer longer than that: the engine has re-offered it.
+        assertThat(t.receive(TOPICS, 3, Duration.ofMillis(100), Duration.ZERO)).isEmpty();
+        engine.push(FakeGrpcEngine.task("late", 1));
+        Thread.sleep(300);
+        assertThat(t.receive(TOPICS, 3, Duration.ofMillis(100), Duration.ofMillis(50))).isEmpty();
     }
 
     @Test

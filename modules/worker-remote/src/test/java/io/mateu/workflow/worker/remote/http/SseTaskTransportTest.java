@@ -2,6 +2,7 @@ package io.mateu.workflow.worker.remote.http;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.worker.remote.RemoteTask;
 import io.mateu.workflow.worker.remote.RemoteTaskTransport.LeaseStatus;
@@ -295,6 +296,21 @@ class SseTaskTransportTest {
         assertThat(replies).hasSize(3);
         assertThat(replies.get(0)).startsWith("/workflow/api/workers/tasks/se-1/complete").contains("\"attempt\":2");
         assertThat(replies.get(2)).contains("lt-se-1");
+    }
+
+    @Test
+    void reportsDuringATaskGoOverTheHttpEndpointsToo() throws Exception {
+        behaviour = holding(task("se-1"));
+        transport.start(id -> { });
+        var task = receive(1).get(0);
+
+        assertThat(transport.log(task, MessageType.Warning, "slow gateway")).isEqualTo(ReplyOutcome.ACCEPTED);
+        assertThat(transport.resource(task, "Invoice", "https://example.com/i/1")).isEqualTo(ReplyOutcome.ACCEPTED);
+        assertThat(transport.variables(task, List.of(new Variable("progress", "50")))).isEqualTo(ReplyOutcome.ACCEPTED);
+        assertThat(replies).hasSize(3);
+        assertThat(replies.get(0)).startsWith("/workflow/api/workers/tasks/se-1/log").contains("slow gateway");
+        assertThat(replies.get(1)).startsWith("/workflow/api/workers/tasks/se-1/resources").contains("https://example.com/i/1");
+        assertThat(replies.get(2)).startsWith("/workflow/api/workers/tasks/se-1/variables").contains("progress");
     }
 
     @Test
