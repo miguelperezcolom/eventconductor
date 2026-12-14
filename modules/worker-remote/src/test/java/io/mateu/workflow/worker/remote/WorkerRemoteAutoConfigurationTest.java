@@ -131,7 +131,7 @@ class WorkerRemoteAutoConfigurationTest {
 
     @Test
     void thePlannedTransportsFailFastWithAPointerToThePlan() {
-        for (var planned : List.of("sse", "websocket", "GRPC")) {
+        for (var planned : List.of("websocket", "GRPC")) {
             runner.withUserConfiguration(Tasks.class)
                     .withPropertyValues("eventconductor.worker.remote.url=http://engine",
                             "eventconductor.worker.remote.transport=" + planned)
@@ -143,6 +143,32 @@ class WorkerRemoteAutoConfigurationTest {
                         "eventconductor.worker.remote.transport=carrier-pigeon")
                 .run(context -> assertThat(context).getFailure().rootCause()
                         .hasMessageContaining("Unknown eventconductor.worker.remote.transport 'carrier-pigeon'"));
+    }
+
+    @Test
+    void deliverySseReceivesOverTheTaskStreamAndTransportSseIsShortForIt() {
+        for (var setting : List.of("eventconductor.worker.remote.delivery=SSE",
+                "eventconductor.worker.remote.transport=sse")) {
+            runner.withUserConfiguration(Tasks.class)
+                    .withPropertyValues("eventconductor.worker.remote.url=http://engine:8080", setting)
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context.getBean(RemoteTaskTransport.class))
+                                .isInstanceOf(io.mateu.workflow.worker.remote.http.SseTaskTransport.class);
+                        assertThat(context.getBean(RemoteTaskTransport.class).describe()).isEqualTo(
+                                "SSE task stream from http://engine:8080/workflow/api/workers/stream (replies over HTTP)");
+                    });
+        }
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.url=http://engine:8080",
+                        "eventconductor.worker.remote.delivery=polling")
+                .run(context -> assertThat(context.getBean(RemoteTaskTransport.class))
+                        .isInstanceOf(HttpLongPollTransport.class));
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.url=http://engine:8080",
+                        "eventconductor.worker.remote.delivery=telepathy")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("Unknown eventconductor.worker.remote.delivery 'telepathy'"));
     }
 
     @Test

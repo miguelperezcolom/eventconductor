@@ -83,6 +83,8 @@ public class HttpTaskService implements AutoCloseable {
     private final HttpWorkerMetrics metrics;
     private final Clock clock;
     private final Executor reports;
+    /** Told the id of every task this node removed from the queue on a worker's answer (2.50, the SSE streams). */
+    private volatile java.util.function.Consumer<String> answered = id -> { };
 
     /** Reports activations on the calling thread: for tests and hand-built services. */
     public HttpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
@@ -137,6 +139,23 @@ public class HttpTaskService implements AutoCloseable {
                 executor.shutdownNow();
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Who to tell when a task is answered on this node — completed, failed, or its cancellation heard —
+     * so a task stream (SSE, 2.50) frees the slot at once. Replies on other nodes are not seen here: the
+     * streams check the queue for those.
+     */
+    public void onAnswered(java.util.function.Consumer<String> listener) {
+        this.answered = listener == null ? id -> { } : listener;
+    }
+
+    private void answered(String id) {
+        try {
+            answered.accept(id);
+        } catch (RuntimeException e) {
+            log.debug("Answer listener failed for task {}", id, e);
         }
     }
 
@@ -217,6 +236,7 @@ public class HttpTaskService implements AutoCloseable {
         queue.remove(task.id(), task.attempt());
         forgetCounts(task);
         metrics.reply("completed");
+        answered(task.id());
     }
 
     /**
@@ -235,6 +255,7 @@ public class HttpTaskService implements AutoCloseable {
         queue.remove(task.id(), task.attempt());
         forgetCounts(task);
         metrics.reply("failed");
+        answered(task.id());
     }
 
     // -- reports while the task runs (2.50) ----------------------------------------------------------------
@@ -378,6 +399,7 @@ public class HttpTaskService implements AutoCloseable {
     private Heartbeat cancelledHeartbeat(HttpTask task) {
         queue.remove(task.id(), task.attempt());
         metrics.cancelled("delivered");
+        answered(task.id());
         return new Heartbeat(true, null);
     }
 
@@ -417,6 +439,7 @@ public class HttpTaskService implements AutoCloseable {
         if (task.cancelled()) {
             queue.remove(task.id(), task.attempt());
             metrics.reply("cancelled");
+            answered(task.id());
             throw new HttpTaskException(CANCELLED, "Task " + id + " was cancelled by the engine.");
         }
         return task;
