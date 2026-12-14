@@ -68,6 +68,11 @@ public final class FakeEngine implements AutoCloseable {
     public final List<Request> requests = new CopyOnWriteArrayList<>();
     public final Map<String, JsonNode> completed = new ConcurrentHashMap<>();
     public final Map<String, JsonNode> failed = new ConcurrentHashMap<>();
+    /** Mid-task reports ({@code log}, {@code resources}, {@code variables}) in the order they arrived. */
+    public final List<Report> reported = new CopyOnWriteArrayList<>();
+
+    public record Report(String endpoint, String taskId, JsonNode body) {
+    }
     /** Overrides by endpoint ({@code activate}, {@code complete}, {@code fail}, {@code heartbeat}); null = default. */
     public final Map<String, Function<Request, Answer>> overrides = new ConcurrentHashMap<>();
 
@@ -172,6 +177,7 @@ public final class FakeEngine implements AutoCloseable {
             case "activate" -> activate(body);
             case "complete", "fail" -> reply(endpoint, idOf(path), body);
             case "heartbeat" -> heartbeat(idOf(path), body);
+            case "log", "resources", "variables" -> report(endpoint, idOf(path), body);
             default -> Answer.of(404, "{}");
         };
     }
@@ -237,6 +243,22 @@ public final class FakeEngine implements AutoCloseable {
         }
         tasks.remove(id);
         (endpoint.equals("complete") ? completed : failed).put(id, body);
+        return Answer.of(204, null);
+    }
+
+    /** A mid-task report: checked like a reply, but the task stays the worker's. */
+    private Answer report(String endpoint, String id, JsonNode body) {
+        var task = tasks.get(id);
+        if (task == null) {
+            return Answer.of(404, "{\"reason\":\"NOT_FOUND\"}");
+        }
+        if (task.cancelled) {
+            return Answer.of(409, "{\"reason\":\"CANCELLED\"}");
+        }
+        if (body.path("attempt").asInt(-1) != task.attempt) {
+            return Answer.of(409, "{\"reason\":\"STALE_ATTEMPT\"}");
+        }
+        reported.add(new Report(endpoint, id, body));
         return Answer.of(204, null);
     }
 

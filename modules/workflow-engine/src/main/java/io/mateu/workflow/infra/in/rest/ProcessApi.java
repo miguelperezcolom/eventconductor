@@ -209,6 +209,15 @@ public final class ProcessApi {
         }
     }
 
+    @Schema(name = "ResourceView", description = "A named link a task attached to the process (2.50).")
+    public record ResourceView(String id, String timestamp, String stepExecutionId, String type, String name, String url) {
+
+        static ResourceView of(io.mateu.workflow.domain.aggregates.Resource resource) {
+            return new ResourceView(resource.getId(), format(resource.getTimestamp()), resource.getStepExecutionId(),
+                    resource.getType(), resource.getName(), resource.getUrl());
+        }
+    }
+
     @Schema(name = "CommandAccepted", description = "A command was accepted (202). It is carried out"
             + " asynchronously by the node that owns the process: read the process to see the outcome.")
     public record CommandAccepted(

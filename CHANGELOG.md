@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Task handlers report logs, resources and variables while they run — in every worker transport.** `TaskContext` gains `log(String)` / `warn(String)` / `error(String)` / `log(MessageType, String)` (lines in the step's log, beside the engine's own: *Messages* tab, or *Errors* for Error, and `GET /processes/{id}/logs`), `resource(name, url)` (a named link in the process's *Resources* tab) and `variables(Map)` / `variable(name, value)` (merged into the process at once, visible while the step still runs); `progress(String)` now also logs its message as an Info line. Embedded, Kafka and remote workers carry them (`TaskReplySink.logged` / `resourceCreated` / `variablesUpdated`, default no-ops; `RemoteTaskTransport.log` / `resource` / `variables`). They are best effort — a report the engine does not take is logged by the worker and dropped, never failing or redelivering the task — and bounded per attempt (500 log lines cut to 8 192 characters, 50 resources, 200 variable updates; `eventconductor.task-report.*` system properties). A resource must be an absolute `http`/`https` URL. Variables are bound and sealed like the task's output, travel as a `RUNNING` status report carrying them, and are not applied for a step with an `output` mapping (the engine logs a warning instead: only the mapping reaches the process). `MessageType` gains `Warning` (shown with the non-error lines). See *Implementing Workers → Reporting intermediate progress*.
+- **HTTP worker API: `POST /workflow/api/workers/tasks/{id}/log` `{attempt, level, message}`, `/resources` `{attempt, name, url}` and `/variables` `{attempt, variables}`**, checked like `complete` (`404`, `409 STALE_ATTEMPT` / `CANCELLED`, `503`), the task staying the worker's. `HttpTaskService` exposes `log`, `resource` and `variables` for the coming push transports. See *HTTP worker API → Reporting while the task runs*.
+- **Resources reach the process.** `TaskResourceCreated` was accepted and never handled; the engine now keeps it (both persistences, idempotent by resource id, at most 50 per step execution) and serves a process's resources at `GET /workflow/api/processes/{id}/resources`.
+
+### Upgrading
+
+- Upgrade the engine before workers that use the new reporting: an engine older than 2.50 cannot read a `Warning` log line and keeps no resources.
+
 ## [2.49.0] - 2026-12-13
 
 ### Added

@@ -59,4 +59,40 @@ class WorkerReplySinkTest {
         assertThatThrownBy(() -> sink.completed(task, List.of()))
                 .isInstanceOf(ReplyNotAcceptedException.class);
     }
+
+    @Test
+    void a_log_line_goes_upstream_with_its_level() {
+        sink.logged(task, io.mateu.workflow.dtos.MessageType.Warning, "slow upstream");
+
+        var log = (TaskLogEmitted) bridge.sent.get(0).payload();
+        assertThat(bridge.sent.get(0).binding()).isEqualTo("upstream");
+        assertThat(log.taskExecutionId()).isEqualTo("tx-1");
+        assertThat(log.messageType()).isEqualTo(io.mateu.workflow.dtos.MessageType.Warning);
+        assertThat(log.message()).isEqualTo("slow upstream");
+    }
+
+    @Test
+    void a_resource_goes_upstream_as_a_link() {
+        sink.resourceCreated(task, "Invoice", "https://example.com/i.pdf");
+
+        var resource = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) bridge.sent.get(0).payload();
+        assertThat(resource.taskExecutionId()).isEqualTo("tx-1");
+        assertThat(resource.resourceId()).isNotBlank();
+        assertThat(resource.resourceType()).isEqualTo("link");
+        assertThat(resource.resourceName()).isEqualTo("Invoice");
+        assertThat(resource.resourceUrl()).isEqualTo("https://example.com/i.pdf");
+    }
+
+    @Test
+    void a_variable_update_is_a_keyed_running_report_carrying_them() {
+        var attempt = new TaskExecutionRequested("tx-2", "p-1", "wf", "step", "t@1", List.of(), 3, null, null);
+
+        sink.variablesUpdated(attempt, List.of(new Variable("progress", "50")));
+
+        var reply = (TaskStatusChanged) bridge.sent.get(0).payload();
+        assertThat(reply.status()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(reply.processId()).isEqualTo("p-1");
+        assertThat(reply.attempt()).isEqualTo(3);
+        assertThat(reply.variables()).containsExactly(new Variable("progress", "50"));
+    }
 }

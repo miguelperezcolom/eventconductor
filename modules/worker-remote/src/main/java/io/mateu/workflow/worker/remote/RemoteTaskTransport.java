@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.remote;
 
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 
 import java.time.Duration;
@@ -49,6 +50,24 @@ public interface RemoteTaskTransport extends AutoCloseable {
      * "do not spend the step's retries".
      */
     ReplyOutcome fail(RemoteTask task, String reason) throws RemoteTransportException;
+
+    /**
+     * Writes a log line on the running task's step (2.50). A transport that cannot carry it throws
+     * {@link UnsupportedOperationException}; the worker then drops the line.
+     */
+    default ReplyOutcome log(RemoteTask task, MessageType type, String message) throws RemoteTransportException {
+        throw new UnsupportedOperationException(describe() + " does not carry log lines");
+    }
+
+    /** Attaches a resource (a named http(s) link) to the running task's process (2.50). As {@link #log}. */
+    default ReplyOutcome resource(RemoteTask task, String name, String url) throws RemoteTransportException {
+        throw new UnsupportedOperationException(describe() + " does not carry resources");
+    }
+
+    /** Merges variables into the running task's process now (2.50). As {@link #log}. */
+    default ReplyOutcome variables(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
+        throw new UnsupportedOperationException(describe() + " does not carry variable updates");
+    }
 
     /** Extends the task's lease to now + {@code extension}, learning on the way whether it was cancelled. */
     LeaseStatus extend(RemoteTask task, Duration extension) throws RemoteTransportException;

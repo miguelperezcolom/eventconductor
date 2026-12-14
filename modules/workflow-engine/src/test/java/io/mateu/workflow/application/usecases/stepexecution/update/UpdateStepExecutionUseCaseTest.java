@@ -385,4 +385,56 @@ class UpdateStepExecutionUseCaseTest {
         assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
         assertThat(se.getWorkerId()).isEqualTo("py-2");
     }
+
+    // --- variables a task reports while it runs (2.50) ---
+
+    private StepExecution runningAction(java.util.Map<String, String> output) {
+        Step step = new Step("s1", "wd-1", StepType.ACTION, "Step", null, null, null, null, false, "t", null, null,
+                null, null, 0, null, null, null, null, 0, 0, false, null, 0, null).withOutput(output);
+        return StepExecution.builder()
+                .id("se-1").processId("p-1").workflowDefinitionId("wd-1").stepId("s1")
+                .stepJson(io.mateu.core.infra.JsonSerializer.toJson(step))
+                .status(StepExecutionStatus.RUNNING).build();
+    }
+
+    @Test
+    void variablesReportedWhileRunningReachTheProcessAndSaySoInTheLog() {
+        var se = runningAction(null);
+        var proc = process("p-1");
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(proc));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("progress", "50")), "",
+                StepExecutionStatus.RUNNING));
+
+        var saved = ArgumentCaptor.forClass(Process.class);
+        verify(processRepository).save(saved.capture());
+        assertThat(saved.getValue().getVariables()).contains(new Variable("progress", "50"));
+        var line = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository).save(line.capture());
+        assertThat(line.getValue().getMessage()).isEqualTo("Task reported variables [progress] while running");
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+    }
+
+    @Test
+    void variablesReportedWhileRunningAreNotAppliedWhenTheStepMapsItsOutput() {
+        var se = runningAction(java.util.Map.of("chargeId", "id"));
+        var proc = process("p-1");
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(proc));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("progress", "50")), "",
+                StepExecutionStatus.RUNNING));
+
+        assertThat(proc.getVariables()).doesNotContain(new Variable("progress", "50"));
+        var lines = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository, atLeastOnce()).save(lines.capture());
+        assertThat(lines.getAllValues()).anySatisfy(line -> {
+            assertThat(line.getMessageType()).isEqualTo(MessageType.Warning.name());
+            assertThat(line.getMessage()).contains("[progress]").contains("output mapping");
+        });
+        assertThat(lines.getAllValues()).noneSatisfy(line -> assertThat(MessageType.isError(line.getMessageType())).isTrue());
+    }
 }

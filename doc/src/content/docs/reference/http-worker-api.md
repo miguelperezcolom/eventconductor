@@ -100,13 +100,62 @@ For DYNAMIC steps: add steps to the process, then `complete` the task.
 The batch is validated engine-side; a rejected batch fails the DYNAMIC step with the reason. See
 [Dynamic workflows](/guides/dynamic-workflows/). `204`.
 
+## Reporting while the task runs (2.50)
+
+While it holds a task, a worker can tell the engine more than "done" or "failed". Each call echoes the
+`attempt`, is checked like `complete` (an unknown task `404`, a replaced attempt `409 STALE_ATTEMPT`, a
+cancelled task `409 CANCELLED`, the engine unavailable `503`), answers `204`, and leaves the task the
+worker's to complete or fail afterwards. They are visibility, not the outcome: a worker that cannot
+send one should log it and carry on.
+
+### `POST /tasks/{id}/log`
+
+```json
+{ "attempt": 1, "level": "Warning", "message": "the gateway answered in 9 s" }
+```
+
+A line in the step's log, beside the engine's own: the process's *Messages* tab (`Info`, `Warning`) or
+*Errors* tab (`Error`), and `GET /workflow/api/processes/{id}/logs`. `level` is `Info` (default),
+`Warning` or `Error`, case-insensitive. An `Error` line does not fail the task — use `/fail` for that.
+Lines longer than 8 192 characters are cut; a sensitive variable's value is masked as in every log line.
+
+### `POST /tasks/{id}/resources`
+
+```json
+{ "attempt": 1, "name": "Receipt", "url": "https://pay.example.com/receipts/ch-1" }
+```
+
+A named link on the process — its *Resources* tab and `GET /workflow/api/processes/{id}/resources` — for
+a document the task produced, a ticket it opened, a dashboard. `url` must be an absolute `http` or
+`https` URL (`400` otherwise); `name` is required, at most 255 characters.
+
+### `POST /tasks/{id}/variables`
+
+```json
+{ "attempt": 1, "variables": { "progress": 50, "stage": "authorised" } }
+```
+
+Merged into the process now, while the step still runs (the *Variables* tab and the API show them),
+values taken as `complete` takes them. The completion still reports the task's outputs. Not applied
+for a step that declares an `output` mapping — only its mapped outputs may reach the process — the
+engine logs a warning on the step instead; for a forEach iteration they stay on the iteration, as its
+outputs do.
+
+### Limits
+
+Per task attempt: 500 log lines, 50 resources, 200 variable updates; past them a call is `400`. The
+counts are kept by the engine node the worker calls; the system properties
+`eventconductor.task-report.max-log-lines`, `.max-resources`, `.max-variable-updates`, `.max-log-length`
+and `.max-url-length` raise them. The input limits of every event (500 variables, 1 MB a value) apply
+as well.
+
 ## Errors
 
 Errors are RFC 9457 problem details with a `reason`:
 
 | Status | `reason` | Meaning | Worker should |
 |---|---|---|---|
-| `400` | `INVALID` | Malformed request (missing `attempt`, `leaseToken`, `steps`, …). | Fix the call. |
+| `400` | `INVALID` | Malformed request (missing `attempt`, `leaseToken`, `steps`, …), a resource URL that is not http(s), or a reporting limit reached. | Fix the call. |
 | `401` | — | Missing or wrong `X-Api-Key`. | Fix the credential. |
 | `404` | `NOT_FOUND` | No such task waiting for a reply: answered already (by another worker after a redelivery), cancelled and dropped, or never served over HTTP. | Drop the task. |
 | `409` | `STALE_ATTEMPT` | The step ran again; this reply is for an attempt the engine abandoned. | Drop the task. |

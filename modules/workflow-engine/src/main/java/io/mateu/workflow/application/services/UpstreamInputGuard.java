@@ -93,6 +93,8 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.resourceName(), "resourceName");
                 // The url column is TEXT, so this is about memory rather than about the column.
                 InputLimits.checkText(e.resourceUrl(), "a task resource url");
+                // A resource is a link the console renders: a name and an absolute http(s) URL, nothing else (2.50).
+                io.mateu.workflow.input.TaskReportLimits.checkResource(e.resourceName(), e.resourceUrl());
             }
             case TaskCancellationRequested e -> InputLimits.checkIdentifier(e.taskId(), "taskId");
             case RetryProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");

@@ -1,5 +1,7 @@
 package io.mateu.workflow.worker.api;
 
+import io.mateu.workflow.dtos.MessageType;
+
 /**
  * What a {@link TaskHandler} is told about the task it is running and the levers it has while it
  * runs. Created per task by the runtime; never implemented by application code.
@@ -25,9 +27,68 @@ public interface TaskContext {
 
     /**
      * Reports progress: sends a {@code RUNNING} status, which resets the step's timeout clock. Call
-     * it from a long task so a slow-but-healthy run is not mistaken for a lost one.
+     * it from a long task so a slow-but-healthy run is not mistaken for a lost one. A non-blank
+     * {@code message} is also sent as an Info line of the step's log (2.50), as {@link #log(String)}.
      */
     void progress(String message);
+
+    /**
+     * Writes a line in the step's log on the engine — the process's Messages (or, for
+     * {@link MessageType#Error}, Errors) tab, beside the engine's own lines — while the task runs (2.50).
+     * Best effort: a line the engine cannot take is logged by the worker and dropped, never failing the
+     * task. Lines are cut to {@link io.mateu.workflow.input.TaskReportLimits#MAX_LOG_MESSAGE_LENGTH} and at
+     * most {@link io.mateu.workflow.input.TaskReportLimits#MAX_LOG_LINES_PER_TASK} are sent per attempt.
+     * Never pass a credential: a sensitive variable's value is masked by the engine, anything else is not.
+     *
+     * <p>An Error line is information, not an outcome: to fail the task, throw (or {@code TaskFailure}).
+     */
+    default void log(MessageType type, String message) {
+    }
+
+    /** {@link #log(MessageType, String)} at Info. */
+    default void log(String message) {
+        log(MessageType.Info, message);
+    }
+
+    /** {@link #log(MessageType, String)} at Warning. */
+    default void warn(String message) {
+        log(MessageType.Warning, message);
+    }
+
+    /** {@link #log(MessageType, String)} at Error — the task keeps running; throw to fail it. */
+    default void error(String message) {
+        log(MessageType.Error, message);
+    }
+
+    /**
+     * Attaches a link to the process — shown in its Resources tab and by {@code GET .../processes/{id}/resources}
+     * (2.50): a document the task produced, the ticket it opened, a dashboard. {@code url} must be an absolute
+     * {@code http}/{@code https} URL; an invalid one is logged by the worker and dropped. At most
+     * {@link io.mateu.workflow.input.TaskReportLimits#MAX_RESOURCES_PER_TASK} per attempt. Best effort, as
+     * {@link #log}.
+     */
+    default void resource(String name, String url) {
+    }
+
+    /**
+     * Merges variables into the process now, while the task still runs (2.50), so the Variables tab and the
+     * API show them before it answers. Values are bound as the task's output is (a record, map or list becomes
+     * its JSON text) and sealed like it when sensitive. The step's completion still reports its own outputs.
+     *
+     * <p>Not for a step that declares an {@code output} mapping (its contract is that only the mapping reaches
+     * the process: the engine ignores the update and logs a warning), nor visible on the process for a forEach
+     * iteration (kept on the iteration, as its outputs are). Best effort, as {@link #log}: an update the engine
+     * cannot take is logged at warning and dropped — report what must not be lost in the completion.
+     */
+    default void variables(java.util.Map<String, Object> variables) {
+    }
+
+    /** {@link #variables(java.util.Map)} with one variable. */
+    default void variable(String name, Object value) {
+        var one = new java.util.LinkedHashMap<String, Object>();
+        one.put(name, value);
+        variables(one);
+    }
 
     /**
      * The W3C trace context the engine dispatched this task in, or null when it sent none. The

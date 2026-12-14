@@ -275,7 +275,8 @@ class WorkerApiControllerMvcTest {
                 .getResponse().getStatus()).isEqualTo(401);
         assertThat(call("/activate", " ", "{\"workerId\": \"w\", \"topics\": [\"payments\"]}")
                 .getResponse().getStatus()).isEqualTo(401);
-        for (var path : List.of("/tasks/x/complete", "/tasks/x/fail", "/tasks/x/heartbeat", "/tasks/x/inject")) {
+        for (var path : List.of("/tasks/x/complete", "/tasks/x/fail", "/tasks/x/heartbeat", "/tasks/x/inject",
+                "/tasks/x/log", "/tasks/x/resources", "/tasks/x/variables")) {
             assertThat(call(path, "wrong", "{}").getResponse().getStatus()).as(path).isEqualTo(401);
         }
     }
@@ -361,5 +362,64 @@ class WorkerApiControllerMvcTest {
         assertThat(third.path("attempt").asInt()).isEqualTo(2);
         assertThat(((TaskStatusChanged) reports.getLast()).attempt()).isEqualTo(2);
         assertThat(((TaskStatusChanged) reports.getLast()).workerId()).isEqualTo("py-3");
+    }
+
+    // -- reports while the task runs (2.50) ---------------------------------------------------------------
+
+    @Test
+    void logResourcesAndVariablesAnswer204AndReachTheEngine() throws Exception {
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+        reports.clear();
+
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"level\": \"warning\", \"message\": \"slow\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"message\": \"plain\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"Receipt\", \"url\": \"https://pay.example.com/r/1\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY,
+                "{\"attempt\": 1, \"variables\": {\"progress\": 50, \"stage\": \"two\"}}")
+                .getResponse().getStatus()).isEqualTo(204);
+
+        var warning = (TaskLogEmitted) published.get(0);
+        assertThat(warning.messageType()).isEqualTo(io.mateu.workflow.dtos.MessageType.Warning);
+        assertThat(warning.message()).isEqualTo("slow");
+        assertThat(((TaskLogEmitted) published.get(1)).messageType()).isEqualTo(io.mateu.workflow.dtos.MessageType.Info);
+        var resource = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) published.get(2);
+        assertThat(resource.resourceName()).isEqualTo("Receipt");
+        assertThat(resource.resourceUrl()).isEqualTo("https://pay.example.com/r/1");
+        var update = (TaskStatusChanged) reports.getLast();
+        assertThat(update.status()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(update.variables()).containsExactly(new Variable("progress", "50"), new Variable("stage", "two"));
+        // still the worker's to complete
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus()).isEqualTo(204);
+    }
+
+    @Test
+    void malformedOrStaleReportsAreRefusedWithTheCompletionsStatuses() throws Exception {
+        assertThat(call("/tasks/nope/log", WORKER_KEY, "{\"attempt\": 1, \"message\": \"x\"}")
+                .getResponse().getStatus()).isEqualTo(404);
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"level\": \"debug\", \"message\": \"x\"}")
+                .getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"x\", \"url\": \"javascript:alert(1)\"}").getResponse().getStatus())
+                .isEqualTo(400);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus())
+                .isEqualTo(400);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY, "{\"variables\": {\"a\": 1}}").getResponse().getStatus())
+                .isEqualTo(400);
+
+        dispatch("se-1", 2);
+        var stale = call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"x\", \"url\": \"https://e.com\"}");
+        assertThat(stale.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(stale).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
+        assertThat(published).isEmpty();
     }
 }

@@ -35,8 +35,11 @@ public class WorkerEmbeddedAutoConfiguration {
 
     @Bean("eventconductorEmbeddedReplySink")
     @ConditionalOnMissingBean(TaskReplySink.class)
-    public TaskReplySink embeddedReplySink(UpdateStepExecutionUseCase updateStepExecution) {
-        return new TransactionAwareReplySink(new UpdateStepExecutionSink(updateStepExecution));
+    public TaskReplySink embeddedReplySink(UpdateStepExecutionUseCase updateStepExecution,
+            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.stepexecution.update.RegisterLogMessageUseCase> registerLogMessage,
+            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.stepexecution.update.RegisterTaskResourceUseCase> registerTaskResource) {
+        return new TransactionAwareReplySink(new UpdateStepExecutionSink(updateStepExecution,
+                registerLogMessage.getIfAvailable(), registerTaskResource.getIfAvailable()));
     }
 
     @Bean("eventconductorEmbeddedCancellations")

@@ -304,4 +304,41 @@ class HttpWorkerE2eTest extends AbstractE2eTest {
         return process(businessKey).getVariables().stream().filter(v -> name.equals(v.name()))
                 .map(io.mateu.workflow.domain.aggregates.Variable::value).findFirst().orElse(null);
     }
+
+    @Autowired io.mateu.workflow.application.out.ResourceRepository resourceRepository;
+
+    @Test
+    void whileItRunsAWorkerLogsAttachesResourcesAndUpdatesVariables() throws Exception {
+        worker.on("ship", TestWorker.succeed());
+        createProcess("http-worker", "hw-report", new Variable("amount", "42"));
+        var task = http.next("py-1", "http-payments", 2_000);
+
+        assertThat(http.report(task, "log", Map.of("level", "Warning", "message", "gateway is slow"))).isEqualTo(204);
+        assertThat(http.report(task, "log", Map.of("level", "Error", "message", "one line rejected"))).isEqualTo(204);
+        assertThat(http.report(task, "resources", Map.of("name", "Receipt", "url", "https://pay.example.com/r/1")))
+                .isEqualTo(204);
+        assertThat(http.report(task, "variables",
+                Map.of("variables", Map.of("progress", 50, "chargeStage", "authorised")))).isEqualTo(204);
+
+        // Visible while the step still runs.
+        assertThat(step("hw-report", "charge").getStatus()).isIn(StepExecutionStatus.PENDING, StepExecutionStatus.RUNNING);
+        var variables = process("hw-report").getVariables().stream().collect(java.util.stream.Collectors.toMap(
+                io.mateu.workflow.domain.aggregates.Variable::name, v -> String.valueOf(v.value())));
+        assertThat(variables).containsEntry("progress", "50").containsEntry("chargeStage", "authorised")
+                .containsEntry("amount", "42");
+        assertThat(logsOf("hw-report")).anySatisfy(line -> assertThat(line).contains("gateway is slow"));
+        assertThat(errorsOf("hw-report")).anySatisfy(line -> assertThat(line).contains("one line rejected"));
+        var processId = process("hw-report").getId();
+        assertThat(resourceRepository.findByProcessId(processId)).singleElement().satisfies(resource -> {
+            assertThat(resource.getName()).isEqualTo("Receipt");
+            assertThat(resource.getUrl()).isEqualTo("https://pay.example.com/r/1");
+            assertThat(resource.getStepExecutionId()).isEqualTo(task.path("id").asText());
+        });
+        // A link the console would render is http(s) only.
+        assertThat(http.report(task, "resources", Map.of("name", "x", "url", "javascript:alert(1)"))).isEqualTo(400);
+
+        assertThat(http.complete(task, Map.of("chargeId", "ch-1"))).isEqualTo(204);
+        assertThat(process("hw-report").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(http.report(task, "log", Map.of("message", "too late"))).as("the task is gone").isEqualTo(404);
+    }
 }

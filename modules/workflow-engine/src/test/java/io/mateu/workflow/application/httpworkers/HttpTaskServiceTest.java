@@ -390,4 +390,133 @@ class HttpTaskServiceTest {
         assertThat(service.claim("w1", List.of("payments"), 1, Duration.ofSeconds(60))).hasSize(1);
         assertThat(reports).isEmpty();
     }
+
+    // -- reports while the task runs (2.50) ---------------------------------------------------------------
+
+    private static HttpTaskException.Reason reasonOf(Throwable e) {
+        return ((HttpTaskException) e).reason();
+    }
+
+    @Test
+    void aLogLineReachesTheEngineAsTheStepsLogAndTheTaskStaysLeased() {
+        dispatch("se-1", 2);
+        lease("w1");
+
+        service.log("se-1", 2, MessageType.Warning, "slow gateway");
+        service.log("se-1", 2, null, "x".repeat(io.mateu.workflow.input.TaskReportLimits.MAX_LOG_MESSAGE_LENGTH + 50));
+
+        assertThat(published).hasSize(2);
+        var line = (TaskLogEmitted) published.get(0);
+        assertThat(line.taskExecutionId()).isEqualTo("se-1");
+        assertThat(line.messageType()).isEqualTo(MessageType.Warning);
+        assertThat(line.message()).isEqualTo("slow gateway");
+        var cut = (TaskLogEmitted) published.get(1);
+        assertThat(cut.messageType()).isEqualTo(MessageType.Info);
+        assertThat(cut.message()).hasSize(io.mateu.workflow.input.TaskReportLimits.MAX_LOG_MESSAGE_LENGTH);
+        assertThat(queue.find("se-1")).isPresent();
+        assertThat(counter("replies", "outcome", "completed")).isZero();
+        service.complete("se-1", 2, Map.of());
+    }
+
+    @Test
+    void aResourceReachesTheEngineAsALink() {
+        dispatch("se-1", 1);
+        lease("w1");
+
+        service.resource("se-1", 1, " Receipt ", "https://pay.example.com/r/1");
+
+        var resource = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) published.get(0);
+        assertThat(resource.taskExecutionId()).isEqualTo("se-1");
+        assertThat(resource.resourceId()).isNotBlank();
+        assertThat(resource.resourceType()).isEqualTo("link");
+        assertThat(resource.resourceName()).isEqualTo("Receipt");
+        assertThat(resource.resourceUrl()).isEqualTo("https://pay.example.com/r/1");
+        assertThat(queue.find("se-1")).isPresent();
+    }
+
+    @Test
+    void variablesReachTheEngineAsARunningReportCarryingThem() {
+        dispatch("se-1", 4);
+        lease("w1");
+        reports.clear();
+
+        var variables = new LinkedHashMap<String, Object>();
+        variables.put("progress", 50);
+        variables.put("stage", "two");
+        service.variables("se-1", 4, variables);
+
+        assertThat(reports).singleElement().satisfies(event -> {
+            var update = (TaskStatusChanged) event;
+            assertThat(update.status()).isEqualTo(TaskStatus.RUNNING);
+            assertThat(update.processId()).isEqualTo("p-se-1");
+            assertThat(update.attempt()).isEqualTo(4);
+            assertThat(update.workerId()).isNull();
+            assertThat(update.variables()).containsExactly(new Variable("progress", "50"), new Variable("stage", "two"));
+        });
+        assertThat(queue.find("se-1")).isPresent();
+    }
+
+    @Test
+    void reportsAreRefusedLikeACompletion() {
+        dispatch("se-1", 1);
+        lease("w1");
+        dispatch("se-1", 2);
+
+        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, "late"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.STALE_ATTEMPT));
+        assertThatThrownBy(() -> service.resource("se-1", null, "r", "https://e.com"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
+        assertThatThrownBy(() -> service.variables("nope", 1, Map.of("a", "1")))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.NOT_FOUND));
+        lease("w2");
+        inbox.cancelled("se-1");
+        assertThatThrownBy(() -> service.log("se-1", 2, MessageType.Info, "x"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.CANCELLED));
+        assertThat(published).isEmpty();
+        // a report is not a reply: the reply outcomes are left alone
+        assertThat(counter("replies", "outcome", "stale")).isZero();
+    }
+
+    @Test
+    void malformedReportsAreInvalid() {
+        dispatch("se-1", 1);
+        lease("w1");
+
+        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, " "))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
+        for (var url : List.of("javascript:alert(1)", "file:///etc/passwd", "/relative", "https://", "")) {
+            assertThatThrownBy(() -> service.resource("se-1", 1, "r", url))
+                    .as(url).satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
+        }
+        assertThatThrownBy(() -> service.resource("se-1", 1, null, "https://e.com"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
+        assertThatThrownBy(() -> service.variables("se-1", 1, Map.of()))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void aTaskAttemptReportsABoundedNumberOfResources() {
+        dispatch("se-1", 1);
+        lease("w1");
+        for (int i = 0; i < io.mateu.workflow.input.TaskReportLimits.MAX_RESOURCES_PER_TASK; i++) {
+            service.resource("se-1", 1, "r" + i, "https://e.com/" + i);
+        }
+
+        assertThatThrownBy(() -> service.resource("se-1", 1, "one more", "https://e.com/x"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID))
+                .hasMessageContaining("limit");
+        // log lines are counted apart
+        service.log("se-1", 1, MessageType.Info, "still fine");
+    }
+
+    @Test
+    void aReportTheEngineCannotTakeIsUnavailable() {
+        dispatch("se-1", 1);
+        lease("w1");
+        engineDown = true;
+
+        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, "x"))
+                .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.UNAVAILABLE));
+    }
 }

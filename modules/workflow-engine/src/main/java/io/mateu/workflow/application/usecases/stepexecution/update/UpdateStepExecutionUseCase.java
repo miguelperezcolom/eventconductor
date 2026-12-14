@@ -243,6 +243,25 @@ public class UpdateStepExecutionUseCase {
                 new io.mateu.workflow.expression.JsonFunctions().parse(resultVariables.getFirst().value());
             } else resultVariables = java.util.List.of();
         }
+        if (command.status() == StepExecutionStatus.RUNNING && resultVariables != null && !resultVariables.isEmpty()) {
+            // Variables a task reports while it runs (TaskContext.variables, the worker API's /variables — 2.50).
+            var names = resultVariables.stream().map(io.mateu.workflow.domain.aggregates.Variable::name).toList();
+            if (declaresOutputMapping(execution)) {
+                // Its mapping is the contract: what reaches the process is that and nothing else, computed from
+                // the completion. A partial, unmapped write mid-task would break it, so it is not applied.
+                logMessageRepository.save(new LogMessage(UUID.randomUUID().toString(), EngineClock.now(),
+                        execution.getProcessId(), execution.id(), MessageType.Warning.name(),
+                        "Variables " + names + " reported while the task runs were not applied: step "
+                                + execution.getStepId() + " declares an output mapping, so only its mapped outputs "
+                                + "reach the process when it completes", "system"));
+                resultVariables = java.util.List.of();
+            } else if (command.log() == null || command.log().isBlank()) {
+                command = new UpdateStepExecutionCommand(command.stepId(), command.variables(),
+                        "Task reported variables " + names + " while running", command.status(), command.nonRetryable(),
+                        command.attempt(), command.invocationId(), command.reviewResolved(), command.stateSequence(),
+                        command.workerId());
+            }
+        }
         if (command.status() == StepExecutionStatus.COMPLETED) {
             // The step's output mapping: what reaches the process — that and nothing else — computed from
             // what it returned. One that cannot be evaluated fails the step for good: the same reply would
@@ -370,6 +389,18 @@ public class UpdateStepExecutionUseCase {
                     execution.id()), null);
         } catch (io.mateu.workflow.domain.services.StepIoMapping.MappingException e) {
             return new MappedOutput(java.util.List.of(), e.getMessage());
+        }
+    }
+
+    /** Whether the step maps its outputs ({@code output:} on a step type that has one), as {@link #mappedOutput} applies it. */
+    static boolean declaresOutputMapping(StepExecution execution) {
+        try {
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            return step != null && step.output() != null && step.type() != null
+                    && io.mateu.workflow.analysis.IoMappingRules.MAPPED_TYPES.contains(step.type().name());
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

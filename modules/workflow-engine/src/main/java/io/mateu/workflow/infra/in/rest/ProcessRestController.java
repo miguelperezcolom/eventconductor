@@ -69,6 +69,7 @@ import java.util.Set;
  *   GET  /workflow/api/processes/{id}/steps
  *   GET  /workflow/api/processes/{id}/variables
  *   GET  /workflow/api/processes/{id}/logs
+ *   GET  /workflow/api/processes/{id}/resources
  *   POST /workflow/api/processes/{id}/cancel | /pause | /resume | /retry | /restart
  *   POST /workflow/api/processes/{id}/steps/{stepExecutionId}/retry
  *   POST /workflow/api/processes/{id}/variables                        {set?, remove?, reason}
@@ -276,6 +277,16 @@ public class ProcessRestController {
                                    @PathVariable("id") String id) {
         verify(apiKey);
         return processes.logs(id, caller()).stream().map(LogEntryView::of).toList();
+    }
+
+    @GetMapping("/{id}/resources")
+    @Operation(operationId = "getProcessResources", summary = "The process's resources", description = "The named links its tasks attached (TaskContext.resource, the worker API's /resources), oldest first.")
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Its resources, oldest first."),
+            @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    public List<ProcessApi.ResourceView> resources(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                                   @PathVariable("id") String id) {
+        verify(apiKey);
+        return processes.resources(id, caller()).stream().map(ProcessApi.ResourceView::of).toList();
     }
 
     // ── Commands ─────────────────────────────────────────────────────────────────────────────────

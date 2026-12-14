@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.api;
 
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 
@@ -31,5 +32,23 @@ public interface TaskReplySink {
      * the transports ignore it.
      */
     default void observed(TaskExecutionRequested task, String what, Object value) {
+    }
+
+    /**
+     * A log line the handler wrote while running ({@link TaskContext#log}), already cut to the limit. Best
+     * effort: an implementation must not throw because the engine did not take it (2.50).
+     */
+    default void logged(TaskExecutionRequested task, MessageType type, String message) {
+    }
+
+    /** A resource the handler attached ({@link TaskContext#resource}), already validated. Best effort, as {@link #logged}. */
+    default void resourceCreated(TaskExecutionRequested task, String name, String url) {
+    }
+
+    /**
+     * Variables the handler merged into the process mid-task ({@link TaskContext#variables}), bound and sealed
+     * like a completion's. Best effort, as {@link #logged}.
+     */
+    default void variablesUpdated(TaskExecutionRequested task, List<Variable> variables) {
     }
 }

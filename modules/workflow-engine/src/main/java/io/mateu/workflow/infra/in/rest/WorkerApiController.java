@@ -47,6 +47,9 @@ import java.util.Map;
  *   POST /workflow/api/workers/tasks/{id}/fail       {attempt, code, message, retryable}
  *   POST /workflow/api/workers/tasks/{id}/heartbeat  {leaseToken, extendMs}   → {cancelled, deadline}
  *   POST /workflow/api/workers/tasks/{id}/inject     {attempt, steps[]}        (DYNAMIC steps)
+ *   POST /workflow/api/workers/tasks/{id}/log        {attempt, level, message}  while running (2.50)
+ *   POST /workflow/api/workers/tasks/{id}/resources  {attempt, name, url}       while running (2.50)
+ *   POST /workflow/api/workers/tasks/{id}/variables  {attempt, variables{}}     while running (2.50)
  * </pre>
  *
  * <p>Credentials: an {@code X-Api-Key} listed in {@code workflow.workers.http.api-keys} (a worker
@@ -98,6 +101,16 @@ public class WorkerApiController {
     }
 
     public record InjectRequest(Integer attempt, Object steps) {
+    }
+
+    /** {@code level}: {@code Info} (the default), {@code Warning} or {@code Error}, case-insensitive. */
+    public record LogRequest(Integer attempt, String level, String message) {
+    }
+
+    public record ResourceRequest(Integer attempt, String name, String url) {
+    }
+
+    public record VariablesRequest(Integer attempt, Map<String, Object> variables) {
     }
 
     /**
@@ -238,6 +251,74 @@ public class WorkerApiController {
         }
         service.inject(id, request.attempt(), stepsJson);
         return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "logTask", summary = "Write a log line on a running task",
+            description = "Adds a line to the step's log (the process's Messages tab, or Errors for level Error) while the task runs. level: Info (default), Warning or Error. An Error line does not fail the task: use /fail for that. Long lines are cut; a task attempt may write a bounded number of lines.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no message, an unknown level, a missing attempt) or the task reached its limit of log lines.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/log")
+    public ResponseEntity<Void> log(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                    @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                    @RequestBody(required = false) LogRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new LogRequest(null, null, null) : request;
+        service.log(id, body.attempt(), levelOf(body.level()), body.message());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "addTaskResource", summary = "Attach a resource to a running task's process",
+            description = "Adds a named link (an absolute http or https URL) to the process's resources — its Resources tab and GET /workflow/api/processes/{id}/resources. A task attempt may attach a bounded number.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no name, a url that is not absolute http(s), a missing attempt) or the task reached its limit of resources.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/resources")
+    public ResponseEntity<Void> resource(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                         @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                         @RequestBody(required = false) ResourceRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new ResourceRequest(null, null, null) : request;
+        service.resource(id, body.attempt(), body.name(), body.url());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "updateTaskVariables", summary = "Merge variables into a running task's process",
+            description = "Merges the variables into the process now, while the task runs, as a completion would (strings as they are, anything else as its JSON text). Not applied for a step with an output mapping (the engine logs a warning). The completion still reports the task's outputs.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no variables, too many or too large, a missing attempt) or the task reached its limit of updates.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/variables")
+    public ResponseEntity<Void> variables(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                          @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                          @RequestBody(required = false) VariablesRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new VariablesRequest(null, null) : request;
+        service.variables(id, body.attempt(), body.variables());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** A log level as the API takes it: Info (default), Warning (or Warn) or Error, case-insensitive. */
+    static io.mateu.workflow.dtos.MessageType levelOf(String level) {
+        if (level == null || level.isBlank()) {
+            return io.mateu.workflow.dtos.MessageType.Info;
+        }
+        return switch (level.strip().toLowerCase(java.util.Locale.ROOT)) {
+            case "info" -> io.mateu.workflow.dtos.MessageType.Info;
+            case "warning", "warn" -> io.mateu.workflow.dtos.MessageType.Warning;
+            case "error" -> io.mateu.workflow.dtos.MessageType.Error;
+            default -> throw invalid("level must be Info, Warning or Error, not '"
+                    + (level.length() > 32 ? level.substring(0, 32) + "…" : level) + "'.");
+        };
     }
 
     @ExceptionHandler(HttpTaskException.class)

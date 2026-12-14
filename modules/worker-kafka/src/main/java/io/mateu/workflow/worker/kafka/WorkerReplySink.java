@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.kafka;
 
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.worker.WorkerReply;
@@ -48,6 +49,24 @@ final class WorkerReplySink implements TaskReplySink {
         } catch (WorkerReply.ReplyNotAcceptedException e) {
             throw redelivery(e);
         }
+    }
+
+    // Mid-task reports (2.50): best effort. The dispatcher already swallows what these throw, but they never
+    // raise the redelivery signal — a log line the broker would not take is no reason to run the task again.
+
+    @Override
+    public void logged(TaskExecutionRequested task, MessageType type, String message) {
+        WorkerReply.log(streamBridge, task, type, message);
+    }
+
+    @Override
+    public void resourceCreated(TaskExecutionRequested task, String name, String url) {
+        WorkerReply.resource(streamBridge, task, name, url);
+    }
+
+    @Override
+    public void variablesUpdated(TaskExecutionRequested task, List<Variable> variables) {
+        WorkerReply.variables(streamBridge, task, variables);
     }
 
     private static ReplyNotAcceptedException redelivery(WorkerReply.ReplyNotAcceptedException e) {
