@@ -58,6 +58,8 @@
       <module>modules/worker-kafka</module>
       <module>modules/worker-embedded</module>
       <module>modules/worker-remote</module>
+      <module>modules/worker-grpc-api</module>
+      <module>modules/worker-grpc-server</module>
       <module>modules/worker-codegen</module>
       <module>modules/definition-analysis</module>
       <module>modules/worker-http</module>
@@ -322,6 +324,7 @@
                          not already: -->
                     <!-- Generated protobuf/gRPC stubs. Not our code; regenerated from the .proto. -->
                     <exclude>io/mateu/workflow/rules/grpc/**</exclude>
+                    <exclude>io/mateu/workflow/worker/grpc/**</exclude>
                     <!-- Vaadin/Mateu view classes: declarative page definitions whose behaviour is
                          the framework's rendering, which needs a browser runtime to exercise. The
                          query services and adapters behind them are NOT excluded. -->

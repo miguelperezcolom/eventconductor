@@ -99,7 +99,7 @@ The host decides the transport; the handler does not change:
 | Scaling | With the engine | Partitions of the task topic | Add instances; each asks for as many tasks as it has free slots | — |
 | Long tasks | The step's `timeout` | Within `max.poll.interval.ms`, or asynchronous | Heartbeats extend the lease while the handler runs | — |
 | Cancellation | Engine-side | Over the task topic | On the next heartbeat | — |
-| Status | Available | Available | **Available (2.49)** | **Planned** — see `WORKER-TRANSPORTS-PLAN.md` |
+| Status | Available | Available | **Available (2.49)**; over gRPC (`delivery=grpc`) since 2.50 | SSE / WebSocket **planned** — see `WORKER-TRANSPORTS-PLAN.md` |
 
 The same `TaskHandler`s, `TaskFailure`s (retryable or not) and `TaskContext` work identically on all three: the
 transports share one dispatcher (`TaskDispatcher` in `worker-api`), so a handler that throws is retried per the
@@ -137,8 +137,10 @@ eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
 
 | Property (`eventconductor.worker.remote.`) | Default | |
 |---|---|---|
-| `url` | — | The engine's root URL. **Setting it is what turns the remote worker on.** |
-| `transport` | `http` | `http` (long-polling). `sse`, `websocket`, `grpc` are planned and fail at startup today. |
+| `url` | — | The engine's root URL. **Setting it (or `grpc.target`) is what turns the remote worker on.** |
+| `transport` | `http` | `http` (long-polling). `sse` and `websocket` are planned and fail at startup today; `grpc` = `delivery=grpc`. |
+| `delivery` | `polling` | `polling`, or `grpc`: one bidirectional stream to `grpc.target` (2.50; add `worker-grpc-api`, see [gRPC workers](/guides/http-workers/#grpc-workers-250)). |
+| `grpc.target` / `grpc.tls` | — / `false` | The engine's gRPC worker port (`host:port`) and whether to use TLS. With `delivery=grpc`, `url` is not needed. |
 | `api-key` | — | The worker credential: one of the engine's `workflow.workers.http.api-keys` (or its `workflow.message-api.api-key`). |
 | `api-key-header` | `X-Api-Key` | The header the key travels in. |
 | `headers.<name>` | — | Extra headers on every request — a gateway's or proxy's own key in front of the engine, say. |
