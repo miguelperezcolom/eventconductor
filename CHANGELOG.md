@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.50.1] - 2026-12-14
+
+### Fixed
+
+- **gRPC workers no longer drop every task when the worker's clock is ahead of the engine's.** `worker-remote` with `delivery=grpc` dropped a buffered task once the engine's `deadline` had passed by the worker's own wall clock. With a worker clock a few minutes ahead, every pushed task was dropped on arrival as *"waited for a free slot past its lease"* and redelivered until it ran out. A buffered task now expires on the worker's monotonic clock, counted from its arrival for the lease the worker asked for. The engine's `deadline` stays informational.
+- **SSE workers send what a task reports while it runs.** With `delivery=sse`, `TaskContext.log/warn/error`, `resource` and `variables` were dropped (*"does not carry log lines"*): the SSE transport did not pass them on to the HTTP endpoints it uses for replies. It does now, as long-polling does.
+
+### Upgrading
+
+- **Spring Boot 4.1 applications with `worker-grpc-server` or `worker-grpc-api`** must manage `com.google.protobuf:protobuf-java` at 4.35.1 or later. Spring Boot 4.1 manages 4.34.2, and the generated stubs refuse to load on it (`ProtobufRuntimeVersionException: gencode 4.35.1, runtime 4.34.2`), so the gRPC server fails at startup. Spring Boot 4.2 manages 4.36.2, which is fine.
+
 ## [2.50.0] - 2026-12-14
 
 ### Added

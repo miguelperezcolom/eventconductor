@@ -1,6 +1,7 @@
 package io.mateu.workflow.worker.remote.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.worker.remote.RemoteTask;
 import io.mateu.workflow.worker.remote.RemoteTaskTransport;
@@ -237,6 +238,23 @@ public final class SseTaskTransport implements RemoteTaskTransport {
     @Override
     public LeaseStatus extend(RemoteTask task, Duration extension) throws RemoteTransportException {
         return replies.extend(task, extension);
+    }
+
+    // Reports during a task (TaskContext.log/resource/variables) go over HTTP like the replies.
+
+    @Override
+    public ReplyOutcome log(RemoteTask task, MessageType type, String message) throws RemoteTransportException {
+        return replies.log(task, type, message);
+    }
+
+    @Override
+    public ReplyOutcome resource(RemoteTask task, String name, String url) throws RemoteTransportException {
+        return replies.resource(task, name, url);
+    }
+
+    @Override
+    public ReplyOutcome variables(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
+        return replies.variables(task, variables);
     }
 
     @Override

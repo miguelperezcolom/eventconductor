@@ -33,7 +33,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -103,7 +102,7 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     private final AtomicLong requests = new AtomicLong();
 
     /** Pushed tasks not handed out yet; guarded by itself, which also signals arrivals and stream ends. */
-    private final ArrayDeque<RemoteTask> buffer = new ArrayDeque<>();
+    private final ArrayDeque<Buffered> buffer = new ArrayDeque<>();
     private final Object connecting = new Object();
     private volatile Stream current;
     private volatile CancellationListener cancellations = taskId -> {
@@ -161,7 +160,7 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                 if (!buffer.isEmpty()) {
                     var tasks = new ArrayList<RemoteTask>(Math.min(max, buffer.size()));
                     while (tasks.size() < max && !buffer.isEmpty()) {
-                        tasks.add(buffer.poll());
+                        tasks.add(buffer.poll().task());
                     }
                     return tasks;
                 }
@@ -177,27 +176,29 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
         }
     }
 
-    /** Buffered tasks whose lease ran out before a slot freed: the engine has offered them to others. */
+    /**
+     * Buffered tasks whose lease ran out before a slot freed: the engine has offered them to others. Measured on
+     * this JVM's monotonic clock from the task's arrival, for the lease this worker asked for — never by comparing
+     * the engine's {@code deadline} with the local wall clock, which a few minutes of skew between the two machines
+     * would turn into dropping every task on arrival (or keeping dead ones).
+     */
     private void dropExpired() {
-        var now = Instant.now();
-        buffer.removeIf(task -> {
-            var expired = expired(task, now);
+        var now = System.nanoTime();
+        buffer.removeIf(entry -> {
+            var expired = entry.expiredAt(now);
             if (expired) {
                 log.info("Task {} waited for a free slot past its lease; dropped (the engine redelivers it)",
-                        task.describe());
+                        entry.task().describe());
             }
             return expired;
         });
     }
 
-    private static boolean expired(RemoteTask task, Instant now) {
-        if (task.deadline() == null || task.deadline().isBlank()) {
-            return false;
-        }
-        try {
-            return !Instant.parse(task.deadline()).isAfter(now);
-        } catch (RuntimeException e) {
-            return false;
+    /** A pushed task and when it arrived ({@link System#nanoTime()}), with the lease it was pushed under. */
+    record Buffered(RemoteTask task, long arrivedAt, Duration lease) {
+
+        boolean expiredAt(long now) {
+            return lease != null && !lease.isZero() && !lease.isNegative() && now - arrivedAt >= lease.toNanos();
         }
     }
 
@@ -415,7 +416,7 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                 case TASK -> {
                     var task = toTask(message.getTask());
                     synchronized (buffer) {
-                        buffer.add(task);
+                        buffer.add(new Buffered(task, System.nanoTime(), lease));
                         buffer.notifyAll();
                     }
                 }
