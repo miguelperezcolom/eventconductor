@@ -207,6 +207,58 @@ class WorkerReplyTest {
     }
 
     /** Answers each send from a scripted list, repeating the last answer once it runs out. */
+    @Test
+    void aLogLineWhileRunningIsATaskLogEmittedWithItsLevel() {
+        var bridge = new RecordingBridge(true);
+
+        WorkerReply.log(bridge, TASK, MessageType.Warning, "slow upstream");
+        WorkerReply.log(bridge, TASK, null, "no level means info");
+
+        var warning = (TaskLogEmitted) bridge.payloads.get(0);
+        assertThat(warning.taskExecutionId()).isEqualTo("task-1");
+        assertThat(warning.messageType()).isEqualTo(MessageType.Warning);
+        assertThat(warning.message()).isEqualTo("slow upstream");
+        assertThat(((TaskLogEmitted) bridge.payloads.get(1)).messageType()).isEqualTo(MessageType.Info);
+    }
+
+    @Test
+    void aResourceIsALinkWithItsOwnId() {
+        var bridge = new RecordingBridge(true);
+
+        WorkerReply.resource(bridge, TASK, "invoice", "https://example.com/i/7");
+        WorkerReply.resource(bridge, TASK, "invoice", "https://example.com/i/7");
+
+        var first = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) bridge.payloads.get(0);
+        var second = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) bridge.payloads.get(1);
+        assertThat(bridge.bindings).containsExactly("upstream", "upstream");
+        assertThat(first.taskExecutionId()).isEqualTo("task-1");
+        assertThat(first.resourceType()).isEqualTo(WorkerReply.RESOURCE_TYPE_LINK);
+        assertThat(first.resourceName()).isEqualTo("invoice");
+        assertThat(first.resourceUrl()).isEqualTo("https://example.com/i/7");
+        assertThat(first.resourceId()).isNotBlank().isNotEqualTo(second.resourceId());
+    }
+
+    @Test
+    void aResourceTheBrokerWillNotTakeIsRefusedLoudly() {
+        var bridge = new RecordingBridge(false);
+
+        assertThatThrownBy(() -> WorkerReply.resource(bridge, TASK, "invoice", "https://example.com/i/7"))
+                .isInstanceOf(WorkerReply.ReplyNotAcceptedException.class)
+                .hasMessageContaining("resource for task task-1");
+    }
+
+    @Test
+    void variablesWhileRunningTravelOnARunningReport() {
+        var bridge = new RecordingBridge(true);
+
+        WorkerReply.variables(bridge, TASK, List.of(new Variable("progress", "40")));
+
+        var reply = (TaskStatusChanged) bridge.payloads.getFirst();
+        assertThat(reply.status()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(reply.partitionKey()).isEqualTo("process-1");
+        assertThat(reply.variables()).extracting(Variable::name).containsExactly("progress");
+    }
+
     private static final class RecordingBridge implements StreamOperations {
 
         private final boolean[] answers;
