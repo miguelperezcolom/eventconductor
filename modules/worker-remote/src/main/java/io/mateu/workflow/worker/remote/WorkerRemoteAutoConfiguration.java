@@ -13,10 +13,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.AnyNestedCondition;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.util.ClassUtils;
 
 import java.net.InetAddress;
@@ -30,9 +32,10 @@ import java.util.UUID;
  * The remote worker: the application's {@code TaskRegistration}s — the same ones worker-embedded runs in the
  * engine's JVM and worker-kafka serves over Kafka — served from this process to an engine elsewhere, over the
  * transport {@code eventconductor.worker.remote.transport} names (HTTP), receiving tasks as
- * {@code eventconductor.worker.remote.delivery} says: long-polling (default) or an SSE stream (2.50).
+ * {@code eventconductor.worker.remote.delivery} says: long-polling (default), an SSE stream or a gRPC stream (2.50).
  *
- * <p>Active when {@code eventconductor.worker.remote.url} is set, so having the module on the classpath of an
+ * <p>Active when {@code eventconductor.worker.remote.url} (or, for {@code delivery=grpc},
+ * {@code eventconductor.worker.remote.grpc.target}) is set, so having the module on the classpath of an
  * application that does not configure it (an engine's own tests, say) changes nothing. Its dispatcher is its
  * own, built over the worker's lease-aware reply sink, and is not exposed as a {@link TaskDispatcher} bean: it
  * cannot clash with an embedded or Kafka worker's, and it ignores any {@link TaskReplySink} bean — a remote task
@@ -40,7 +43,7 @@ import java.util.UUID;
  * {@link RemoteTaskTransport} bean (a custom gateway, a test double).
  */
 @AutoConfiguration(after = WorkerApiAutoConfiguration.class)
-@ConditionalOnProperty(prefix = "eventconductor.worker.remote", name = "url")
+@Conditional(WorkerRemoteAutoConfiguration.Configured.class)
 @EnableConfigurationProperties(RemoteWorkerProperties.class)
 public class WorkerRemoteAutoConfiguration {
 
@@ -54,9 +57,17 @@ public class WorkerRemoteAutoConfiguration {
     public RemoteTaskTransport remoteTaskTransport(RemoteWorkerProperties properties) {
         var transport = properties.getTransport() == null ? "http"
                 : properties.getTransport().trim().toLowerCase(Locale.ROOT);
-        if (transport.equals("sse")) {
+        // transport=sse / transport=grpc are short for http + delivery=sse / delivery=grpc
+        if (transport.equals("sse") || transport.equals("grpc")) {
+            properties.setDelivery(transport);
             transport = "http";
-            properties.setDelivery("sse");
+        }
+        var delivery = delivery(properties);
+        if (delivery.equals(RemoteWorkerProperties.DELIVERY_GRPC)) {
+            return GrpcDelivery.transport(properties, workerId(properties));
+        }
+        if (properties.getUrl() == null || properties.getUrl().isBlank()) {
+            throw new IllegalStateException("eventconductor.worker.remote.url is required with delivery=" + delivery);
         }
         return switch (transport) {
             case "http", "http-long-poll", "long-poll" -> {
@@ -64,25 +75,31 @@ public class WorkerRemoteAutoConfiguration {
                         URI.create(properties.getUrl().trim()), properties.getApiPath(), properties.getApiKey(),
                         properties.getApiKeyHeader(), properties.getHeaders(), workerId(properties),
                         properties.getConnectTimeout(), properties.getRequestTimeout());
-                yield sse(properties) ? new SseTaskTransport(config) : new HttpLongPollTransport(config);
+                yield delivery.equals("sse") ? new SseTaskTransport(config) : new HttpLongPollTransport(config);
             }
-            case "websocket", "grpc" -> throw new IllegalStateException(
-                    "eventconductor.worker.remote.transport=" + transport + " is planned but not available in this "
+            case "websocket" -> throw new IllegalStateException(
+                    "eventconductor.worker.remote.transport=websocket is planned but not available in this "
                             + "version (see WORKER-TRANSPORTS-PLAN.md); use transport=http");
             default -> throw new IllegalStateException("Unknown eventconductor.worker.remote.transport '"
                     + properties.getTransport() + "': use http");
         };
     }
 
-    /** {@code delivery}: polling (default) or sse. */
-    static boolean sse(RemoteWorkerProperties properties) {
+    /** {@code delivery}, normalised: polling (default), sse or grpc. */
+    static String delivery(RemoteWorkerProperties properties) {
         var delivery = properties.getDelivery() == null ? "" : properties.getDelivery().trim().toLowerCase(Locale.ROOT);
         return switch (delivery) {
-            case "", "polling", "poll", "long-poll", "long-polling" -> false;
-            case "sse", "stream", "server-sent-events" -> true;
+            case "", "polling", "poll", "long-poll", "long-polling" -> RemoteWorkerProperties.DELIVERY_POLLING;
+            case "sse", "stream", "server-sent-events" -> "sse";
+            case "grpc" -> RemoteWorkerProperties.DELIVERY_GRPC;
             default -> throw new IllegalStateException("Unknown eventconductor.worker.remote.delivery '"
-                    + properties.getDelivery() + "': use polling or sse");
+                    + properties.getDelivery() + "': use polling, sse or grpc");
         };
+    }
+
+    /** {@code delivery}: whether tasks arrive over an SSE stream. */
+    static boolean sse(RemoteWorkerProperties properties) {
+        return delivery(properties).equals("sse");
     }
 
     @Bean("eventconductorRemoteWorker")
@@ -92,7 +109,7 @@ public class WorkerRemoteAutoConfiguration {
                                               ObjectProvider<TaskTracing> tracing,
                                               ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys) {
         if (registry.isEmpty()) {
-            throw new IllegalStateException("eventconductor.worker.remote.url is set but the application registers "
+            throw new IllegalStateException("eventconductor.worker.remote is configured but the application registers "
                     + "no TaskRegistration beans: the remote worker would have nothing to serve");
         }
         var topics = topics(properties, registry);
@@ -111,6 +128,22 @@ public class WorkerRemoteAutoConfiguration {
         log.info("EventConductor remote worker serves {} on topics {} via {}", registry.refs(), topics,
                 transport.describe());
         return new RemoteWorkerLifecycle(worker, properties.isEnabled());
+    }
+
+    /** Configured: a url (polling) or a gRPC target. */
+    static class Configured extends AnyNestedCondition {
+
+        Configured() {
+            super(ConfigurationPhase.REGISTER_BEAN);
+        }
+
+        @ConditionalOnProperty(prefix = "eventconductor.worker.remote", name = "url")
+        static class Url {
+        }
+
+        @ConditionalOnProperty(prefix = "eventconductor.worker.remote.grpc", name = "target")
+        static class GrpcTarget {
+        }
     }
 
     static List<String> topics(RemoteWorkerProperties properties, TaskRegistry registry) {

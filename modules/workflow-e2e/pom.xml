@@ -23,6 +23,19 @@
         <maven.source.skip>true</maven.source.skip>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <!-- The gRPC worker modules are built against grpc-java 1.86 (the Spring Boot BOM manages 1.84). -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>1.86.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -125,6 +138,14 @@
         <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>worker-remote</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- The engine's gRPC worker door (worker-grpc-server), driven by a raw stub and by worker-remote's
+             gRPC delivery. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-grpc-server</artifactId>
             <version>1.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>

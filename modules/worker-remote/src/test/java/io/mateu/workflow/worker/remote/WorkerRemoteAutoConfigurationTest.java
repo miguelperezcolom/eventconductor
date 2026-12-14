@@ -131,7 +131,7 @@ class WorkerRemoteAutoConfigurationTest {
 
     @Test
     void thePlannedTransportsFailFastWithAPointerToThePlan() {
-        for (var planned : List.of("websocket", "GRPC")) {
+        for (var planned : List.of("websocket")) {
             runner.withUserConfiguration(Tasks.class)
                     .withPropertyValues("eventconductor.worker.remote.url=http://engine",
                             "eventconductor.worker.remote.transport=" + planned)
@@ -169,6 +169,47 @@ class WorkerRemoteAutoConfigurationTest {
                         "eventconductor.worker.remote.delivery=telepathy")
                 .run(context -> assertThat(context).getFailure().rootCause()
                         .hasMessageContaining("Unknown eventconductor.worker.remote.delivery 'telepathy'"));
+    }
+
+    @Test
+    void grpcDeliveryStreamsToTheTargetWithoutAUrl() {
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.delivery=GRPC",
+                        "eventconductor.worker.remote.grpc.target=engine:9095",
+                        "eventconductor.worker.remote.grpc.tls=true",
+                        "eventconductor.worker.remote.api-key=k")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    var transport = context.getBean(RemoteTaskTransport.class);
+                    assertThat(transport).isInstanceOf(io.mateu.workflow.worker.remote.grpc.GrpcStreamTransport.class);
+                    assertThat(transport.describe()).isEqualTo("gRPC stream to engine:9095 (TLS)");
+                    assertThat(context.getBean(RemoteWorkerProperties.class).getGrpc().isTls()).isTrue();
+                    assertThat(context.getBean(RemoteWorkerLifecycle.class).worker().settings().topics())
+                            .containsExactly("greetings", "audit");
+                });
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.url=http://engine",
+                        "eventconductor.worker.remote.transport=grpc",
+                        "eventconductor.worker.remote.grpc.target=engine:9095")
+                .run(context -> assertThat(context.getBean(RemoteTaskTransport.class).describe())
+                        .isEqualTo("gRPC stream to engine:9095 (plaintext)"));
+    }
+
+    @Test
+    void aMisconfiguredDeliveryIsAStartupError() {
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.url=http://engine",
+                        "eventconductor.worker.remote.delivery=grpc")
+                .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("grpc.target"));
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.url=http://engine",
+                        "eventconductor.worker.remote.delivery=carrier-pigeon")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("Unknown eventconductor.worker.remote.delivery 'carrier-pigeon'"));
+        runner.withUserConfiguration(Tasks.class)
+                .withPropertyValues("eventconductor.worker.remote.grpc.target=engine:9095")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("url is required with delivery=polling"));
     }
 
     @Test

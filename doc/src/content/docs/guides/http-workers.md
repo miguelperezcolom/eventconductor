@@ -236,6 +236,68 @@ With `worker-remote`, `eventconductor.worker.remote.delivery=sse` does all of th
 through the same dispatcher, heartbeats and replies, reconnects with its usual back-off when the stream breaks,
 and at once when the engine rotates it.
 
+## gRPC workers (2.50)
+
+The same queue, leases and keys are also served over **gRPC, both directions on one bidirectional
+stream**: the engine pushes tasks as soon as they are leased, and the worker sends completions,
+failures, heartbeats, log lines, resources and variable updates back on the same stream. Nothing is
+held open per task and no long-poll is re-issued, which suits many small tasks and workers in languages
+with good gRPC support. The contract is `worker.proto` (artifact `io.mateu.workflow:worker-grpc-api`,
+service `eventconductor.workers.v1.WorkerStream`, rpc `Connect`).
+
+**Engine.** Add `io.mateu.workflow:worker-grpc-server` next to `workflow-engine` and turn it on beside
+the HTTP queue it serves:
+
+```properties
+workflow.workers.http.enabled=true                 # required: gRPC serves this queue
+workflow.workers.http.topics=payments
+workflow.workers.http.api-keys.payments-worker=${PAYMENTS_WORKER_KEY}
+workflow.workers.grpc.enabled=true
+workflow.workers.grpc.port=9095                    # default
+workflow.workers.grpc.max-streams=100              # default; past it RESOURCE_EXHAUSTED
+# workflow.workers.grpc.tls.enabled=true           # off by default (plaintext: a mesh or a trusted network)
+# workflow.workers.grpc.tls.cert-chain=/etc/tls/tls.crt
+# workflow.workers.grpc.tls.private-key=/etc/tls/tls.key
+```
+
+Also: `max-inbound-message-size` (`16MB`) and `permit-keep-alive-time` (`20s`). gRPC needs HTTP/2 end
+to end: behind nginx ingress use `backend-protocol: GRPC` (or `GRPCS`) on a host or port of its own, with
+stream timeouts above the life of a worker.
+
+**Java worker.** `worker-remote` plus `io.mateu.workflow:worker-grpc-api` on the classpath (import
+`io.grpc:grpc-bom:1.86.0` if your build otherwise takes the older grpc-java the Spring Boot BOM manages):
+
+```properties
+eventconductor.worker.remote.delivery=grpc         # polling (default) | sse | grpc
+eventconductor.worker.remote.grpc.target=engine.example.com:9095
+eventconductor.worker.remote.grpc.tls=true         # default false
+eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
+```
+
+Handlers, concurrency, lease, heartbeats, shutdown and the delivery guarantees are the polling
+worker's; `url` is not needed. A broken stream is reopened with the same back-off.
+
+**The protocol**, for a worker in another language:
+
+- **Credentials**: `x-api-key` call metadata — one of `workflow.workers.http.api-keys` or the engine's
+  `workflow.message-api.api-key`, checked on every stream. The application's Spring Security does not
+  cover the gRPC port, so it lets nobody in there; only `allow-anonymous=true` without an engine key does.
+  Otherwise the stream ends with `UNAUTHENTICATED`.
+- **Hello first**: `{worker_id, topics[], max_tasks, lease_ms}`, answered with `Ack{kind: "hello"}`.
+- **Flow control**: the engine leases tasks for the stream exactly as `/activate` does (same claim,
+  lease, `lease_token`, `attempt`, redelivery and *RUNNING on worker …* report) and never holds more than
+  `max_tasks` leased and unanswered (capped by `max-tasks`). A task frees its slot when it is completed
+  or failed, when a reply or heartbeat for it is refused as gone, or when its lease runs out without a
+  heartbeat.
+- **Calls**: `Complete{task_id, attempt, variables_json}`, `Fail{task_id, attempt, code, message, retryable}`,
+  `Heartbeat{task_id, lease_token, extend_ms}`, `Log{task_id, attempt, level, message}`,
+  `Resource{task_id, attempt, name, url}`, `Variables{task_id, attempt, variables_json}`. Set a non-zero
+  `request_id` on each: the engine echoes it in `Ack`, in `Error{code, message}` (codes as the HTTP
+  reasons: `NOT_FOUND`, `STALE_ATTEMPT`, `LEASE_LOST`, `CANCELLED` mean drop the task; `INVALID`;
+  `UNAVAILABLE` means send it again) or, for a heartbeat on a cancelled task, in `Cancelled`.
+- **Stream end**: nothing is reported for the tasks the worker holds. Their leases expire and they are
+  redelivered (at least once, as over HTTP). On shutdown the engine ends every stream with `UNAVAILABLE`.
+
 ## Security
 
 Every call needs a credential: an `X-Api-Key` listed in `workflow.workers.http.api-keys` (it opens
