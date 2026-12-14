@@ -16,7 +16,8 @@ import java.util.Map;
  *   eventconductor:
  *     worker:
  *       remote:
- *         transport: http                 # http (long-polling) today; sse, websocket, grpc planned
+ *         transport: http                 # http today; websocket, grpc planned
+ *         delivery: polling               # or sse (2.50): tasks pushed on a Server-Sent Events stream
  *         url: https://engine.example.com # the engine's root URL
  *         api-key: ${WORKER_KEY}          # one of the engine's workflow.workers.http.api-keys
  *         api-key-header: X-Api-Key       # the header it travels in
@@ -28,15 +29,44 @@ import java.util.Map;
  *         lease: 60s                      # how long a task is ours without a heartbeat
  *         heartbeat-interval: 20s         # default: a third of the lease
  * </pre>
+ *
+ * <p>Over gRPC instead of long-polling (2.50; add {@code io.mateu.workflow:worker-grpc-api}):
+ * <pre>
+ *   eventconductor:
+ *     worker:
+ *       remote:
+ *         delivery: grpc
+ *         api-key: ${WORKER_KEY}          # sent as x-api-key metadata
+ *         grpc:
+ *           target: engine.example.com:9095
+ *           tls: true
+ * </pre>
  */
 @ConfigurationProperties(prefix = "eventconductor.worker.remote")
 public class RemoteWorkerProperties {
 
+    /** {@link #delivery}: HTTP long-polling. */
+    public static final String DELIVERY_POLLING = "polling";
+    /** {@link #delivery}: one bidirectional gRPC stream. */
+    public static final String DELIVERY_GRPC = "grpc";
+
     /** Turns the remote worker off without removing its url (a profile, a test). */
     private boolean enabled = true;
 
-    /** How to reach the engine: {@code http} (long-polling). {@code sse}, {@code websocket}, {@code grpc}: planned. */
+    /**
+     * How to reach the engine: {@code http}. {@code sse} is short for {@code http} with {@code delivery=sse};
+     * {@code grpc} for {@link #delivery} {@code grpc}; {@code websocket}: planned.
+     */
     private String transport = "http";
+
+    /**
+     * How tasks reach the worker (2.50): {@code polling} (default) long-polls {@code /activate};
+     * {@code sse} holds a Server-Sent Events stream ({@code /stream}) the engine pushes tasks on, with replies,
+     * heartbeats and failures over the same HTTP endpoints; {@code grpc} uses one bidirectional gRPC stream to
+     * {@link Grpc#getTarget() grpc.target} for everything (needs worker-grpc-api on the classpath). {@code sse}
+     * and {@code grpc} need an engine 2.50+.
+     */
+    private String delivery = DELIVERY_POLLING;
 
     /** The engine's root URL, e.g. {@code http://localhost:8080}; the worker API is under {@link #apiPath}. */
     private String url;
@@ -89,6 +119,8 @@ public class RemoteWorkerProperties {
     /** Timeout of every call but the long-poll, and the margin added to the long-poll's wait. */
     private Duration requestTimeout = Duration.ofSeconds(30);
 
+    private final Grpc grpc = new Grpc();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -103,6 +135,14 @@ public class RemoteWorkerProperties {
 
     public void setTransport(String transport) {
         this.transport = transport;
+    }
+
+    public String getDelivery() {
+        return delivery;
+    }
+
+    public void setDelivery(String delivery) {
+        this.delivery = delivery;
     }
 
     public String getUrl() {
@@ -239,5 +279,35 @@ public class RemoteWorkerProperties {
 
     public void setRequestTimeout(Duration requestTimeout) {
         this.requestTimeout = requestTimeout;
+    }
+
+    public Grpc getGrpc() {
+        return grpc;
+    }
+
+    /** gRPC delivery ({@code delivery=grpc}). */
+    public static class Grpc {
+
+        /** The engine's gRPC worker port, {@code host:port} (or any gRPC target, e.g. {@code dns:///engine:9095}). */
+        private String target;
+
+        /** Whether the channel uses TLS (the JVM's trust store). Off by default, like the engine's gRPC server. */
+        private boolean tls;
+
+        public String getTarget() {
+            return target;
+        }
+
+        public void setTarget(String target) {
+            this.target = target;
+        }
+
+        public boolean isTls() {
+            return tls;
+        }
+
+        public void setTls(boolean tls) {
+            this.tls = tls;
+        }
     }
 }

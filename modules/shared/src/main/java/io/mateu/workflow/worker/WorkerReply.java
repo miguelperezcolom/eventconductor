@@ -5,6 +5,7 @@ import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.StepsInjected;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
+import io.mateu.workflow.dtos.events.integration.TaskResourceCreated;
 import io.mateu.workflow.dtos.events.integration.TaskStatus;
 import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
 import org.springframework.cloud.stream.function.StreamOperations;
@@ -110,6 +111,42 @@ public final class WorkerReply {
         send(streamBridge, new TaskStatusChanged(task.taskExecutionId(), TaskStatus.ERROR, variables,
                 task.processId(), FailureMarkers.isNonRetryable(reason), task.attempt(), task.invocationId(), false, null));
     }
+
+    /**
+     * A log line about the task while it runs (2.50, {@code TaskContext.log}): recorded on the step like the
+     * engine's own lines. On the same retry-or-throw path as every reply; a caller reporting progress
+     * catches the exception rather than have the task redelivered for a log line.
+     */
+    public static void log(StreamOperations streamBridge, TaskExecutionRequested task, MessageType type,
+                           String message) {
+        send(streamBridge, new TaskLogEmitted(task.taskExecutionId(), type == null ? MessageType.Info : type, message));
+    }
+
+    /**
+     * A resource (a named link) the task attached to its process while it runs (2.50, {@code TaskContext.resource}),
+     * shown in the process's Resources tab.
+     */
+    public static void resource(StreamOperations streamBridge, TaskExecutionRequested task, String name, String url) {
+        var reply = new TaskResourceCreated(task.taskExecutionId(), java.util.UUID.randomUUID().toString(),
+                RESOURCE_TYPE_LINK, name, url);
+        publish(streamBridge, reply, cause -> new ReplyNotAcceptedException(
+                "The broker did not accept the resource for task " + task.taskExecutionId() + " after " + ATTEMPTS
+                        + " attempts", cause));
+    }
+
+    /**
+     * Variables merged into the process while the task runs (2.50, {@code TaskContext.variables}): a
+     * {@link TaskStatus#RUNNING} report that carries them — which the engine has always merged — so it also
+     * resets the step's timeout clock, and an engine that predates the feature still applies it.
+     */
+    public static void variables(StreamOperations streamBridge, TaskExecutionRequested task, List<Variable> variables) {
+        send(streamBridge, new TaskStatusChanged(
+                task.taskExecutionId(), TaskStatus.RUNNING, variables, task.processId(), false, task.attempt(),
+                task.invocationId(), false, null));
+    }
+
+    /** The {@code resourceType} of a resource a task reports: a link. */
+    public static final String RESOURCE_TYPE_LINK = "link";
 
     /**
      * Injects new steps into the running process — the DYNAMIC step's one extra move.
@@ -237,6 +274,10 @@ public final class WorkerReply {
             super("The broker did not accept the log line for task "
                     + reply.taskExecutionId() + " after " + ATTEMPTS
                     + " attempts; the task will be redelivered", cause);
+        }
+
+        public ReplyNotAcceptedException(String message, Throwable cause) {
+            super(message, cause);
         }
 
         public ReplyNotAcceptedException(StepsInjected reply, Throwable cause) {

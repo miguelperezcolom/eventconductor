@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.api;
 
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -27,6 +28,27 @@ public final class TransactionAwareReplySink implements TaskReplySink {
     @Override
     public void running(TaskExecutionRequested task) {
         delegate.running(task);
+    }
+
+    /** Mid-task reports go now, like {@code running}: they are about the task while it runs. */
+    @Override
+    public void logged(TaskExecutionRequested task, MessageType type, String message) {
+        delegate.logged(task, type, message);
+    }
+
+    @Override
+    public void resourceCreated(TaskExecutionRequested task, String name, String url) {
+        delegate.resourceCreated(task, name, url);
+    }
+
+    @Override
+    public void variablesUpdated(TaskExecutionRequested task, List<Variable> variables) {
+        delegate.variablesUpdated(task, variables);
+    }
+
+    @Override
+    public void observed(TaskExecutionRequested task, String what, Object value) {
+        delegate.observed(task, what, value);
     }
 
     @Override

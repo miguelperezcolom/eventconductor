@@ -6,7 +6,13 @@ import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.mateu.workflow.dtos.MessageType;
+import io.mateu.workflow.input.InputLimits;
+import io.mateu.workflow.input.TaskReportLimits;
+
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs one dispatched task end to end, the same way in every transport: resolve the handler, bind
@@ -129,7 +135,7 @@ public final class TaskDispatcher {
 
         Object output;
         try {
-            output = invoke(registration, input, contextFor(task, traceContext));
+            output = invoke(registration, input, contextFor(task, traceContext, opened.sealedNames()));
         } catch (TaskFailure failure) {
             List<Variable> reported;
             try {
@@ -167,42 +173,127 @@ public final class TaskDispatcher {
         return ((TaskHandler<Object, Object>) registration.handler()).handle(input, context);
     }
 
-    private TaskContext contextFor(TaskExecutionRequested task, io.mateu.workflow.dtos.TraceContext traceContext) {
-        return new TaskContext() {
-            public io.mateu.workflow.dtos.TraceContext traceContext() {
-                return traceContext;
-            }
+    private TaskContext contextFor(TaskExecutionRequested task, io.mateu.workflow.dtos.TraceContext traceContext,
+                                   java.util.Set<String> sealedNames) {
+        return new Context(task, traceContext, sealedNames);
+    }
 
-            public String taskExecutionId() {
-                return task.taskExecutionId();
-            }
+    /**
+     * The context of one task attempt. The mid-task reports (log lines, resources, variables) are bounded
+     * here, per attempt, by {@link TaskReportLimits}, and never fail the task: whatever the sink throws for one
+     * of them is logged and swallowed — a report is visibility, the task's answer is the outcome.
+     */
+    private final class Context implements TaskContext {
+        private final TaskExecutionRequested task;
+        private final io.mateu.workflow.dtos.TraceContext traceContext;
+        private final java.util.Set<String> sealedNames;
+        private final AtomicInteger logLines = new AtomicInteger();
+        private final AtomicInteger resources = new AtomicInteger();
+        private final AtomicInteger variableUpdates = new AtomicInteger();
 
-            public String processId() {
-                return task.processId();
-            }
+        Context(TaskExecutionRequested task, io.mateu.workflow.dtos.TraceContext traceContext,
+                java.util.Set<String> sealedNames) {
+            this.task = task;
+            this.traceContext = traceContext;
+            this.sealedNames = sealedNames;
+        }
 
-            public String workflowDefinitionId() {
-                return task.workflowDefinitionId();
-            }
+        public io.mateu.workflow.dtos.TraceContext traceContext() {
+            return traceContext;
+        }
 
-            public String stepId() {
-                return task.stepId();
-            }
+        public String taskExecutionId() {
+            return task.taskExecutionId();
+        }
 
-            public boolean isCancelled() {
-                return cancellations.isCancelled(task.taskExecutionId());
-            }
+        public String processId() {
+            return task.processId();
+        }
 
-            public void observe(String what, Object value) {
-                sink.observed(task, what, value);
-            }
+        public String workflowDefinitionId() {
+            return task.workflowDefinitionId();
+        }
 
-            public void progress(String message) {
-                if (message != null) {
-                    log.debug("Task {} progress: {}", task.taskExecutionId(), message);
-                }
-                sink.running(task);
+        public String stepId() {
+            return task.stepId();
+        }
+
+        public boolean isCancelled() {
+            return cancellations.isCancelled(task.taskExecutionId());
+        }
+
+        public void observe(String what, Object value) {
+            sink.observed(task, what, value);
+        }
+
+        public void progress(String message) {
+            if (message != null && !message.isBlank()) {
+                log.debug("Task {} progress: {}", task.taskExecutionId(), message);
+                log(MessageType.Info, message);
             }
-        };
+            sink.running(task);
+        }
+
+        public void log(MessageType type, String message) {
+            if (message == null || message.isBlank()) {
+                return;
+            }
+            if (overLimit(logLines, TaskReportLimits.MAX_LOG_LINES_PER_TASK, "log lines")) {
+                return;
+            }
+            var level = type == null ? MessageType.Info : type;
+            report("log line", () -> sink.logged(task, level, TaskReportLimits.truncate(message)));
+        }
+
+        public void resource(String name, String url) {
+            try {
+                TaskReportLimits.checkResource(name, url);
+            } catch (InputLimits.InputRejectedException e) {
+                log.warn("Task {}: resource '{}' not reported: {}", task.taskExecutionId(), name, e.getMessage());
+                return;
+            }
+            if (overLimit(resources, TaskReportLimits.MAX_RESOURCES_PER_TASK, "resources")) {
+                return;
+            }
+            report("resource", () -> sink.resourceCreated(task, name.strip(), url.strip()));
+        }
+
+        public void variables(Map<String, Object> variables) {
+            if (variables == null || variables.isEmpty()) {
+                return;
+            }
+            List<Variable> bound;
+            try {
+                bound = binding.toVariables(variables);
+            } catch (VariableBinding.BindingException e) {
+                log.warn("Task {}: variables {} not reported: {}", task.taskExecutionId(), variables.keySet(),
+                        e.getMessage());
+                return;
+            }
+            if (overLimit(variableUpdates, TaskReportLimits.MAX_VARIABLE_UPDATES_PER_TASK, "variable updates")) {
+                return;
+            }
+            var sealed = encryption.seal(bound, sealedNames);
+            report("variable update " + variables.keySet(), () -> sink.variablesUpdated(task, sealed));
+        }
+
+        /** Whether this report is one too many; says so once, when the limit is first reached. */
+        private boolean overLimit(AtomicInteger count, int limit, String what) {
+            var n = count.incrementAndGet();
+            if (n == limit + 1) {
+                log.warn("Task {} reached the limit of {} {} per attempt; further ones are not sent",
+                        task.taskExecutionId(), limit, what);
+            }
+            return n > limit;
+        }
+
+        private void report(String what, Runnable send) {
+            try {
+                send.run();
+            } catch (RuntimeException e) {
+                log.warn("Task {}: the engine did not take a {} ({}); dropped", task.taskExecutionId(), what,
+                        e.toString());
+            }
+        }
     }
 }

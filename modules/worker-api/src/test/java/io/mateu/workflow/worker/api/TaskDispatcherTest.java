@@ -26,7 +26,7 @@ class TaskDispatcherTest {
     }
 
     /** Records what the dispatcher reported so a test can assert the outcome. */
-    static final class RecordingSink implements TaskReplySink {
+    static class RecordingSink implements TaskReplySink {
         final List<TaskExecutionRequested> running = new ArrayList<>();
         final List<List<Variable>> completed = new ArrayList<>();
         final List<String> failed = new ArrayList<>();

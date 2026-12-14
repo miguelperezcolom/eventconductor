@@ -6,6 +6,8 @@ import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.StepsInjected;
 import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
+import io.mateu.workflow.dtos.events.integration.TaskResourceCreated;
+import io.mateu.workflow.input.TaskReportLimits;
 import io.mateu.workflow.dtos.events.integration.TaskStatus;
 import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
 import io.mateu.workflow.worker.FailureMarkers;
@@ -81,6 +83,8 @@ public class HttpTaskService implements AutoCloseable {
     private final HttpWorkerMetrics metrics;
     private final Clock clock;
     private final Executor reports;
+    /** Told the id of every task this node removed from the queue on a worker's answer (2.50, the SSE streams). */
+    private volatile java.util.function.Consumer<String> answered = id -> { };
 
     /** Reports activations on the calling thread: for tests and hand-built services. */
     public HttpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
@@ -135,6 +139,23 @@ public class HttpTaskService implements AutoCloseable {
                 executor.shutdownNow();
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /**
+     * Who to tell when a task is answered on this node — completed, failed, or its cancellation heard —
+     * so a task stream (SSE, 2.50) frees the slot at once. Replies on other nodes are not seen here: the
+     * streams check the queue for those.
+     */
+    public void onAnswered(java.util.function.Consumer<String> listener) {
+        this.answered = listener == null ? id -> { } : listener;
+    }
+
+    private void answered(String id) {
+        try {
+            answered.accept(id);
+        } catch (RuntimeException e) {
+            log.debug("Answer listener failed for task {}", id, e);
         }
     }
 
@@ -213,7 +234,9 @@ public class HttpTaskService implements AutoCloseable {
         publish(new TaskStatusChanged(task.id(), TaskStatus.COMPLETED, toVariables(variables), task.processId(),
                 false, task.attempt()));
         queue.remove(task.id(), task.attempt());
+        forgetCounts(task);
         metrics.reply("completed");
+        answered(task.id());
     }
 
     /**
@@ -230,7 +253,105 @@ public class HttpTaskService implements AutoCloseable {
         publish(new TaskStatusChanged(task.id(), TaskStatus.ERROR, List.of(), task.processId(), !retryable,
                 task.attempt()));
         queue.remove(task.id(), task.attempt());
+        forgetCounts(task);
         metrics.reply("failed");
+        answered(task.id());
+    }
+
+    // -- reports while the task runs (2.50) ----------------------------------------------------------------
+
+    /**
+     * A log line about the task while it runs, recorded on its step like the engine's own lines. Validated like
+     * {@link #complete} (an unknown task, a stale attempt, a cancelled task refuse it the same way); cut to
+     * {@link TaskReportLimits#MAX_LOG_MESSAGE_LENGTH}; at most {@link TaskReportLimits#MAX_LOG_LINES_PER_TASK}
+     * per attempt on this node.
+     */
+    public void log(String taskId, Integer attempt, MessageType type, String message) {
+        if (message == null || message.isBlank()) {
+            throw new HttpTaskException(INVALID, "message is required");
+        }
+        var task = reportable(taskId, attempt);
+        counted(task, ReportKind.LOG);
+        publish(new TaskLogEmitted(task.id(), type == null ? MessageType.Info : type, TaskReportLimits.truncate(message)));
+    }
+
+    /**
+     * A resource — a named link, an absolute http(s) URL — attached to the task's process, shown in its Resources
+     * tab. Validated like {@link #complete}; at most {@link TaskReportLimits#MAX_RESOURCES_PER_TASK} per attempt.
+     */
+    public void resource(String taskId, Integer attempt, String name, String url) {
+        try {
+            TaskReportLimits.checkResource(name, url);
+        } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
+            throw new HttpTaskException(INVALID, e.getMessage());
+        }
+        var task = reportable(taskId, attempt);
+        counted(task, ReportKind.RESOURCE);
+        publish(new TaskResourceCreated(task.id(), UUID.randomUUID().toString(), "link", name.strip(), url.strip()));
+    }
+
+    /**
+     * Variables merged into the task's process now, while it runs: a {@link TaskStatus#RUNNING} report carrying
+     * them, which the engine applies as it applies a completion's (not for a step with an output mapping: the
+     * engine logs a warning instead). Values as {@link #complete} takes them. Validated like {@link #complete};
+     * at most {@link TaskReportLimits#MAX_VARIABLE_UPDATES_PER_TASK} per attempt.
+     */
+    public void variables(String taskId, Integer attempt, Map<String, Object> variables) {
+        if (variables == null || variables.isEmpty()) {
+            throw new HttpTaskException(INVALID, "variables is required: at least one");
+        }
+        var converted = toVariables(variables);
+        try {
+            io.mateu.workflow.input.InputLimits.checkVariables(converted, "a variable update");
+        } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
+            throw new HttpTaskException(INVALID, e.getMessage());
+        }
+        var task = reportable(taskId, attempt);
+        counted(task, ReportKind.VARIABLES);
+        publish(new TaskStatusChanged(task.id(), TaskStatus.RUNNING, converted, task.processId(), false,
+                task.attempt()));
+    }
+
+    private enum ReportKind {
+        LOG("log lines", TaskReportLimits.MAX_LOG_LINES_PER_TASK),
+        RESOURCE("resources", TaskReportLimits.MAX_RESOURCES_PER_TASK),
+        VARIABLES("variable updates", TaskReportLimits.MAX_VARIABLE_UPDATES_PER_TASK);
+
+        final String what;
+        final int limit;
+
+        ReportKind(String what, int limit) {
+            this.what = what;
+            this.limit = limit;
+        }
+    }
+
+    /** Most task attempts whose report counts this node keeps; the least recently reporting one is forgotten. */
+    private static final int MAX_COUNTED_TASKS = 10_000;
+
+    /** Reports per task attempt on this node (task id + attempt → counts by kind), bounded. */
+    private final Map<String, int[]> reportCounts = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(256, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, int[]> eldest) {
+                    return size() > MAX_COUNTED_TASKS;
+                }
+            });
+
+    private void counted(HttpTask task, ReportKind kind) {
+        var key = task.id() + "#" + task.attempt();
+        synchronized (reportCounts) {
+            var counts = reportCounts.computeIfAbsent(key, k -> new int[ReportKind.values().length]);
+            if (counts[kind.ordinal()] >= kind.limit) {
+                throw new HttpTaskException(INVALID, "Task " + task.id() + " reached the limit of " + kind.limit + " "
+                        + kind.what + " per attempt.");
+            }
+            counts[kind.ordinal()]++;
+        }
+    }
+
+    private void forgetCounts(HttpTask task) {
+        reportCounts.remove(task.id() + "#" + task.attempt());
     }
 
     /**
@@ -278,6 +399,7 @@ public class HttpTaskService implements AutoCloseable {
     private Heartbeat cancelledHeartbeat(HttpTask task) {
         queue.remove(task.id(), task.attempt());
         metrics.cancelled("delivered");
+        answered(task.id());
         return new Heartbeat(true, null);
     }
 
@@ -286,9 +408,20 @@ public class HttpTaskService implements AutoCloseable {
 
     /** The queued task a reply is for, if the reply is still wanted. */
     private HttpTask answerable(String id, Integer attempt) {
+        return answerable(id, attempt, true);
+    }
+
+    /** The queued task a mid-task report is for: {@link #answerable}'s checks, without counting a reply. */
+    private HttpTask reportable(String id, Integer attempt) {
+        return answerable(id, attempt, false);
+    }
+
+    private HttpTask answerable(String id, Integer attempt, boolean reply) {
         var task = queue.find(id).orElse(null);
         if (task == null) {
-            metrics.reply("gone");
+            if (reply) {
+                metrics.reply("gone");
+            }
             throw gone(id);
         }
         if (task.attempt() != null) {
@@ -296,7 +429,9 @@ public class HttpTaskService implements AutoCloseable {
                 throw new HttpTaskException(INVALID, "attempt is required: echo the attempt the task was activated with");
             }
             if (!Objects.equals(attempt, task.attempt())) {
-                metrics.reply("stale");
+                if (reply) {
+                    metrics.reply("stale");
+                }
                 throw new HttpTaskException(STALE_ATTEMPT, "Task " + id + " is on attempt " + task.attempt()
                         + "; a reply for attempt " + attempt + " is no longer wanted.");
             }
@@ -304,6 +439,7 @@ public class HttpTaskService implements AutoCloseable {
         if (task.cancelled()) {
             queue.remove(task.id(), task.attempt());
             metrics.reply("cancelled");
+            answered(task.id());
             throw new HttpTaskException(CANCELLED, "Task " + id + " was cancelled by the engine.");
         }
         return task;

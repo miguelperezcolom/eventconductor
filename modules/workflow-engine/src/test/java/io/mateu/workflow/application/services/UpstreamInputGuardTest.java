@@ -140,4 +140,17 @@ class UpstreamInputGuardTest {
 
         assertThat(EventFailures.isRetryable(refusal)).isFalse();
     }
+
+    /** A resource is a link the console renders (2.50): a name and an absolute http(s) URL. */
+    @Test
+    void aTaskResourceMustBeANamedHttpLink() {
+        assertThatCode(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                "te-1", "r-1", "link", "Receipt", "https://pay.example.com/r/1"))).doesNotThrowAnyException();
+        for (var url : List.of("javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "/relative", "")) {
+            assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                    "te-1", "r-1", "link", "x", url))).as(url).isInstanceOf(InputRejectedException.class);
+        }
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                "te-1", "r-1", "link", null, "https://e.com"))).isInstanceOf(InputRejectedException.class);
+    }
 }

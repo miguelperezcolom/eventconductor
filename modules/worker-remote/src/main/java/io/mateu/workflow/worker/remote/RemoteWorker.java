@@ -433,7 +433,47 @@ public final class RemoteWorker {
                 + (last == null ? "" : " (" + last.getMessage() + ")"), last);
     }
 
+    /**
+     * Sends a mid-task report (2.50) once, best effort: never retried, never thrown — a log line, a resource or a
+     * variable update the engine does not take is not worth delaying the task, let alone failing it.
+     */
+    private void report(TaskExecutionRequested requested, String what, Reply report, boolean important) {
+        var entry = inFlight.get(requested.taskExecutionId());
+        if (entry == null || abandoning || cancelled.contains(entry.task.id())) {
+            return;
+        }
+        try {
+            var outcome = report.send(entry.task);
+            if (outcome == ReplyOutcome.GONE) {
+                log.debug("The engine no longer wants the {} of task {}; dropped", what, entry.task.describe());
+            }
+        } catch (RemoteTransportException | RuntimeException e) {
+            if (important) {
+                log.warn("Task {}: the engine did not take its {} ({}); dropped — the completion still reports "
+                        + "the task's outputs", entry.task.describe(), what, e.getMessage());
+            } else {
+                log.info("Task {}: the engine did not take its {} ({}); dropped", entry.task.describe(), what,
+                        e.getMessage());
+            }
+        }
+    }
+
     private final class Sink implements TaskReplySink {
+
+        @Override
+        public void logged(TaskExecutionRequested requested, io.mateu.workflow.dtos.MessageType type, String message) {
+            report(requested, "log line", task -> transport.log(task, type, message), false);
+        }
+
+        @Override
+        public void resourceCreated(TaskExecutionRequested requested, String name, String url) {
+            report(requested, "resource '" + name + "'", task -> transport.resource(task, name, url), false);
+        }
+
+        @Override
+        public void variablesUpdated(TaskExecutionRequested requested, List<Variable> variables) {
+            report(requested, "variable update", task -> transport.variables(task, variables), true);
+        }
 
         @Override
         public void running(TaskExecutionRequested requested) {

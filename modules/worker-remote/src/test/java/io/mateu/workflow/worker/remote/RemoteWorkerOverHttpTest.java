@@ -111,4 +111,46 @@ class RemoteWorkerOverHttpTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> sawCancel.get() == 1);
         assertThat(engine.requestsTo("complete")).isEmpty();
     }
+
+    @Test
+    void aHandlerReportsLogsResourcesAndVariablesWhileItRuns() {
+        engine = new FakeEngine().start();
+        worker(engine.url(), (input, context) -> {
+            context.progress("looking up " + input.name());
+            context.warn("directory is slow");
+            context.resource("Profile", "https://directory.example.com/" + input.name());
+            context.variable("stage", "looked-up");
+            return new Out("Hello, " + input.name());
+        });
+        var task = engine.enqueue("greetings", Map.of("name", "Ana"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> engine.completed.containsKey(task.id));
+
+        assertThat(engine.reported).extracting(FakeEngine.Report::endpoint)
+                .containsExactly("log", "log", "resources", "variables");
+        assertThat(engine.reported.get(0).body().path("message").asText()).isEqualTo("looking up Ana");
+        assertThat(engine.reported.get(1).body().path("level").asText()).isEqualTo("Warning");
+        assertThat(engine.reported.get(2).body().path("url").asText()).isEqualTo("https://directory.example.com/Ana");
+        assertThat(engine.reported.get(3).body().path("variables").path("stage").asText()).isEqualTo("looked-up");
+    }
+
+    @Test
+    void reportsTheEngineRefusesNeverBreakTheTask() {
+        engine = new FakeEngine().start();
+        engine.overrides.put("log", request -> FakeEngine.Answer.of(500, "{}"));
+        engine.overrides.put("resources", request -> FakeEngine.Answer.of(400, "{}"));
+        engine.overrides.put("variables", request -> FakeEngine.Answer.of(503, "{}"));
+        worker(engine.url(), (input, context) -> {
+            context.log("hi");
+            context.resource("r", "https://example.com");
+            context.variable("v", "1");
+            return new Out("Hello, " + input.name());
+        });
+        var task = engine.enqueue("greetings", Map.of("name", "Ana"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> engine.completed.containsKey(task.id));
+
+        // one attempt each: a report is never retried
+        assertThat(engine.requestsTo("log")).hasSize(1);
+        assertThat(engine.requestsTo("variables")).hasSize(1);
+        assertThat(engine.failed).isEmpty();
+    }
 }

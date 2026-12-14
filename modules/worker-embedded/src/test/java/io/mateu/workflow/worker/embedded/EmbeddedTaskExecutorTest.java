@@ -29,7 +29,7 @@ class EmbeddedTaskExecutorTest {
 
     private EmbeddedTaskExecutor executor(TaskHandler<In, Out> handler) {
         var config = new WorkerEmbeddedAutoConfiguration();
-        var sink = config.embeddedReplySink(useCase);
+        var sink = config.embeddedReplySink(useCase, provider(null), provider(null));
         var registry = new TaskRegistry(List.of(
                 new TaskRegistration<>("place-order", 1, "t", In.class, Out.class, handler)));
         var dispatcher = config.taskDispatcher(registry, sink, config.embeddedCancellations(),
@@ -64,5 +64,29 @@ class EmbeddedTaskExecutorTest {
         verify(useCase).handle(captor.capture());
         assertThat(captor.getValue().status()).isEqualTo(StepExecutionStatus.ERROR);
         assertThat(captor.getValue().log()).isEqualTo("OUT_OF_STOCK");
+    }
+
+    private static <T> org.springframework.beans.factory.ObjectProvider<T> provider(T value) {
+        return new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override
+            public T getObject() {
+                return value;
+            }
+
+            @Override
+            public T getObject(Object... args) {
+                return value;
+            }
+
+            @Override
+            public T getIfAvailable() {
+                return value;
+            }
+
+            @Override
+            public T getIfUnique() {
+                return value;
+            }
+        };
     }
 }

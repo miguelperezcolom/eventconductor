@@ -331,4 +331,46 @@ class HttpLongPollTransportTest {
         assertThat(request.uri().getRawPath()).isEqualTo("/workflow/api/workers/tasks/a%20b%2Fc/complete");
         assertThat(transport.complete(task, List.of())).isEqualTo(ReplyOutcome.GONE);
     }
+
+    @Test
+    void reportsWhileRunningGoToTheirEndpointsWithTheAttempt() throws Exception {
+        engine.enqueue("payments", Map.of());
+        var task = receiveOne();
+
+        assertThat(transport.log(task, io.mateu.workflow.dtos.MessageType.Warning, "slow gateway"))
+                .isEqualTo(ReplyOutcome.ACCEPTED);
+        assertThat(transport.resource(task, "Receipt", "https://pay.example.com/r/1")).isEqualTo(ReplyOutcome.ACCEPTED);
+        assertThat(transport.variables(task, List.of(new Variable("progress", "50"), new Variable("none", null))))
+                .isEqualTo(ReplyOutcome.ACCEPTED);
+
+        assertThat(engine.reported).extracting(FakeEngine.Report::endpoint).containsExactly("log", "resources", "variables");
+        var log = engine.reported.get(0).body();
+        assertThat(log.path("attempt").asInt()).isEqualTo(1);
+        assertThat(log.path("level").asText()).isEqualTo("Warning");
+        assertThat(log.path("message").asText()).isEqualTo("slow gateway");
+        var resource = engine.reported.get(1).body();
+        assertThat(resource.path("name").asText()).isEqualTo("Receipt");
+        assertThat(resource.path("url").asText()).isEqualTo("https://pay.example.com/r/1");
+        var variables = engine.reported.get(2).body();
+        assertThat(variables.path("variables").path("progress").asText()).isEqualTo("50");
+        assertThat(variables.path("variables").path("none").isNull()).isTrue();
+        assertThat(engine.requestsTo("log").get(0).path()).isEqualTo("/workflow/api/workers/tasks/" + task.id() + "/log");
+        assertThat(engine.requestsTo("log").get(0).header("X-Api-Key")).isEqualTo("secret");
+        // still the worker's: it can complete afterwards
+        assertThat(transport.complete(task, List.of())).isEqualTo(ReplyOutcome.ACCEPTED);
+    }
+
+    @Test
+    void aReportTheEngineNoLongerWantsIsGoneAndAnUnavailableOneRetryable() throws Exception {
+        engine.enqueue("payments", Map.of());
+        var task = receiveOne();
+        engine.cancel(task.id());
+        assertThat(transport.log(task, io.mateu.workflow.dtos.MessageType.Info, "x")).isEqualTo(ReplyOutcome.GONE);
+
+        engine.tasks.get(task.id()).cancelled = false;
+        engine.overrides.put("variables", request -> Answer.of(503, "{\"reason\":\"UNAVAILABLE\"}"));
+        assertThatThrownBy(() -> transport.variables(task, List.of(new Variable("a", "1"))))
+                .isInstanceOf(RemoteTransportException.class)
+                .satisfies(e -> assertThat(((RemoteTransportException) e).retryable()).isTrue());
+    }
 }

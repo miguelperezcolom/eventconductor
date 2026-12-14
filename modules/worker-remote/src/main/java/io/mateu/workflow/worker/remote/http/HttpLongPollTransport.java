@@ -3,6 +3,7 @@ package io.mateu.workflow.worker.remote.http;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.worker.FailureMarkers;
 import io.mateu.workflow.worker.remote.RemoteTask;
@@ -28,7 +29,8 @@ import java.util.concurrent.ExecutionException;
 /**
  * The engine's worker API over HTTP long-polling ({@code /workflow/api/workers}, see the "HTTP worker API"
  * reference): {@code activate} to lease tasks, {@code complete}/{@code fail} to answer with the attempt,
- * {@code heartbeat} to extend a lease and learn of a cancellation. JDK {@link HttpClient}, no other
+ * {@code heartbeat} to extend a lease and learn of a cancellation, and — while a task runs (2.50) —
+ * {@code log}, {@code resources} and {@code variables}. JDK {@link HttpClient}, no other
  * dependency.
  *
  * <p>Every request carries the configured extra headers (a gateway's own credential, e.g. a proxy key)
@@ -135,6 +137,37 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
         body.put("code", text == null || text.isBlank() ? "ERROR" : text);
         body.put("retryable", retryable);
         return reply("/tasks/" + encode(task.id()) + "/fail", body);
+    }
+
+    @Override
+    public ReplyOutcome log(RemoteTask task, MessageType type, String message) throws RemoteTransportException {
+        var body = JSON.createObjectNode();
+        putAttempt(body, task);
+        body.put("level", (type == null ? MessageType.Info : type).name());
+        body.put("message", message);
+        return reply("/tasks/" + encode(task.id()) + "/log", body);
+    }
+
+    @Override
+    public ReplyOutcome resource(RemoteTask task, String name, String url) throws RemoteTransportException {
+        var body = JSON.createObjectNode();
+        putAttempt(body, task);
+        body.put("name", name);
+        body.put("url", url);
+        return reply("/tasks/" + encode(task.id()) + "/resources", body);
+    }
+
+    @Override
+    public ReplyOutcome variables(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
+        var body = JSON.createObjectNode();
+        putAttempt(body, task);
+        var out = body.putObject("variables");
+        for (var variable : variables == null ? List.<Variable>of() : variables) {
+            if (variable != null && variable.name() != null) {
+                out.put(variable.name(), variable.value());
+            }
+        }
+        return reply("/tasks/" + encode(task.id()) + "/variables", body);
     }
 
     @Override

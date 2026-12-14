@@ -380,6 +380,26 @@ public class ProcessOperationsService {
                 .toList();
     }
 
+    /** Optional (setter-injected, so hand-built services keep compiling): where tasks' resources are kept. */
+    private io.mateu.workflow.application.out.ResourceRepository resourceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceRepository(io.mateu.workflow.application.out.ResourceRepository resourceRepository) {
+        this.resourceRepository = resourceRepository;
+    }
+
+    /** The resources (named links) the process's tasks attached, oldest first (2.50). */
+    public List<io.mateu.workflow.domain.aggregates.Resource> resources(String processId, AuthorizationContext caller) {
+        get(processId, caller);
+        if (resourceRepository == null) {
+            return List.of();
+        }
+        return resourceRepository.findByProcessId(processId).stream()
+                .sorted(Comparator.comparing(io.mateu.workflow.domain.aggregates.Resource::getTimestamp,
+                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())))
+                .toList();
+    }
+
     // ── Commands ─────────────────────────────────────────────────────────────────────────────────
 
     public void cancel(String processId, AuthorizationContext caller) {

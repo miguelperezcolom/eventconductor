@@ -11,10 +11,11 @@
     <!--
       The remote worker: the same TaskHandler / TaskRegistration code that runs embedded (worker-embedded)
       or over Kafka (worker-kafka) served from a separate process that talks to the engine over a network
-      transport chosen by configuration (eventconductor.worker.remote.transport). Today: HTTP long-polling
-      against the engine's worker API (/workflow/api/workers). SSE, WebSocket and gRPC are designed in
-      WORKER-TRANSPORTS-PLAN.md. Not to be confused with worker-http, the built-in HTTP_CALL task.
-      No broker, no engine on the classpath: JDK HttpClient and Jackson only.
+      transport chosen by configuration. HTTP against the engine's worker API (/workflow/api/workers), tasks
+      received by long-polling (default), or with delivery=sse over an SSE stream (2.50); or one bidirectional
+      gRPC stream with delivery=grpc (2.50, needs the optional worker-grpc-api). WebSocket is designed in
+      WORKER-TRANSPORTS-PLAN.md. Not to be confused with worker-http, the built-in HTTP_CALL task. No broker, no
+      engine on the classpath.
     -->
     <artifactId>worker-remote</artifactId>
     <packaging>jar</packaging>
@@ -23,7 +24,20 @@
     <properties>
         <jacoco.line.minimum>0.90</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <grpc.version>1.86.0</grpc.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- The transport-agnostic runtime: TaskRegistry, TaskDispatcher, TaskReplySink, Cancellations. -->
@@ -55,6 +69,15 @@
             <artifactId>spring-context</artifactId>
         </dependency>
 
+        <!-- gRPC delivery (eventconductor.worker.remote.delivery=grpc): optional, a worker that wants it adds
+             io.mateu.workflow:worker-grpc-api (stubs + transport); a polling worker carries no gRPC. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-grpc-api</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <optional>true</optional>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -63,6 +86,11 @@
         <dependency>
             <groupId>org.awaitility</groupId>
             <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-inprocess</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
