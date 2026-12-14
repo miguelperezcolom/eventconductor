@@ -281,14 +281,6 @@ public class RemoteWorkerProperties {
         this.requestTimeout = requestTimeout;
     }
 
-    public String getDelivery() {
-        return delivery;
-    }
-
-    public void setDelivery(String delivery) {
-        this.delivery = delivery;
-    }
-
     public Grpc getGrpc() {
         return grpc;
     }
