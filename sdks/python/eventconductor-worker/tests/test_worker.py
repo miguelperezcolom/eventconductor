@@ -210,6 +210,29 @@ def test_stop_waits_for_running_tasks(engine):
     assert not worker.running
 
 
+def test_stop_ends_the_long_poll_on_the_engine(engine):
+    engine.max_wait_ms = 20_000
+    worker = make_worker(engine, wait_ms=20_000)
+    worker.handle("payments", lambda task: {})
+    worker.start()
+    engine.wait_for(lambda e: e.activations)
+    time.sleep(0.1)
+    started = time.monotonic()
+    worker.stop(grace=5)
+    assert engine.deactivated == ["py-test"]
+    assert time.monotonic() - started < 2, "not the 20 s wait"
+
+
+def test_a_task_that_arrives_after_shutdown_is_given_back(engine):
+    worker = make_worker(engine)
+    worker.handle("payments", lambda task: {})
+    engine.add("t1", "payments")
+    from eventconductor_worker.worker import Task
+    task = Task.from_json({"id": "t1", "topic": "payments", "attempt": 1, "leaseToken": "tok"}, worker.client)
+    worker._dispatch(task)  # never started: no executor, as after stop
+    assert engine.released == [{"id": "t1", "leaseToken": "tok"}]
+
+
 def test_a_dynamic_handler_injects_then_completes(engine):
     worker = make_worker(engine)
 

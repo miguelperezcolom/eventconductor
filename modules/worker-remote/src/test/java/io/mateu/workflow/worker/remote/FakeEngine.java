@@ -178,6 +178,8 @@ public final class FakeEngine implements AutoCloseable {
             case "complete", "fail" -> reply(endpoint, idOf(path), body);
             case "heartbeat" -> heartbeat(idOf(path), body);
             case "log", "resources", "variables" -> report(endpoint, idOf(path), body);
+            case "deactivate" -> Answer.of(200, "{\"ended\":0}");
+            case "release" -> Answer.of(204, "");
             default -> Answer.of(404, "{}");
         };
     }

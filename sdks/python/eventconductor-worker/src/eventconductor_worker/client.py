@@ -72,6 +72,17 @@ class EngineClient:
         return self._post(f"/tasks/{_quote(task_id)}/heartbeat",
                           {"leaseToken": lease_token, "extendMs": extend_ms}) or {}
 
+    def deactivate(self, worker_id: str) -> int:
+        """The worker is stopping (engine 2.51+): its long-polls waiting on the engine answer now, empty.
+
+        Returns how many ended.
+        """
+        return int((self._post("/deactivate", {"workerId": worker_id}) or {}).get("ended") or 0)
+
+    def release(self, task_id: str, lease_token: str) -> None:
+        """Gives back a task this worker will not run (engine 2.51+): another worker gets it now."""
+        self._post(f"/tasks/{_quote(task_id)}/release", {"leaseToken": lease_token})
+
     def inject(self, task_id: str, attempt: Optional[int], steps: List[Mapping[str, Any]]) -> None:
         """Injects steps into the process of a DYNAMIC step (complete the task afterwards)."""
         self._post(f"/tasks/{_quote(task_id)}/inject", {"attempt": attempt, "steps": list(steps)})

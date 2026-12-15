@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A task no longer waits for the lease of a worker that has stopped.** When a long-polling worker stopped, the
+  engine kept holding its `/activate` request until `waitMs` ran out (20 s by default): a servlet container does
+  not notice that the caller hung up. A task queued in that time was leased to the dead request. Nobody read it,
+  so the task waited for its lease (60 s by default) before another worker, already waiting, got it. Now:
+  - the engine has `POST /workflow/api/workers/deactivate` `{workerId}`, which ends that worker's waiting
+    activations at once, empty;
+  - it also has `POST /workflow/api/workers/tasks/{id}/release` `{leaseToken}`, which gives a task back: the next
+    worker gets it now;
+  - `worker-remote` calls `deactivate` when it stops with a long-poll open. It runs a task leased in the same
+    instant, and gives back one it will not run (one that arrived after its executor stopped, or more than it
+    asked for) instead of leaving it to its lease;
+  - the Python SDK calls `deactivate` in `stop()`, which then returns at once instead of after the long-poll's
+    wait. It gives back a task that arrives after shutdown.
+
+  A worker against an engine before 2.51 logs the refused call at debug level and behaves as before. SSE and
+  gRPC workers were not affected: the engine notices a broken stream and gives back what it could not push.
+
 ## [2.50.1] - 2026-12-14
 
 ### Fixed

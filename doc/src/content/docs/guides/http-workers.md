@@ -122,6 +122,13 @@ needs longer **heartbeats**, which extends the lease. A lease that expires — t
 paused or lost the network — makes the task available again, and another worker gets it
 (`delivery` counts the hand-outs).
 
+**Stopping.** A worker that stops while a long-poll is open calls
+[`POST /deactivate`](/reference/http-worker-api/#post-deactivate-251) first (2.51). The engine then stops holding
+that request, so it cannot lease a new task to it after the worker is gone; without the call, that task waits
+for its lease to expire. A task that arrives anyway goes back with
+[`POST /tasks/{id}/release`](/reference/http-worker-api/#post-tasksidrelease-251), and another worker gets it at
+once. `worker-remote` and the Python SDK do both.
+
 What the console and the API show (2.49):
 
 | Moment | Step status | Worker | Process log |

@@ -43,6 +43,8 @@ import java.util.Map;
  *
  * <pre>
  *   POST /workflow/api/workers/activate              {workerId, topics[], maxTasks, leaseMs, waitMs}
+ *   POST /workflow/api/workers/deactivate            {workerId}                → {ended}  stopping (2.51)
+ *   POST /workflow/api/workers/tasks/{id}/release    {leaseToken}              give a task back (2.51)
  *   POST /workflow/api/workers/tasks/{id}/complete   {attempt, variables{}}
  *   POST /workflow/api/workers/tasks/{id}/fail       {attempt, code, message, retryable}
  *   POST /workflow/api/workers/tasks/{id}/heartbeat  {leaseToken, extendMs}   → {cancelled, deadline}
@@ -98,6 +100,15 @@ public class WorkerApiController {
     }
 
     public record HeartbeatRequest(String leaseToken, Long extendMs) {
+    }
+
+    public record DeactivateRequest(String workerId) {
+    }
+
+    public record DeactivateResponse(int ended) {
+    }
+
+    public record ReleaseRequest(String leaseToken) {
     }
 
     public record InjectRequest(Integer attempt, Object steps) {
@@ -207,6 +218,38 @@ public class WorkerApiController {
         authorize(apiKey);
         var body = request == null ? new FailRequest(null, null, null, null) : request;
         service.fail(id, body.attempt(), body.code(), body.message(), body.retryable() == null || body.retryable());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "deactivateWorker", summary = "A worker is stopping",
+            description = "Ends the worker's waiting activations now, empty, so no task is leased to a request it no longer reads. Call it before closing the long-poll.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "How many activations ended."),
+            @ApiResponse(responseCode = "400", description = "No workerId.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/deactivate")
+    public DeactivateResponse deactivate(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                         @RequestBody(required = false) DeactivateRequest request) {
+        authorize(apiKey);
+        if (request == null || request.workerId() == null || request.workerId().isBlank()) {
+            throw invalid("workerId is required.");
+        }
+        return new DeactivateResponse(waiters.deactivate(request.workerId()));
+    }
+
+    @Operation(operationId = "releaseTask", summary = "Give a task back",
+            description = "A worker that will not run a task it was handed (it is stopping) gives it back: the next worker gets it now instead of when the lease expires. A lease token that is no longer the task's changes nothing.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Given back, or not ours any more."),
+            @ApiResponse(responseCode = "400", description = "No leaseToken.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/release")
+    public ResponseEntity<Void> release(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                        @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                        @RequestBody(required = false) ReleaseRequest request) {
+        authorize(apiKey);
+        if (request == null || request.leaseToken() == null || request.leaseToken().isBlank()) {
+            throw invalid("leaseToken is required.");
+        }
+        waiters.giveBack(id, request.leaseToken());
         return ResponseEntity.noContent().build();
     }
 

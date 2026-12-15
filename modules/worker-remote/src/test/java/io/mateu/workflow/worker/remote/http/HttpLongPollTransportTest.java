@@ -114,6 +114,27 @@ class HttpLongPollTransportTest {
     }
 
     @Test
+    void stoppingDeactivatesTheWorkerAndATaskCanBeGivenBackWithItsLeaseToken() throws Exception {
+        engine.enqueue("payments", Map.of());
+        var task = receiveOne();
+
+        transport.deactivate();
+        transport.release(task);
+
+        var deactivate = engine.requestsTo("deactivate");
+        assertThat(deactivate).hasSize(1);
+        assertThat(deactivate.get(0).body().path("workerId").asText()).isNotBlank();
+        var release = engine.requestsTo("release");
+        assertThat(release.get(0).path()).isEqualTo("/workflow/api/workers/tasks/" + task.id() + "/release");
+        assertThat(release.get(0).body().path("leaseToken").asText()).isEqualTo(task.leaseToken());
+
+        var old = new HttpLongPollTransport(new HttpLongPollTransport.Config(URI.create(engine.url()),
+                "before-2.51/", null, null, null, "w", null, null));
+        assertThatThrownBy(old::deactivate).as("an engine without the call: the worker logs it and goes on")
+                .isInstanceOf(RemoteTransportException.class).hasMessageContaining("HTTP 404");
+    }
+
+    @Test
     void completesWithTheAttemptAndTheVariablesAsStrings() throws Exception {
         engine.enqueue("payments", Map.of());
         var task = receiveOne();

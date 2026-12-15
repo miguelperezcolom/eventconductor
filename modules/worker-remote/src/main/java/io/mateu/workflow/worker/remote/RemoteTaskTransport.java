@@ -72,6 +72,22 @@ public interface RemoteTaskTransport extends AutoCloseable {
     /** Extends the task's lease to now + {@code extension}, learning on the way whether it was cancelled. */
     LeaseStatus extend(RemoteTask task, Duration extension) throws RemoteTransportException;
 
+    /**
+     * The worker is stopping and asks for nothing more: a transport whose {@link #receive} is a request the engine
+     * holds (long-polling) tells the engine to end it now, so no task is leased to a request nobody will read. The
+     * {@link #receive} in progress then returns, possibly with tasks leased just before. Best effort: an engine that
+     * does not know the call (before 2.51) lets the request run to its wait.
+     */
+    default void deactivate() throws RemoteTransportException {
+    }
+
+    /**
+     * Gives back a task this worker was handed and will not run (it is stopping): the engine offers it to another
+     * worker now instead of when its lease expires. Best effort: when it fails, the lease expires as before.
+     */
+    default void release(RemoteTask task) throws RemoteTransportException {
+    }
+
     /** What this transport talks to, for logs: {@code HTTP long-polling to https://…}. Never a secret. */
     String describe();
 

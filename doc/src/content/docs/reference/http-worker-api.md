@@ -91,6 +91,34 @@ text (what a Java worker's output becomes). `204`.
 The reason `CARD_DECLINED: insufficient funds` is logged on the process. `retryable` (default
 `true`) spends the step's `retries`; `false` fails the step at once. `204`.
 
+## `POST /deactivate` (2.51)
+
+The worker is stopping. Call it before you close a long-poll:
+
+```json
+{ "workerId": "py-1" }
+```
+
+The worker's activations waiting on the engine answer at once, with no tasks. Answer `200`
+`{"ended": 1}`, with how many ended; `400` without a `workerId`.
+
+**Why:** a servlet container does not notice that a caller hung up while it holds the request. Without this
+call, the engine leases the next task to the stopped worker's request until its `waitMs` runs out. Nobody reads
+that request, so the task waits for its lease to expire (`leaseMs`) before another worker gets it. A
+`receive` under way may still bring tasks leased in the same instant: run them, or give them back.
+
+## `POST /tasks/{id}/release` (2.51)
+
+Gives back a task the worker will not run, for example one that arrived while it was stopping:
+
+```json
+{ "leaseToken": "c0d3…" }
+```
+
+The lease ends now and the next worker that asks gets the task, with `delivery` + 1. A `leaseToken` that is no
+longer the task's (the lease expired and was taken again) changes nothing. `204` either way; `400` without a
+`leaseToken`.
+
 ## `POST /tasks/{id}/heartbeat`
 
 ```json

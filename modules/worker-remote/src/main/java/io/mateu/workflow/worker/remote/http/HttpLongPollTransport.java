@@ -113,6 +113,26 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     }
 
     @Override
+    public void deactivate() throws RemoteTransportException {
+        var body = JSON.createObjectNode();
+        body.put("workerId", config.workerId());
+        expectOk("deactivate", post("/deactivate", body, config.requestTimeout()));
+    }
+
+    @Override
+    public void release(RemoteTask task) throws RemoteTransportException {
+        var body = JSON.createObjectNode();
+        body.put("leaseToken", task.leaseToken());
+        expectOk("release", post("/tasks/" + encode(task.id()) + "/release", body, config.requestTimeout()));
+    }
+
+    private void expectOk(String what, HttpResponse<String> response) throws RemoteTransportException {
+        if (response.statusCode() / 100 != 2) {
+            throw refused(what, response);
+        }
+    }
+
+    @Override
     public ReplyOutcome complete(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
         var body = JSON.createObjectNode();
         putAttempt(body, task);
