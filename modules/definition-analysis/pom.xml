@@ -24,6 +24,13 @@
     </properties>
 
     <dependencies>
+        <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
+             (plain Java, Micronaut, Quarkus) does not get it through this module. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aspects</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!--
           CronExpression only, for ScheduleRules: a cron schedule is valid exactly when Spring's
           parser accepts it, because that is what the engine fires it with. Optional, so this module

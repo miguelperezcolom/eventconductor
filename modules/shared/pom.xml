@@ -22,6 +22,13 @@
     </properties>
 
     <dependencies>
+        <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
+             (plain Java, Micronaut, Quarkus) does not get it through this module. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aspects</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>

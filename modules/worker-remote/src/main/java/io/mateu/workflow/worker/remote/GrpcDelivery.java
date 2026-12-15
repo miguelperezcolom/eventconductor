@@ -1,7 +1,5 @@
 package io.mateu.workflow.worker.remote;
 
-import org.springframework.util.ClassUtils;
-
 /**
  * {@code eventconductor.worker.remote.delivery=grpc}: builds the gRPC stream transport. Kept apart, with no
  * gRPC type in its signatures, so a polling worker never loads a gRPC class — worker-grpc-api is an optional
@@ -15,12 +13,20 @@ final class GrpcDelivery {
     }
 
     static RemoteTaskTransport transport(RemoteWorkerProperties properties, String workerId) {
-        if (!ClassUtils.isPresent(STUBS, GrpcDelivery.class.getClassLoader())
-                || !ClassUtils.isPresent("io.grpc.ManagedChannel", GrpcDelivery.class.getClassLoader())) {
+        if (!present(STUBS) || !present("io.grpc.ManagedChannel")) {
             throw new IllegalStateException("eventconductor.worker.remote.delivery=grpc needs the gRPC worker stubs on "
                     + "the classpath: add the io.mateu.workflow:worker-grpc-api dependency");
         }
         return Factory.create(properties, workerId);
+    }
+
+    private static boolean present(String className) {
+        try {
+            Class.forName(className, false, GrpcDelivery.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
     }
 
     /** Isolated so the gRPC classes only load when the delivery is chosen and present. */
