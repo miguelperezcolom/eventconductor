@@ -102,6 +102,13 @@
                     text="Add Task Dependency"
                     description="Add a dependency on this task's generated &lt;group&gt;-tasks module to the nearest pom.xml."/>
         </group>
+        <!-- A new worker service from the worker archetype (bundled): Spring Boot, plain Java, Micronaut or Quarkus. -->
+        <action id="eventconductor.newWorker"
+                class="com.eventconductor.intellij.worker.NewWorkerAction"
+                text="EventConductor Worker"
+                description="Create a worker service that asks an EventConductor engine for tasks over HTTP: Spring Boot, plain Java, Micronaut or Quarkus.">
+            <add-to-group group-id="NewGroup" anchor="last"/>
+        </action>
         <!-- Run a whole workflow on the test engine: opens the graph's execution dock (input variables, live
              monitor, Stop execution), the same as the graph's own "Run workflow" button. -->
         <action id="eventconductor.runWorkflow"

@@ -104,6 +104,10 @@ same document.
   language is YAML — not extra extensions on the YAML file type, which a stale
   `<removed_mapping ext="ec" type="YAML"/>` in the IDE's `filetypes.xml` could strip on every start.
 
+- **New worker service**: *File → New → EventConductor Worker* generates a worker on Spring Boot, plain Java,
+  Micronaut or Quarkus, from the bundled `worker-archetype` (rendered with Velocity, as `mvn archetype:generate` would).
+  On an ACTION step, *Create implementation… → In a new worker service* generates one that serves that step.
+
 ## Build & run
 
 Requires **JDK 17+** and **Gradle** (or generate the wrapper once with `gradle wrapper`).
