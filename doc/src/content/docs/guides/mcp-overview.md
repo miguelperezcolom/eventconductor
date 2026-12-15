@@ -34,6 +34,7 @@ The process tools have REST twins on the same application services — start, re
 | `getProcessDetails` | Full process detail: variables + all step executions |
 | `findProcessByBusinessKey` | Look up a process by its business key |
 | `getProcessLogs` | Audit trail and log messages for a process |
+| `exportProcessScenario` | The process as a test-kit scenario (YAML, or `format: json`): its answers, retries, waits and end, to save under `src/test/scenarios` as a regression test; sensitive values are placeholders unless `includeSensitive` (reveal role, `reason`, audited) ([guide](/guides/testing-workflows/#from-a-real-process)) |
 | `getProcessAiUsage` / `getAiUsageSummary` | What a process's steps spent on models (tokens, cost, per model, per attempt); tokens and cost per definition and model over the last N days ([guide](/guides/ai-usage-and-cost/)) |
 | `listInFlightProcesses` | Processes in flight (`PENDING`, `RUNNING`, `PAUSED`) from the process-index read model — one indexed read; empty when `workflow.projection.enabled` is off |
 | `countProcessesByStatus` | Process counts by status across the fleet, from the process-index read model; empty when the projection is off |

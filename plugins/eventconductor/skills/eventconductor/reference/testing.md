@@ -306,6 +306,9 @@ class GreetingWithRealTasksTest {
   WorkflowTestRuntime runtime) { runtime.run(s); }` — or `@TestFactory` returning `runtime.scenarios(dir)`.
 - From a local run: `java -jar eventconductor-runner-<v>.jar flow.ec.yaml --save-scenario src/test/scenarios/x.yaml`
   writes what you answered at the console as a scenario (calls that went out for real are listed to be stubbed).
+- From a real process (2.50): `GET /workflow/api/processes/{id}/scenario` (MCP `exportProcessScenario`, console
+  "Export as test") exports any process — e.g. one that failed in production — as a scenario that replays its answers,
+  retries and waits; save it under `src/test/scenarios`. Sensitive values come out as placeholders (header lists them).
 - Coverage is recorded by every kit test, written to `target/eventconductor-coverage/coverage.{json,txt}`:
   steps run, and branches taken (CHOICE branches, guards, timeout routes, compensations, loop-backs).
   `WorkflowCoverage.current().report()` in a test; `eventconductor:verify` enforces floors.

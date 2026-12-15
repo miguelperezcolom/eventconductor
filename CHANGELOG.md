@@ -31,6 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Upgrade the engine before workers that use the new reporting: an engine older than 2.50 cannot read a `Warning` log line and keeps no resources.
 
+### Added
+
+- **Export a process as a test.** Any process the engine has run — one that failed in production, one still waiting — becomes a test-kit scenario, and so a regression test, with one click: **Export as test** in the console's process detail, `GET /workflow/api/processes/{id}/scenario` (YAML, or JSON for `Accept: application/json`) and the MCP tool `exportProcessScenario`. The file starts the same workflow with the same business key and start variables, answers each ACTION, HTTP_CALL, LLM_CALL and AGENT dispatch as it was answered — failures with their code, `retryable: false` when final and their message, then the completion, so retries replay in order (an HTTP response rebuilt from the step's `http.output` paths, an `HTTP_503` as `{status: 503}`, `HTTP_IO` as `{ioError: true}`) — completes forms and sends messages as they happened, moves the clock for every TIMER, retry backoff and timeout, and expects the same end: status, passed and not-passed steps, the step it waits at (a running process is exported up to where it is) or failed at, dispatch counts of retried steps and the variables it wrote (`expectVariables=none|changed|all`, `variables=a,b`). What it cannot replay faithfully (a child process's tasks, a RULE run for real — `stubRules=true` answers it —, an `output` mapping it cannot invert, an operator's manual operation…) is listed in the file's header. Sensitive variables are never exported in clear by default: each becomes a placeholder of the same JSON shape, listed in the header and left out of `expect`; `mask=card*,*Token` hides more; `includeSensitive=true` needs a `workflow.security.sensitive.reveal-roles` role and a `reason`, and is recorded as `[export-scenario]` in the process's audit trail. One writer for the format, shared with the runner's `--save-scenario`. See *Testing Workflows → From a real process*.
+- **Scenario format: three small additions** (backward compatible). A task answer's `fail` takes an optional `message` (recorded as `CODE: message`, as a `TaskFailure` reports it); `expect.waitingAt` takes a list of steps as well as one; `expect.stepStatuses: {step: STATUS}` asserts the status of a step's latest execution.
+
+### Fixed
+
+- **A step execution's variables are a snapshot again when the engine keeps processes in memory.** A step held the process's own variable list, so every later write to the process showed through what the step started with (in the in-memory store and in tests); stored processes always had a real snapshot. Now both copy it at start.
+
 ## [2.49.0] - 2026-12-13
 
 ### Added

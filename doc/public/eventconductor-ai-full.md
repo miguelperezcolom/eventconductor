@@ -1112,7 +1112,7 @@ The engine exposes MCP tools (Spring AI MCP server; Mateu `/mateu/mcp`) so AI ag
 admin UI, MCP needs Spring Security or `workflow.message-api.allow-anonymous=true` (403 otherwise);
 `spring.ai.mcp.server.enabled=false` switches it off.
 
-- Processes: `listProcesses` (with `query`), `getProcessDetails`, `findProcessByBusinessKey`, `listRunsOfBusinessKey`, `listInFlightProcesses`, `countProcessesByStatus`, `getProcessLogs`, `retryProcess`, `restartProcess`, `pauseProcess`, `resumeProcess`, `pauseWorkflow`, `resumeWorkflow`, `sendMessage`, `getWorkflowAnalytics`, `findBottleneck`, `importWorkflowDefinitionsFromGit`.
+- Processes: `listProcesses` (with `query`), `getProcessDetails`, `findProcessByBusinessKey`, `listRunsOfBusinessKey`, `listInFlightProcesses`, `countProcessesByStatus`, `getProcessLogs`, `exportProcessScenario` (process → test-kit scenario), `retryProcess`, `restartProcess`, `pauseProcess`, `resumeProcess`, `pauseWorkflow`, `resumeWorkflow`, `sendMessage`, `getWorkflowAnalytics`, `findBottleneck`, `importWorkflowDefinitionsFromGit`.
 - Operations: `setProcessVariables`, `completeStepManually`, `retryProcessFromStep`, `dryRunProcessMigration`, `migrateProcess`, `listIncidents`, `getIncidentProcesses`, `retryIncident`, `revealProcessVariable`.
 - Batch: `createBatchOperation`, `migrateProcessesInBatch`, `listBatchOperations`, `getBatchOperation`, `cancelBatchOperation` (no `cancelProcess` tool — a CANCEL batch does it).
 - Updates: `updateProcess`, `updateWithStart`, `listProcessUpdates`.

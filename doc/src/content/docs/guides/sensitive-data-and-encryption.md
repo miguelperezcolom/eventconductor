@@ -131,6 +131,7 @@ Every view of a process shows a sensitive value as `••••` — the consol
 
 * `POST /workflow/api/processes/{id}/variables/{name}/reveal` with `{"reason": "…"}`, the MCP tool `revealProcessVariable`, or **Reveal variable** in the process detail.
 * It needs one of the roles in `workflow.security.sensitive.reveal-roles` (none by default: nobody can reveal), on top of the usual access to the process (flow authorization). An API key alone identifies no one and can never reveal.
+* [Exporting a process as a test](/guides/testing-workflows/#from-a-real-process) follows the same rule: sensitive values become placeholders of the same shape, and `includeSensitive=true` (REST, MCP) needs a reveal role and a reason and is audited as `[export-scenario]`.
 * Every reveal, and every refusal, writes an operator line in the process's audit trail — `[reveal-variable] by alice: cardNumber — reason: chargeback CB-9` — and counts on `eventconductor.processes.operations{operation=reveal-variable}`. The line names the variable, never its value.
 
 Writing is unchanged: an operator with the right to change variables can set a sensitive one, and the audit line says `set cardNumber = •••• (was ••••)`.

@@ -645,7 +645,11 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             process = process.withVariables(io.mateu.workflow.domain.services.MultiInstance.overlay(
                     process.getVariables(), scope));
         }
-        var variables = process.getVariables() == null ? List.<Variable>of() : process.getVariables();
+        // A copy: the snapshot is frozen at start. Holding the process's own list would let every later write to
+        // the process show through it whenever both live in memory (the in-memory store, a test), while a stored
+        // snapshot never changes — and what a step started with is what its timer, its retries and an export read.
+        List<Variable> variables = process.getVariables() == null ? List.<Variable>of()
+                : new java.util.ArrayList<>(process.getVariables());
         this.variables = variables;
         this.startedAt = EngineClock.now();
         var step = pojoFromJson(stepJson, Step.class);
