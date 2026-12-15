@@ -272,11 +272,10 @@ class SimpleProcessViewModelTest {
     @Test
     void retryPublishesARetryRequestForThisProcessOnTheOwningPod() {
         var publisher = mock(CommandDispatcher.class);
-        var view = new SimpleProcessViewModel(
-                publisher, null, null, null, null, null, null, null, null, null);
+        var view = requesting(publisher);
         view.id = "p-1";
 
-        view.retryProcess();
+        view.retryProcess(null);
 
         verify(publisher).dispatch(new RetryProcessRequested("p-1"));
     }
@@ -284,13 +283,43 @@ class SimpleProcessViewModelTest {
     @Test
     void restartPublishesARestartRequestForThisProcessOnTheOwningPod() {
         var publisher = mock(CommandDispatcher.class);
-        var view = new SimpleProcessViewModel(
-                publisher, null, null, null, null, null, null, null, null, null);
+        var view = requesting(publisher);
         view.id = "p-1";
 
-        view.restartProcess();
+        view.restartProcess(null);
 
         verify(publisher).dispatch(new RestartProcessRequested("p-1"));
+    }
+
+    /** A view whose toolbar requests go to {@code publisher}; reloading it answers itself (no repositories here). */
+    private static SimpleProcessViewModel requesting(CommandDispatcher publisher) {
+        return new SimpleProcessViewModel(publisher, null, null, null, null, null, null, null, null, null) {
+            @Override
+            public Object load(String id, io.mateu.uidl.interfaces.HttpRequest httpRequest) {
+                return this;
+            }
+        };
+    }
+
+    @Test
+    void aToolbarRequestAnswersTheProcessLoadedAgainSoTheDiagramIsDrawn() {
+        var publisher = mock(CommandDispatcher.class);
+        var reloaded = new Object();
+        var view = new SimpleProcessViewModel(
+                publisher, null, null, null, null, null, null, null, null, null) {
+            @Override
+            public Object load(String id, io.mateu.uidl.interfaces.HttpRequest httpRequest) {
+                return "p-1".equals(id) ? reloaded : null;
+            }
+        };
+        view.id = "p-1";
+
+        assertThat(view.cancelProcess(null)).isSameAs(reloaded);
+        assertThat(view.pauseProcess(null)).isSameAs(reloaded);
+        assertThat(view.resumeProcess(null)).isSameAs(reloaded);
+        assertThat(view.retryProcess(null)).isSameAs(reloaded);
+        assertThat(view.restartProcess(null)).isSameAs(reloaded);
+        verify(publisher).dispatch(new io.mateu.workflow.dtos.events.domain.ProcessCancellationRequested(null, "p-1"));
     }
 
     // --- runtime-injected steps in the diagram --------------------------------------------------
