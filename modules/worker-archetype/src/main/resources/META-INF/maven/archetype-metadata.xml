@@ -13,6 +13,18 @@
         <requiredProperty key="topic">
             <defaultValue>${artifactId}</defaultValue>
         </requiredProperty>
+        <!-- the ACTION step its example handler serves, and that handler's class -->
+        <requiredProperty key="stepId">
+            <defaultValue>say-hello</defaultValue>
+        </requiredProperty>
+        <requiredProperty key="stepVersion">
+            <defaultValue>1</defaultValue>
+            <validationRegex>^[0-9]+$</validationRegex>
+        </requiredProperty>
+        <requiredProperty key="handler">
+            <defaultValue>SayHello</defaultValue>
+            <validationRegex>^[A-Z][A-Za-z0-9_]*$</validationRegex>
+        </requiredProperty>
         <requiredProperty key="eventconductorVersion">
             <defaultValue>@project.version@</defaultValue>
         </requiredProperty>

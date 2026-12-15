@@ -9,7 +9,7 @@ import jakarta.inject.Singleton;
 public class Tasks {
 
     @Singleton
-    TaskRegistration<SayHello.In, SayHello.Out> sayHelloTask(SayHello handler) {
-        return new TaskRegistration<>("say-hello", 1, "${topic}", SayHello.In.class, SayHello.Out.class, handler);
+    TaskRegistration<${handler}.In, ${handler}.Out> ${handler.substring(0,1).toLowerCase()}${handler.substring(1)}Task(${handler} handler) {
+        return new TaskRegistration<>("${stepId}", ${stepVersion}, "${topic}", ${handler}.In.class, ${handler}.Out.class, handler);
     }
 }

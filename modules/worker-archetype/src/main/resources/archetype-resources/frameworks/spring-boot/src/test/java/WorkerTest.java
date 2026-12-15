@@ -16,6 +16,6 @@ class WorkerTest {
 
     @Test
     void registersItsTasks() {
-        assertTrue(tasks.refs().contains("say-hello@1"), tasks.refs().toString());
+        assertTrue(tasks.refs().contains("${stepId}@${stepVersion}"), tasks.refs().toString());
     }
 }

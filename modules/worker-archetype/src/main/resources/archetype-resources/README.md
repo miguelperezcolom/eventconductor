@@ -21,7 +21,7 @@ mvn package && java -jar target/${artifactId}-${version}.jar
 #end
 ```
 
-It logs `EventConductor remote worker serves [say-hello@1] on topics [${topic}]` and waits for work.
+It logs `EventConductor remote worker serves [${stepId}@${stepVersion}] on topics [${topic}]` and waits for work.
 Settings are in `src/main/resources/application.properties` (`eventconductor.worker.remote.*`): the engine,
 the key, the topics, headers for a gateway, the delivery (polling, SSE or gRPC) and how many tasks at once.
 
@@ -32,8 +32,8 @@ A task reaches this worker when an ACTION step names its id and its topic:
 ```yaml
 steps:
   - { id: start, type: START }
-  - { id: say-hello, type: ACTION, topic: ${topic}, preconditionStepId: start }
-  - { id: end, type: END, preconditionStepId: say-hello }
+  - { id: ${stepId}, type: ACTION, topic: ${topic}, preconditionStepId: start }
+  - { id: end, type: END, preconditionStepId: ${stepId} }
 ```
 
 and the engine serves that topic to HTTP workers (`workflow.workers.http.enabled=true`,
@@ -41,7 +41,7 @@ and the engine serves that topic to HTTP workers (`workflow.workers.http.enabled
 
 ## Add a task
 
-1. A `TaskHandler<In, Out>`, like `SayHello`: `In` is bound from the process variables by name, `Out` is merged
+1. A `TaskHandler<In, Out>`, like `${handler}`: `In` is bound from the process variables by name, `Out` is merged
    back into the process. Throw `TaskFailure` to fail the step.
 #if( $framework == 'java' )
 2. Its `TaskRegistration` in `Tasks.all()`: the step id, a version and the topic.

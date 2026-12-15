@@ -18,6 +18,8 @@ mvn archetype:generate \
 |---|---|---|
 | `framework` | `spring-boot` | `spring-boot`, `java` (no framework), `micronaut` or `quarkus` |
 | `topic` | the `artifactId` | the topic its tasks come on: the `topic:` of the ACTION steps it serves |
+| `stepId`, `stepVersion` | `say-hello`, `1` | the ACTION step the example handler is registered for |
+| `handler` | `SayHello` | the example handler's class |
 | `eventconductorVersion` | the archetype's | the `worker-remote` version; match your engine |
 | `springBootVersion`, `micronautVersion`, `quarkusVersion` | 4.2.0, 5.2.10, 4.0.2 | the framework's version |
 
@@ -32,7 +34,7 @@ payments-worker/
 └── src/
     ├── main/java/com/acme/payments/
     │   ├── Worker.java          the main class
-    │   ├── SayHello.java        an example TaskHandler
+    │   ├── SayHello.java        an example TaskHandler (-Dhandler)
     │   └── Tasks.java           its TaskRegistration: step id, version, topic
     ├── main/resources/application.properties
     └── test/java/com/acme/payments/SayHelloTest.java

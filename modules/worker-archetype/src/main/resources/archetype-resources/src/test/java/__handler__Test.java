@@ -4,10 +4,10 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-class SayHelloTest {
+class ${handler}Test {
 
     @Test
     void greetsByName() throws Exception {
-        assertEquals("Hola, Ana", new SayHello().handle(new SayHello.In("Ana"), null).greeting());
+        assertEquals("Hola, Ana", new ${handler}().handle(new ${handler}.In("Ana"), null).greeting());
     }
 }

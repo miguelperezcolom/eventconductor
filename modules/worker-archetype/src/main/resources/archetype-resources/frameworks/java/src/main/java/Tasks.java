@@ -12,7 +12,7 @@ public final class Tasks {
 
     static List<TaskRegistration<?, ?>> all() {
         return List.of(
-                new TaskRegistration<>("say-hello", 1, "${topic}", SayHello.In.class, SayHello.Out.class,
-                        new SayHello()));
+                new TaskRegistration<>("${stepId}", ${stepVersion}, "${topic}", ${handler}.In.class, ${handler}.Out.class,
+                        new ${handler}()));
     }
 }

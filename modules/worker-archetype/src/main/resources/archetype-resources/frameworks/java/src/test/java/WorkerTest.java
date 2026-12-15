@@ -18,6 +18,6 @@ class WorkerTest {
 
     @Test
     void itsTasksAreRegistered() {
-        assertEquals(List.of("say-hello"), Tasks.all().stream().map(t -> t.id()).toList());
+        assertEquals(List.of("${stepId}"), Tasks.all().stream().map(t -> t.id()).toList());
     }
 }
