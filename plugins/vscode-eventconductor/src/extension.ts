@@ -7,6 +7,7 @@ import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
 import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
 import { registerImplementations } from "./implementationsHost";
+import { registerNewWorker } from "./newWorker";
 import {
   applicationYaml,
   artifactIdFor,
@@ -37,6 +38,7 @@ export function activate(context: vscode.ExtensionContext) {
   registerTryStep(context, activeUri);
   localDebug = registerLocalDebug(context, activeUri);
   implementations = registerImplementations(context);
+  registerNewWorker(context);
   context.subscriptions.push(
     // The .ec graph editor and the .ecform visual editor share the same webview machinery, differing
     // only in the component they host and the default new-document body — see EditorConfig.

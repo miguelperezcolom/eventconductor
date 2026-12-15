@@ -7,8 +7,9 @@ import { stepBlocks } from "./nodeBreakpoints";
 import {
   actionIdLines, actionSteps, buildInfo, classIndex, contractPackage, CreateOptions, defaultClassName, defaultPackage,
   dispatchTarget, findAllImplementations, findImplementations, ImplementationEntry, ImplementationKind, implementationFiles,
-  isJavaClassName, isJavaPackage, moduleRootOf, parseRef, pascal, SourceFile, stepFields,
+  isJavaClassName, isJavaPackage, JAVA_TYPES, moduleRootOf, parseRef, pascal, SourceFile, stepFields,
 } from "./implementations";
+import { newWorker } from "./newWorker";
 
 /**
  * The editor half of "go to / create the implementation of an ACTION step" (the pure half is implementations.ts):
@@ -74,7 +75,7 @@ export function registerImplementations(context: vscode.ExtensionContext) {
     const existingContract = await findContract(target.id);
 
     const contractBase = `${pascal(target.id)}V${target.version ?? existingContract?.version ?? 1}Task`;
-    const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { choice: ImplementationKind }>([
+    const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { choice: ImplementationKind | "worker" }>([
       {
         choice: "contract", label: `$(file-code) Task contract + handler implementing ${contractBase}`,
         description: "recommended to share the task between embedded and remote workers",
@@ -86,6 +87,12 @@ export function registerImplementations(context: vscode.ExtensionContext) {
         choice: "handler", label: "$(symbol-class) TaskHandler + registration",
         description: "worker-api only: runs embedded or in a remote worker unchanged",
         detail: `A handler class and a separate @Configuration registering it as '${target.id}'${target.version ? "@" + target.version : ""}.`,
+      },
+      {
+        choice: "worker", label: "$(server-process) In a new worker service",
+        description: "Spring Boot, plain Java, Micronaut or Quarkus, from the worker archetype",
+        detail: `A project of its own that asks the engine for this step's tasks over HTTP (worker-remote, topic `
+          + (typeof action.step.topic === "string" && action.step.topic ? `'${action.step.topic}'` : "to choose: the step names none") + ").",
       },
     ], { title: `Create the implementation of '${stepId}'`, placeHolder: "How should the step be implemented?" });
     if (!picked) return;
@@ -101,8 +108,32 @@ export function registerImplementations(context: vscode.ExtensionContext) {
     });
     if (className === undefined) return;
 
+    if (picked.choice === "worker") {
+      const workspaceRoot = vscode.workspace.getWorkspaceFolder(definitionUri)?.uri.fsPath ?? moduleRoot;
+      const parent = fs.existsSync(path.join(path.dirname(moduleRoot), "pom.xml")) && path.dirname(moduleRoot).startsWith(workspaceRoot)
+        ? path.dirname(moduleRoot) : workspaceRoot;
+      const workflowId = typeof definition?.id === "string" ? definition.id : undefined;
+      const base = (workflowId ?? target.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "tasks";
+      let artifactId = `${base}-worker`;
+      for (let n = 2; fs.existsSync(path.join(parent, artifactId)); n++) artifactId = `${base}-worker-${n}`;
+      const fields = stepFields(definition, action.step);
+      const topic = typeof action.step.topic === "string" && action.step.topic.trim() ? action.step.topic.trim() : undefined;
+      await newWorker(context.extensionPath, parent, {
+        groupId: info.group && info.group.includes(".") ? info.group : "com.example", artifactId,
+        packageName: packageName.trim() || "com.example.worker", framework: "spring-boot", topic: topic ?? artifactId,
+        stepId: target.id, stepVersion: target.version ?? existingContract?.version ?? 1, handler: className.trim(),
+      }, {
+        describe: "the ACTION step {@code " + stepId + "}" + (workflowId ? " of workflow {@code " + workflowId + "}" : ""),
+        input: fields.input.map(f => ({ name: f.name, java: JAVA_TYPES[f.type] })),
+        output: fields.output.map(f => ({ name: f.name, java: JAVA_TYPES[f.type] })),
+        inputFrom: fields.inputFrom, outputFrom: fields.outputFrom, topic,
+      });
+      invalidate();
+      return;
+    }
+
     const options: CreateOptions = {
-      kind: picked.choice, packageName: packageName.trim(), className: className.trim(), taskId: target.id,
+      kind: picked.choice as ImplementationKind, packageName: packageName.trim(), className: className.trim(), taskId: target.id,
       version: target.version ?? existingContract?.version ?? 1, stepId, workflowId: typeof definition?.id === "string" ? definition.id : undefined,
       stepName: typeof action.step.name === "string" ? action.step.name : undefined, fields: stepFields(definition, action.step),
       group: existingContract?.group ?? info.group ?? (typeof definition?.id === "string" ? definition.id : "tasks"),

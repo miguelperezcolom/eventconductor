@@ -392,7 +392,7 @@ export interface CreateOptions {
   basePackage?: string;
 }
 
-const JAVA_TYPES: Record<FieldType, string> = { string: "String", integer: "Long", number: "java.math.BigDecimal", boolean: "Boolean" };
+export const JAVA_TYPES: Record<FieldType, string> = { string: "String", integer: "Long", number: "java.math.BigDecimal", boolean: "Boolean" };
 
 function javaRecord(name: string, fields: Field[], indent: string): string {
   return `${indent}public record ${name}(${fields.map(f => `${JAVA_TYPES[f.type]} ${f.name}`).join(", ")}) {}`;

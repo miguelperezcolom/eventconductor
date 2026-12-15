@@ -194,10 +194,10 @@ module or folder is found too (in IntelliJ, open it in the same project, e.g. as
   - **TaskHandler + registration** — a `@Component` implementing `TaskHandler<Input, Output>` and, apart, a
     `@Configuration` with the `TaskRegistration` bean under the step's id (or its `task:` id).
 
-  - **In a new worker service** (IntelliJ) — a project of its own, from the
+  - **In a new worker service** — a project of its own, from the
     [worker archetype](/guides/new-worker-service/): Spring Boot, plain Java, Micronaut or Quarkus, asking the engine
     for this step's tasks over HTTP. It registers the step's id, version and `topic:` and writes the handler. A second
-    dialog asks for the artifact id, group, package, framework, topic and EventConductor version. The project goes
+    dialog (VS Code: input boxes) asks for the artifact id, group, package, framework, topic and EventConductor version. The project goes
     next to the definition's module, and into the reactor `pom.xml` when there is one. If the step names no topic, the
     plugin says which one to add.
 
@@ -210,10 +210,11 @@ interface) — never on engine classes — and the registration is never in the 
 
 ## A new worker service
 
-**File → New → EventConductor Worker** (IntelliJ; also in the project view's *New* menu) generates a worker service
+**File → New → EventConductor Worker** in IntelliJ (also in the project view's *New* menu), or **New EventConductor
+Worker…** in VS Code (the explorer's context menu on a folder, or the command palette), generates a worker service
 in the selected folder. It asks for the artifact id, group, package, framework (Spring Boot, plain Java, Micronaut or
 Quarkus), topic and EventConductor version. The project is what `mvn archetype:generate` gives with the
-[worker archetype](/guides/new-worker-service/), which the plugin bundles: it needs no Maven and no network. The
+[worker archetype](/guides/new-worker-service/), which both plugins bundle: it needs no Maven and no network. The
 project is added to the reactor `pom.xml` of that folder when there is one. From an ACTION step, the same comes as
 *Create implementation… → In a new worker service*, serving that step.
 
