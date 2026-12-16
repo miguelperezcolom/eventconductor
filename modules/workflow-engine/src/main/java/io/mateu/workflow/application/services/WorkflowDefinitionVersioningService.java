@@ -160,6 +160,10 @@ public class WorkflowDefinitionVersioningService {
         if (d.groups() != null) {
             canonical.put("groups", io.mateu.core.infra.JsonSerializer.toJson(d.groups()));
         }
+        // Who sees its processes and tasks, so part of the version; only written when present, as above.
+        if (d.namespace() != null) {
+            canonical.put("namespace", d.namespace());
+        }
         canonical.put("defaultMaxStepExecutions", d.defaultMaxStepExecutions());
         canonical.put("steps", d.steps().stream()
                 .map(step -> normalizeSteps ? step.withWorkflowDefinitionId(d.id()) : step)

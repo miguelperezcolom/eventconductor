@@ -58,12 +58,19 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
     }
 
     public record WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
-                                            String description, java.util.List<String> tags, Object retention) {
+                                            String description, java.util.List<String> tags, Object retention,
+                                            String namespace) {
+
+        /** The shape before namespaces: none. */
+        public WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
+                                         String description, java.util.List<String> tags, Object retention) {
+            this(id, name, status, acceptsNewInstances, description, tags, retention, null);
+        }
 
         /** The shape before retention was listed: no retention declared. */
         public WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
                                          String description, java.util.List<String> tags) {
-            this(id, name, status, acceptsNewInstances, description, tags, null);
+            this(id, name, status, acceptsNewInstances, description, tags, null, null);
         }
     }
 
@@ -141,17 +148,28 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
         return scheduleService.exportYaml(scheduleId);
     }
 
-    @Tool(description = "List the workflow definitions (id, name, status, whether it accepts new instances,"
-            + " description, tags, and the retention it declares for its finished processes — a duration such as"
+    /** Namespaces: only the definitions the caller sees (workflow.security.namespaces.enabled). Optional. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
+    @Tool(description = "List the workflow definitions the caller may see (id, name, status, whether it accepts new instances,"
+            + " description, tags, namespace, and the retention it declares for its finished processes — a duration such as"
             + " P30D, one per terminal status, or null when the engine defaults decide) — the workflows a schedule"
             + " can start.")
     public List<WorkflowDefinitionSummary> listWorkflowDefinitions() {
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        var caller = resolver == null ? null : resolver.current();
         return workflowDefinitionRepository.findAll().stream()
                 .filter(d -> d.id() != null)
+                .filter(d -> access == null || access.lists(d, caller, null))
                 .sorted(Comparator.comparing(d -> d.id()))
                 .map(d -> new WorkflowDefinitionSummary(d.id(), d.name(), d.status().name(),
                         d.status().accceptsNewInstances(), d.description(), d.tagsOrEmpty(),
-                        d.retention() == null ? null : d.retention().toJson()))
+                        d.retention() == null ? null : d.retention().toJson(), d.namespace()))
                 .toList();
     }
 }

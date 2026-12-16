@@ -46,6 +46,11 @@ public record ProcessFilters(
         @Lookup(search = WorkflowDefinitionTagOptionsSupplier.class)
         @Help("Processes of every definition that carries this tag (see the definition's tags).")
         String tag,
+        @MainFilter @Label("Namespace")
+        @Lookup(search = io.mateu.workflow.infra.in.ui.suppliers.NamespaceOptionsSupplier.class)
+        @Help("Processes of the definitions in this namespace; \"(no namespace)\" for the ones with none. With "
+                + "namespace isolation on, the list only ever holds the namespaces you are granted.")
+        String namespace,
         @MainFilter @Label("Status") Set<ProcessStatus> status,
         @MainFilter @Label("Business key")
         @Help("Matches the business key alone — an order number, a booking reference — as a "

@@ -77,8 +77,23 @@ public record FormExecution(
          * before assignment existed.
          */
         @HiddenInList
-        Boolean restricted
+        Boolean restricted,
+        /* The namespace of the process the task belongs to; null for none. With namespace isolation on, only the
+           callers granted it see the task. */
+        String namespace
 ) implements Identifiable {
+
+    /** The shape before namespaces: none. */
+    public FormExecution(String id, String formId, String processId, String stepId, String stepExecutionId,
+                         FormExecutionStatus status, String userId, String userGroup, List<Variable> variables,
+                         List<Value> values, List<String> candidateUsers, List<String> candidateGroups,
+                         Integer priority, LocalDateTime dueDate, LocalDateTime followUpDate, String businessKey,
+                         LocalDateTime createdAt, Integer escalationLevel, LocalDateTime escalatedAt,
+                         Boolean restricted) {
+        this(id, formId, processId, stepId, stepExecutionId, status, userId, userGroup, variables, values,
+                candidateUsers, candidateGroups, priority, dueDate, followUpDate, businessKey, createdAt,
+                escalationLevel, escalatedAt, restricted, null);
+    }
 
     public FormExecution {
         candidateUsers = candidateUsers == null ? List.of() : List.copyOf(candidateUsers);

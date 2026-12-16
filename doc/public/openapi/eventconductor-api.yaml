@@ -553,6 +553,14 @@ paths:
         required: false
         schema:
           type: string
+      - description: Only processes in this namespace (their definition's); "-" for
+          the ones with none. With workflow.security.namespaces.enabled the listing
+          only ever holds the namespaces the caller is granted.
+        in: query
+        name: namespace
+        required: false
+        schema:
+          type: string
       - description: Only processes in any of these statuses; repeat it or separate
           with commas.
         in: query

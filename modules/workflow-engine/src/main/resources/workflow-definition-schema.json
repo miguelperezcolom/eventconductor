@@ -46,6 +46,11 @@
       ],
       "description": "Optional free-text description of the workflow."
     },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "description": "The namespace its processes and their human tasks belong to: what they are listed and filtered by and, with workflow.security.namespaces.enabled, who sees them (role or scope namespace:<name>, or namespace:* for all). Absent means none: global, everyone sees it."
+    },
     "tags": {
       "type": [
         "array",

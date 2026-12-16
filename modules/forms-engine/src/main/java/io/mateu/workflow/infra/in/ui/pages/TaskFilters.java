@@ -9,5 +9,6 @@ public record TaskFilters(
         @MainFilter @Label("Overdue only") boolean overdueOnly,
         @Label("Min priority") Integer minPriority,
         @Label("Process") String processId,
-        @Label("Business key") String businessKey) {
+        @Label("Business key") String businessKey,
+        @Label("Namespace") String namespace) {
 }

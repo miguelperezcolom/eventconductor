@@ -43,17 +43,25 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
             List<String> candidateUsers, List<String> candidateGroups, int priority, String dueDate,
             boolean overdue, int escalationLevel) {}
 
+    /** The shape before namespaces. */
+    public List<TaskSummary> searchTasks(String scope, Boolean overdueOnly, Integer minPriority,
+                                         String processId, String businessKey) {
+        return searchTasks(scope, overdueOnly, minPriority, processId, businessKey, null);
+    }
+
     @Tool(description = "Search the human tasks (user tasks) the current user may see, most urgent first. "
             + "scope: all (default), mine (assigned to me), candidate (unassigned and offered to me or my groups), "
             + "groups (unassigned and offered to my groups). overdueOnly: only tasks past their due date. "
-            + "minPriority: 0-100. processId / businessKey: the tasks of one process.")
+            + "minPriority: 0-100. processId / businessKey: the tasks of one process. namespace: the tasks of the "
+            + "processes in one namespace (\"-\" for none).")
     public List<TaskSummary> searchTasks(String scope, Boolean overdueOnly, Integer minPriority,
-                                         String processId, String businessKey) {
+                                         String processId, String businessKey,
+                                         @org.springframework.ai.tool.annotation.ToolParam(required = false) String namespace) {
         log.info("Searching tasks");
         var query = new io.mateu.workflow.domain.TaskQuery(io.mateu.workflow.domain.TaskQuery.Scope.parse(scope),
                 null, minPriority, Boolean.TRUE.equals(overdueOnly) ? Boolean.TRUE : null, null, processId,
                 businessKey, null, io.mateu.workflow.domain.TaskQuery.Sort.PRIORITY, 0,
-                io.mateu.workflow.domain.TaskQuery.DEFAULT_SIZE);
+                io.mateu.workflow.domain.TaskQuery.DEFAULT_SIZE).withNamespace(namespace);
         var now = io.mateu.workflow.application.services.TaskInboxOrder.nowUtc();
         return taskInbox.search(query, taskCallers.current()).items().stream()
                 .map(task -> new TaskSummary(task.id(), task.formId(), task.processId(), task.businessKey(),

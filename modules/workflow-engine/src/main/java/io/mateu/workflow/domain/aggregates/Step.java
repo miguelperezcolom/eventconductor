@@ -436,7 +436,14 @@ public record Step(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        StepGroup groupSpec
+        StepGroup groupSpec,
+        /**
+         * Engine-filled, never written in a file: the namespace of the definition, copied onto the step when its
+         * execution is created, so the tasks it sends (a USER_TASK's to the forms engine) carry it.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String namespace
 ) implements Identifiable {
 
     /** The shape this record had before groups and compensation fallbacks, so every caller of the full constructor keeps compiling. */
@@ -464,7 +471,35 @@ public record Step(
                 lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
                 llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
                 priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
-                input, output, null, null, null);
+                input, output, null, null, null, null);
+    }
+
+    /** The shape before namespaces: the step carries none. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output, String group, String onErrorStepId, StepGroup groupSpec) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, group, onErrorStepId, groupSpec, null);
     }
 
     /** Whether this step belongs to a group. */

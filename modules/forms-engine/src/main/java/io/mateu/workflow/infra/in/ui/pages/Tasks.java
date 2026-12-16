@@ -74,7 +74,8 @@ public class Tasks extends Crud<TaskRow, TaskRow, TaskRow, TaskFilters, TaskRow,
                 null,
                 TaskQuery.Sort.PRIORITY,
                 pageable == null ? 0 : pageable.page(),
-                pageable == null ? TaskQuery.DEFAULT_SIZE : pageable.size());
+                pageable == null ? TaskQuery.DEFAULT_SIZE : pageable.size(),
+                filters == null ? null : filters.namespace());
         var page = taskInbox.search(query, caller);
         var now = TaskInboxOrder.nowUtc();
         var content = page.items().stream()

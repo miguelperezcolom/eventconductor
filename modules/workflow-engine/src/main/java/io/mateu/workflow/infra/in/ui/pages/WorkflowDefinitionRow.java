@@ -23,7 +23,7 @@ import io.mateu.workflow.domain.aggregates.WorkflowStatus;
  * @param description the description on one line, cut at a word with "…" when it is longer.
  * @param fullDescription the description as written — the row detail.
  */
-public record WorkflowDefinitionRow(String id, String name, String description, String tags, Status status,
+public record WorkflowDefinitionRow(String id, String name, String namespace, String description, String tags, Status status,
                                     @Details String fullDescription)
         implements Identifiable {
 
@@ -38,6 +38,7 @@ public record WorkflowDefinitionRow(String id, String name, String description, 
      */
     public static WorkflowDefinitionRow of(WorkflowDefinition definition) {
         return new WorkflowDefinitionRow(definition.id(), definition.name(),
+                definition.namespace() == null ? "—" : definition.namespace(),
                 OneLine.of(definition.description()), tagsOf(definition), statusOf(definition), definition.description());
     }
 

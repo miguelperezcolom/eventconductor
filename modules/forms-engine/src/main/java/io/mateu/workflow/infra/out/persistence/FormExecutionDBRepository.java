@@ -98,7 +98,8 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 entity.getCreatedAt(),
                 entity.getEscalationLevel(),
                 entity.getEscalatedAt(),
-                entity.getRestricted()
+                entity.getRestricted(),
+                entity.getNamespace()
                 );
     }
 
@@ -126,6 +127,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         entity.setEscalationLevel(execution.escalationLevel());
         entity.setEscalatedAt(execution.escalatedAt());
         entity.setRestricted(execution.restricted());
+        entity.setNamespace(execution.namespace());
         formExecutionEntityRepository.save(entity);
         return execution.id();
     }
@@ -169,6 +171,14 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
             predicates.add(root.get("status").in(query.statuses().stream().map(Enum::name).toList()));
             if (permittedFormIds != null) {
                 predicates.add(root.get("formId").in(permittedFormIds));
+            }
+            if (caller.namespaces() != null) {
+                predicates.add(caller.namespaces().isEmpty() ? cb.isNull(root.get("namespace"))
+                        : cb.or(cb.isNull(root.get("namespace")), root.get("namespace").in(caller.namespaces())));
+            }
+            if (query.namespace() != null) {
+                predicates.add(TaskQuery.NO_NAMESPACE.equals(query.namespace()) ? cb.isNull(root.get("namespace"))
+                        : cb.equal(root.get("namespace"), query.namespace()));
             }
             var visible = visible(root, criteria, cb, caller);
             if (visible != null) {

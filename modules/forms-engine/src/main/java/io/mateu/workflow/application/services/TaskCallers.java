@@ -22,10 +22,20 @@ public class TaskCallers {
 
     final CallerResolver callerResolver;
     final Set<String> adminRoles;
+    /** Namespace isolation — the engine's workflow.security.namespaces.enabled, read here too for a standalone forms engine. */
+    final io.mateu.workflow.security.NamespacePolicy namespaces;
 
     public TaskCallers(CallerResolver callerResolver,
                        @Value("${forms.tasks.admin-roles:task-admin}") List<String> adminRoles) {
+        this(callerResolver, adminRoles, false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public TaskCallers(CallerResolver callerResolver,
+                       @Value("${forms.tasks.admin-roles:task-admin}") List<String> adminRoles,
+                       @Value("${workflow.security.namespaces.enabled:false}") boolean namespacesEnabled) {
         this.callerResolver = callerResolver;
+        this.namespaces = new io.mateu.workflow.security.NamespacePolicy(namespacesEnabled);
         this.adminRoles = adminRoles == null ? Set.of() : adminRoles.stream()
                 .filter(Objects::nonNull)
                 .map(String::trim)
@@ -53,6 +63,8 @@ public class TaskCallers {
                 : context == null ? null : context.subject();
         var roles = context == null ? List.<String>of() : context.roles();
         var admin = roles.stream().anyMatch(adminRoles::contains);
-        return TaskCaller.of(subject, roles, admin);
+        // The namespaces the caller is granted: from the context, never from the username asked about.
+        var visible = namespaces.visibleNamespaces(context).orElse(null);
+        return TaskCaller.of(subject, roles, admin).withNamespaces(visible);
     }
 }
