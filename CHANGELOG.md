@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.51.0] - 2026-12-16
 
 ### Added
 
@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`worker-remote` no longer brings Spring.** `spring-boot-autoconfigure` and `spring-context` are now optional dependencies of `worker-remote`. `spring-aspects`, which the root pom gives every module, is now optional in `worker-remote`, `worker-api`, `shared`, `definition-analysis` and `worker-grpc-api`. A Spring Boot worker already has Spring and is unaffected. A worker without Spring gets only `worker-api`, `shared`, Jackson and SLF4J.
 
 ### Fixed
+
+- **Admin console: the actions in a process's toolbar no longer show an error.** Cancel, pause, resume, retry and
+  restart ran, but the page then failed to redraw (an NPE in Mateu's `ReflectionFormFieldMapper`, on the diagram
+  field). They now answer the process loaded again, so the page is drawn as when it was opened.
+- **Admin console: creating a process with a business key in use says so.** No process was created and the page
+  showed "not found" without a word. Now the form reopens with *There is already a process with business key '…'
+  (id, status)*.
 
 - **A task no longer waits for the lease of a worker that has stopped.** When a long-polling worker stopped, the
   engine kept holding its `/activate` request until `waitMs` ran out (20 s by default): a servlet container does

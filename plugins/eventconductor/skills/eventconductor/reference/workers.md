@@ -172,7 +172,15 @@ eventconductor.worker.remote.concurrency=4
 `sse`/`websocket`/`grpc` fail at startup), `enabled`. At startup it logs
 `EventConductor remote worker serves [send@1, …] on topics [greetings]`. Prefer `eventconductor.worker.strict=true`
 there. Not carried over HTTP: the trace context, variables reported with a failure. Example:
-`examples/remote-worker` in the repo.
+`examples/remote-worker` in the repo. (`transport`: since 2.50 use `delivery=polling|sse|grpc`.)
+
+**A new worker service (2.51):** `mvn archetype:generate -DarchetypeGroupId=io.mateu.workflow
+-DarchetypeArtifactId=worker-archetype -DarchetypeVersion=2.51.0 -Dframework=spring-boot|java|micronaut|quarkus
+-Dtopic=greetings` (optionally `-DstepId -DstepVersion -Dhandler`), or *New → EventConductor Worker* in the IDE
+plugins. Without Spring, `RemoteWorkers.builder().config(map).registrations(list).build()` builds the same worker
+(`config` takes `eventconductor.worker.remote.*` keys, camelCase or environment-variable style). `worker-remote`
+no longer brings Spring; a Spring Boot worker gets it from its starter. A stopping worker ends its long-poll on the
+engine (2.51 engine), so the next task goes to a live worker at once.
 
 ### Kafka — `worker-kafka`
 

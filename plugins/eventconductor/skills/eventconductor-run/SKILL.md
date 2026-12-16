@@ -12,7 +12,7 @@ skip); the **app** gives the real transport, your handlers, persistence, UI.
 ## A. One workflow, no app — the local runner (2.49)
 
 ```bash
-java -jar eventconductor-runner-2.49.0.jar src/main/resources/workflows/greeting.ec.yaml \
+java -jar eventconductor-runner-2.51.0.jar src/main/resources/workflows/greeting.ec.yaml \
      --variables '{"name": "Ana"}' --config eventconductor-dev.properties
 ```
 - The jar is a release asset (`eventconductor-runner-<version>.jar` + `.sha256` on the GitHub release; built from
