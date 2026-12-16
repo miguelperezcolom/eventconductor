@@ -200,6 +200,10 @@ public class ProcessOperationsService {
         }
     }
 
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    NamespaceAccess namespaceAccess;
+
     /** Flow control of API starts; a provider so hand-built instances (tests) work without it. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
@@ -227,6 +231,7 @@ public class ProcessOperationsService {
 
         var definition = workflowDefinitionRepository.findById(definitionId)
                 .orElseThrow(() -> new UnknownWorkflowDefinitionException(definitionId));
+        if (namespaceAccess != null) namespaceAccess.refuseIfHidden(definitionId, caller, "start workflow '" + definitionId + "'");
         if (key != null) {
             var existing = processRepository.findByBusinessKey(key);
             // The existing run answers (200) unless the definition's businessKeyPolicy lets a new run take the
@@ -343,6 +348,24 @@ public class ProcessOperationsService {
     /** One page of the listing, as the admin console lists it — see {@link ProcessListingService}. */
     public ProcessSummaryPage list(ProcessListingFilter filter, int page, int size) {
         return listing.search(filter, page, size);
+    }
+
+    /**
+     * One page of the listing as this caller may see it: only the namespaces it is granted (with isolation on), and
+     * only {@code namespace} when one is asked for ({@code "-"}: the processes with none).
+     */
+    public ProcessSummaryPage list(ProcessListingFilter filter, int page, int size, AuthorizationContext caller, String namespace) {
+        return listing.search(narrowed(filter, caller, namespace), page, size);
+    }
+
+    /** The filter narrowed to the definitions the caller sees, and to {@code namespace} when one is asked for. */
+    public ProcessListingFilter narrowed(ProcessListingFilter filter, AuthorizationContext caller, String namespace) {
+        if (namespaceAccess == null) return filter;
+        var ids = namespaceAccess.narrow(filter.workflowDefinitionIds(), caller, namespace);
+        if (ids == filter.workflowDefinitionIds()) return filter;
+        return new ProcessListingFilter(filter.searchText(), filter.onlyErrors(), filter.workflowDefinitionId(),
+                filter.status(), filter.createdFrom(), filter.createdTo(), filter.businessKey(), ids,
+                filter.searchAttributes(), filter.topLevelOnly());
     }
 
     /** The ids of the definitions carrying {@code tag}, for a listing filter. */
@@ -738,6 +761,9 @@ public class ProcessOperationsService {
      * {@code workflow.security.flow-authorization.enabled}; a definition that is gone requires nothing.
      */
     private void authorize(String definitionId, AuthorizationContext caller, String what) {
+        if (namespaceAccess != null && definitionId != null) {
+            namespaceAccess.refuseIfHidden(definitionId, caller, what);
+        }
         if (!flowAuthorizationEnabled || definitionId == null) {
             return;
         }

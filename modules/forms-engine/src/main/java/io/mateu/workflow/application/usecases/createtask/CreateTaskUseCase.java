@@ -42,6 +42,7 @@ public class CreateTaskUseCase {
                 .processId(command.processId())
                 .stepId(command.stepId())
                 .stepExecutionId(command.stepExecutionId())
+                .namespace(command.namespace())
                 .status(assignment.assignee() == null ? FormExecutionStatus.PENDING : FormExecutionStatus.ASSIGNED)
                 .userId(assignment.assignee())
                 .variables(variables.stream()

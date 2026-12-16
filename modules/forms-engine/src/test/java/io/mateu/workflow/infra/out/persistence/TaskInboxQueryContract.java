@@ -40,7 +40,10 @@ abstract class TaskInboxQueryContract {
     static final TaskCaller CAROL = TaskCaller.of("carol", List.of("finance"), false);
     static final TaskCaller ERIN = TaskCaller.of("erin", List.of("/finance", "ops"), false);
     static final TaskCaller ADMIN = TaskCaller.of("root", List.of("task-admin"), true);
-    static final List<TaskCaller> CALLERS = List.of(ANONYMOUS, ALICE, BOB, CAROL, ERIN, ADMIN);
+    static final TaskCaller BILLING_ADMIN = TaskCaller.of("bea", List.of("task-admin"), true)
+            .withNamespaces(java.util.Set.of("billing"));
+    static final TaskCaller NO_NAMESPACES = TaskCaller.of("nina", List.of(), false).withNamespaces(java.util.Set.of());
+    static final List<TaskCaller> CALLERS = List.of(ANONYMOUS, ALICE, BOB, CAROL, ERIN, ADMIN, BILLING_ADMIN, NO_NAMESPACES);
 
     DataSource dataSource;
     AnnotationConfigApplicationContext context;
@@ -117,6 +120,18 @@ abstract class TaskInboxQueryContract {
     }
 
     @Test
+    void aCallerSeesTheTasksOfItsNamespacesAndTheOnesWithNoneAndTheFilterNarrowsToOne() {
+        save(task("t-billing").priority(20).createdAt(NOW.minusHours(6)).namespace("billing").restricted(false).build());
+        save(task("t-hr").priority(20).createdAt(NOW.minusHours(7)).namespace("hr").restricted(false).build());
+        assertThat(search(TaskQuery.open(), BILLING_ADMIN)).contains("t-billing").doesNotContain("t-hr").contains("t-open");
+        assertThat(search(TaskQuery.open(), NO_NAMESPACES)).doesNotContain("t-billing", "t-hr").contains("t-open");
+        assertThat(search(TaskQuery.open(), ADMIN)).contains("t-billing", "t-hr");
+        assertThat(search(TaskQuery.open().withNamespace("hr"), ADMIN)).containsExactly("t-hr");
+        assertThat(search(TaskQuery.open().withNamespace("hr"), BILLING_ADMIN)).isEmpty();
+        assertThat(search(TaskQuery.open().withNamespace("-"), ADMIN)).doesNotContain("t-billing", "t-hr").contains("t-open");
+    }
+
+    @Test
     void theSqlAnswersWhatTaskVisibilityAnswersForEveryCallerScopeAndOrder() {
         var queries = new ArrayList<TaskQuery>();
         for (var scope : TaskQuery.Scope.values()) {
@@ -134,6 +149,8 @@ abstract class TaskInboxQueryContract {
         queries.add(new TaskQuery(null, null, null, null, null, null, "bk-2", null, null, 0, 50));
         queries.add(new TaskQuery(null, null, null, null, null, null, null, "refund", null, 0, 50));
         queries.add(new TaskQuery(null, null, null, null, null, null, null, null, null, 1, 2));
+        queries.add(TaskQuery.open().withNamespace("billing"));
+        queries.add(TaskQuery.open().withNamespace("-"));
         for (var caller : CALLERS) {
             for (var query : queries) {
                 search(query, caller);

@@ -20,7 +20,25 @@ import java.util.stream.Collectors;
  *                and may claim or reassign every task, whoever it names — but still only on forms
  *                whose {@code requiredRoles}/{@code requiredScopes} they hold
  */
-public record TaskCaller(String subject, Set<String> groups, boolean admin) {
+public record TaskCaller(String subject, Set<String> groups, boolean admin, Set<String> namespaces) {
+
+    /** The shape before namespaces: every namespace. */
+    public TaskCaller(String subject, Set<String> groups, boolean admin) {
+        this(subject, groups, admin, null);
+    }
+
+    /**
+     * Whether the caller sees a task in {@code namespace}: a task with none is everyone's, and {@code namespaces}
+     * null — isolation off, a caller granted {@code namespace:*} — means every one.
+     */
+    public boolean seesNamespace(String namespace) {
+        return namespace == null || namespaces == null || namespaces.contains(namespace);
+    }
+
+    /** This caller restricted to {@code namespaces} (null for every one). */
+    public TaskCaller withNamespaces(Set<String> namespaces) {
+        return new TaskCaller(subject, groups, admin, namespaces);
+    }
 
     public TaskCaller {
         subject = subject == null || subject.isBlank() ? null : subject;
@@ -29,6 +47,7 @@ public record TaskCaller(String subject, Set<String> groups, boolean admin) {
                 .map(TaskCaller::groupName)
                 .filter(group -> !group.isEmpty())
                 .collect(Collectors.toUnmodifiableSet());
+        namespaces = namespaces == null ? null : Set.copyOf(namespaces);
     }
 
     /** Nobody: sees only the tasks that name nobody. */

@@ -35,7 +35,28 @@ public record TaskQuery(Scope scope,
                         String formId,
                         Sort sort,
                         int page,
-                        int size) {
+                        int size,
+                        String namespace) {
+
+    /** The shape before namespaces: no namespace filter. */
+    public TaskQuery(Scope scope, List<FormExecutionStatus> statuses, Integer minPriority, Boolean overdue,
+                     LocalDateTime dueBefore, String processId, String businessKey, String formId, Sort sort,
+                     int page, int size) {
+        this(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size, null);
+    }
+
+    /** "-" as the namespace filter: the tasks with none. */
+    public static final String NO_NAMESPACE = "-";
+
+    /** Whether a task in {@code taskNamespace} passes the namespace filter. */
+    public boolean matchesNamespace(String taskNamespace) {
+        if (namespace == null) return true;
+        return NO_NAMESPACE.equals(namespace) ? taskNamespace == null : namespace.equals(taskNamespace);
+    }
+
+    public TaskQuery withNamespace(String namespace) {
+        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size, namespace);
+    }
 
     public static final int DEFAULT_SIZE = 50;
     public static final int MAX_SIZE = 500;
@@ -86,6 +107,7 @@ public record TaskQuery(Scope scope,
         processId = blankToNull(processId);
         businessKey = blankToNull(businessKey);
         formId = blankToNull(formId);
+        namespace = blankToNull(namespace);
     }
 
     /** Every open task the caller may see, most urgent first. */
@@ -94,15 +116,15 @@ public record TaskQuery(Scope scope,
     }
 
     public TaskQuery withScope(Scope scope) {
-        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size);
+        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size, namespace);
     }
 
     public TaskQuery withStatuses(List<FormExecutionStatus> statuses) {
-        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size);
+        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size, namespace);
     }
 
     public TaskQuery withPage(int page, int size) {
-        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size);
+        return new TaskQuery(scope, statuses, minPriority, overdue, dueBefore, processId, businessKey, formId, sort, page, size, namespace);
     }
 
     private static String blankToNull(String text) {

@@ -341,6 +341,7 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                     .withBusinessKeyPolicy(definition.businessKeyPolicy())
 
                     .withGroups(definition.groups())
+                    .withNamespace(definition.namespace())
                     // The narrower constructor above declares ACTIVE: keep what the file says.
                     .withDeclaredStatus(definition.declaredStatus());
         }
@@ -424,7 +425,8 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                 .withStartPolicy(fromFile.startPolicy())
                 .withBusinessKeyPolicy(fromFile.businessKeyPolicy())
 
-                .withGroups(fromFile.groups());
+                .withGroups(fromFile.groups())
+                .withNamespace(fromFile.namespace());
     }
 
     /**

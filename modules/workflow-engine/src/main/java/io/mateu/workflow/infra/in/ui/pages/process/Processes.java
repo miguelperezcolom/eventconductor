@@ -78,7 +78,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     @Override
     public ListingData<ProcessRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         return processCrudAdapter.search(searchRequest.searchText(),
-                (ProcessFilters) searchRequest.filters(), searchRequest.pageable(), httpRequest);
+                (ProcessFilters) searchRequest.filters(), searchRequest.pageable(), httpRequest, callerResolver.current());
     }
 
     @Override

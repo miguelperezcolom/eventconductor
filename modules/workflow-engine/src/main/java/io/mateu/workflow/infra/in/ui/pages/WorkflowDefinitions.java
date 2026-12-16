@@ -38,6 +38,13 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
     final WorkflowDefinitionDetailView detailView;
     final WorkflowDefinitionRepository repository;
 
+    /** Namespaces: only the definitions the caller sees (workflow.security.namespaces.enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
     public CrudStore<WorkflowDefinition> store() {
         return repository;
     }
@@ -51,7 +58,11 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
     public ListingData<WorkflowDefinitionRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         var searchText = searchRequest.searchText();
         var pageable = searchRequest.pageable();
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        var caller = resolver == null ? null : resolver.current();
         var all = repository.findAll().stream()
+                .filter(wd -> access == null || access.lists(wd, caller, null))
                 .filter(wd -> searchText == null || searchText.isBlank()
                         || wd.searchableText().toLowerCase().contains(searchText.toLowerCase()))
                 .toList();
@@ -72,6 +83,11 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
     // Read-only detail: summarised fields, the list of steps and an inline read-only graph.
     @Override
     public Object view(String id, HttpRequest httpRequest) {
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null) {
+            var resolver = callers == null ? null : callers.getIfAvailable();
+            access.refuseIfHidden(id, resolver == null ? null : resolver.current(), "view workflow '" + id + "'");
+        }
         return detailView.load(id);
     }
 

@@ -68,7 +68,7 @@ class ProcessesTest {
     @Test
     void theAllMatchingButtonsCreateABatchFromTheFilterOnScreen() {
         var batches = mock(io.mateu.workflow.application.services.BatchOperationService.class);
-        var adapter = new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, null, null, null, null, null);
+        var adapter = new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, null, null, null, null, null, null);
         io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("ana", List.of(), List.of());
         var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("batches", batches);

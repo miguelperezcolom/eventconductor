@@ -197,6 +197,9 @@ public class ProcessRestController {
             @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @Parameter(description = "Only processes of this definition.") @RequestParam(value = "definitionId", required = false) String definitionId,
             @Parameter(description = "Only processes of the definitions carrying this tag (case-insensitive).") @RequestParam(value = "tag", required = false) String tag,
+            @Parameter(description = "Only processes in this namespace (their definition's); \"-\" for the ones with none."
+                    + " With workflow.security.namespaces.enabled the listing only ever holds the namespaces the caller is granted.")
+            @RequestParam(value = "namespace", required = false) String namespace,
             @Parameter(description = "Only processes in any of these statuses; repeat it or separate with commas.") @RequestParam(value = "status", required = false) List<String> status,
             @Parameter(description = "Created at or after: an ISO date-time, or a date (its first moment).") @RequestParam(value = "from", required = false) String from,
             @Parameter(description = "Created at or before: an ISO date-time, or a date (its last moment).") @RequestParam(value = "to", required = false) String to,
@@ -219,12 +222,13 @@ public class ProcessRestController {
         }
         InputLimits.checkIdentifier(definitionId, "definitionId");
         InputLimits.checkIdentifier(tag, "tag");
+        InputLimits.checkIdentifier(namespace, "namespace");
         InputLimits.checkIdentifier(businessKey, "businessKey");
         InputLimits.checkIdentifier(q, "q");
         var filter = new ProcessListingFilter(blankToNull(q), false, blankToNull(definitionId), statuses(status),
                 moment(from, "from", false), moment(to, "to", true), blankToNull(businessKey),
                 processes.definitionsTagged(blankToNull(tag)), attributeFilters(parameters, query));
-        return ProcessPage.of(processes.list(filter, page, size));
+        return ProcessPage.of(processes.list(filter, page, size, caller(), blankToNull(namespace)));
     }
 
     @GetMapping("/by-key")

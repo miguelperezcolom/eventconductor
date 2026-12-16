@@ -134,17 +134,44 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessListingService> processListing;
 
+    /** Namespaces: what the caller sees (workflow.security.namespaces.enabled) and the namespace filter. Optional. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    /** Who is calling, for the namespaces they see; optional. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
+    private io.mateu.workflow.security.AuthorizationContext caller() {
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        return resolver == null ? null : resolver.current();
+    }
+
+    /** Whether a process of this definition passes the caller's namespaces and the asked-for one. */
+    private boolean inNamespace(String definitionId, String namespace) {
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access == null) return true;
+        return access.policy().matches(caller(), access.namespaceOf(definitionId), namespace);
+    }
+
     /** The most processes one filtered call returns. */
     static final int MAX_PAGE_SIZE = 500;
 
     /** Every process, unfiltered — what the tool answered before it took filters. */
     public List<ProcessSummary> listProcesses() {
-        return listProcesses(null, null, null, null, null, null);
+        return listProcesses(null, null, null, null, null, null, null);
+    }
+
+    /** The shape before namespaces. */
+    public List<ProcessSummary> listProcesses(String workflowDefinitionId, String status, String tag, String query,
+                                              Integer page, Integer size) {
+        return listProcesses(workflowDefinitionId, status, tag, null, query, page, size);
     }
 
     @Tool(description = "List workflow processes with their ID, name, business key, status and completion"
-            + " percentage. With no argument it lists every process. Optional filters, all ANDed: workflowDefinitionId;"
-            + " status (comma-separated: RUNNING,ERROR); tag (processes of the definitions carrying it); query —"
+            + " percentage. With no argument it lists every process the caller may see. Optional filters, all ANDed:"
+            + " workflowDefinitionId; status (comma-separated: RUNNING,ERROR); tag (processes of the definitions carrying it);"
+            + " namespace (the definition's namespace; \"-\" for none); query —"
             + " search-attribute conditions joined by AND, e.g. customerId = \"C-9\" AND amount > 100 (operators ="
             + " > >= < <=; the attributes are the ones the definitions declare in searchAttributes). With a filter the"
             + " answer is one page, newest first: page (0-based) and size (default 100, at most 500).")
@@ -152,14 +179,17 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes of this definition") String workflowDefinitionId,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Comma-separated statuses") String status,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes of the definitions carrying this tag") String tag,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes in this namespace; \"-\" for none") String namespace,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Search-attribute conditions: name = value AND name > value") String query,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "0-based page") Integer page,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Page size, at most 500") Integer size) {
         var listing = processListing == null ? null : processListing.getIfAvailable();
-        var filtered = !isBlank(workflowDefinitionId) || !isBlank(status) || !isBlank(tag) || !isBlank(query);
+        var filtered = !isBlank(workflowDefinitionId) || !isBlank(status) || !isBlank(tag) || !isBlank(query)
+                || !isBlank(namespace);
         if (!filtered || listing == null) {
             log.info("Listing processes");
             return processRepository.findAll().stream()
+                    .filter(p -> inNamespace(p.getWorkflowDefinitionId(), namespace))
                     .map(p -> new ProcessSummary(
                             p.getId(), p.getName(), p.getBusinessKey(),
                             p.getStatus().name(), p.getCompletionPercentage(),
@@ -170,10 +200,17 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         log.info("Listing processes, definition={} status={} tag={} query={}", workflowDefinitionId, status, tag, query);
         InputLimits.checkIdentifier(workflowDefinitionId, "workflowDefinitionId");
         InputLimits.checkIdentifier(tag, "tag");
+        InputLimits.checkIdentifier(namespace, "namespace");
         var filter = new io.mateu.workflow.application.out.ProcessListingFilter(null, false,
                 isBlank(workflowDefinitionId) ? null : workflowDefinitionId.trim(), statusesOf(status), null, null, null,
                 listing.definitionsTagged(isBlank(tag) ? null : tag.trim()),
                 io.mateu.workflow.search.SearchQuery.parse(query));
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null) {
+            var ids = access.narrow(filter.workflowDefinitionIds(), caller(), isBlank(namespace) ? null : namespace.trim());
+            filter = new io.mateu.workflow.application.out.ProcessListingFilter(filter.searchText(), false,
+                    filter.workflowDefinitionId(), filter.status(), null, null, null, ids, filter.searchAttributes());
+        }
         var pageSize = size == null || size <= 0 ? 100 : Math.min(size, MAX_PAGE_SIZE);
         return listing.search(filter, page == null || page < 0 ? 0 : page, pageSize).content().stream()
                 .map(p -> new ProcessSummary(p.id(), p.name(), p.businessKey(), p.status().name(),
@@ -211,6 +248,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     public ProcessDetail getProcessDetails(String processId) {
         log.info("Getting process " + processId);
         Process process = processRepository.findById(processId)
+                .filter(p -> inNamespace(p.getWorkflowDefinitionId(), null))
                 .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
         var steps = stepExecutionRepository.findByProcess(process).stream()
                 .map(s -> new StepSummary(

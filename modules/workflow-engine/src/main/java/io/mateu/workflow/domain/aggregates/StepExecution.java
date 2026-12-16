@@ -36,6 +36,20 @@ import static io.mateu.core.infra.JsonSerializer.toJson;
 @Getter
 public final class StepExecution extends AggregateRoot implements Identifiable {
 
+    /**
+     * Every task this execution sends carries the namespace of its process (copied onto the step at creation, see
+     * {@link WorkflowDefinition#runtimeStep}): one place, rather than at each of the task's constructions.
+     */
+    @Override
+    public synchronized void send(io.mateu.workflow.ddd.DomainEvent event) {
+        if (event instanceof io.mateu.workflow.dtos.events.integration.TaskExecutionRequested task
+                && task.namespace() == null && stepJson != null && stepJson.contains("\"namespace\"")) {
+            var namespace = pojoFromJson(stepJson, Step.class).namespace();
+            if (namespace != null) event = task.withNamespace(namespace);
+        }
+        super.send(event);
+    }
+
     private String id;
     @HiddenInList
     private String processId;

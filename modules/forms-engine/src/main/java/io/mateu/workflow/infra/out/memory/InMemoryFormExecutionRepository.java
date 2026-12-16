@@ -59,6 +59,7 @@ public class InMemoryFormExecutionRepository implements FormExecutionRepository 
                 .filter(task -> query.processId() == null || query.processId().equals(task.processId()))
                 .filter(task -> query.businessKey() == null || query.businessKey().equals(task.businessKey()))
                 .filter(task -> query.formId() == null || query.formId().equals(task.formId()))
+                .filter(task -> query.matchesNamespace(task.namespace()))
                 .sorted(TaskInboxOrder.comparator(query.sort()))
                 .toList();
         var from = Math.min(matching.size(), query.page() * query.size());

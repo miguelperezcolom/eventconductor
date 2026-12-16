@@ -90,6 +90,13 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     /** What the graph fires, with {@code detail.processId}, when the operator asks to open a child run. */
     static final String OPEN_PROCESS_EVENT = "ec-open-process";
 
+    /** Namespaces: a process outside the caller's namespaces is not shown (workflow.security.namespaces.enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
     final io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
     final ProcessRepository processRepository;
     final StepExecutionRepository stepExecutionRepository;
@@ -300,6 +307,12 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     public Object load(String id, HttpRequest httpRequest) {
         this.id = id;
         Process process = processRepository.findById(id).orElse(processRepository.findByBusinessKey(id).orElse(null));
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null && process != null) {
+            var resolver = callers == null ? null : callers.getIfAvailable();
+            access.refuseIfHidden(process.getWorkflowDefinitionId(), resolver == null ? null : resolver.current(),
+                    "view process '" + process.getId() + "'");
+        }
         this.name = process.getName();
         this.processStatus = process.getStatus();
         this.hasSensitiveVariables = !io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process).isEmpty();

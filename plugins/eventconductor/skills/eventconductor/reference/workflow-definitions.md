@@ -17,6 +17,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `status` | `DRAFT` \| `ACTIVE` \| `DISABLED` \| `ARCHIVED` |
 | `steps` (required) | the step list |
 | `tags` | `[billing, "team:payments"]` — metadata, no new version; Processes page filters by tag |
+| `namespace` | `billing` — team/tenant grouping; processes and human tasks inherit it; listings filter by `namespace` (`-` = none); with `workflow.security.namespaces.enabled` callers see only granted namespaces (role/scope `namespace:<name>`, `namespace:*` = all; no namespace = global) |
 | `cronExpression` / `schedules` | Spring cron; `schedules: [{id?, cron, zone?, variables?}]` (or `cron.yaml` with `workflow:` per entry) |
 | `triggers` | `[{id?, destination, type, filter?, businessKey?, variables?, startPolicy?}]` domain events that start an instance (or `events.yaml` with `workflow:` per entry); or `{id, poll: {every, http, items?, itemId, cursor?, initial?, maxItems?}, filter?, businessKey?, variables?}` — a polling trigger, one instance per new item (`data` = the item; module `integration-polling`, guide polling-triggers); `poll.http` may name a connector `operation` + `input` (expanded on import; `items` reads the raw response) |
 | `syncInvocation` | `{enabled, onFailure: REPLY_IMMEDIATELY\|REPLY_AFTER_COMPENSATION, onLockBusy: WAIT\|FAIL, defaultDeadlineMs}` — needs a reachable `REPLY` |
