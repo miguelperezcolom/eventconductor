@@ -20,7 +20,7 @@ class ProcessesTest {
     private final CommandDispatcher commandDispatcher = mock(CommandDispatcher.class);
 
     private Processes page() {
-        return new Processes(null, commandDispatcher, null, null, null, null);
+        return new Processes(null, commandDispatcher, null, null, null, null, null);
     }
 
     private ProcessRow row(String id) {
@@ -73,7 +73,7 @@ class ProcessesTest {
         var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("batches", batches);
         var page = new Processes(adapter, commandDispatcher, null, null, caller,
-                beans.getBeanProvider(io.mateu.workflow.application.services.BatchOperationService.class));
+                beans.getBeanProvider(io.mateu.workflow.application.services.BatchOperationService.class), null);
         var state = new java.util.HashMap<String, Object>();
         state.put("workflowDefinitionId", "orders");
         state.put("status", "ERROR,CANCELLED");
@@ -105,5 +105,48 @@ class ProcessesTest {
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenThrow(new IllegalArgumentException("A batch operation needs a filter"));
         assertThat(page.retryAllMatching(request).text()).contains("needs a filter");
+    }
+
+    private Processes withProcesses(io.mateu.workflow.application.out.ProcessRepository repository) {
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("processes", repository);
+        return new Processes(null, commandDispatcher, null, null, null, null,
+                beans.getBeanProvider(io.mateu.workflow.application.out.ProcessRepository.class));
+    }
+
+    /** A creation the engine dropped because the key is taken says so, instead of landing on «not found». */
+    @Test
+    void aBusinessKeyAnotherProcessHoldsIsReportedAndNotNavigatedTo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        var holder = mock(io.mateu.workflow.domain.aggregates.Process.class);
+        org.mockito.Mockito.when(holder.getId()).thenReturn("p-old");
+        org.mockito.Mockito.when(holder.getStatus()).thenReturn(io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED);
+        org.mockito.Mockito.when(repository.findById("p-new")).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.when(repository.findByBusinessKey("ewfew")).thenReturn(java.util.Optional.of(holder));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> withProcesses(repository).requireCreated("p-new", "ewfew"))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("business key 'ewfew'")
+                .hasMessageContaining("p-old")
+                .hasMessageContaining("CANCELLED");
+    }
+
+    @Test
+    void aCreatedProcessIsNavigatedTo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(repository.findById("p-new"))
+                .thenReturn(java.util.Optional.of(mock(io.mateu.workflow.domain.aggregates.Process.class)));
+
+        withProcesses(repository).requireCreated("p-new", "ewfew");
+    }
+
+    @Test
+    void aProcessNotCreatedForAnotherReasonIsReportedToo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(repository.findById("p-new")).thenReturn(java.util.Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> withProcesses(repository).requireCreated("p-new", null))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("did not create");
     }
 }
