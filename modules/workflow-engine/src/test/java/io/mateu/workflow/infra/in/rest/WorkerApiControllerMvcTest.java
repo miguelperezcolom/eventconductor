@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -132,6 +133,55 @@ class WorkerApiControllerMvcTest {
         assertThat(task.path("leaseToken").asText()).isNotBlank();
         var deadline = Instant.parse(task.path("deadline").asText());
         assertThat(deadline).isBetween(Instant.now().plusSeconds(20), Instant.now().plusSeconds(31));
+    }
+
+    @Test
+    void aStoppingWorkerEndsItsLongPollSoTheNextTaskGoesToALiveOne() throws Exception {
+        // w1's long-poll is held by the engine; the worker then stops without reading it.
+        var held = mvc.perform(post("/workflow/api/workers/activate").contentType("application/json")
+                .header("X-Api-Key", WORKER_KEY).content("{\"workerId\": \"w1\", \"topics\": [\"payments\"],"
+                        + " \"leaseMs\": 30000, \"waitMs\": 20000}")).andReturn();
+        assertThat(held.getRequest().isAsyncStarted()).isTrue();
+        await().atMost(Duration.ofSeconds(2)).until(() -> waiters.waitingCount() == 1);
+
+        var deactivated = call("/deactivate", WORKER_KEY, "{\"workerId\": \"w1\"}");
+        assertThat(deactivated.getResponse().getStatus()).isEqualTo(200);
+        assertThat(json(deactivated).path("ended").asInt()).isEqualTo(1);
+        var answer = (WorkerApiController.Activation) held.getAsyncResult(2_000);
+        assertThat(answer.tasks()).isEmpty();
+        assertThat(waiters.waitingCount()).isZero();
+
+        // A task queued now is not leased to w1's dead request: the next worker gets it at once.
+        dispatch("se-after-stop", 1);
+        var tasks = activate(WORKER_KEY, "w2", 1_000).path("tasks");
+        assertThat(tasks).hasSize(1);
+        assertThat(tasks.get(0).path("id").asText()).isEqualTo("se-after-stop");
+        assertThat(tasks.get(0).path("delivery").asInt()).isEqualTo(1);
+
+        assertThat(json(call("/deactivate", WORKER_KEY, "{\"workerId\": \"nobody\"}")).path("ended").asInt()).isZero();
+        assertThat(call("/deactivate", WORKER_KEY, "{}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/deactivate", null, "{\"workerId\": \"w1\"}").getResponse().getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void aTaskGivenBackGoesToTheNextWorkerAtOnceAndOnlyWithItsLeaseToken() throws Exception {
+        dispatch("se-back", 1);
+        var task = activate(WORKER_KEY, "w1", 1_000).path("tasks").get(0);
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY, "{\"leaseToken\": \"not-the-token\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(activate(WORKER_KEY, "w2", 0).path("tasks")).as("still w1's").isEmpty();
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY,
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\"}").getResponse().getStatus()).isEqualTo(204);
+        var again = activate(WORKER_KEY, "w2", 1_000).path("tasks");
+        assertThat(again).hasSize(1);
+        assertThat(again.get(0).path("id").asText()).isEqualTo("se-back");
+        assertThat(again.get(0).path("delivery").asInt()).isEqualTo(2);
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY, "{}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/gone/release", WORKER_KEY, "{\"leaseToken\": \"x\"}").getResponse().getStatus())
+                .isEqualTo(204);
     }
 
     @Test

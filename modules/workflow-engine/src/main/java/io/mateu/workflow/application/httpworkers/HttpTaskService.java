@@ -228,6 +228,14 @@ public class HttpTaskService implements AutoCloseable {
         }
     }
 
+    /**
+     * A worker gives back a task it will not run (it is stopping): the lease ends now, not when it expires, and
+     * the next worker that asks gets it. A lease token that is no longer the task's changes nothing.
+     */
+    public void release(String id, String leaseToken) {
+        queue.release(id, leaseToken);
+    }
+
     /** The worker finished the task: its output variables go to the engine. */
     public void complete(String id, Integer attempt, Map<String, Object> variables) {
         var task = answerable(id, attempt);

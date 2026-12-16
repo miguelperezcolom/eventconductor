@@ -187,11 +187,16 @@ class Worker:
     def stop(self, grace: Optional[float] = None) -> None:
         """Stops asking for tasks and waits up to ``grace`` seconds for the running ones to finish.
 
-        A long-poll already under way is let finish (up to ``wait_ms``); tasks it brings are run.
+        A long-poll under way is ended on the engine (2.51+; an older engine lets it run up to ``wait_ms``);
+        tasks it brings are run.
         """
         self._stopping.set()
         with self._lock:
             self._lock.notify_all()
+        try:
+            self.client.deactivate(self.worker_id)
+        except Exception as error:  # noqa: BLE001 - best effort: an older engine, or an unreachable one
+            log.debug("Could not deactivate worker %s on the engine: %s", self.worker_id, error)
         deadline = time.monotonic() + (self.shutdown_grace if grace is None else grace)
         for thread in self._threads:
             if thread.name == "ec-poller":
@@ -251,7 +256,12 @@ class Worker:
     def _dispatch(self, task: Task) -> None:
         executor = self._executor
         if executor is None:
-            log.warning("Task %s arrived after shutdown; its lease will expire and it will be redelivered", task.id)
+            try:
+                self.client.release(task.id, task.lease_token)
+                log.info("Task %s arrived after shutdown; given back to the engine", task.id)
+            except Exception as error:  # noqa: BLE001 - its lease expires instead
+                log.warning("Task %s arrived after shutdown (%s); its lease will expire and it will be redelivered",
+                            task.id, error)
             return
         with self._lock:
             self._in_flight[task.id] = _InFlight(task, time.monotonic() + self.heartbeat_every)

@@ -43,7 +43,8 @@ import java.util.function.BiFunction;
  *       that never gets through leaves the task to its lease, which expires and redelivers it.</li>
  *   <li><b>Engine down</b>: receiving is retried with exponential back-off and jitter; the worker logs when
  *       it loses and regains the engine, not every attempt.</li>
- *   <li><b>Shutdown</b> ({@link #stop()}): stops asking, lets running tasks finish for up to
+ *   <li><b>Shutdown</b> ({@link #stop()}): ends its long-poll on the engine (2.51), gives back what arrives
+ *       after that, lets running tasks finish for up to
  *       {@code shutdownGrace} (still heartbeating them), then interrupts what is left — their leases expire
  *       and the engine hands them to another worker.</li>
  * </ul>
@@ -95,6 +96,8 @@ public final class RemoteWorker {
     private volatile boolean engineDown;
     /** Past the shutdown grace: whatever the interrupted tasks would still report is not sent. */
     private volatile boolean abandoning;
+    /** The poller is inside {@code transport.receive}: there is a long-poll for the engine to end. */
+    private volatile boolean receiving;
     private volatile CountDownLatch stopping = new CountDownLatch(0);
     private Thread poller;
     private ExecutorService tasks;
@@ -158,6 +161,17 @@ public final class RemoteWorker {
             running = false;
             stopping.countDown();
             pollerThread = poller;
+        }
+        // The engine is holding our long-poll: end it there, or it may lease a task to a request this worker no
+        // longer reads, and that task waits for its lease to expire. The poller gets an empty answer (or what was
+        // leased in the same instant, which it runs) and leaves; interrupting it is the fallback.
+        try {
+            if (receiving) {
+                transport.deactivate();
+                join(pollerThread, Duration.ofSeconds(2));
+            }
+        } catch (RemoteTransportException | RuntimeException e) {
+            log.debug("Could not deactivate worker '{}' on the engine: {}", settings.workerId(), e.toString());
         }
         pollerThread.interrupt();
         join(pollerThread, Duration.ofSeconds(5));
@@ -226,11 +240,14 @@ public final class RemoteWorker {
             room = 1 + slots.drainPermits();
             List<RemoteTask> received;
             try {
+                receiving = true;
                 received = transport.receive(settings.topics(), room, settings.lease(), settings.pollWait());
             } catch (InterruptedException e) {
+                receiving = false;
                 slots.release(room);
                 return;
             } catch (RemoteTransportException | RuntimeException e) {
+                receiving = false;
                 slots.release(room);
                 if (!running) {
                     return;
@@ -244,6 +261,7 @@ public final class RemoteWorker {
                 }
                 continue;
             }
+            receiving = false;
             if (engineDown) {
                 engineDown = false;
                 log.info("Remote worker '{}' reached the engine again ({}) after {} failed attempt(s)",
@@ -252,9 +270,10 @@ public final class RemoteWorker {
             failures = 0;
             var accepted = Math.min(received.size(), room);
             if (received.size() > room) {
-                // A transport must not hand out more than asked; the extra are left to their leases.
-                log.warn("The transport returned {} task(s) for {} free slot(s); the extra are left to expire",
+                // A transport must not hand out more than asked; the extra are given back.
+                log.warn("The transport returned {} task(s) for {} free slot(s); the extra are given back",
                         received.size(), room);
+                received.subList(room, received.size()).forEach(this::giveBack);
             }
             slots.release(room - accepted);
             for (var i = 0; i < accepted; i++) {
@@ -306,11 +325,21 @@ public final class RemoteWorker {
         try {
             tasks.execute(() -> run(entry));
         } catch (RuntimeException rejected) {
-            // Stopping: the lease expires and the task is redelivered.
+            // Stopping: given back, so the engine hands it to another worker now.
             inFlight.remove(task.id(), entry);
             slots.release();
-            log.info("Task {} arrived while stopping; its lease will expire and the engine will redeliver it",
-                    task.describe());
+            log.info("Task {} arrived while stopping; it is given back to the engine", task.describe());
+            giveBack(task);
+        }
+    }
+
+    /** A task this worker will not run: back to the engine, or, if that fails, left to its lease. */
+    private void giveBack(RemoteTask task) {
+        try {
+            transport.release(task);
+        } catch (RemoteTransportException | RuntimeException e) {
+            log.info("Could not give back task {} ({}); its lease will expire and the engine will redeliver it",
+                    task.describe(), e.getMessage());
         }
     }
 

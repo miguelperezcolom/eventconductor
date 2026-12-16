@@ -77,6 +77,8 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
     }
 
     @LocalServerPort int port;
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.context.ApplicationContext engineContext;
 
     private final List<AutoCloseable> closing = new ArrayList<>();
 
@@ -87,7 +89,7 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
         }
     }
 
-    private ConfigurableApplicationContext remoteWorker(String url) {
+    private ConfigurableApplicationContext remoteWorker(String url, String... more) {
         var context = new SpringApplicationBuilder(RemoteWorkerApplication.class)
                 .web(WebApplicationType.NONE)
                 .properties(
@@ -99,6 +101,7 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
                         "eventconductor.worker.remote.backoff-initial=100ms",
                         "eventconductor.worker.remote.backoff-max=500ms",
                         "eventconductor.worker.remote.shutdown-grace=2s")
+                .properties(more)
                 .run();
         closing.add(context);
         return context;
@@ -118,6 +121,29 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
         var shipped = worker.received().stream().filter(r -> r.stepId().equals("ship")).findFirst().orElseThrow();
         assertThat(shipped.variables()).contains(new Variable("chargeId", "ch-42"), new Variable("cents", "4200"));
         assertThat(worker.invocationsOf("charge")).as("the embedded worker never saw the remote step").isZero();
+    }
+
+    /**
+     * A worker that stops while the engine holds its long-poll: before 2.51 the next task was leased to that dead
+     * request and waited for the lease (here 60 s) to expire. Now the worker ends the poll as it stops, and the
+     * worker that comes next gets the task at once.
+     */
+    @Test
+    void aTaskQueuedAfterAWorkerStoppedGoesToTheNextWorkerNotToTheStoppedOnesLongPoll() {
+        worker.on("ship", TestWorker.succeed());
+        RemoteWorkerApplication.behaviour = input -> new ChargeOut("ch-" + input.amount(), 1);
+        var long_ = new String[]{"eventconductor.worker.remote.wait=20s", "eventconductor.worker.remote.lease=60s"};
+        var first = remoteWorker("http://localhost:" + port, long_);
+        var waiters = engineContext.getBean(io.mateu.workflow.application.httpworkers.HttpTaskWaiters.class);
+        await().atMost(Duration.ofSeconds(5)).until(() -> waiters.waitingCount() == 1);
+        first.close();
+        await("its long-poll ended on the engine").atMost(Duration.ofSeconds(1)).until(() -> waiters.waitingCount() == 0);
+
+        remoteWorker("http://localhost:" + port, long_);
+        await().atMost(Duration.ofSeconds(5)).until(() -> waiters.waitingCount() == 1);
+        createProcess("http-worker", "rw-stop", new Variable("amount", "3"));
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> process("rw-stop").getStatus() == ProcessStatus.COMPLETED);
     }
 
     @Test

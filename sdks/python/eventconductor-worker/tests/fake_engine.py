@@ -37,6 +37,9 @@ class FakeEngine:
     injected: List[Dict[str, Any]] = field(default_factory=list)
     heartbeats: List[Dict[str, Any]] = field(default_factory=list)
     activations: List[Dict[str, Any]] = field(default_factory=list)
+    deactivated: List[str] = field(default_factory=list)
+    released: List[Dict[str, Any]] = field(default_factory=list)
+    max_wait_ms: int = 2_000
     unavailable_replies: int = 0  # the next N replies answer 503
     overloaded_activations: int = 0  # the next N activations answer 429
 
@@ -116,10 +119,21 @@ class FakeEngine:
     def handle(self, path: str, body: Dict[str, Any]):
         if path == API + "/activate":
             return self._activate(body)
+        if path == API + "/deactivate":
+            with self.lock:
+                self.deactivated.append(body["workerId"])
+                self.lock.notify_all()
+            return 200, {"ended": 1}
         parts = path[len(API) + len("/tasks/"):].split("/")
         task_id, action = parts[0], parts[1]
         with self.lock:
             task = self.tasks.get(task_id)
+            if action == "release":
+                self.released.append({"id": task_id, **body})
+                if task is not None and body.get("leaseToken") == task.lease_token:
+                    task.lease_until = 0.0
+                    self.lock.notify_all()
+                return 204, None
             if action == "heartbeat":
                 self.heartbeats.append({"id": task_id, **body})
                 if task is None:
@@ -155,8 +169,11 @@ class FakeEngine:
             if self.overloaded_activations > 0:
                 self.overloaded_activations -= 1
                 return 429, {"reason": "OVERLOADED", "detail": "too many"}
-            deadline = time.monotonic() + min(body.get("waitMs", 0), 2_000) / 1000.0
+            deadline = time.monotonic() + min(body.get("waitMs", 0), self.max_wait_ms) / 1000.0
+            ended = len(self.deactivated)
             while True:
+                if len(self.deactivated) > ended and self.deactivated[-1] == body["workerId"]:
+                    return 200, {"tasks": []}
                 now = time.monotonic()
                 free = [t for t in self.tasks.values()
                         if t.topic in body["topics"] and not t.cancelled and t.lease_until <= now]

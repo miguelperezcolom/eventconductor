@@ -115,6 +115,32 @@ public class HttpTaskWaiters {
         return future;
     }
 
+    /**
+     * The worker is stopping: its activations waiting here end now, empty, instead of at their deadline. Until
+     * then the dispatcher would lease a new task to a request nobody reads any more (a servlet container does
+     * not notice that the caller hung up), and that task would wait for its lease to expire.
+     *
+     * @return how many activations ended
+     */
+    public int deactivate(String workerId) {
+        var ended = 0;
+        for (var waiter : waiters) {
+            if (waiter.workerId.equals(workerId) && waiter.future.complete(List.of())) {
+                ended++;
+            }
+        }
+        if (ended > 0) {
+            signal.raise(); // the dispatcher drops them from the queue
+        }
+        return ended;
+    }
+
+    /** A task given back by its worker: offered to the waiting workers at once. */
+    public void giveBack(String taskId, String leaseToken) {
+        service.release(taskId, leaseToken);
+        signal.raise();
+    }
+
     private void loop() {
         while (running) {
             try {

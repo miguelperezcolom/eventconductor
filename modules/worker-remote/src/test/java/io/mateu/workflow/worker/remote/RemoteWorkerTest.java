@@ -57,6 +57,11 @@ class RemoteWorkerTest {
         final AtomicBoolean closed = new AtomicBoolean();
         volatile CancellationListener listener;
         volatile boolean overDeliver;
+        /** Like a long-poll the engine holds: receive waits until deactivate, then answers {@code onDeactivate}. */
+        volatile boolean holdUntilDeactivated;
+        final List<RemoteTask> onDeactivate = new CopyOnWriteArrayList<>();
+        final CountDownLatch deactivated = new CountDownLatch(1);
+        final List<String> released = new CopyOnWriteArrayList<>();
 
         @Override
         public void start(CancellationListener cancellations) {
@@ -67,6 +72,13 @@ class RemoteWorkerTest {
         public List<RemoteTask> receive(List<String> topics, int max, Duration lease, Duration wait)
                 throws RemoteTransportException, InterruptedException {
             asked.add(max);
+            if (holdUntilDeactivated) {
+                if (deactivated.await(wait.toMillis(), TimeUnit.MILLISECONDS)) {
+                    holdUntilDeactivated = false;
+                    return new ArrayList<>(onDeactivate);
+                }
+                return List.of();
+            }
             if (receiveFailures.get() > 0) {
                 receiveFailures.decrementAndGet();
                 throw receiveError;
@@ -112,6 +124,16 @@ class RemoteWorkerTest {
                 throw extendError;
             }
             return lease.apply(task);
+        }
+
+        @Override
+        public void deactivate() {
+            deactivated.countDown();
+        }
+
+        @Override
+        public void release(RemoteTask task) {
+            released.add(task.id());
         }
 
         @Override
@@ -218,13 +240,14 @@ class RemoteWorkerTest {
     }
 
     @Test
-    void extraTasksATransportShouldNotHaveSentAreLeftToTheirLeases() {
+    void extraTasksATransportShouldNotHaveSentAreGivenBack() {
         transport.overDeliver = true;
         var worker = worker((input, context) -> new Out("ok"), settings(1, null, Duration.ofSeconds(5)));
         transport.pending.addAll(List.of(task("a"), task("b")));
         await().atMost(Duration.ofSeconds(5)).until(() -> transport.completed.size() == 1);
         assertThat(transport.completed).containsKey("a");
         assertThat(worker.inFlight()).isZero();
+        assertThat(transport.released).containsExactly("b");
     }
 
     @Test
@@ -383,6 +406,39 @@ class RemoteWorkerTest {
         assertThat(transport.completed).isEmpty();
         assertThat(transport.failed).as("an unfinished task is not acknowledged, not even as a failure").isEmpty();
         assertThat(transport.replies.get()).isZero();
+    }
+
+    @Test
+    void stoppingEndsTheLongPollOnTheEngineAndRunsWhatItWasHandedInTheSameInstant() {
+        var settings = new RemoteWorker.Settings("w-test", List.of("greetings"), 2, Duration.ofSeconds(20),
+                Duration.ofSeconds(3), null, Duration.ofMillis(10), Duration.ofMillis(40), 3, Duration.ofSeconds(5));
+        transport.holdUntilDeactivated = true;
+        transport.onDeactivate.add(task("last-minute"));
+        var worker = worker((input, context) -> new Out("Hello, " + input.name()), settings);
+        await().atMost(Duration.ofSeconds(2)).until(() -> transport.asked.size() == 1);
+
+        var started = System.nanoTime();
+        worker.stop();
+
+        assertThat(transport.deactivated.getCount()).as("the engine was told").isZero();
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).as("not the 20 s wait").isLessThan(3_000);
+        assertThat(transport.completed).as("leased just before: run, not left to its lease").containsKey("last-minute");
+        assertThat(transport.released).isEmpty();
+    }
+
+    @Test
+    void aBusyWorkerHasNoLongPollToEndAndStopsAtOnce() {
+        var release = new CountDownLatch(1);
+        var worker = worker((input, context) -> {
+            release.await(5, TimeUnit.SECONDS);
+            return new Out("ok");
+        }, settings(1, null, Duration.ofSeconds(5)));
+        transport.pending.add(task("busy"));
+        await().atMost(Duration.ofSeconds(2)).until(() -> worker.inFlight() == 1);
+        release.countDown();
+        worker.stop();
+        assertThat(transport.deactivated.getCount()).as("no request open: nothing to end").isOne();
+        assertThat(transport.completed).containsKey("busy");
     }
 
     @Test
