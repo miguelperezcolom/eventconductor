@@ -1,10 +1,10 @@
-const ge = (t) => (e, s) => {
+const ye = (t) => (e, s) => {
   s !== void 0 ? s.addInitializer(() => {
     customElements.define(t, e);
   }) : customElements.define(t, e);
 };
 const N = globalThis, j = N.ShadowRoot && (N.ShadyCSS === void 0 || N.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype, V = /* @__PURE__ */ Symbol(), K = /* @__PURE__ */ new WeakMap();
-let he = class {
+let pe = class {
   constructor(e, s, i) {
     if (this._$cssResult$ = !0, i !== V) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");
     this.cssText = e, this.t = s;
@@ -22,14 +22,14 @@ let he = class {
     return this.cssText;
   }
 };
-const ye = (t) => new he(typeof t == "string" ? t : t + "", void 0, V), pe = (t, ...e) => {
+const _e = (t) => new pe(typeof t == "string" ? t : t + "", void 0, V), ue = (t, ...e) => {
   const s = t.length === 1 ? t[0] : e.reduce((i, r, o) => i + ((n) => {
     if (n._$cssResult$ === !0) return n.cssText;
     if (typeof n == "number") return n;
     throw Error("Value passed to 'css' function must be a 'css' function result: " + n + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
   })(r) + t[o + 1], t[0]);
-  return new he(s, t, V);
-}, _e = (t, e) => {
+  return new pe(s, t, V);
+}, we = (t, e) => {
   if (j) t.adoptedStyleSheets = e.map((s) => s instanceof CSSStyleSheet ? s : s.styleSheet);
   else for (const s of e) {
     const i = document.createElement("style"), r = N.litNonce;
@@ -38,12 +38,12 @@ const ye = (t) => new he(typeof t == "string" ? t : t + "", void 0, V), pe = (t,
 }, Z = j ? (t) => t : (t) => t instanceof CSSStyleSheet ? ((e) => {
   let s = "";
   for (const i of e.cssRules) s += i.cssText;
-  return ye(s);
+  return _e(s);
 })(t) : t;
-const { is: we, defineProperty: xe, getOwnPropertyDescriptor: Ae, getOwnPropertyNames: Ee, getOwnPropertySymbols: Se, getPrototypeOf: Pe } = Object, D = globalThis, X = D.trustedTypes, ke = X ? X.emptyScript : "", Oe = D.reactiveElementPolyfillSupport, P = (t, e) => t, H = { toAttribute(t, e) {
+const { is: xe, defineProperty: Ae, getOwnPropertyDescriptor: Ee, getOwnPropertyNames: Se, getOwnPropertySymbols: Pe, getPrototypeOf: ke } = Object, z = globalThis, X = z.trustedTypes, Oe = X ? X.emptyScript : "", Te = z.reactiveElementPolyfillSupport, P = (t, e) => t, H = { toAttribute(t, e) {
   switch (e) {
     case Boolean:
-      t = t ? ke : null;
+      t = t ? Oe : null;
       break;
     case Object:
     case Array:
@@ -68,8 +68,8 @@ const { is: we, defineProperty: xe, getOwnPropertyDescriptor: Ae, getOwnProperty
       }
   }
   return s;
-} }, W = (t, e) => !we(t, e), Q = { attribute: !0, type: String, converter: H, reflect: !1, useDefault: !1, hasChanged: W };
-Symbol.metadata ??= /* @__PURE__ */ Symbol("metadata"), D.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
+} }, W = (t, e) => !xe(t, e), Q = { attribute: !0, type: String, converter: H, reflect: !1, useDefault: !1, hasChanged: W };
+Symbol.metadata ??= /* @__PURE__ */ Symbol("metadata"), z.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
 let w = class extends HTMLElement {
   static addInitializer(e) {
     this._$Ei(), (this.l ??= []).push(e);
@@ -80,11 +80,11 @@ let w = class extends HTMLElement {
   static createProperty(e, s = Q) {
     if (s.state && (s.attribute = !1), this._$Ei(), this.prototype.hasOwnProperty(e) && ((s = Object.create(s)).wrapped = !0), this.elementProperties.set(e, s), !s.noAccessor) {
       const i = /* @__PURE__ */ Symbol(), r = this.getPropertyDescriptor(e, i, s);
-      r !== void 0 && xe(this.prototype, e, r);
+      r !== void 0 && Ae(this.prototype, e, r);
     }
   }
   static getPropertyDescriptor(e, s, i) {
-    const { get: r, set: o } = Ae(this.prototype, e) ?? { get() {
+    const { get: r, set: o } = Ee(this.prototype, e) ?? { get() {
       return this[s];
     }, set(n) {
       this[s] = n;
@@ -99,13 +99,13 @@ let w = class extends HTMLElement {
   }
   static _$Ei() {
     if (this.hasOwnProperty(P("elementProperties"))) return;
-    const e = Pe(this);
+    const e = ke(this);
     e.finalize(), e.l !== void 0 && (this.l = [...e.l]), this.elementProperties = new Map(e.elementProperties);
   }
   static finalize() {
     if (this.hasOwnProperty(P("finalized"))) return;
     if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(P("properties"))) {
-      const s = this.properties, i = [...Ee(s), ...Se(s)];
+      const s = this.properties, i = [...Se(s), ...Pe(s)];
       for (const r of i) this.createProperty(r, s[r]);
     }
     const e = this[Symbol.metadata];
@@ -151,7 +151,7 @@ let w = class extends HTMLElement {
   }
   createRenderRoot() {
     const e = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
-    return _e(e, this.constructor.elementStyles), e;
+    return we(e, this.constructor.elementStyles), e;
   }
   connectedCallback() {
     this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(!0), this._$EO?.forEach((e) => e.hostConnected?.());
@@ -251,8 +251,8 @@ let w = class extends HTMLElement {
   firstUpdated(e) {
   }
 };
-w.elementStyles = [], w.shadowRootOptions = { mode: "open" }, w[P("elementProperties")] = /* @__PURE__ */ new Map(), w[P("finalized")] = /* @__PURE__ */ new Map(), Oe?.({ ReactiveElement: w }), (D.reactiveElementVersions ??= []).push("2.1.2");
-const Te = { attribute: !0, type: String, converter: H, reflect: !1, hasChanged: W }, Ce = (t = Te, e, s) => {
+w.elementStyles = [], w.shadowRootOptions = { mode: "open" }, w[P("elementProperties")] = /* @__PURE__ */ new Map(), w[P("finalized")] = /* @__PURE__ */ new Map(), Te?.({ ReactiveElement: w }), (z.reactiveElementVersions ??= []).push("2.1.2");
+const Ce = { attribute: !0, type: String, converter: H, reflect: !1, hasChanged: W }, Re = (t = Ce, e, s) => {
   const { kind: i, metadata: r } = s;
   let o = globalThis.litPropertyMetadata.get(r);
   if (o === void 0 && globalThis.litPropertyMetadata.set(r, o = /* @__PURE__ */ new Map()), i === "setter" && ((t = Object.create(t)).wrapped = !0), o.set(s.name, t), i === "accessor") {
@@ -273,19 +273,19 @@ const Te = { attribute: !0, type: String, converter: H, reflect: !1, hasChanged:
   }
   throw Error("Unsupported decorator location: " + i);
 };
-function F(t) {
-  return (e, s) => typeof s == "object" ? Ce(t, e, s) : ((i, r, o) => {
+function R(t) {
+  return (e, s) => typeof s == "object" ? Re(t, e, s) : ((i, r, o) => {
     const n = r.hasOwnProperty(o);
     return r.constructor.createProperty(o, i), n ? Object.getOwnPropertyDescriptor(r, o) : void 0;
   })(t, e, s);
 }
-function L(t) {
-  return F({ ...t, state: !0, attribute: !1 });
+function D(t) {
+  return R({ ...t, state: !0, attribute: !1 });
 }
-const Y = globalThis, ee = (t) => t, z = Y.trustedTypes, te = z ? z.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, ue = "$lit$", $ = `lit$${Math.random().toFixed(9).slice(2)}$`, me = "?" + $, Fe = `<${me}>`, _ = document, O = () => _.createComment(""), T = (t) => t === null || typeof t != "object" && typeof t != "function", J = Array.isArray, Ue = (t) => J(t) || typeof t?.[Symbol.iterator] == "function", B = `[ 	
+const Y = globalThis, ee = (t) => t, q = Y.trustedTypes, te = q ? q.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, me = "$lit$", $ = `lit$${Math.random().toFixed(9).slice(2)}$`, ve = "?" + $, Fe = `<${ve}>`, _ = document, O = () => _.createComment(""), T = (t) => t === null || typeof t != "object" && typeof t != "function", J = Array.isArray, Ue = (t) => J(t) || typeof t?.[Symbol.iterator] == "function", B = `[ 	
 \f\r]`, E = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, ie = /-->/g, se = />/g, g = RegExp(`>|${B}(?:([^\\s"'>=/]+)(${B}*=${B}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`, "g"), re = /'/g, oe = /"/g, ve = /^(?:script|style|textarea|title)$/i, be = (t) => (e, ...s) => ({ _$litType$: t, strings: e, values: s }), a = be(1), U = be(2), x = /* @__PURE__ */ Symbol.for("lit-noChange"), c = /* @__PURE__ */ Symbol.for("lit-nothing"), ne = /* @__PURE__ */ new WeakMap(), y = _.createTreeWalker(_, 129);
-function fe(t, e) {
+\f\r"'\`<>=]|("|')|))|$)`, "g"), re = /'/g, oe = /"/g, be = /^(?:script|style|textarea|title)$/i, fe = (t) => (e, ...s) => ({ _$litType$: t, strings: e, values: s }), a = fe(1), F = fe(2), x = /* @__PURE__ */ Symbol.for("lit-noChange"), c = /* @__PURE__ */ Symbol.for("lit-nothing"), ne = /* @__PURE__ */ new WeakMap(), y = _.createTreeWalker(_, 129);
+function $e(t, e) {
   if (!J(t) || !t.hasOwnProperty("raw")) throw Error("invalid template strings array");
   return te !== void 0 ? te.createHTML(e) : e;
 }
@@ -295,11 +295,11 @@ const Me = (t, e) => {
   for (let d = 0; d < s; d++) {
     const l = t[d];
     let p, u, h = -1, v = 0;
-    for (; v < l.length && (n.lastIndex = v, u = n.exec(l), u !== null); ) v = n.lastIndex, n === E ? u[1] === "!--" ? n = ie : u[1] !== void 0 ? n = se : u[2] !== void 0 ? (ve.test(u[2]) && (r = RegExp("</" + u[2], "g")), n = g) : u[3] !== void 0 && (n = g) : n === g ? u[0] === ">" ? (n = r ?? E, h = -1) : u[1] === void 0 ? h = -2 : (h = n.lastIndex - u[2].length, p = u[1], n = u[3] === void 0 ? g : u[3] === '"' ? oe : re) : n === oe || n === re ? n = g : n === ie || n === se ? n = E : (n = g, r = void 0);
+    for (; v < l.length && (n.lastIndex = v, u = n.exec(l), u !== null); ) v = n.lastIndex, n === E ? u[1] === "!--" ? n = ie : u[1] !== void 0 ? n = se : u[2] !== void 0 ? (be.test(u[2]) && (r = RegExp("</" + u[2], "g")), n = g) : u[3] !== void 0 && (n = g) : n === g ? u[0] === ">" ? (n = r ?? E, h = -1) : u[1] === void 0 ? h = -2 : (h = n.lastIndex - u[2].length, p = u[1], n = u[3] === void 0 ? g : u[3] === '"' ? oe : re) : n === oe || n === re ? n = g : n === ie || n === se ? n = E : (n = g, r = void 0);
     const f = n === g && t[d + 1].startsWith("/>") ? " " : "";
-    o += n === E ? l + Fe : h >= 0 ? (i.push(p), l.slice(0, h) + ue + l.slice(h) + $ + f) : l + $ + (h === -2 ? d : f);
+    o += n === E ? l + Fe : h >= 0 ? (i.push(p), l.slice(0, h) + me + l.slice(h) + $ + f) : l + $ + (h === -2 ? d : f);
   }
-  return [fe(t, o + (t[s] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), i];
+  return [$e(t, o + (t[s] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), i];
 };
 class C {
   constructor({ strings: e, _$litType$: s }, i) {
@@ -313,19 +313,19 @@ class C {
     }
     for (; (r = y.nextNode()) !== null && l.length < d; ) {
       if (r.nodeType === 1) {
-        if (r.hasAttributes()) for (const h of r.getAttributeNames()) if (h.endsWith(ue)) {
-          const v = u[n++], f = r.getAttribute(h).split($), R = /([.?@])?(.*)/.exec(v);
-          l.push({ type: 1, index: o, name: R[2], strings: f, ctor: R[1] === "." ? Ne : R[1] === "?" ? He : R[1] === "@" ? ze : I }), r.removeAttribute(h);
+        if (r.hasAttributes()) for (const h of r.getAttributeNames()) if (h.endsWith(me)) {
+          const v = u[n++], f = r.getAttribute(h).split($), M = /([.?@])?(.*)/.exec(v);
+          l.push({ type: 1, index: o, name: M[2], strings: f, ctor: M[1] === "." ? He : M[1] === "?" ? qe : M[1] === "@" ? ze : L }), r.removeAttribute(h);
         } else h.startsWith($) && (l.push({ type: 6, index: o }), r.removeAttribute(h));
-        if (ve.test(r.tagName)) {
+        if (be.test(r.tagName)) {
           const h = r.textContent.split($), v = h.length - 1;
           if (v > 0) {
-            r.textContent = z ? z.emptyScript : "";
+            r.textContent = q ? q.emptyScript : "";
             for (let f = 0; f < v; f++) r.append(h[f], O()), y.nextNode(), l.push({ type: 2, index: ++o });
             r.append(h[v], O());
           }
         }
-      } else if (r.nodeType === 8) if (r.data === me) l.push({ type: 2, index: o });
+      } else if (r.nodeType === 8) if (r.data === ve) l.push({ type: 2, index: o });
       else {
         let h = -1;
         for (; (h = r.data.indexOf($, h + 1)) !== -1; ) l.push({ type: 7, index: o }), h += $.length - 1;
@@ -344,7 +344,7 @@ function A(t, e, s = t, i) {
   const o = T(e) ? void 0 : e._$litDirective$;
   return r?.constructor !== o && (r?._$AO?.(!1), o === void 0 ? r = void 0 : (r = new o(t), r._$AT(t, s, i)), i !== void 0 ? (s._$Co ??= [])[i] = r : s._$Cl = r), r !== void 0 && (e = A(t, r._$AS(t, e.values), r, i)), e;
 }
-class Re {
+class Ne {
   constructor(e, s) {
     this._$AV = [], this._$AN = void 0, this._$AD = e, this._$AM = s;
   }
@@ -361,7 +361,7 @@ class Re {
     for (; l !== void 0; ) {
       if (n === l.index) {
         let p;
-        l.type === 2 ? p = new M(o, o.nextSibling, this, e) : l.type === 1 ? p = new l.ctor(o, l.name, l.strings, this, e) : l.type === 6 && (p = new De(o, this, e)), this._$AV.push(p), l = i[++d];
+        l.type === 2 ? p = new U(o, o.nextSibling, this, e) : l.type === 1 ? p = new l.ctor(o, l.name, l.strings, this, e) : l.type === 6 && (p = new De(o, this, e)), this._$AV.push(p), l = i[++d];
       }
       n !== l?.index && (o = y.nextNode(), n++);
     }
@@ -372,7 +372,7 @@ class Re {
     for (const i of this._$AV) i !== void 0 && (i.strings !== void 0 ? (i._$AI(e, i, s), s += i.strings.length - 2) : i._$AI(e[s])), s++;
   }
 }
-class M {
+class U {
   get _$AU() {
     return this._$AM?._$AU ?? this._$Cv;
   }
@@ -403,10 +403,10 @@ class M {
     this._$AH !== c && T(this._$AH) ? this._$AA.nextSibling.data = e : this.T(_.createTextNode(e)), this._$AH = e;
   }
   $(e) {
-    const { values: s, _$litType$: i } = e, r = typeof i == "number" ? this._$AC(e) : (i.el === void 0 && (i.el = C.createElement(fe(i.h, i.h[0]), this.options)), i);
+    const { values: s, _$litType$: i } = e, r = typeof i == "number" ? this._$AC(e) : (i.el === void 0 && (i.el = C.createElement($e(i.h, i.h[0]), this.options)), i);
     if (this._$AH?._$AD === r) this._$AH.p(s);
     else {
-      const o = new Re(r, this), n = o.u(this.options);
+      const o = new Ne(r, this), n = o.u(this.options);
       o.p(s), this.T(n), this._$AH = o;
     }
   }
@@ -418,7 +418,7 @@ class M {
     J(this._$AH) || (this._$AH = [], this._$AR());
     const s = this._$AH;
     let i, r = 0;
-    for (const o of e) r === s.length ? s.push(i = new M(this.O(O()), this.O(O()), this, this.options)) : i = s[r], i._$AI(o), r++;
+    for (const o of e) r === s.length ? s.push(i = new U(this.O(O()), this.O(O()), this, this.options)) : i = s[r], i._$AI(o), r++;
     r < s.length && (this._$AR(i && i._$AB.nextSibling, r), s.length = r);
   }
   _$AR(e = this._$AA.nextSibling, s) {
@@ -431,7 +431,7 @@ class M {
     this._$AM === void 0 && (this._$Cv = e, this._$AP?.(e));
   }
 }
-class I {
+class L {
   get tagName() {
     return this.element.tagName;
   }
@@ -456,7 +456,7 @@ class I {
     e === c ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, e ?? "");
   }
 }
-class Ne extends I {
+class He extends L {
   constructor() {
     super(...arguments), this.type = 3;
   }
@@ -464,7 +464,7 @@ class Ne extends I {
     this.element[this.name] = e === c ? void 0 : e;
   }
 }
-class He extends I {
+class qe extends L {
   constructor() {
     super(...arguments), this.type = 4;
   }
@@ -472,7 +472,7 @@ class He extends I {
     this.element.toggleAttribute(this.name, !!e && e !== c);
   }
 }
-class ze extends I {
+class ze extends L {
   constructor(e, s, i, r, o) {
     super(e, s, i, r, o), this.type = 5;
   }
@@ -497,13 +497,13 @@ class De {
   }
 }
 const Le = Y.litHtmlPolyfillSupport;
-Le?.(C, M), (Y.litHtmlVersions ??= []).push("3.3.3");
+Le?.(C, U), (Y.litHtmlVersions ??= []).push("3.3.3");
 const Ie = (t, e, s) => {
   const i = s?.renderBefore ?? e;
   let r = i._$litPart$;
   if (r === void 0) {
     const o = s?.renderBefore ?? null;
-    i._$litPart$ = r = new M(e.insertBefore(O(), o), o, void 0, s ?? {});
+    i._$litPart$ = r = new U(e.insertBefore(O(), o), o, void 0, s ?? {});
   }
   return r._$AI(t), r;
 };
@@ -531,10 +531,10 @@ class k extends w {
   }
 }
 k._$litElement$ = !0, k.finalized = !0, G.litElementHydrateSupport?.({ LitElement: k });
-const qe = G.litElementPolyfillSupport;
-qe?.({ LitElement: k });
+const Be = G.litElementPolyfillSupport;
+Be?.({ LitElement: k });
 (G.litElementVersions ??= []).push("4.2.2");
-const Be = pe`
+const je = ue`
     .nbtn {
         display: inline-flex;
         align-items: center;
@@ -563,21 +563,21 @@ const Be = pe`
     }
     .nbtn.primary:hover { background: var(--lumo-primary-color, #1676f3); filter: brightness(1.08); }
     .nbtn svg { width: 1em; height: 1em; flex-shrink: 0; }
-`, q = (t) => U`
+`, I = (t) => F`
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t}</svg>`, ae = q(U`
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t}</svg>`, ae = I(F`
     <line x1="12" y1="5" x2="12" y2="19"></line>
-    <line x1="5" y1="12" x2="19" y2="12"></line>`), le = q(U`
+    <line x1="5" y1="12" x2="19" y2="12"></line>`), le = I(F`
     <line x1="18" y1="6" x2="6" y2="18"></line>
-    <line x1="6" y1="6" x2="18" y2="18"></line>`), de = q(U`
-    <polyline points="18 15 12 9 6 15"></polyline>`), ce = q(U`
+    <line x1="6" y1="6" x2="18" y2="18"></line>`), de = I(F`
+    <polyline points="18 15 12 9 6 15"></polyline>`), ce = I(F`
     <polyline points="6 9 12 15 18 9"></polyline>`);
-var je = Object.defineProperty, Ve = Object.getOwnPropertyDescriptor, b = (t, e, s, i) => {
-  for (var r = i > 1 ? void 0 : i ? Ve(e, s) : e, o = t.length - 1, n; o >= 0; o--)
+var Ve = Object.defineProperty, We = Object.getOwnPropertyDescriptor, b = (t, e, s, i) => {
+  for (var r = i > 1 ? void 0 : i ? We(e, s) : e, o = t.length - 1, n; o >= 0; o--)
     (n = t[o]) && (r = (i ? n(e, s, r) : n(r)) || r);
-  return i && r && je(e, s, r), r;
+  return i && r && Ve(e, s, r), r;
 };
-const $e = [
+const ge = [
   "integer",
   "string",
   "number",
@@ -595,7 +595,7 @@ const $e = [
   "action",
   "actionGroup",
   "dateRange"
-], We = [
+], Ye = [
   "regular",
   "radio",
   "checkbox",
@@ -620,8 +620,12 @@ const $e = [
   "slider",
   "button",
   "stars"
-], S = "regular", Ye = ["radio", "select", "combobox", "listBox", "choice"], Je = { name: "New Form", fields: [] };
-function Ge(t) {
+], S = "regular", Je = ["radio", "select", "combobox", "listBox", "choice"];
+function he(t) {
+  return t.split(",").map((e) => e.trim()).filter(Boolean);
+}
+const Ge = { name: "New Form", fields: [] };
+function Ke(t) {
   let e = t.length + 1;
   const s = new Set(t.map((i) => i.id));
   for (; s.has("field" + e); ) e++;
@@ -636,14 +640,14 @@ let m = class extends k {
     if (t.has("value"))
       try {
         const e = JSON.parse(this.value);
-        this.form = Ke(e);
+        this.form = Ze(e);
       } catch {
       }
   }
   // ── Mutation helpers ──────────────────────────────────────────────────────
   /** Serialise the current form back out in the schema's JSON shape and notify the host. */
   emit() {
-    const t = JSON.stringify(Xe(this.form), null, 2);
+    const t = JSON.stringify(Qe(this.form), null, 2);
     this.dispatchEvent(new CustomEvent("value-changed", { detail: { value: t }, bubbles: !0, composed: !0 }));
   }
   updateForm(t) {
@@ -678,7 +682,7 @@ let m = class extends k {
   }
   addField() {
     if (this.readOnly) return;
-    const t = Ge(this.form.fields);
+    const t = Ke(this.form.fields);
     this.form = { ...this.form, fields: [...this.form.fields, t] }, this.editingId = t.id, this.emit();
   }
   removeField(t) {
@@ -744,6 +748,12 @@ let m = class extends k {
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${t}" .value="${this.form.description ?? ""}"
                           @input="${(e) => this.updateForm({ description: e.target.value })}"></textarea>
+                <label class="lbl" title="Who may work on a task showing this form: a caller holding any one of these roles. Comma-separated; empty means anyone.">Required roles</label>
+                <input class="inp" ?readonly="${t}" placeholder="e.g. reception, admin" .value="${(this.form.requiredRoles ?? []).join(", ")}"
+                       @change="${(e) => this.updateForm({ requiredRoles: he(e.target.value) })}"/>
+                <label class="lbl" title="A caller holding any one of these OAuth scopes may work on the task. Comma-separated; empty means anyone.">Required scopes</label>
+                <input class="inp" ?readonly="${t}" placeholder="e.g. bookings:write" .value="${(this.form.requiredScopes ?? []).join(", ")}"
+                       @change="${(e) => this.updateForm({ requiredScopes: he(e.target.value) })}"/>
             </div>`;
   }
   renderFieldList(t) {
@@ -803,14 +813,14 @@ let m = class extends k {
                         <label class="lbl">Data type</label>
                         <select class="inp" ?disabled="${s}" .value="${t.dataType}"
                                 @change="${(i) => this.updateField(e, { dataType: i.target.value })}">
-                            ${$e.map((i) => a`<option value="${i}" ?selected="${i === t.dataType}">${i}</option>`)}
+                            ${ge.map((i) => a`<option value="${i}" ?selected="${i === t.dataType}">${i}</option>`)}
                         </select>
                     </div>
                     <div>
                         <label class="lbl">Stereotype</label>
                         <select class="inp" ?disabled="${s}" .value="${t.stereotype ?? S}"
                                 @change="${(i) => this.updateField(e, { stereotype: i.target.value })}">
-                            ${We.map((i) => a`<option value="${i}" ?selected="${i === (t.stereotype ?? S)}">${i}</option>`)}
+                            ${Ye.map((i) => a`<option value="${i}" ?selected="${i === (t.stereotype ?? S)}">${i}</option>`)}
                         </select>
                     </div>
                 </div>
@@ -830,7 +840,7 @@ let m = class extends k {
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${s}" .value="${t.description ?? ""}"
                           @input="${(i) => this.updateField(e, { description: i.target.value })}"></textarea>
-                ${Ye.includes(t.stereotype ?? S) ? this.renderChoices(t, e, s) : c}
+                ${Je.includes(t.stereotype ?? S) ? this.renderChoices(t, e, s) : c}
             </div>`;
   }
   /**
@@ -968,7 +978,7 @@ let m = class extends k {
     return a`<input class="pv-inp" type="${r}" disabled placeholder="${s}"/>`;
   }
 };
-m.styles = [Be, pe`
+m.styles = [je, ue`
         :host {
             display: block;
             height: 100%;
@@ -1087,45 +1097,47 @@ m.styles = [Be, pe`
         .pv-hint { font-size: .75rem; color: var(--ec-text-faint); margin-top: .2rem; }
     `];
 b([
-  F()
+  R()
 ], m.prototype, "value", 2);
 b([
-  F({ type: Boolean })
+  R({ type: Boolean })
 ], m.prototype, "readOnly", 2);
 b([
-  F({ type: Boolean, attribute: "no-expand" })
+  R({ type: Boolean, attribute: "no-expand" })
 ], m.prototype, "noExpand", 2);
 b([
-  F({ type: Boolean, reflect: !0 })
+  R({ type: Boolean, reflect: !0 })
 ], m.prototype, "dark", 2);
 b([
-  L()
+  D()
 ], m.prototype, "form", 2);
 b([
-  L()
+  D()
 ], m.prototype, "editingId", 2);
 b([
-  L()
+  D()
 ], m.prototype, "showPreview", 2);
 b([
-  L()
+  D()
 ], m.prototype, "fullscreen", 2);
 m = b([
-  ge("eventconductor-form-editor")
+  ye("eventconductor-form-editor")
 ], m);
-function Ke(t) {
-  return !t || typeof t != "object" ? { ...Je } : {
+function Ze(t) {
+  return !t || typeof t != "object" ? { ...Ge } : {
     id: t.id ?? void 0,
     name: t.name ?? "New Form",
     description: t.description ?? void 0,
-    fields: Array.isArray(t.fields) ? t.fields.map(Ze) : []
+    fields: Array.isArray(t.fields) ? t.fields.map(Xe) : [],
+    requiredScopes: Array.isArray(t.requiredScopes) ? t.requiredScopes.map(String) : void 0,
+    requiredRoles: Array.isArray(t.requiredRoles) ? t.requiredRoles.map(String) : void 0
   };
 }
-function Ze(t) {
+function Xe(t) {
   return {
     id: t?.id ?? "",
     label: t?.label ?? "",
-    dataType: $e.includes(t?.dataType) ? t.dataType : "string",
+    dataType: ge.includes(t?.dataType) ? t.dataType : "string",
     stereotype: t?.stereotype ?? void 0,
     required: t?.required ?? void 0,
     description: t?.description ?? void 0,
@@ -1134,11 +1146,11 @@ function Ze(t) {
     optionsSource: t?.optionsSource ? { ...t.optionsSource } : void 0
   };
 }
-function Xe(t) {
-  const e = { name: t.name ?? "", fields: (t.fields ?? []).map(Qe) };
-  return t.id && (e.id = t.id), t.description != null && t.description !== "" && (e.description = t.description), e;
-}
 function Qe(t) {
+  const e = { name: t.name ?? "", fields: (t.fields ?? []).map(et) };
+  return t.id && (e.id = t.id), t.description != null && t.description !== "" && (e.description = t.description), t.requiredScopes !== void 0 && (e.requiredScopes = t.requiredScopes), t.requiredRoles !== void 0 && (e.requiredRoles = t.requiredRoles), e;
+}
+function et(t) {
   const e = { id: t.id ?? "", label: t.label ?? "", dataType: t.dataType ?? "string" };
   t.stereotype != null && t.stereotype !== "" && (e.stereotype = t.stereotype), t.output ? e.output = !0 : t.required && (e.required = !0), t.description != null && t.description !== "" && (e.description = t.description);
   const s = (t.options ?? []).filter((r) => r.value).map((r) => r.label != null && r.label !== "" && r.label !== r.value ? { value: r.value, label: r.label } : { value: r.value });

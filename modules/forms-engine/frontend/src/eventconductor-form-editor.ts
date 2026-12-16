@@ -71,6 +71,14 @@ interface FormDefinition {
     name: string;
     description?: string | null;
     fields: FormField[];
+    /** Who may work on a task showing this form: OAuth scopes / roles the caller must hold (any one). */
+    requiredScopes?: string[];
+    requiredRoles?: string[];
+}
+
+/** "a, b , c" → ["a","b","c"]: a comma-separated list typed in an input. */
+function parseList(text: string): string[] {
+    return text.split(",").map(s => s.trim()).filter(Boolean);
 }
 
 const EMPTY_FORM: FormDefinition = { name: "New Form", fields: [] };
@@ -263,6 +271,12 @@ export class EventConductorFormEditor extends LitElement {
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${ro}" .value="${this.form.description ?? ""}"
                           @input="${(e: Event) => this.updateForm({ description: (e.target as HTMLTextAreaElement).value })}"></textarea>
+                <label class="lbl" title="Who may work on a task showing this form: a caller holding any one of these roles. Comma-separated; empty means anyone.">Required roles</label>
+                <input class="inp" ?readonly="${ro}" placeholder="e.g. reception, admin" .value="${(this.form.requiredRoles ?? []).join(", ")}"
+                       @change="${(e: Event) => this.updateForm({ requiredRoles: parseList((e.target as HTMLInputElement).value) })}"/>
+                <label class="lbl" title="A caller holding any one of these OAuth scopes may work on the task. Comma-separated; empty means anyone.">Required scopes</label>
+                <input class="inp" ?readonly="${ro}" placeholder="e.g. bookings:write" .value="${(this.form.requiredScopes ?? []).join(", ")}"
+                       @change="${(e: Event) => this.updateForm({ requiredScopes: parseList((e.target as HTMLInputElement).value) })}"/>
             </div>`;
     }
 
@@ -672,6 +686,8 @@ function normalise(parsed: FormDefinition | null): FormDefinition {
         name: parsed.name ?? "New Form",
         description: parsed.description ?? undefined,
         fields: Array.isArray(parsed.fields) ? parsed.fields.map(normaliseField) : [],
+        requiredScopes: Array.isArray(parsed.requiredScopes) ? parsed.requiredScopes.map(String) : undefined,
+        requiredRoles: Array.isArray(parsed.requiredRoles) ? parsed.requiredRoles.map(String) : undefined,
     };
 }
 
@@ -696,6 +712,10 @@ function serialise(form: FormDefinition): FormDefinition {
     const out: FormDefinition = { name: form.name ?? "", fields: (form.fields ?? []).map(serialiseField) };
     if (form.id) out.id = form.id;
     if (form.description != null && form.description !== "") out.description = form.description;
+    // Kept whenever the form has them, empty included: an emptied list must reach the server as [] (a missing
+    // key keeps what the form had); a form that never declared them stays without the keys.
+    if (form.requiredScopes !== undefined) out.requiredScopes = form.requiredScopes;
+    if (form.requiredRoles !== undefined) out.requiredRoles = form.requiredRoles;
     return out;
 }
 

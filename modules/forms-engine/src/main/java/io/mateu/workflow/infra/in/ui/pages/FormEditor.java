@@ -91,7 +91,12 @@ public class FormEditor implements TriggersSupplier {
             // Keep the identity of the form being edited: the editor round-trips the id, but fall
             // back to the loaded formId so a save can never fork a new form by losing it.
             var id = edited.id() != null && !edited.id().isBlank() ? edited.id() : formId;
-            var toSave = new Form(id, edited.name(), edited.description(), edited.fields());
+            // Who may work on the form's tasks: as edited. An editor that predates the fields sends neither key,
+            // and must not wipe what the form declares, so a missing key keeps the stored value.
+            var stored = repository.findById(id).orElse(null);
+            var scopes = declares(json, "requiredScopes") || stored == null ? edited.requiredScopes() : stored.requiredScopes();
+            var roles = declares(json, "requiredRoles") || stored == null ? edited.requiredRoles() : stored.requiredRoles();
+            var toSave = new Form(id, edited.name(), edited.description(), edited.fields(), scopes, roles);
             repository.save(toSave);
         } catch (RuntimeException e) {
             // A transient invalid document (mid-edit) must not blow up the view; the next valid
@@ -130,5 +135,15 @@ public class FormEditor implements TriggersSupplier {
             return s;
         }
         return null;
+    }
+
+    /** Whether the emitted form JSON has this top-level key at all. */
+    private static boolean declares(String json, String key) {
+        try {
+            var tree = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+            return tree != null && tree.has(key);
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

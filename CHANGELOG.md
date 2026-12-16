@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Forms: `output` fields, and fields that start from the process's values.** A field with `output: true` shows the process variable of the same id, read-only, and is never submitted: a value posted under its id is dropped, so the form cannot overwrite the variable it shows. It cannot be `required`. An input field whose id matches a process variable now starts from that value, and an answer already saved on the task still wins. The visual form editor has an *Output* checkbox. Stored as `field_entity.output_only` (Flyway `V9__field_output`). See *Form Definitions › What the form shows*.
 
+### Fixed
+
+- **The form editor keeps who may work on a form.** Saving a form from the admin console's editor dropped its `requiredScopes` and `requiredRoles`, which made its tasks open to anyone. They are now kept, and the editor shows them as two fields (comma-separated) under the description. An editor that does not send them leaves the stored values as they are.
+
 ## [2.51.0] - 2026-12-16
 
 ### Added
