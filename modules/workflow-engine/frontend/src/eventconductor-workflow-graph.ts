@@ -107,6 +107,10 @@ interface WorkflowStep {
     compensationStepId?: string;
     /** The step to run when this step times out — a native forward route instead of a failure. */
     onTimeoutStepId?: string;
+    /** The step group (the definition's `groups`) this step belongs to. */
+    group?: string;
+    /** Compensation steps only: the fallback run when this compensation fails for good. */
+    onErrorStepId?: string;
     /** JOIN only: "AND" (default, wait all) or "XOR" (proceed on any one). */
     joinType?: "AND" | "XOR";
     /** REPLY only: the variables the reply is made of. */
@@ -460,6 +464,18 @@ interface WorkflowDefinition {
     startPolicy?: StartPolicySpec;
     /** Whether a start may reuse a held business key: unique (default) and the reuse policies. */
     businessKeyPolicy?: "unique" | "allowAfterFinished" | "allowAfterFailed" | "terminateRunning";
+    /** Step groups: steps (by their `group`) that fail, are compensated and route on as one. */
+    groups?: StepGroupSpec[];
+}
+
+/** One entry of a definition's `groups`. */
+interface StepGroupSpec {
+    id: string;
+    name?: string;
+    description?: string;
+    timeout?: number | string;
+    onError?: string;
+    onTimeout?: string;
 }
 
 type StepState = "PENDING" | "RUNNING" | "COMPLETED" | "ERROR" | "TIMEOUT" | "CANCELLED" | "COMPENSATED" | "WAITING_ON_LOCK" | "REVIEW_REQUIRED";
@@ -1594,6 +1610,91 @@ function flowLinksOf(step: WorkflowStep, targets: Set<string>, timeouts?: Set<st
     return links.filter(l => !(targets.has(step.id) && anchored(l)) && !timeoutOnly(l));
 }
 
+/** ELK's compound node for an open group, and the room its frame keeps round the members. */
+const GROUP_FRAME_PREFIX = "__frame:";
+const GROUP_FRAME_PAD = 18;
+const GROUP_FRAME_HEAD = 22;
+
+/** The id the graph draws a collapsed group under — never a real step id (`__` is reserved). */
+const GROUP_NODE_PREFIX = "__group:";
+export function groupNodeId(groupId: string): string { return GROUP_NODE_PREFIX + groupId; }
+export function isGroupNodeId(id: string | null | undefined): boolean { return !!id && id.startsWith(GROUP_NODE_PREFIX); }
+function groupIdOf(nodeId: string): string { return nodeId.slice(GROUP_NODE_PREFIX.length); }
+
+/**
+ * The steps as drawn with the given groups collapsed: each collapsed group's members fold into one
+ * node, which waits for what its members wait for outside the group and is waited for by whatever
+ * waited for one of them. Its route (onError, else onTimeout) is drawn as its on-timeout edge — the
+ * group's way out when it fails. Links inside the group, and its members' compensation edges, are
+ * not drawn. Never written back: only a way of looking.
+ */
+export function foldGroups(steps: WorkflowStep[], groups: StepGroupSpec[] | undefined, collapsed: Set<string>): WorkflowStep[] {
+    if (collapsed.size === 0 || !groups?.length) return steps;
+    const memberOf = new Map<string, string>();
+    for (const s of steps) if (s.group && collapsed.has(s.group) && groups.some(g => g.id === s.group)) memberOf.set(s.id, s.group);
+    if (memberOf.size === 0) return steps;
+    const outerId = (id: string) => memberOf.has(id) ? groupNodeId(memberOf.get(id)!) : id;
+    const targets = compTargets(steps);
+    const timeouts = timeoutRoutes(steps);
+    const out: WorkflowStep[] = [];
+    const folded = new Map<string, WorkflowStep>();
+    for (const s of steps) {
+        const gid = memberOf.get(s.id);
+        if (!gid) {
+            const links = linksOf(s);
+            if (!links.some(l => memberOf.has(l.stepId))) { out.push(s); continue; }
+            const seen = new Set<string>();
+            const preconditions: Precondition[] = [];
+            for (const l of links) {
+                const from = outerId(l.stepId);
+                if (seen.has(from)) continue;
+                seen.add(from);
+                preconditions.push({...l, stepId: from});
+            }
+            const {preconditionStepId: _a, preconditionStepIds: _b, ...rest} = s;
+            out.push({...rest, preconditions});
+            continue;
+        }
+        let node = folded.get(gid);
+        if (!node) {
+            const spec = groups.find(g => g.id === gid)!;
+            const members = steps.filter(m => memberOf.get(m.id) === gid);
+            node = {
+                id: groupNodeId(gid), type: "GROUP" as StepType, name: spec.name || gid,
+                description: `${members.length} step${members.length === 1 ? "" : "s"}: ${members.map(m => m.name || m.id).join(", ")}`,
+                preconditions: [],
+                onTimeoutStepId: spec.onError || spec.onTimeout || undefined,
+            };
+            folded.set(gid, node);
+            out.push(node);
+        }
+        for (const l of flowLinksOf(s, targets, timeouts)) {
+            if (memberOf.get(l.stepId) === gid) continue;
+            const from = outerId(l.stepId);
+            if (!node.preconditions!.some(p => p.stepId === from)) node.preconditions!.push({...l, stepId: from});
+        }
+    }
+    return out;
+}
+
+/**
+ * How a collapsed group stands in a run, from its members' states: failed (ERROR/TIMEOUT) wins, then
+ * running, then completed once something completed and nothing is still to run; PENDING when none of
+ * them started.
+ */
+export function groupState(states: (StepState | undefined)[]): StepState | undefined {
+    const known = states.filter((s): s is StepState => !!s);
+    if (known.length === 0) return undefined;
+    if (known.includes("TIMEOUT") && !known.includes("ERROR")) return "TIMEOUT";
+    if (known.includes("ERROR")) return "ERROR";
+    if (known.some(s => s === "RUNNING" || s === "WAITING_ON_LOCK" || s === "REVIEW_REQUIRED")) return "RUNNING";
+    if (known.includes("COMPLETED") || known.includes("COMPENSATED")) {
+        return known.includes("PENDING") ? "RUNNING" : "COMPLETED";
+    }
+    if (known.every(s => s === "CANCELLED")) return "CANCELLED";
+    return "PENDING";
+}
+
 /** `from->to` for every step's on-timeout route, for {@link flowLinksOf}. */
 function timeoutRoutes(steps: WorkflowStep[]): Set<string> {
     const t = new Set<string>();
@@ -1916,6 +2017,11 @@ export class MateuWorkflowElk extends LitElement {
      * looking — never written into the definition, never emitted.
      */
     @state() private expanded = new Set<string>();
+    /** The step groups drawn collapsed into one node. A way of looking only, like {@link expanded}. */
+    @state() private collapsedGroups = new Set<string>();
+    /** The arrangement from before the first group was collapsed, restored when the last one opens. */
+    private beforeGroupCollapse: {positions: Record<string, NodePos>; elkPositioned: Set<string>} | null = null;
+    private viewStepsCache: {steps: WorkflowStep[]; groups: StepGroupSpec[] | undefined; collapsed: Set<string>; view: WorkflowStep[]} | null = null;
     /**
      * The arrangement as it was before the first expansion, restored as it was when the last one is
      * collapsed — so opening and closing a forEach leaves the graph exactly where it found it,
@@ -2350,13 +2456,53 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [s.onTimeoutStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
-        return [...flow, ...rollback, ...timeout];
+        const fallback = steps
+            .filter(s => s.onErrorStepId && ids.has(s.onErrorStepId) && s.onErrorStepId !== s.id)
+            .map(s => ({
+                id: `${s.id}~e~${s.onErrorStepId}`,
+                sources: [s.id],
+                targets: [s.onErrorStepId!],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge));
+        return [...flow, ...rollback, ...timeout, ...fallback];
+    }
+
+    /** The open (not collapsed) step groups with at least one member among the steps drawn. */
+    private openGroupIds(steps: WorkflowStep[]): Set<string> {
+        const declared = new Set((this.wf.groups ?? []).map(g => g.id));
+        const open = new Set<string>();
+        for (const s of steps) if (s.group && declared.has(s.group) && !this.collapsedGroups.has(s.group)) open.add(s.group);
+        return open;
+    }
+
+    /** ELK's nodes: each step, with the members of an open group nested in a frame node of their own. */
+    private layoutChildren(steps: WorkflowStep[]): ElkNode[] {
+        const open = this.openGroupIds(steps);
+        const nodeOf = (s: WorkflowStep): ElkNode => { const {w, h} = this.sizeOfStep(s); return {id: s.id, width: w, height: h}; };
+        const out: ElkNode[] = [];
+        const frames = new Map<string, ElkNode>();
+        for (const s of steps) {
+            if (!s.group || !open.has(s.group)) { out.push(nodeOf(s)); continue; }
+            let frame = frames.get(s.group);
+            if (!frame) {
+                frame = {id: GROUP_FRAME_PREFIX + s.group, children: [],
+                    layoutOptions: {
+                        "elk.padding": `[top=${GROUP_FRAME_PAD + GROUP_FRAME_HEAD},left=${GROUP_FRAME_PAD},bottom=${GROUP_FRAME_PAD + 14},right=${GROUP_FRAME_PAD}]`,
+                        "elk.spacing.nodeNode": "45",
+                        "elk.layered.spacing.nodeNodeBetweenLayers": "70",
+                    }};
+                frames.set(s.group, frame);
+                out.push(frame);
+            }
+            frame.children!.push(nodeOf(s));
+        }
+        return out;
     }
 
     private async runElkLayout() {
         const generation = ++this.layoutGeneration;
         this.layoutPending = true;
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         if (steps.length === 0) {
             this.positions = {};
             this.layoutReady = true;
@@ -2376,11 +2522,10 @@ export class MateuWorkflowElk extends LitElement {
                 "elk.spacing.edgeEdge": "12",
                 "elk.edgeRouting": "ORTHOGONAL",
                 "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+                // An open step group is a compound node, so its frame holds its steps and nothing else.
+                ...(this.openGroupIds(steps).size > 0 ? {"elk.hierarchyHandling": "INCLUDE_CHILDREN"} : {}),
             },
-            children: steps.map(s => {
-                const {w, h} = this.sizeOfStep(s);
-                return {id: s.id, width: w, height: h};
-            }),
+            children: this.layoutChildren(steps),
             edges: this.layoutEdges(steps),
         };
 
@@ -2389,7 +2534,14 @@ export class MateuWorkflowElk extends LitElement {
             const laid = await elk.layout(graph);
             if (generation !== this.layoutGeneration) return;
             const newPositions: Record<string, NodePos> = {...this.positions};
+            // A group's members come back relative to its frame: lifted to the scene's coordinates.
+            const flat: ElkNode[] = [];
             for (const child of laid.children ?? []) {
+                if (child.id.startsWith(GROUP_FRAME_PREFIX)) {
+                    for (const m of child.children ?? []) flat.push({...m, x: (m.x ?? 0) + (child.x ?? 0), y: (m.y ?? 0) + (child.y ?? 0)});
+                } else flat.push(child);
+            }
+            for (const child of flat) {
                 // Only override position for nodes not manually repositioned
                 if (!this.elkPositioned.has(child.id) || !newPositions[child.id]) {
                     newPositions[child.id] = {
@@ -2613,7 +2765,7 @@ export class MateuWorkflowElk extends LitElement {
 
     /** The node whose box contains a scene point, or null. */
     private nodeAtPoint(pt: Pt): string | null {
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const b = this.boxForId(s.id);
             if (b && Math.abs(pt.x - b.x) <= b.w / 2 && Math.abs(pt.y - b.y) <= b.h / 2) return s.id;
         }
@@ -2897,7 +3049,8 @@ export class MateuWorkflowElk extends LitElement {
 
     /** The step whose box contains the point (for the drop target), excluding the link source. */
     private nodeAt(pt: Pt): string | null {
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
+            if (isGroupNodeId(s.id)) continue;
             if (s.id === this.linkingFrom) continue;
             const b = this.boxForId(s.id);
             if (b && Math.abs(pt.x - b.x) <= b.w / 2 && Math.abs(pt.y - b.y) <= b.h / 2) return s.id;
@@ -2989,6 +3142,124 @@ export class MateuWorkflowElk extends LitElement {
      * the workflow is drawn automatically again. The way out for an arrangement that has stopped
      * helping — and the reason arranging one is safe to try.
      */
+    /** The steps as drawn: the definition's, with each collapsed group folded into one node. */
+    private viewSteps(): WorkflowStep[] {
+        const steps = this.wf.steps ?? [];
+        const c = this.viewStepsCache;
+        if (c && c.steps === steps && c.groups === this.wf.groups && c.collapsed === this.collapsedGroups) return c.view;
+        const view = foldGroups(steps, this.wf.groups, this.collapsedGroups);
+        this.viewStepsCache = {steps, groups: this.wf.groups, collapsed: this.collapsedGroups, view};
+        return view;
+    }
+
+    /** A step as drawn: a real step, or the node a collapsed group is drawn as. */
+    private viewStep(id: string): WorkflowStep | undefined {
+        return this.viewSteps().find(s => s.id === id);
+    }
+
+    /** The members of a declared group, in definition order. */
+    private groupMembers(groupId: string): WorkflowStep[] {
+        return (this.wf.steps ?? []).filter(s => s.group === groupId);
+    }
+
+    /** How a collapsed group stands in the run shown, from its members. */
+    private groupOverlayState(groupId: string): StepState | undefined {
+        return groupState(this.groupMembers(groupId).map(m => this.overlayData[m.id]?.state));
+    }
+
+    /** Collapses a step group into one node, or opens it again; the graph is laid out anew around it. */
+    private toggleGroup(groupId: string) {
+        const next = new Set(this.collapsedGroups);
+        if (next.has(groupId)) next.delete(groupId); else next.add(groupId);
+        if (this.collapsedGroups.size === 0 && next.size > 0) {
+            this.beforeGroupCollapse = {positions: {...this.positions}, elkPositioned: new Set(this.elkPositioned)};
+        }
+        this.collapsedGroups = next;
+        if (this.selectedId && (isGroupNodeId(this.selectedId) || this.groupMembers(groupId).some(m => m.id === this.selectedId))) {
+            this.selectedId = null;
+        }
+        if (next.size === 0 && this.beforeGroupCollapse) {
+            this.positions = this.beforeGroupCollapse.positions;
+            this.elkPositioned = this.beforeGroupCollapse.elkPositioned;
+            this.beforeGroupCollapse = null;
+            return;
+        }
+        this.elkPositioned = new Set();
+        void this.runElkLayout();
+    }
+
+    /**
+     * The frame around each open group: a dashed box round its members with its name, and a toggle
+     * that collapses it. Drawn under the edges and nodes.
+     */
+    private renderGroupFrames() {
+        const groups = this.wf.groups ?? [];
+        if (groups.length === 0) return nothing;
+        const out = [];
+        for (const g of groups) {
+            if (this.collapsedGroups.has(g.id)) continue;
+            const boxes = this.groupMembers(g.id).map(m => this.boxForId(m.id)).filter((b): b is Box => !!b);
+            if (boxes.length === 0) continue;
+            const PADG = GROUP_FRAME_PAD, HEAD = GROUP_FRAME_HEAD;
+            const x1 = Math.min(...boxes.map(b => b.x - b.w / 2)) - PADG;
+            const y1 = Math.min(...boxes.map(b => b.y - b.h / 2)) - PADG - HEAD;
+            const x2 = Math.max(...boxes.map(b => b.x + b.w / 2)) + PADG;
+            // Room under the boxes for an event's caption.
+            const y2 = Math.max(...boxes.map(b => b.y + b.h / 2)) + PADG + 14;
+            const routes = [g.onError && `on error → ${g.onError}`, g.onTimeout && `on timeout → ${g.onTimeout}`,
+                g.timeout ? `timeout ${typeof g.timeout === "number" ? formatTimeout(g.timeout) : g.timeout}` : ""].filter(Boolean).join(" · ");
+            out.push(svg`
+                <g class="group-frame" data-group="${g.id}">
+                    <rect class="group-box" x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" rx="10"/>
+                    <g class="group-head" transform="translate(${x1 + 8}, ${y1 + 15})"
+                       @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+                       @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(g.id); }}">
+                        <title>Collapse the group '${g.name || g.id}' into one node${g.description ? " — " + g.description : ""}</title>
+                        <rect class="group-toggle" x="0" y="-11" width="14" height="14" rx="3"/>
+                        <text class="group-toggle-mark" x="7" y="0" text-anchor="middle">−</text>
+                        <text class="group-label" x="20" y="0">${g.name || g.id}</text>
+                    </g>
+                    ${routes ? svg`<text class="group-routes" x="${x2 - 8}" y="${y1 + 15}" text-anchor="end">${routes}</text>` : nothing}
+                </g>`);
+        }
+        return out;
+    }
+
+    /** A collapsed group: one card with its name, how many steps it holds and how they stand. */
+    private renderGroupNode(step: WorkflowStep) {
+        const groupId = groupIdOf(step.id);
+        const pos = this.positions[step.id] ?? {x: PAD, y: PAD};
+        const {w, h} = sizeOf(step.type);
+        const state = this.hasStateOverlay() ? this.groupOverlayState(groupId) : undefined;
+        const members = this.groupMembers(groupId).length;
+        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
+        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) ? "mon-dim" : "";
+        const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
+        const sel = this.selectedId === step.id ? "sel" : "";
+        return svg`
+            <g class="node group-node ${sel} ${state ? "ov-" + state.toLowerCase() : ""} ${monDim} ${focusDim}"
+               data-node="${step.id}" data-group-node="${groupId}" transform="translate(${pos.x},${pos.y})"
+               @mousedown="${(e: MouseEvent) => this.onNodeMouseDown(e, step.id)}"
+               @click="${(e: MouseEvent) => this.onNodeClick(e, step.id)}"
+               @dblclick="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(groupId); }}"
+               @mouseenter="${() => this.onNodeHover(step.id)}"
+               @mouseleave="${() => this.onNodeHover(null)}">
+                <title>${step.name} — ${step.description}. Double-click to open the group.</title>
+                <g class="node-inner" data-inner="${step.id}">
+                    <rect class="node-shape group-stack" x="5" y="5" width="${w - 2}" height="${h - 2}" rx="8"/>
+                    <rect class="node-shape" x="1" y="1" width="${w - 4}" height="${h - 4}" rx="8"/>
+                    <text class="node-title" x="${w / 2}" y="${h / 2 - 2}" text-anchor="middle">${label}</text>
+                    <text class="group-count" x="${w / 2}" y="${h / 2 + 14}" text-anchor="middle">${members} step${members === 1 ? "" : "s"} · group</text>
+                </g>
+                <g class="group-head" transform="translate(8, 16)"
+                   @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+                   @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(groupId); }}">
+                    <rect class="group-toggle" x="0" y="-11" width="14" height="14" rx="3"/>
+                    <text class="group-toggle-mark" x="7" y="0" text-anchor="middle">+</text>
+                </g>
+            </g>`;
+    }
+
     private relayout() {
         this.elkPositioned.clear();
         const {layout: _dropped, ...unarranged} = this.wf;
@@ -3439,7 +3710,7 @@ export class MateuWorkflowElk extends LitElement {
 
     private canvasSize() {
         let w = 600, h = 400;
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const p = this.positions[s.id];
             if (!p) continue;
             const sz = this.sizeOfStep(s);
@@ -3451,7 +3722,7 @@ export class MateuWorkflowElk extends LitElement {
 
     /** Tight bounding box of all laid-out nodes (scene coords), padded. Null if empty. */
     private graphBounds(pad = 60): {minX: number; minY: number; w: number; h: number} | null {
-        const steps = (this.wf.steps ?? []).filter(s => this.positions[s.id]);
+        const steps = this.viewSteps().filter(s => this.positions[s.id]);
         if (steps.length === 0) return null;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const s of steps) {
@@ -3506,7 +3777,7 @@ export class MateuWorkflowElk extends LitElement {
     /** Whether any node (caption included) lands on {@code r} at zoom {@code k} and pan. */
     private nodeUnder(r: {x: number; y: number; w: number; h: number}, k: number, panX: number, panY: number): boolean {
         const slack = 6;
-        return (this.wf.steps ?? []).some(s => {
+        return this.viewSteps().some(s => {
             const p = this.positions[s.id];
             if (!p) return false;
             const sz = this.sizeOfStep(s);
@@ -3744,7 +4015,7 @@ export class MateuWorkflowElk extends LitElement {
     /** Center-plus-size box of a step (by id), honouring its per-type shape size. */
     private boxForId(id: string): Box | null {
         const pos = this.positions[id];
-        const step = (this.wf.steps ?? []).find(s => s.id === id);
+        const step = this.viewStep(id);
         if (!pos || !step) return null;
         const {w, h} = this.sizeOfStep(step);
         return {x: pos.x + w / 2, y: pos.y + h / 2, w, h};
@@ -3755,7 +4026,7 @@ export class MateuWorkflowElk extends LitElement {
         const a = this.boxForId(fromId), b = this.boxForId(toId);
         if (!a || !b) return null;
         const obstacles: Box[] = [];
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             if (s.id === fromId || s.id === toId) continue;
             const box = this.boxForId(s.id);
             if (box) obstacles.push(box);
@@ -3769,7 +4040,7 @@ export class MateuWorkflowElk extends LitElement {
      * edges first, compensation last. The routes are also cached (by "from->to") for the token.
      */
     private computeEdges(): {key: string; from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; pts: Pt[]}[] {
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         const targets = compTargets(steps);
         const timeouts = timeoutRoutes(steps);
         const raw: {from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean}[] = [];
@@ -3781,6 +4052,12 @@ export class MateuWorkflowElk extends LitElement {
         for (const s of steps) {
             if (s.compensable && s.compensationStepId && this.boxForId(s.id) && this.boxForId(s.compensationStepId)) {
                 raw.push({from: s.id, to: s.compensationStepId, comp: true, timeout: false});
+            }
+        }
+        // A compensation's fallback (onErrorStepId): drawn as a rollback line too — it runs in its place.
+        for (const s of steps) {
+            if (s.onErrorStepId && s.onErrorStepId !== s.id && this.boxForId(s.id) && this.boxForId(s.onErrorStepId)) {
+                raw.push({from: s.id, to: s.onErrorStepId, comp: true, timeout: false});
             }
         }
         for (const s of steps) {
@@ -3819,7 +4096,7 @@ export class MateuWorkflowElk extends LitElement {
             const sd = k.slice(k.lastIndexOf("|") + 1) as Side;
             const nodeId = k.slice(0, k.lastIndexOf("|"));
             const box = this.boxForId(nodeId)!;
-            const type = (this.wf.steps ?? []).find(s => s.id === nodeId)!.type;
+            const type = this.viewStep(nodeId)!.type;
             members.sort((a, b) => a.perp - b.perp);
             const n = members.length;
             members.forEach((m, i) => {
@@ -3957,7 +4234,7 @@ export class MateuWorkflowElk extends LitElement {
      * carries on from a path that exists rather than pointing past the end of the list.
      */
     private refreshFlowPaths() {
-        this.flowPaths = allPaths(this.wf.steps ?? []);
+        this.flowPaths = allPaths(this.viewSteps());
         const focusStillThere = this.focusNodeId != null
             && (this.wf.steps ?? []).some(s => s.id === this.focusNodeId);
         if (this.focusMode !== "auto" && focusStillThere) {
@@ -4087,7 +4364,7 @@ export class MateuWorkflowElk extends LitElement {
         const DWELL_MS = 1800;     // a long-running node holds the token this long…
         const PING_MS = 600;       // …re-pinging at this cadence (≈3 pulses) to signal "this takes a while"
 
-        const byId = new Map((this.wf.steps ?? []).map(s => [s.id, s] as const));
+        const byId = new Map(this.viewSteps().map(s => [s.id, s] as const));
         // Long-running steps — the token pauses on them and the node pulses several times: only the
         // types that wait by nature, USER_TASK (a human is in the loop) and WAIT_FOR_MESSAGE / TIMER.
         // A big `timeout` is NOT one of these: it is a deadline, not a wait — a normal ACTION with a
@@ -4261,7 +4538,7 @@ export class MateuWorkflowElk extends LitElement {
         // the node pings. In a focus mode the whole focus universe stays lit; in auto mode only
         // the current path's nodes stay lit.
         const pathNodes = new Set(path);
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const g = root.querySelector?.(`.node[data-node="${s.id}"]`) as SVGGElement | null;
             const onPath = pathNodes.has(s.id) || syncNodes.has(s.id);
             const dim = focusNodes ? (!focusNodes.has(s.id) && !onPath) : !onPath;
@@ -4334,7 +4611,7 @@ export class MateuWorkflowElk extends LitElement {
                  @mouseup="${() => { this.miniDrag = false; }}"
                  @mouseleave="${() => { this.miniDrag = false; }}">
                 <svg viewBox="0 0 ${b.w} ${b.h}" width="${mw}" height="${mh}">
-                    ${(this.wf.steps ?? []).map(s => {
+                    ${this.viewSteps().map(s => {
                         const p = this.positions[s.id];
                         if (!p) return nothing;
                         const sz = this.sizeOfStep(s), st = styleOf(s.type);
@@ -4365,8 +4642,14 @@ export class MateuWorkflowElk extends LitElement {
     /** In a monitoring overlay, a step is "visited" once the process has reached it (any state
      *  other than not-yet-started PENDING). Used to dim the parts the process hasn't passed. */
     private isVisited(id: string): boolean {
-        const st = this.overlayData[id]?.state;
-        return !!st && st !== "PENDING";
+        if (isGroupNodeId(id)) return this.groupMembers(groupIdOf(id)).some(m => this.isVisited(m.id));
+        const ov = this.overlayData[id];
+        const st = ov?.state;
+        if (!st || st === "PENDING") return false;
+        // Cancelled before it ever started (the flow went another way, or the process ended first):
+        // the process never passed through it, so it is dimmed with the rest of what did not run.
+        if (st === "CANCELLED" && !ov.startedAt && ov.order == null && !ov.cancelledPass) return false;
+        return true;
     }
 
     /**
@@ -4463,7 +4746,7 @@ export class MateuWorkflowElk extends LitElement {
             return html`<div class="loading">Computing layout…</div>`;
         }
 
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         this.focusPaint = this.focusSets(); // read by renderEdges / renderNode / renderGuard below
         // Relative tint scale for the heatmap: the hottest node in the current window is the max.
         this.heatMax = this.heatmapOn && this.hasHeatData()
@@ -4514,8 +4797,9 @@ export class MateuWorkflowElk extends LitElement {
                                 </filter>
                             </defs>
                             <g class="scene" transform="translate(${this.panX},${this.panY}) scale(${this.zoomK})">
+                                ${this.renderGroupFrames()}
                                 ${this.renderEdges()}
-                                ${steps.map(s => this.renderNode(s))}
+                                ${steps.map(s => isGroupNodeId(s.id) ? this.renderGroupNode(s) : this.renderNode(s))}
                                 ${this.renderGuards(steps)}
                                 ${this.renderLinkDraft()}
                                 ${this.flowOn ? svg`<circle class="flow-token" r="5.5" cx="-100" cy="-100"/>` : nothing}
@@ -4937,7 +5221,7 @@ export class MateuWorkflowElk extends LitElement {
         const edges = this.computeEdges();
         this.edgeCache = new Map(edges.map(e => [e.key, e.pts])); // token & guards reuse these routes
         let rects: Rect[] | null = null;
-        const nodeRects = () => rects ??= (this.wf.steps ?? []).flatMap(st => {
+        const nodeRects = () => rects ??= this.viewSteps().flatMap(st => {
             const pos = this.positions[st.id];
             if (!pos) return [];
             const {w, h} = this.sizeOfStep(st);
@@ -4955,7 +5239,7 @@ export class MateuWorkflowElk extends LitElement {
             if (e.loop) {
                 // The back-edge: violet, dashed, with the loop's condition and bound on a chip. Not a
                 // click target — the loop is edited on its step, not on a line.
-                const src = (this.wf.steps ?? []).find(s => s.id === e.from);
+                const src = this.viewStep(e.from);
                 out.push(svg`<path class="loop-edge ${monDim} ${focusDim}" data-loop="${e.from}" data-edge="${e.key}"
                                    d="${d}" marker-end="url(#ec-arrow-loop)"/>`);
                 if (src?.loopBack) out.push(this.renderLoopChip(polylinePointAt(e.pts, 0.5), describeLoopBack(src.loopBack), e.key));
@@ -4973,8 +5257,8 @@ export class MateuWorkflowElk extends LitElement {
             // A clock chip with the timeout, mid-route, so the on-timeout branch reads at a glance.
             // Placed clear of the nodes: a short hop into the next layer would otherwise put the chip
             // over the card it leads to.
-            if (e.timeout) {
-                const src = (this.wf.steps ?? []).find(s => s.id === e.from);
+            if (e.timeout && !isGroupNodeId(e.from)) {
+                const src = this.viewStep(e.from);
                 const timeoutMs = src?.timeout ?? 0, deadline = !!src?.deadline;
                 const at = clearPointOn(e.pts, timeoutChipSize(timeoutChipText(timeoutMs, deadline)), nodeRects());
                 out.push(this.renderTimeoutChip(at, timeoutMs, e.key, deadline, monDim));
@@ -5037,7 +5321,7 @@ export class MateuWorkflowElk extends LitElement {
 
         // Only the links that are drawn: a chip on the undrawn compensation anchor would float
         // over the canvas attached to nothing.
-        for (const link of flowLinksOf(step, this.compensationTargets(), timeoutRoutes(this.wf.steps ?? []))) {
+        for (const link of flowLinksOf(step, this.compensationTargets(), timeoutRoutes(this.viewSteps()))) {
             const expr = link.expression?.trim();
             if (!expr) continue;
             const edgeKey = `${link.stepId}->${step.id}`;
@@ -6816,6 +7100,22 @@ export class MateuWorkflowElk extends LitElement {
         /* event triggers on the START node: an amber ⚡ */
         .trigger-badge circle {fill: #f59e0b; stroke: var(--ec-surface); stroke-width: 1.5;}
         .trigger-badge .trigger-spark {fill: #fff; stroke: none;}
+        /* step groups: a dashed frame round an open group, one stacked card for a collapsed one */
+        .group-box {fill: color-mix(in srgb, var(--ec-primary) 4%, transparent); stroke: var(--ec-text-faint);
+                    stroke-width: 1.2; stroke-dasharray: 6 4;}
+        .group-label {font-size: 12px; font-weight: 600; fill: var(--ec-text-dim);}
+        .group-routes {font-size: 11px; fill: var(--ec-text-faint);}
+        .group-head {cursor: pointer;}
+        .group-toggle {fill: var(--ec-surface); stroke: var(--ec-border);}
+        .group-head:hover .group-toggle {stroke: var(--ec-primary);}
+        .group-toggle-mark {font-size: 12px; font-weight: 700; fill: var(--ec-text-dim); pointer-events: none;}
+        .group-node .node-shape {fill: var(--ec-surface); stroke: var(--ec-text-faint); stroke-width: 1.5; stroke-dasharray: 6 4;}
+        .group-node .group-stack {opacity: .6;}
+        .group-count {font-size: 11px; fill: var(--ec-text-faint);}
+        .group-node.ov-completed .node-shape {stroke: #16a34a;}
+        .group-node.ov-error .node-shape {stroke: #dc2626;}
+        .group-node.ov-timeout .node-shape {stroke: #d97706;}
+        .group-node.ov-running .node-shape {stroke: var(--ec-primary);}
         /* parts the process hasn't reached yet fade back */
         .node.mon-dim {opacity: .3;}
         /* ...but a PENDING step is not one of them. It has a step execution: the engine has
