@@ -25,6 +25,12 @@ mvn archetype:generate \
 
 Without `-B`, Maven asks for whatever is missing.
 
+**From the IDE**, with the EventConductor plugin: **File → New → EventConductor Worker** in IntelliJ, or **New
+EventConductor Worker…** in VS Code (explorer or command palette), generates the same project with no Maven or
+network. On an ACTION step, *Create implementation… → In a new worker service* generates a
+worker that serves that step: its id, version and topic, and a handler with its input and output.
+See [IDE plugins](/guides/ide-plugins/#a-new-worker-service).
+
 ## What you get
 
 ```

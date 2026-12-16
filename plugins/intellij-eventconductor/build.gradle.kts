@@ -11,6 +11,18 @@ group = "com.eventconductor"
 version = "0.4.0"
 
 repositories {
+    // The worker archetype from ~/.m2 as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
+    // .maven-archetype file in mavenLocal() and call the module missing.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "localWorkerArchetype"
+                url = uri("${System.getProperty("user.home")}/.m2/repository")
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("io.mateu.workflow", "worker-archetype") }
+    }
     mavenCentral()
     // The task-worker generator (worker-codegen) is built and installed from this repo's Maven
     // reactor, so the "Create task module/service" actions can reuse it — decision 16 keeps the
@@ -41,6 +53,12 @@ dependencies {
     // local Maven repository (built with `mvn install` in the repo root); it brings jackson-databind
     // transitively, which the actions use to parse a .ectask.
     implementation("io.mateu.workflow:worker-codegen:1.0-SNAPSHOT")
+    // "New EventConductor Worker": the worker archetype's templates (a resources-only jar, packaging maven-archetype),
+    // rendered by Velocity as mvn archetype:generate would, without Maven
+    implementation("io.mateu.workflow:worker-archetype:1.0-SNAPSHOT@jar")
+    implementation("org.apache.velocity:velocity-engine-core:2.5") {
+        exclude(group = "org.slf4j")   // the IDE has its own SLF4J
+    }
     // SnakeYAML is bundled with the YAML plugin this plugin already depends on, so it is on the
     // classpath at runtime; compileOnly lets the actions parse a YAML .ectask without shipping a
     // second copy.

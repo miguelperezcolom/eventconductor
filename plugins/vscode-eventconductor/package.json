@@ -236,6 +236,11 @@
       {
         "command": "eventconductor.createImplementation",
         "title": "EventConductor: Create Step Implementation…"
+      },
+      {
+        "command": "eventconductor.newWorker",
+        "title": "New EventConductor Worker…",
+        "category": "EventConductor"
       }
     ],
     "menus": {
@@ -307,6 +312,11 @@
         {
           "command": "eventconductor.debugLocally",
           "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
+          "group": "eventconductor@4"
+        },
+        {
+          "command": "eventconductor.newWorker",
+          "when": "explorerResourceIsFolder",
           "group": "eventconductor@4"
         }
       ],

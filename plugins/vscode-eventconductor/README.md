@@ -31,6 +31,11 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   `<Id>V<n>Task`, a `TaskHandler` given to `new TaskRegistration<>("<id>", …)`, and — weaker — `case "<id>"` /
   `"<id>".equals(…)`. Create writes a task contract + handler, or a `TaskHandler` + a separate registration,
   into the definition's module (`src/implementations.ts`, `src/implementationsHost.ts`).
+- **New worker service**: *New EventConductor Worker…* (explorer context menu on a folder, or the command palette)
+  generates a worker on Spring Boot, plain Java, Micronaut or Quarkus from the bundled `worker-archetype` templates
+  (copied by `npm run sync-assets`, rendered by `src/workerArchetype.ts` exactly as `mvn archetype:generate` does;
+  `test/workerArchetype.test.cjs` compares them). On an ACTION step, *Create implementation → In a new worker
+  service* generates one that serves that step (`src/newWorker.ts`).
 - **Run Workflow** is in the explorer context menu of every workflow file (`*.ec.yaml`, `.ec`,
   `*.workflow.yaml`, and their `.yml` twins) in a trusted workspace.
 - **Deploy to Engine** (graph editor title bar, explorer menu, command palette) publishes the workflow as it
