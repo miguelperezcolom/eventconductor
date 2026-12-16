@@ -90,7 +90,8 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 .withUpdates(updatesFromJson(entity.getUpdatesJson()))
                 .withStartPolicy(startPolicyFromJson(entity.getStartPolicyJson()))
                 .withBusinessKeyPolicy(entity.getBusinessKeyPolicy())
-                .withGroups(groupsFromJson(entity.getGroupsJson()));
+                .withGroups(groupsFromJson(entity.getGroupsJson()))
+                .withNamespace(entity.getNamespace());
     }
 
     /** The stored sensitive variables, or null when the definition declares none (read leniently, like the tags). */
@@ -314,7 +315,8 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 updatesToJson(workflowDefinition.updates()),
                 workflowDefinition.startPolicy() == null ? null : toJson(workflowDefinition.startPolicy()),
                 workflowDefinition.businessKeyPolicy(),
-                workflowDefinition.groups() == null ? null : toJson(workflowDefinition.groups())
+                workflowDefinition.groups() == null ? null : toJson(workflowDefinition.groups()),
+                workflowDefinition.namespace()
         ));
         triggerCleanup().definitionSaved(workflowDefinition);
         return workflowDefinition.id();

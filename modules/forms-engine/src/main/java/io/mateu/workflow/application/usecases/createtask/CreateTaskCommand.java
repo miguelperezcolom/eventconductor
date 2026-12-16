@@ -10,6 +10,14 @@ public record CreateTaskCommand(
         String workflowDefinitionId,
         String stepId,
         String formId,
-        List<Variable> variables
+        List<Variable> variables,
+        /** The namespace of the process; null for none. */
+        String namespace
 ) {
+
+    /** The shape before namespaces: none. */
+    public CreateTaskCommand(String stepExecutionId, String processId, String workflowDefinitionId, String stepId,
+                             String formId, List<Variable> variables) {
+        this(stepExecutionId, processId, workflowDefinitionId, stepId, formId, variables, null);
+    }
 }

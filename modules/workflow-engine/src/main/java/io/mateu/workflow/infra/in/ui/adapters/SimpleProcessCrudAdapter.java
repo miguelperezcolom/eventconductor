@@ -41,9 +41,27 @@ public class SimpleProcessCrudAdapter  {
     /** Resolves a tag filter to the definitions that carry it. */
     final ObjectProvider<io.mateu.workflow.application.out.WorkflowDefinitionRepository> definitions;
     final DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** Namespaces: what the caller sees and the namespace filter. */
+    final ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
 
     public ListingData<ProcessRow> search(String searchText, ProcessFilters filters, Pageable pageable, HttpRequest httpRequest) {
+        return search(searchText, filters, pageable, httpRequest, null);
+    }
+
+    /** The listing as {@code caller} may see it: only the namespaces it is granted, and the namespace filter. */
+    public ListingData<ProcessRow> search(String searchText, ProcessFilters filters, Pageable pageable, HttpRequest httpRequest,
+                                          io.mateu.workflow.security.AuthorizationContext caller) {
         var filter = listingFilter(searchText, filters, httpRequest);
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null) {
+            var namespace = filters != null ? blankToNull(filters.namespace()) : blankToNull(stateString(httpRequest, "namespace"));
+            var ids = access.narrow(filter.workflowDefinitionIds(), caller, namespace);
+            if (ids != filter.workflowDefinitionIds()) {
+                filter = new io.mateu.workflow.application.out.ProcessListingFilter(filter.searchText(), filter.onlyErrors(),
+                        filter.workflowDefinitionId(), filter.status(), filter.createdFrom(), filter.createdTo(),
+                        filter.businessKey(), ids, filter.searchAttributes(), filter.topLevelOnly());
+            }
+        }
         // Where the page comes from — the process index when it is on and can answer, this shard's
         // own database otherwise — is decided by the listing service, which the REST API uses too.
         // Filtering, ordering and paging all happen in the store: doing them here meant loading every

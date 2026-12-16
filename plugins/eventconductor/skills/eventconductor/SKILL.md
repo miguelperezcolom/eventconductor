@@ -82,6 +82,7 @@ Spring) and workers that end their long-poll when they stop.
 | debounce/throttle/singleton starts per key | definition or trigger `startPolicy` |
 | endless / very long process | `CONTINUE_AS_NEW` + `businessKeyPolicy` |
 | find processes by business data | `searchAttributes` + `query=` |
+| separate teams/tenants (filter + optional isolation) | `namespace:` on the definition; `workflow.security.namespaces.enabled` + role/scope `namespace:<name>` |
 | delete finished processes | `retention` |
 | protect PII | `sensitiveVariables` + `workflow.encryption.keys.*` |
 

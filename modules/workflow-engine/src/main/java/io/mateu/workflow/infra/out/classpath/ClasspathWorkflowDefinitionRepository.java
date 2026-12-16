@@ -138,6 +138,7 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
                                 .withBusinessKeyPolicy(def.businessKeyPolicy())
 
                                 .withGroups(def.groups())
+                                .withNamespace(def.namespace())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }

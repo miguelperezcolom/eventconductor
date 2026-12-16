@@ -55,7 +55,8 @@ public class FormsEngineKafkaConsumerConfig {
                                     formId,
                                     variables.stream()
                                             .map(variable -> new Variable(variable.name(), variable.value()))
-                                            .toList()))).start();
+                                            .toList(),
+                                    task.namespace()))).start();
                 }
 
             }

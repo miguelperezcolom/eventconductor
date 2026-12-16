@@ -125,7 +125,8 @@ public class StartStepExecutionUseCase {
                         .toList(),
                 stepExecution.getDispatchCount(),
                 step.priority(),
-                stepExecution.getInvocationId()
+                stepExecution.getInvocationId(),
+                step.namespace()
         // StepExecution.topic(), not the step's own field: it knows the default topics of the built-in
         // tasks (http-calls, llm-calls), the same ones cancellation is sent to. With step.topic() an
         // HTTP_CALL without a topic went to `downstream`, where no http worker listens.

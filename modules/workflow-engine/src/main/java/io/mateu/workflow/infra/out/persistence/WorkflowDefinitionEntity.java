@@ -148,4 +148,8 @@ public class WorkflowDefinitionEntity {
     @Column(columnDefinition = "TEXT")
     String groupsJson;
 
+    /** The definition's {@code namespace}, or null for none (V65). Part of the version. */
+    @Column(length = 63)
+    String namespace;
+
 }

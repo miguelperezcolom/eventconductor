@@ -77,7 +77,9 @@ public class TaskInboxController {
                            String status, String assignee, List<String> candidateUsers, List<String> candidateGroups,
                            int priority, String dueDate, String followUpDate, String createdAt, boolean overdue,
                            int escalationLevel, String escalatedAt, Map<String, String> variables,
-                           Map<String, String> values) {
+                           Map<String, String> values,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           String namespace) {
     }
 
     public record TaskList(List<TaskView> items, long total, int page, int size) {
@@ -98,11 +100,12 @@ public class TaskInboxController {
                            @RequestParam(required = false) String processId,
                            @RequestParam(required = false) String businessKey,
                            @RequestParam(required = false) String formId,
+                           @RequestParam(required = false) String namespace,
                            @RequestParam(required = false) String sort,
                            @RequestParam(defaultValue = "0") int page,
                            @RequestParam(defaultValue = "50") int size) {
         var query = new TaskQuery(TaskQuery.Scope.parse(scope), statuses(status), minPriority, overdue,
-                moment(dueBefore), processId, businessKey, formId, TaskQuery.Sort.parse(sort), page, size);
+                moment(dueBefore), processId, businessKey, formId, TaskQuery.Sort.parse(sort), page, size, namespace);
         var found = taskInbox.search(query, caller());
         var now = TaskInboxOrder.nowUtc();
         return new TaskList(found.items().stream().map(task -> view(task, now, false)).toList(),
@@ -232,7 +235,7 @@ public class TaskInboxController {
                 task.status().name(), task.userId(), task.candidateUsers(), task.candidateGroups(),
                 task.priorityOrDefault(), instant(task.dueDate()), instant(task.followUpDate()),
                 instant(task.createdAt()), task.isOverdue(now), task.escalations(), instant(task.escalatedAt()),
-                variables, values);
+                variables, values, task.namespace());
     }
 
     private static String instant(LocalDateTime utc) {

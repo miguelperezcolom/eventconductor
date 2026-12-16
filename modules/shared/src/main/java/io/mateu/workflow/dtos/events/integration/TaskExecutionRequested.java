@@ -33,7 +33,24 @@ public record TaskExecutionRequested(
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         Integer priority,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String invocationId) implements DomainEvent {
+        String invocationId,
+        /** The namespace of the process the task belongs to, or null for none: a human task is listed and seen by it. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String namespace) implements DomainEvent {
+
+    /** The shape before namespaces: none. */
+    public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
+                                  String stepId, String taskId, List<Variable> variables, Integer attempt,
+                                  Integer priority, String invocationId) {
+        this(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables, attempt, priority,
+                invocationId, null);
+    }
+
+    /** This task in {@code namespace}. */
+    public TaskExecutionRequested withNamespace(String namespace) {
+        return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
+                attempt, priority, invocationId, namespace);
+    }
 
     /** The shape before the attempt was carried: a task with no attempt is answered unchecked. */
     public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
