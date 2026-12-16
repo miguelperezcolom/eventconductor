@@ -71,7 +71,7 @@ interface FormDefinition {
     name: string;
     description?: string | null;
     fields: FormField[];
-    /** Who may work on a task showing this form: OAuth scopes / roles the caller must hold (any one). */
+    /** Who may work on a task showing this form: OAuth scopes / roles the caller must hold (all of them). */
     requiredScopes?: string[];
     requiredRoles?: string[];
 }
@@ -271,10 +271,10 @@ export class EventConductorFormEditor extends LitElement {
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${ro}" .value="${this.form.description ?? ""}"
                           @input="${(e: Event) => this.updateForm({ description: (e.target as HTMLTextAreaElement).value })}"></textarea>
-                <label class="lbl" title="Who may work on a task showing this form: a caller holding any one of these roles. Comma-separated; empty means anyone.">Required roles</label>
+                <label class="lbl" title="Who may work on a task showing this form: a caller must hold every one of these roles. Comma-separated; empty means anyone.">Required roles</label>
                 <input class="inp" ?readonly="${ro}" placeholder="e.g. reception, admin" .value="${(this.form.requiredRoles ?? []).join(", ")}"
                        @change="${(e: Event) => this.updateForm({ requiredRoles: parseList((e.target as HTMLInputElement).value) })}"/>
-                <label class="lbl" title="A caller holding any one of these OAuth scopes may work on the task. Comma-separated; empty means anyone.">Required scopes</label>
+                <label class="lbl" title="A caller must hold every one of these OAuth scopes to work on the task. Comma-separated; empty means anyone.">Required scopes</label>
                 <input class="inp" ?readonly="${ro}" placeholder="e.g. bookings:write" .value="${(this.form.requiredScopes ?? []).join(", ")}"
                        @change="${(e: Event) => this.updateForm({ requiredScopes: parseList((e.target as HTMLInputElement).value) })}"/>
             </div>`;
