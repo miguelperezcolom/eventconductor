@@ -40,6 +40,13 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
+             (plain Java, Micronaut, Quarkus) does not get it through this module. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aspects</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!-- The transport-agnostic runtime: TaskRegistry, TaskDispatcher, TaskReplySink, Cancellations. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>
@@ -59,14 +66,17 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
-        <!-- A remote worker is a Spring Boot application: the autoconfiguration is the point of the module. -->
+        <!-- Spring is optional: a Spring Boot worker has it anyway, and WorkerRemoteAutoConfiguration wires the
+             worker there; without Spring (plain Java, Micronaut, Quarkus), RemoteWorkers builds it. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-autoconfigure</artifactId>
+            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-context</artifactId>
+            <optional>true</optional>
         </dependency>
 
         <!-- gRPC delivery (eventconductor.worker.remote.delivery=grpc): optional, a worker that wants it adds

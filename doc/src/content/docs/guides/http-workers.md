@@ -83,6 +83,8 @@ backs off while the engine is down and lets running tasks finish on shutdown. Wi
 `eventconductor.worker.remote.delivery=sse` (2.50) it holds a [task stream](#task-streams-sse) instead of
 long-polling; everything else is the same. See
 [Remote worker](/guides/workers/#remote-worker-worker-remote) for every property, and `examples/remote-worker`.
+To start a new one, generate it — Spring Boot, plain Java, Micronaut or Quarkus — with the
+[worker archetype](/guides/new-worker-service/).
 
 ### Anything else
 

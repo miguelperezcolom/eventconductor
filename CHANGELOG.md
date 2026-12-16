@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A worker archetype: a new remote worker service on Spring Boot, plain Java, Micronaut or Quarkus.** `mvn archetype:generate -DarchetypeGroupId=io.mateu.workflow -DarchetypeArtifactId=worker-archetype -Dframework=spring-boot|java|micronaut|quarkus -Dtopic=…` (and optionally `-DstepId`, `-DstepVersion`, `-Dhandler` for the example task) generates a project ready to run. It includes an example `TaskHandler`, its `TaskRegistration`, the framework's wiring, `application.properties` that reads the engine URL and the worker key from `EVENTCONDUCTOR_URL` / `EVENTCONDUCTOR_WORKER_KEY`, a test and a README. See *A New Worker Service*.
+- **`RemoteWorkers`: a remote worker without Spring.** `RemoteWorkers.builder().config(map).registrations(list).build()` builds the same `RemoteWorker` that `WorkerRemoteAutoConfiguration` builds in Spring Boot. It takes `eventconductor.worker.remote.*` keys from any source (kebab, camel or environment case; durations as `20s`, `PT1M` or milliseconds), plus `strict`, `tracing`, `encryption` and a custom `transport`. The autoconfiguration now delegates to it.
+
+### Changed
+
+- **`worker-remote` no longer brings Spring.** `spring-boot-autoconfigure` and `spring-context` are now optional dependencies of `worker-remote`. `spring-aspects`, which the root pom gives every module, is now optional in `worker-remote`, `worker-api`, `shared`, `definition-analysis` and `worker-grpc-api`. A Spring Boot worker already has Spring and is unaffected. A worker without Spring gets only `worker-api`, `shared`, Jackson and SLF4J.
+
 ### Fixed
 
 - **A task no longer waits for the lease of a worker that has stopped.** When a long-polling worker stopped, the

@@ -58,6 +58,7 @@
       <module>modules/worker-kafka</module>
       <module>modules/worker-embedded</module>
       <module>modules/worker-remote</module>
+      <module>modules/worker-archetype</module>
       <module>modules/worker-grpc-api</module>
       <module>modules/worker-grpc-server</module>
       <module>modules/worker-codegen</module>
