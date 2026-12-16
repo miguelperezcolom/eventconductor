@@ -18,6 +18,13 @@
     </properties>
 
     <dependencies>
+        <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
+             (plain Java, Micronaut, Quarkus) does not get it through this module. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aspects</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!-- The wire contracts (TaskExecutionRequested, Variable, CancelledTasks) and the task
              contract model. Spring Cloud Stream is an OPTIONAL dependency of shared, so it does not
              reach here transitively — which is the whole point: generated code depends only on

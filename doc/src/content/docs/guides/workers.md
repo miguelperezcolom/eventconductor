@@ -85,7 +85,7 @@ The host decides the transport; the handler does not change:
 
 - add **`worker-embedded`** to run the handler in-process inside an embedded engine;
 - add **`worker-kafka`** for a service that talks to the engine over Kafka (the `consumeWorkerEvent` binding, the `upstream`/task topics and cancellation are wired automatically);
-- add **`worker-remote`** for a separate service that talks to the engine over HTTP — no broker, nothing but a URL and a worker key (see [Remote worker](#remote-worker-worker-remote) below).
+- add **`worker-remote`** for a separate service that talks to the engine over HTTP — no broker, nothing but a URL and a worker key (see [Remote worker](#remote-worker-worker-remote) below; [generate one](/guides/new-worker-service/) on Spring Boot, plain Java, Micronaut or Quarkus).
 
 `worker-api`, which the generated code depends on, never puts Spring Cloud Stream on your classpath. The in-repo `modules/sample-worker` is a full Kafka example, `examples/greetings-tasks` is the minimal task module, and `examples/remote-worker` runs one set of handlers both embedded and as a remote worker.
 

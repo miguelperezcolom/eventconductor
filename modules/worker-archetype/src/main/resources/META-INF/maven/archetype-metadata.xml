@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<archetype-descriptor xmlns="http://maven.apache.org/plugins/maven-archetype-plugin/archetype-descriptor/1.1.0"
+                      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                      xsi:schemaLocation="http://maven.apache.org/plugins/maven-archetype-plugin/archetype-descriptor/1.1.0 https://maven.apache.org/xsd/archetype-descriptor-1.1.0.xsd"
+                      name="eventconductor-worker">
+    <requiredProperties>
+        <!-- spring-boot | java (no framework) | micronaut | quarkus -->
+        <requiredProperty key="framework">
+            <defaultValue>spring-boot</defaultValue>
+            <validationRegex>^(spring-boot|java|micronaut|quarkus)$</validationRegex>
+        </requiredProperty>
+        <!-- the topic its tasks come on: the topic: of the ACTION steps it serves -->
+        <requiredProperty key="topic">
+            <defaultValue>${artifactId}</defaultValue>
+        </requiredProperty>
+        <!-- the ACTION step its example handler serves, and that handler's class -->
+        <requiredProperty key="stepId">
+            <defaultValue>say-hello</defaultValue>
+        </requiredProperty>
+        <requiredProperty key="stepVersion">
+            <defaultValue>1</defaultValue>
+            <validationRegex>^[0-9]+$</validationRegex>
+        </requiredProperty>
+        <requiredProperty key="handler">
+            <defaultValue>SayHello</defaultValue>
+            <validationRegex>^[A-Z][A-Za-z0-9_]*$</validationRegex>
+        </requiredProperty>
+        <requiredProperty key="eventconductorVersion">
+            <defaultValue>@project.version@</defaultValue>
+        </requiredProperty>
+        <requiredProperty key="springBootVersion">
+            <defaultValue>4.2.0</defaultValue>
+        </requiredProperty>
+        <requiredProperty key="micronautVersion">
+            <defaultValue>5.2.10</defaultValue>
+        </requiredProperty>
+        <requiredProperty key="quarkusVersion">
+            <defaultValue>4.0.2</defaultValue>
+        </requiredProperty>
+    </requiredProperties>
+
+    <fileSets>
+        <fileSet filtered="true" encoding="UTF-8">
+            <directory></directory>
+            <includes>
+                <include>README.md</include>
+                <include>gitignore</include>
+            </includes>
+        </fileSet>
+        <fileSet filtered="true" encoding="UTF-8">
+            <directory>src/main/resources</directory>
+            <includes>
+                <include>**/*</include>
+            </includes>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>src/test/java</directory>
+            <includes>
+                <include>**/*.java</include>
+            </includes>
+        </fileSet>
+        <!-- One per framework; archetype-post-generate.groovy keeps the chosen one and drops the rest. -->
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/spring-boot/src/main/java</directory>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/spring-boot/src/test/java</directory>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/java/src/main/java</directory>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/java/src/test/java</directory>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/micronaut/src/main/java</directory>
+        </fileSet>
+        <fileSet filtered="true" encoding="UTF-8">
+            <directory>frameworks/micronaut/src/main/resources</directory>
+        </fileSet>
+        <fileSet filtered="true" packaged="true" encoding="UTF-8">
+            <directory>frameworks/quarkus/src/main/java</directory>
+        </fileSet>
+    </fileSets>
+</archetype-descriptor>
