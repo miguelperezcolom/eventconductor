@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Step groups: handle a failure in one part of the flow.** Declare `groups: [{id, name, timeout, onError, onTimeout}]` and put steps in one with `group: <id>`. When a step of the group fails for good (ERROR after its retries, or a TIMEOUT it does not route itself), or the group's own `timeout` elapses since its first step started, the engine cancels what of the group is still running or waiting. It then compensates the group's completed compensable steps, newest first, and routes the flow to `onError`, or `onTimeout` for the group's own timeout. The failure is handled there: the process neither fails nor rolls back as a whole. A group's timeout does not spend the step's retries and overrides its own `onTimeoutStepId`. A group without a route for what happened fails the process as before. Validated by the engine and the Maven plugin (shared `GroupRules`): routes outside the group; no START/END/compensations/fallbacks as members; no `loopBack` over a member; top-level steps only. Stored as `workflow_definition_entity.groups_json` (Flyway `V64`); part of the version. See *Retries, Timeouts & Compensation › Step groups*.
 - **A fallback for a compensation that fails: `onErrorStepId`.** A compensation step can name a step (with no preconditions) to run when it fails for good. Once that step completes, the rollback goes on with the next compensation and the process ends `COMPENSATED` instead of `COMPENSATION_FAILED`. If the fallback fails too, the rollback stops as before. It applies to whole-process rollbacks, compensating `END`s and group recovery.
 
+### Fixed
+
+- **The form editor keeps who may work on a form.** Saving a form from the admin console's editor dropped its `requiredScopes` and `requiredRoles`, which made its tasks open to anyone. They are now kept, and the editor shows them as two fields (comma-separated) under the description. An editor that does not send them leaves the stored values as they are.
+
 ## [2.51.0] - 2026-12-16
 
 ### Added
