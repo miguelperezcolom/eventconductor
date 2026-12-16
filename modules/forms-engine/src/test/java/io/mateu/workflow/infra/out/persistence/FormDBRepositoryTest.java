@@ -230,4 +230,16 @@ class FormDBRepositoryTest {
 
         assertThat(repository.findById("f1").orElseThrow().fields().get(0).optionsSource()).isNull();
     }
+
+    @Test
+    void roundTripsWhetherAFieldIsAnOutput() {
+        var guest = new Field("guestName", "Guest", FieldDataType.string, FieldStereotype.regular,
+                false, null, List.of(), null, true);
+
+        repository.save(form("f1", "Refund", guest, field("approved", "Approved")));
+
+        var fields = repository.findById("f1").orElseThrow().fields();
+        assertThat(fields.get(0).output()).isTrue();
+        assertThat(fields.get(1).output()).isFalse();
+    }
 }

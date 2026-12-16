@@ -9,6 +9,7 @@ import io.mateu.uidl.fluent.Form;
 import io.mateu.uidl.interfaces.*;
 import io.mateu.workflow.application.out.FormExecutionRepository;
 import io.mateu.workflow.application.out.FormRepository;
+import io.mateu.workflow.application.services.TaskFormValues;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase;
 import io.mateu.workflow.domain.Field;
@@ -181,8 +182,9 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                             .label(field.label())
                             .dataType(field.dataType())
                             .stereotype(field.stereotype())
-                            .required(field.required())
-                            .readOnly(!mine)
+                            .required(field.required() && !field.output())
+                            // An output shows a process variable: never editable, whoever holds the task.
+                            .readOnly(!mine || field.output())
                             .description(field.description())
                             .options(options(field))
                             .optionsSource(optionsSource(field))
@@ -245,7 +247,7 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         var execution = formExecutionRepository.findById(_taskId).orElseThrow();
         var form = formRepository.findById(execution.formId()).orElseThrow();
         List<Validation> validations = new ArrayList<>();
-        form.fields().stream().filter(Field::required).forEach(field -> {
+        form.fields().stream().filter(field -> field.required() && !field.output()).forEach(field -> {
             validations.add(Validation.builder()
                             .fieldId(field.id())
                     .condition("state['" + field.id() + "']")
@@ -336,13 +338,10 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
     @Override
     public Object state(HttpRequest httpRequest) {
         var execution = formExecutionRepository.findById(_taskId).orElseThrow();
-        Map<String, Object> state = new HashMap<>();
         var form = formRepository.findById(execution.formId()).orElseThrow();
-        form.fields().stream().filter(field -> FieldDataType.bool.equals(field.dataType())).forEach(field -> state.put(field.id(), false));
+        // Saved answers, else the process variable of the same id (outputs show it, inputs start from it).
+        Map<String, Object> state = new HashMap<>(TaskFormValues.initial(form, execution));
         state.put("_taskId", _taskId);
-        if (execution.values() != null) {
-            execution.values().forEach(value -> state.put(value.name(), value.value()));
-        }
         return state;
     }
 }

@@ -7,7 +7,6 @@ import io.mateu.uidl.data.DeclaredRestSource;
 import io.mateu.uidl.data.RestSourceKind;
 import io.mateu.uidl.data.ButtonColor;
 import io.mateu.uidl.data.Details;
-import io.mateu.uidl.data.FieldDataType;
 import io.mateu.uidl.data.FormField;
 import io.mateu.uidl.data.HorizontalLayout;
 import io.mateu.uidl.data.Option;
@@ -25,6 +24,7 @@ import io.mateu.uidl.interfaces.RestSourceSupplier;
 import io.mateu.uidl.interfaces.StateSupplier;
 import io.mateu.uidl.interfaces.ValidationSupplier;
 import io.mateu.workflow.application.out.FormRepository;
+import io.mateu.workflow.application.services.TaskFormValues;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase;
@@ -168,8 +168,9 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
                 .label(field.label())
                 .dataType(field.dataType())
                 .stereotype(field.stereotype())
-                .required(field.required())
-                .readOnly(completed || !mine)
+                .required(field.required() && !field.output())
+                // An output shows a process variable: never editable, whoever holds the task.
+                .readOnly(completed || !mine || field.output())
                 .description(field.description())
                 .options(field.options().stream()
                         .map(option -> new Option(option.value(), option.label()))
@@ -264,12 +265,9 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         var formCache = new HashMap<String, Optional<Form>>();
         for (var task : tasks(httpRequest)) {
             var prefix = task.id() + SEPARATOR;
-            form(task.formId(), formCache).ifPresent(form -> form.fields().stream()
-                    .filter(field -> FieldDataType.bool.equals(field.dataType()))
-                    .forEach(field -> state.put(prefix + field.id(), false)));
-            if (task.values() != null) {
-                task.values().forEach(value -> state.put(prefix + value.name(), value.value()));
-            }
+            // Saved answers, else the process variable of the same id (outputs show it, inputs start from it).
+            var form = form(task.formId(), formCache).orElse(null);
+            TaskFormValues.initial(form, task).forEach((name, value) -> state.put(prefix + name, value));
         }
         return state;
     }
@@ -304,7 +302,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
                 List.of(FormExecutionStatus.PENDING.name(), FormExecutionStatus.ASSIGNED.name()),
                 PageRequest.of(0, 1000, Sort.by("id"))).getContent()) {
             form(task.getFormId(), formCache).ifPresent(form -> form.fields().stream()
-                    .filter(Field::required)
+                    .filter(field -> field.required() && !field.output())
                     .forEach(field -> {
                         var fieldId = task.getId() + SEPARATOR + field.id();
                         validations.add(Validation.builder()

@@ -284,8 +284,8 @@ function L(t) {
 }
 const Y = globalThis, ee = (t) => t, z = Y.trustedTypes, te = z ? z.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, ue = "$lit$", $ = `lit$${Math.random().toFixed(9).slice(2)}$`, me = "?" + $, Fe = `<${me}>`, _ = document, O = () => _.createComment(""), T = (t) => t === null || typeof t != "object" && typeof t != "function", J = Array.isArray, Ue = (t) => J(t) || typeof t?.[Symbol.iterator] == "function", B = `[ 	
 \f\r]`, E = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, ie = /-->/g, se = />/g, g = RegExp(`>|${B}(?:([^\\s"'>=/]+)(${B}*=${B}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`, "g"), re = /'/g, oe = /"/g, ve = /^(?:script|style|textarea|title)$/i, fe = (t) => (e, ...s) => ({ _$litType$: t, strings: e, values: s }), a = fe(1), U = fe(2), x = /* @__PURE__ */ Symbol.for("lit-noChange"), c = /* @__PURE__ */ Symbol.for("lit-nothing"), ne = /* @__PURE__ */ new WeakMap(), y = _.createTreeWalker(_, 129);
-function be(t, e) {
+\f\r"'\`<>=]|("|')|))|$)`, "g"), re = /'/g, oe = /"/g, ve = /^(?:script|style|textarea|title)$/i, be = (t) => (e, ...s) => ({ _$litType$: t, strings: e, values: s }), a = be(1), U = be(2), x = /* @__PURE__ */ Symbol.for("lit-noChange"), c = /* @__PURE__ */ Symbol.for("lit-nothing"), ne = /* @__PURE__ */ new WeakMap(), y = _.createTreeWalker(_, 129);
+function fe(t, e) {
   if (!J(t) || !t.hasOwnProperty("raw")) throw Error("invalid template strings array");
   return te !== void 0 ? te.createHTML(e) : e;
 }
@@ -296,10 +296,10 @@ const Me = (t, e) => {
     const l = t[d];
     let p, u, h = -1, v = 0;
     for (; v < l.length && (n.lastIndex = v, u = n.exec(l), u !== null); ) v = n.lastIndex, n === E ? u[1] === "!--" ? n = ie : u[1] !== void 0 ? n = se : u[2] !== void 0 ? (ve.test(u[2]) && (r = RegExp("</" + u[2], "g")), n = g) : u[3] !== void 0 && (n = g) : n === g ? u[0] === ">" ? (n = r ?? E, h = -1) : u[1] === void 0 ? h = -2 : (h = n.lastIndex - u[2].length, p = u[1], n = u[3] === void 0 ? g : u[3] === '"' ? oe : re) : n === oe || n === re ? n = g : n === ie || n === se ? n = E : (n = g, r = void 0);
-    const b = n === g && t[d + 1].startsWith("/>") ? " " : "";
-    o += n === E ? l + Fe : h >= 0 ? (i.push(p), l.slice(0, h) + ue + l.slice(h) + $ + b) : l + $ + (h === -2 ? d : b);
+    const f = n === g && t[d + 1].startsWith("/>") ? " " : "";
+    o += n === E ? l + Fe : h >= 0 ? (i.push(p), l.slice(0, h) + ue + l.slice(h) + $ + f) : l + $ + (h === -2 ? d : f);
   }
-  return [be(t, o + (t[s] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), i];
+  return [fe(t, o + (t[s] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), i];
 };
 class C {
   constructor({ strings: e, _$litType$: s }, i) {
@@ -314,14 +314,14 @@ class C {
     for (; (r = y.nextNode()) !== null && l.length < d; ) {
       if (r.nodeType === 1) {
         if (r.hasAttributes()) for (const h of r.getAttributeNames()) if (h.endsWith(ue)) {
-          const v = u[n++], b = r.getAttribute(h).split($), R = /([.?@])?(.*)/.exec(v);
-          l.push({ type: 1, index: o, name: R[2], strings: b, ctor: R[1] === "." ? Ne : R[1] === "?" ? He : R[1] === "@" ? ze : I }), r.removeAttribute(h);
+          const v = u[n++], f = r.getAttribute(h).split($), R = /([.?@])?(.*)/.exec(v);
+          l.push({ type: 1, index: o, name: R[2], strings: f, ctor: R[1] === "." ? Ne : R[1] === "?" ? He : R[1] === "@" ? ze : I }), r.removeAttribute(h);
         } else h.startsWith($) && (l.push({ type: 6, index: o }), r.removeAttribute(h));
         if (ve.test(r.tagName)) {
           const h = r.textContent.split($), v = h.length - 1;
           if (v > 0) {
             r.textContent = z ? z.emptyScript : "";
-            for (let b = 0; b < v; b++) r.append(h[b], O()), y.nextNode(), l.push({ type: 2, index: ++o });
+            for (let f = 0; f < v; f++) r.append(h[f], O()), y.nextNode(), l.push({ type: 2, index: ++o });
             r.append(h[v], O());
           }
         }
@@ -403,7 +403,7 @@ class M {
     this._$AH !== c && T(this._$AH) ? this._$AA.nextSibling.data = e : this.T(_.createTextNode(e)), this._$AH = e;
   }
   $(e) {
-    const { values: s, _$litType$: i } = e, r = typeof i == "number" ? this._$AC(e) : (i.el === void 0 && (i.el = C.createElement(be(i.h, i.h[0]), this.options)), i);
+    const { values: s, _$litType$: i } = e, r = typeof i == "number" ? this._$AC(e) : (i.el === void 0 && (i.el = C.createElement(fe(i.h, i.h[0]), this.options)), i);
     if (this._$AH?._$AD === r) this._$AH.p(s);
     else {
       const o = new Re(r, this), n = o.u(this.options);
@@ -572,7 +572,7 @@ const Be = pe`
     <line x1="6" y1="6" x2="18" y2="18"></line>`), de = q(U`
     <polyline points="18 15 12 9 6 15"></polyline>`), ce = q(U`
     <polyline points="6 9 12 15 18 9"></polyline>`);
-var je = Object.defineProperty, Ve = Object.getOwnPropertyDescriptor, f = (t, e, s, i) => {
+var je = Object.defineProperty, Ve = Object.getOwnPropertyDescriptor, b = (t, e, s, i) => {
   for (var r = i > 1 ? void 0 : i ? Ve(e, s) : e, o = t.length - 1, n; o >= 0; o--)
     (n = t[o]) && (r = (i ? n(e, s, r) : n(r)) || r);
   return i && r && je(e, s, r), r;
@@ -766,7 +766,7 @@ let m = class extends k {
                 <div class="field-head" @click="${() => this.toggleEditing(t.id)}">
                     <span class="field-caret">${i ? "▾" : "▸"}</span>
                     <span class="field-name">${t.label || t.id}</span>
-                    <span class="field-meta">${t.dataType}${t.stereotype && t.stereotype !== S ? " · " + t.stereotype : ""}${t.required ? " · required" : ""}</span>
+                    <span class="field-meta">${t.dataType}${t.stereotype && t.stereotype !== S ? " · " + t.stereotype : ""}${t.required ? " · required" : ""}${t.output ? " · output" : ""}</span>
                     <span class="spacer"></span>
                     ${s ? c : a`
                         <button class="icon-btn" title="Move up" ?disabled="${e === 0}"
@@ -815,9 +815,17 @@ let m = class extends k {
                     </div>
                 </div>
                 <label class="checkline">
-                    <input type="checkbox" ?disabled="${s}" .checked="${!!t.required}"
+                    <input type="checkbox" ?disabled="${s || !!t.output}" .checked="${!!t.required && !t.output}"
                            @change="${(i) => this.updateField(e, { required: i.target.checked })}"/>
                     Required
+                </label>
+                <label class="checkline" title="Shows the process variable of the same id, read-only; never submitted">
+                    <input type="checkbox" ?disabled="${s}" .checked="${!!t.output}"
+                           @change="${(i) => {
+      const r = i.target.checked;
+      this.updateField(e, r ? { output: r, required: !1 } : { output: r });
+    }}"/>
+                    Output (shows the process variable, read-only)
                 </label>
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${s}" .value="${t.description ?? ""}"
@@ -920,7 +928,7 @@ let m = class extends k {
             </div>`;
   }
   renderPreviewField(t) {
-    const e = a`<label class="pv-label">${t.label || t.id}${t.required ? a`<span class="pv-req">*</span>` : c}</label>`, s = this.renderPreviewControl(t);
+    const e = a`<label class="pv-label">${t.label || t.id}${t.required && !t.output ? a`<span class="pv-req">*</span>` : c}</label>`, s = t.output ? a`<div class="pv-output">\${${t.id || "variable"}}</div>` : this.renderPreviewControl(t);
     return a`
             <div class="pv-field">
                 ${e}
@@ -1075,33 +1083,34 @@ m.styles = [Be, pe`
         .pv-btn { width: auto; cursor: default; background: var(--ec-primary); color: #fff; border: none; }
         .pv-radio { display: flex; gap: 1rem; font-size: .85rem; color: var(--ec-text); }
         .pv-stars { color: #f59e0b; font-size: 1.1rem; letter-spacing: .1rem; }
+        .pv-output { padding: 6px 8px; border-radius: 6px; background: var(--ec-canvas-bg); color: var(--ec-text-dim); font-family: var(--lumo-font-family-monospace, ui-monospace, monospace); font-size: 12px; }
         .pv-hint { font-size: .75rem; color: var(--ec-text-faint); margin-top: .2rem; }
     `];
-f([
+b([
   F()
 ], m.prototype, "value", 2);
-f([
+b([
   F({ type: Boolean })
 ], m.prototype, "readOnly", 2);
-f([
+b([
   F({ type: Boolean, attribute: "no-expand" })
 ], m.prototype, "noExpand", 2);
-f([
+b([
   F({ type: Boolean, reflect: !0 })
 ], m.prototype, "dark", 2);
-f([
+b([
   L()
 ], m.prototype, "form", 2);
-f([
+b([
   L()
 ], m.prototype, "editingId", 2);
-f([
+b([
   L()
 ], m.prototype, "showPreview", 2);
-f([
+b([
   L()
 ], m.prototype, "fullscreen", 2);
-m = f([
+m = b([
   ge("eventconductor-form-editor")
 ], m);
 function Ke(t) {
@@ -1120,6 +1129,7 @@ function Ze(t) {
     stereotype: t?.stereotype ?? void 0,
     required: t?.required ?? void 0,
     description: t?.description ?? void 0,
+    output: t?.output ?? void 0,
     options: Array.isArray(t?.options) ? t.options.map((e) => ({ value: e?.value ?? "", label: e?.label ?? void 0 })) : void 0,
     optionsSource: t?.optionsSource ? { ...t.optionsSource } : void 0
   };
@@ -1130,7 +1140,7 @@ function Xe(t) {
 }
 function Qe(t) {
   const e = { id: t.id ?? "", label: t.label ?? "", dataType: t.dataType ?? "string" };
-  t.stereotype != null && t.stereotype !== "" && (e.stereotype = t.stereotype), t.required && (e.required = !0), t.description != null && t.description !== "" && (e.description = t.description);
+  t.stereotype != null && t.stereotype !== "" && (e.stereotype = t.stereotype), t.output ? e.output = !0 : t.required && (e.required = !0), t.description != null && t.description !== "" && (e.description = t.description);
   const s = (t.options ?? []).filter((r) => r.value).map((r) => r.label != null && r.label !== "" && r.label !== r.value ? { value: r.value, label: r.label } : { value: r.value });
   s.length > 0 && (e.options = s);
   const i = t.optionsSource;

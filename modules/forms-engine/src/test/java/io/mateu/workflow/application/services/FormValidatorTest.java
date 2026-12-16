@@ -94,4 +94,22 @@ class FormValidatorTest {
         assertThatThrownBy(() -> validator.validate(new Form("f-1", "My Form", "desc", List.of(country))))
                 .isInstanceOf(FormValidator.FormValidationException.class);
     }
+
+    private Field output(String id, boolean required) {
+        return new Field(id, "Label " + id, FieldDataType.string, FieldStereotype.regular, required, "",
+                List.of(), null, true);
+    }
+
+    @Test
+    void anOutputFieldPassesValidation() {
+        var form = new Form("f-1", "My Form", "desc", List.of(output("guestName", false), field("f1")));
+        assertThatNoException().isThrownBy(() -> validator.validate(form));
+    }
+
+    @Test
+    void anOutputFieldCannotBeRequired() {
+        var form = new Form("f-1", "My Form", "desc", List.of(output("guestName", true)));
+        assertThatThrownBy(() -> validator.validate(form))
+                .isInstanceOf(FormValidator.FormValidationException.class);
+    }
 }

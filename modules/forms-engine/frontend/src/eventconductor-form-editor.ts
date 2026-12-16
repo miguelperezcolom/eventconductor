@@ -60,6 +60,8 @@ interface FormField {
     stereotype?: Stereotype | null;
     required?: boolean | null;
     description?: string | null;
+    /** Shown, not asked: displays the process variable of the same id, read-only, never submitted. */
+    output?: boolean | null;
     options?: FormOption[] | null;
     optionsSource?: FormOptionsSource | null;
 }
@@ -287,7 +289,7 @@ export class EventConductorFormEditor extends LitElement {
                 <div class="field-head" @click="${() => this.toggleEditing(f.id)}">
                     <span class="field-caret">${open ? "▾" : "▸"}</span>
                     <span class="field-name">${f.label || f.id}</span>
-                    <span class="field-meta">${f.dataType}${f.stereotype && f.stereotype !== DEFAULT_STEREOTYPE ? " · " + f.stereotype : ""}${f.required ? " · required" : ""}</span>
+                    <span class="field-meta">${f.dataType}${f.stereotype && f.stereotype !== DEFAULT_STEREOTYPE ? " · " + f.stereotype : ""}${f.required ? " · required" : ""}${f.output ? " · output" : ""}</span>
                     <span class="spacer"></span>
                     ${ro ? nothing : html`
                         <button class="icon-btn" title="Move up" ?disabled="${i === 0}"
@@ -331,9 +333,18 @@ export class EventConductorFormEditor extends LitElement {
                     </div>
                 </div>
                 <label class="checkline">
-                    <input type="checkbox" ?disabled="${ro}" .checked="${!!f.required}"
+                    <input type="checkbox" ?disabled="${ro || !!f.output}" .checked="${!!f.required && !f.output}"
                            @change="${(e: Event) => this.updateField(i, { required: (e.target as HTMLInputElement).checked })}"/>
                     Required
+                </label>
+                <label class="checkline" title="Shows the process variable of the same id, read-only; never submitted">
+                    <input type="checkbox" ?disabled="${ro}" .checked="${!!f.output}"
+                           @change="${(e: Event) => {
+                               const output = (e.target as HTMLInputElement).checked;
+                               // An output is never submitted, so it cannot be required.
+                               this.updateField(i, output ? { output, required: false } : { output });
+                           }}"/>
+                    Output (shows the process variable, read-only)
                 </label>
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${ro}" .value="${f.description ?? ""}"
@@ -455,8 +466,11 @@ export class EventConductorFormEditor extends LitElement {
     }
 
     private renderPreviewField(f: FormField) {
-        const label = html`<label class="pv-label">${f.label || f.id}${f.required ? html`<span class="pv-req">*</span>` : nothing}</label>`;
-        const control = this.renderPreviewControl(f);
+        const label = html`<label class="pv-label">${f.label || f.id}${f.required && !f.output ? html`<span class="pv-req">*</span>` : nothing}</label>`;
+        // An output reads as the value it will show, not as an input.
+        const control = f.output
+            ? html`<div class="pv-output">\${${f.id || "variable"}}</div>`
+            : this.renderPreviewControl(f);
         return html`
             <div class="pv-field">
                 ${label}
@@ -643,6 +657,7 @@ export class EventConductorFormEditor extends LitElement {
         .pv-btn { width: auto; cursor: default; background: var(--ec-primary); color: #fff; border: none; }
         .pv-radio { display: flex; gap: 1rem; font-size: .85rem; color: var(--ec-text); }
         .pv-stars { color: #f59e0b; font-size: 1.1rem; letter-spacing: .1rem; }
+        .pv-output { padding: 6px 8px; border-radius: 6px; background: var(--ec-canvas-bg); color: var(--ec-text-dim); font-family: var(--lumo-font-family-monospace, ui-monospace, monospace); font-size: 12px; }
         .pv-hint { font-size: .75rem; color: var(--ec-text-faint); margin-top: .2rem; }
     `];
 }
@@ -668,6 +683,7 @@ function normaliseField(f: FormField): FormField {
         stereotype: f?.stereotype ?? undefined,
         required: f?.required ?? undefined,
         description: f?.description ?? undefined,
+        output: f?.output ?? undefined,
         options: Array.isArray(f?.options)
             ? f.options.map(option => ({ value: option?.value ?? "", label: option?.label ?? undefined }))
             : undefined,
@@ -686,7 +702,8 @@ function serialise(form: FormDefinition): FormDefinition {
 function serialiseField(f: FormField): FormField {
     const out: FormField = { id: f.id ?? "", label: f.label ?? "", dataType: f.dataType ?? "string" };
     if (f.stereotype != null && f.stereotype !== "") out.stereotype = f.stereotype;
-    if (f.required) out.required = true;
+    if (f.output) out.output = true;
+    else if (f.required) out.required = true;
     if (f.description != null && f.description !== "") out.description = f.description;
     // A choice with no value is one being typed, not one the form offers, and a label equal to the
     // value is the default — neither belongs in the saved definition.
