@@ -31,6 +31,8 @@ import javax.swing.JComponent
  */
 object NewWorker {
 
+    private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance(NewWorker::class.java)
+
     /** What the step it serves gives the handler: its input and output records, and what to say about them. */
     data class StepHandler(val describe: String, val fields: ActionImplementations.StepFields, val topic: String? = null)
 
@@ -101,8 +103,13 @@ ${record("Out", step.fields.output)}
         val options = dialog.options
         val files = try {
             files(options, step)
-        } catch (e: Exception) {
-            Messages.showErrorDialog(project, "Could not generate the worker: ${e.message}", "New EventConductor Worker")
+        } catch (e: Throwable) {
+            // A LinkageError (a library clash in the IDE) is not an Exception: catch it too, and log the whole of it,
+            // since the dialog only has room for the message.
+            if (e is com.intellij.openapi.progress.ProcessCanceledException) throw e
+            LOG.warn("Could not generate the worker ${options.artifactId}", e)
+            Messages.showErrorDialog(project, "Could not generate the worker: ${e.message ?: e.javaClass.name}" +
+                "\n\nThe details are in the IDE log (Help › Show Log).", "New EventConductor Worker")
             return
         }
         val written = write(project, parent, options.artifactId, files)
