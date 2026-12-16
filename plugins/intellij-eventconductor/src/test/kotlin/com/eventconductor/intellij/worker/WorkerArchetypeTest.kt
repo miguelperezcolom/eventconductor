@@ -129,4 +129,26 @@ class WorkerArchetypeTest {
             for (f in files) assertEquals("$framework ${f.path}", java.io.File(generated, f.path).readText(), f.content)
         }
     }
+
+    @Test
+    fun velocityIgnoresTheContextClassLoaderOfTheIde() {
+        // In the IDE the context class loader is the platform's, which loads a Velocity of its own. A loader with its
+        // own copy of Velocity stands in for it: the classes Velocity names in its defaults would come from that copy
+        // and not fit the engine's ("does not implement ResourceManager"). The templates still render, and the
+        // caller's loader is put back.
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        val classUrl = org.apache.velocity.app.VelocityEngine::class.java.getResource("VelocityEngine.class").toString()
+        assumeTrue("Velocity is not loaded from a jar: $classUrl", classUrl.startsWith("jar:") && classUrl.contains("!/"))
+        val velocityJar = java.net.URI(classUrl.removePrefix("jar:").substringBefore("!/")).toURL()
+        val foreign = java.net.URLClassLoader(arrayOf(velocityJar), null)
+        thread.contextClassLoader = foreign
+        try {
+            val files = WorkerArchetype.files(options("java"))
+            assertTrue(files.text("pom.xml").contains("<artifactId>payments-worker</artifactId>"))
+            assertTrue(thread.contextClassLoader === foreign)
+        } finally {
+            thread.contextClassLoader = previous
+        }
+    }
 }

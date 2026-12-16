@@ -49,17 +49,37 @@ object WorkerArchetype {
             "package" to options.packageName, "framework" to options.framework, "topic" to options.topic,
             "stepId" to options.stepId, "stepVersion" to options.stepVersion.toString(), "handler" to options.handler) +
             (options.eventconductorVersion?.let { mapOf("eventconductorVersion" to it) } ?: emptyMap())
-        val engine = VelocityEngine(Properties().apply {
-            setProperty("runtime.strict_mode.enable", "false")
-            setProperty("runtime.log.log_invalid_references", "false")
-        }).apply { init() }
-        val context = VelocityContext().apply { properties.forEach { (k, v) -> put(k, v) } }
-        return templates().mapNotNull { (relative, text) ->
-            val path = target(relative, options) ?: return@mapNotNull null
-            val out = StringWriter()
-            engine.evaluate(context, out, relative, text)
-            File(path, out.toString())
-        }.sortedBy { it.path }
+        val templates = templates()
+        return withPluginClassLoader {
+            val engine = VelocityEngine(Properties().apply {
+                setProperty("runtime.strict_mode.enable", "false")
+                setProperty("runtime.log.log_invalid_references", "false")
+            }).apply { init() }
+            val context = VelocityContext().apply { properties.forEach { (k, v) -> put(k, v) } }
+            templates.mapNotNull { (relative, text) ->
+                val path = target(relative, options) ?: return@mapNotNull null
+                val out = StringWriter()
+                engine.evaluate(context, out, relative, text)
+                File(path, out.toString())
+            }.sortedBy { it.path }
+        }
+    }
+
+    /**
+     * Runs [block] with the plugin's class loader as the thread's context class loader. Velocity looks up its
+     * defaults (`velocity.properties`) and the classes they name through the context class loader first; in the IDE
+     * that is the platform's, which bundles a Velocity of its own (1.7, for file templates), so Velocity 2 read the
+     * old defaults and failed to initialise with an error about its resource manager or properties.
+     */
+    internal fun <T> withPluginClassLoader(block: () -> T): T {
+        val thread = Thread.currentThread()
+        val previous = thread.contextClassLoader
+        thread.contextClassLoader = WorkerArchetype::class.java.classLoader
+        try {
+            return block()
+        } finally {
+            thread.contextClassLoader = previous
+        }
     }
 
     /**
