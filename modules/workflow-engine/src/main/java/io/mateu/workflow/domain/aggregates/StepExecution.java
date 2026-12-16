@@ -20,6 +20,7 @@ import lombok.NoArgsConstructor;
 import lombok.With;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -438,11 +439,18 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (followsProcess(step) && deadlineAt != null) {
             return deadlineAt;
         }
+        LocalDateTime limit;
         try {
-            return step.deadlineAt(startedAt, variables);
+            limit = step.deadlineAt(startedAt, variables);
         } catch (IllegalArgumentException e) {
-            return null;
+            limit = null;
         }
+        if (StepType.TIMER.equals(step.type())) {
+            return limit;
+        }
+        // Its group's timeout bounds it too (see computeDeadline).
+        var group = groupDeadline();
+        return group != null && (limit == null || group.isBefore(limit)) ? group : limit;
     }
 
     /**
@@ -497,6 +505,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         } catch (IllegalArgumentException e) {
             limit = null;
         }
+        // The step's group's own timeout bounds it too: the earlier of the two is when it times out. Not a
+        // TIMER's: its moment is when it completes, and the timer path would fire it early.
+        var group = isTimer() ? null : groupDeadline();
+        if (group != null && (limit == null || group.isBefore(limit))) {
+            limit = group;
+        }
         // A USER_TASK's next escalation needs the engine's attention as much as its time limit does:
         // the earlier of the two is what the deadline scan finds it by (CheckTimeoutUseCase tells
         // them apart). Derived from the same frozen state plus the count of escalations already fired.
@@ -505,6 +519,60 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return limit;
         }
         return limit == null || escalation.isBefore(limit) ? escalation : limit;
+    }
+
+    // ------------------------------------------------------------------ step groups
+
+    /**
+     * When the group this step belongs to times out — its first step's start (kept on the process, frozen
+     * into this execution's variables at start) plus the group's {@code timeout} — or null when the step is
+     * in no group with a timeout, or has not started.
+     */
+    public LocalDateTime groupDeadline() {
+        if (stepJson == null || variables == null) {
+            return null;
+        }
+        Step step;
+        try {
+            step = pojoFromJson(stepJson, Step.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (!step.inGroup() || step.groupSpec() == null || !step.groupSpec().hasTimeout()) {
+            return null;
+        }
+        var name = io.mateu.workflow.domain.services.StepGroups.startedAtVariable(step.group());
+        return variables.stream()
+                .filter(variable -> name.equals(variable.name()) && variable.value() != null)
+                .findFirst()
+                .map(variable -> {
+                    try {
+                        return LocalDateTime.parse(variable.value().trim()).plus(step.groupSpec().timeout(), ChronoUnit.MILLIS);
+                    } catch (RuntimeException e) {
+                        return null;
+                    }
+                })
+                .orElse(null);
+    }
+
+    private boolean isTimer() {
+        try {
+            return StepType.TIMER.equals(pojoFromJson(stepJson, Step.class).type());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Marks this TIMEOUT as caused by its group's deadline: the group routes it, the step's own on-timeout does not. */
+    public void markTimedOutByGroup() {
+        var updated = new ArrayList<Variable>();
+        if (variables != null) {
+            variables.stream()
+                    .filter(variable -> !io.mateu.workflow.domain.services.StepGroups.TIMED_OUT_BY_GROUP_VARIABLE.equals(variable.name()))
+                    .forEach(updated::add);
+        }
+        updated.add(new Variable(io.mateu.workflow.domain.services.StepGroups.TIMED_OUT_BY_GROUP_VARIABLE, "true"));
+        this.variables = updated;
     }
 
     // ------------------------------------------------------------------ human task escalation

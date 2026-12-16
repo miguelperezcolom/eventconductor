@@ -63,6 +63,8 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
         long completed = 0;
         boolean anyLive = false;
         boolean anyFailed = false;
+        var byStepId = io.mateu.workflow.domain.services.StepGroups.byStepId(
+                io.mateu.workflow.domain.services.StepExecutions.current(executions));
         for (StepExecution execution : executions) {
             if (execution.isCleanupCompensation() && !execution.getStatus().keepsTheProcessInFlight()) {
                 // A cleanup of an abandoned branch (see StepExecution#markCleanup) runs beside the flow:
@@ -80,12 +82,14 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
                 case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK, REVIEW_REQUIRED -> anyLive = true;
                 // A step in a final failure state (retries already exhausted — a step with retries
                 // left is parked in AWAITING_RETRY, counted as live above) means the process failed.
-                case ERROR -> anyFailed = true;
-                case TIMEOUT -> {
+                case ERROR, TIMEOUT -> {
                     // A timeout the step routes to an on-timeout step is handled forward (flow moves
-                    // to that step), not a process failure.
+                    // to that step), a failure its group handles is recovered and routed on by the group,
+                    // and a failed compensation with a fallback is the fallback's: none fails the process.
                     var step = pojoFromJson(execution.getStepJson(), Step.class);
-                    if (step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank()) {
+                    if (io.mateu.workflow.domain.services.StepGroups.isFinalFailure(execution, step)
+                            && !io.mateu.workflow.domain.services.StepGroups.handledByGroup(execution, step)
+                            && !io.mateu.workflow.domain.services.StepGroups.handledByFallback(execution, step, byStepId)) {
                         anyFailed = true;
                     }
                 }

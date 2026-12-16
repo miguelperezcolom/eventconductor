@@ -169,7 +169,7 @@ public class CreateProcessUseCase {
         refuseIfCallerMayNotStart(workflowDefinition, command);
         AtomicInteger position = new AtomicInteger(1);
         var stepExecutions = workflowDefinition.steps().stream()
-                .map(step -> StepExecution.create(step, command.processId(), position.getAndIncrement())).toList();
+                .map(step -> StepExecution.create(workflowDefinition.runtimeStep(step), command.processId(), position.getAndIncrement())).toList();
 
         stepExecutions.forEach(stepExecutionRepository::save);
 

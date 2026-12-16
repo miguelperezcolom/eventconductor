@@ -537,6 +537,19 @@ public class SpecValidator {
             if (isSet(compensationOfThisStep)) {
                 compensationTargets.add(compensationOfThisStep);
             }
+            // A compensation's fallback and a step group's routes are started by the engine too.
+            String fallback = text(step, "onErrorStepId");
+            if (isSet(fallback)) {
+                compensationTargets.add(fallback);
+            }
+        }
+        JsonNode declaredGroups = wf.get("groups");
+        if (declaredGroups != null && declaredGroups.isArray()) {
+            for (JsonNode group : declaredGroups) {
+                for (String route : new String[] {text(group, "onError"), text(group, "onTimeout")}) {
+                    if (isSet(route)) compensationTargets.add(route);
+                }
+            }
         }
         String workflowId = text(wf, "id");
         for (JsonNode step : steps) {
@@ -585,8 +598,8 @@ public class SpecValidator {
             if (!"START".equals(type) && !"WAIT_FOR_MESSAGE".equals(type) && preconditions.isEmpty()
                     && !compensationTargets.contains(id)) {
                 violations.add("Step '" + id + "' has no preconditions and is not a START, a"
-                        + " WAIT_FOR_MESSAGE or another step's compensation — nothing would ever"
-                        + " start it.");
+                        + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback"
+                        + " or a step group's route — nothing would ever start it.");
             }
             JsonNode inlineBody = step.get("steps");
             boolean inline = inlineBody != null && inlineBody.isArray() && !inlineBody.isEmpty();
@@ -808,6 +821,7 @@ public class SpecValidator {
         // acyclic graph — so only once the cycle check found nothing.
         if (violations.size() == violationsBeforeCycles) {
             violations.addAll(loopAnalysis(wf).errors());
+            violations.addAll(groupProblems(wf));
             violations.addAll(replyAnalysis(wf).errors());
         }
     }
@@ -1003,7 +1017,32 @@ public class SpecValidator {
         return io.mateu.workflow.analysis.LoopRules.analyze(nodes);
     }
 
-    private static java.util.Map<?, ?> block(JsonNode step, String field) {
+    /** The shared step-group and compensation-fallback rules (definition-analysis {@code GroupRules}). */
+    private static List<String> groupProblems(JsonNode wf) {
+        JsonNode steps = wf.get("steps");
+        List<io.mateu.workflow.analysis.GroupRules.Node> nodes = new ArrayList<>();
+        if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                String id = text(step, "id");
+                if (id == null) continue;
+                var loopBack = block(step, "loopBack");
+                nodes.add(new io.mateu.workflow.analysis.GroupRules.Node(id, text(step, "type"), text(step, "group"),
+                        preconditions(step), text(step, "compensationStepId"), text(step, "onErrorStepId"),
+                        loopBack == null || loopBack.get("to") == null ? null : String.valueOf(loopBack.get("to"))));
+            }
+        }
+        List<io.mateu.workflow.analysis.GroupRules.Group> groups = new ArrayList<>();
+        JsonNode declared = wf.get("groups");
+        if (declared != null && declared.isArray()) {
+            for (JsonNode group : declared) {
+                groups.add(new io.mateu.workflow.analysis.GroupRules.Group(text(group, "id"), text(group, "onError"),
+                        text(group, "onTimeout")));
+            }
+        }
+        return io.mateu.workflow.analysis.GroupRules.check(groups, nodes);
+    }
+
+        private static java.util.Map<?, ?> block(JsonNode step, String field) {
         JsonNode value = step.get(field);
         return value == null || !value.isObject() ? null : TEMPLATE_READER.convertValue(value, java.util.Map.class);
     }

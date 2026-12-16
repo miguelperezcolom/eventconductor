@@ -134,7 +134,7 @@ public class WorkflowOrchestrationService {
         // compensations aside); see advanceContainer. Read off the steps, not the process status: a
         // step an operator is retrying leaves the process ERROR for a moment with nothing blocking.
         boolean failed = process.isRollbackRequested()
-                || pass.current().stream().anyMatch(se -> isBlockingError(se, stepCache));
+                || pass.current().stream().anyMatch(se -> isBlockingError(se, pass.current(), stepCache));
 
         // forEach containers first: their iterations are driven here, never by the precondition graph.
         for (var container : pass.current()) {
@@ -174,7 +174,7 @@ public class WorkflowOrchestrationService {
             return new TransitionResult(updatedProcess, pass.saved(List.of()), false, false, pass.followUp);
         }
         for (StepExecution stepExecution : current) {
-            if (isBlockingError(stepExecution, stepCache)) {
+            if (isBlockingError(stepExecution, current, stepCache)) {
                 // A step that failed blocks the flow: don't schedule successors or complete the process.
                 Process updatedProcess = pass.process;
                 boolean processErrored = false;
@@ -191,10 +191,11 @@ public class WorkflowOrchestrationService {
         // steps beyond the precondition graph — active steps never block unrelated branches.
         // What this pass itself created waits for the next one (see TransitionResult.followUp).
         var processNow = pass.process;
+        var groupFailures = StepGroups.failures(current);
         List<StepExecution> executableSteps = current.stream()
                 .filter(this::isCreated)
                 .filter(stepExecution -> !pass.createdNow.contains(stepExecution.getId()))
-                .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, stepCache))
+                .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, pass.working, groupFailures, stepCache))
                 .toList();
 
         // A CONTINUE_AS_NEW ends the process exactly as an END does; the step-over then starts the next run.
@@ -603,21 +604,27 @@ public class WorkflowOrchestrationService {
         }
     }
 
-    private boolean isBlockingError(StepExecution stepExecution, Map<String, Step> cache) {
+    private boolean isBlockingError(StepExecution stepExecution, List<StepExecution> current, Map<String, Step> cache) {
         if (stepExecution.isCleanupCompensation()) {
             // A failed cleanup of an abandoned branch is an incident, not a failure of the flow.
             return false;
         }
-        if (StepExecutionStatus.ERROR.equals(stepExecution.getStatus())) {
-            return true;
+        if (!StepExecutionStatus.ERROR.equals(stepExecution.getStatus())
+                && !StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus())) {
+            return false;
         }
-        if (StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus())) {
-            // A timeout the step routes to an on-timeout step is handled, not a failure: flow moves
-            // to that step (see shouldRunStep) instead of blocking the process.
-            var step = getStep(stepExecution, cache);
-            return step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank();
+        var step = getStep(stepExecution, cache);
+        // A timeout the step routes to an on-timeout step is handled, not a failure: flow moves
+        // to that step (see shouldRunStep) instead of blocking the process.
+        if (!StepGroups.isFinalFailure(stepExecution, step)) {
+            return false;
         }
-        return false;
+        // A failure its group handles: the group recovers and routes on (GroupRecoveryService).
+        if (StepGroups.handledByGroup(stepExecution, step)) {
+            return false;
+        }
+        // A compensation that failed with a fallback still to run, or running: the fallback handles it.
+        return !StepGroups.handledByFallback(stepExecution, step, StepGroups.byStepId(current));
     }
 
     private boolean isCreated(StepExecution stepExecution) {
@@ -629,8 +636,21 @@ public class WorkflowOrchestrationService {
                 k -> pojoFromJson(stepExecution.getStepJson(), Step.class));
     }
 
-    private boolean shouldRunStep(StepExecution stepExecution, Process process, List<StepExecution> stepExecutions, Map<String, Step> cache) {
+    private boolean shouldRunStep(StepExecution stepExecution, Process process, List<StepExecution> stepExecutions,
+                                  List<StepExecution> allExecutions, Map<String, StepGroups.Failure> groupFailures,
+                                  Map<String, Step> cache) {
         Step step = getStep(stepExecution, cache);
+        // A step of a group that failed never starts: the group is being recovered, and goes on at its route.
+        if (step.inGroup() && groupFailures.containsKey(step.group())) {
+            return false;
+        }
+        // The route of a failed group runs once the group has recovered — its live steps cancelled, its
+        // completed ones compensated — regardless of its normal preconditions, like an on-timeout step.
+        for (var failure : groupFailures.values()) {
+            if (step.id().equals(failure.route()) && StepGroups.recovered(failure, allExecutions)) {
+                return true;
+            }
+        }
         // A step reached by another step's on-timeout branch runs regardless of its normal
         // preconditions (its predecessor timed out rather than completing, so those are never met).
         if (isOnTimeoutTargetTriggered(step, stepExecutions, cache)) {
@@ -644,8 +664,9 @@ public class WorkflowOrchestrationService {
 
     /** True when some step that names {@code step} as its {@code onTimeoutStepId} has timed out. */
     private boolean isOnTimeoutTargetTriggered(Step step, List<StepExecution> stepExecutions, Map<String, Step> cache) {
+        // Not a timeout its group's deadline caused: that one is the group's, which routes it.
         return stepExecutions.stream()
-                .filter(se -> StepExecutionStatus.TIMEOUT.equals(se.getStatus()))
+                .filter(se -> StepExecutionStatus.TIMEOUT.equals(se.getStatus()) && !StepGroups.timedOutByGroup(se))
                 .map(se -> getStep(se, cache))
                 .anyMatch(source -> step.id().equals(source.onTimeoutStepId()));
     }
@@ -1050,6 +1071,15 @@ public class WorkflowOrchestrationService {
         // Start eligible steps — a forEach one as the container of its iterations.
         for (var stepExecution : executableSteps) {
             var step = getStep(stepExecution, cache);
+            if (step.inGroup() && step.groupSpec() != null && step.groupSpec().hasTimeout()) {
+                // The first step of a group with a timeout starts its clock: kept on the process, so every
+                // step of the group — and a retry of one — derives the same deadline from it.
+                var name = StepGroups.startedAtVariable(step.group());
+                if (pass.process.getVariables() == null
+                        || pass.process.getVariables().stream().noneMatch(v -> name.equals(v.name()))) {
+                    pass.process = withVariable(pass.process, name, EngineClock.now().toString());
+                }
+            }
             if (step.forEach() != null) {
                 startContainer(stepExecution, step, pass);
             } else {
@@ -1067,7 +1097,12 @@ public class WorkflowOrchestrationService {
         // opposite of what a guard on a link means.
         var heldByAGuard = stepExecutions.stream()
                 .anyMatch(execution -> isWaitingOnALinkGuard(execution, process, stepExecutions, cache));
-        if (executableSteps.isEmpty() && !pass.followUp && hasNoActiveStepsRemaining(stepExecutions) && !heldByAGuard) {
+        // A group still recovering — its compensations not yet started, or its route not yet reached — holds
+        // the process open as a running step would.
+        var recovering = StepGroups.failures(stepExecutions).values().stream()
+                .anyMatch(failure -> !StepGroups.recovered(failure, pass.working));
+        if (executableSteps.isEmpty() && !pass.followUp && hasNoActiveStepsRemaining(stepExecutions) && !heldByAGuard
+                && !recovering) {
             stepExecutions.stream()
                     .filter(execution -> StepExecutionStatus.CREATED.equals(execution.getStatus()))
                     .map(execution -> execution.withStatus(StepExecutionStatus.CANCELLED))

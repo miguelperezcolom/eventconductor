@@ -45,6 +45,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /** Pure, so a plain instance serves; not a constructor dependency, so hand-built handlers (tests) still compile. */
     io.mateu.workflow.domain.services.AbandonedBranchService abandonedBranchService =
             new io.mateu.workflow.domain.services.AbandonedBranchService();
+    /** Pure, like the one above. */
+    io.mateu.workflow.domain.services.GroupRecoveryService groupRecoveryService =
+            new io.mateu.workflow.domain.services.GroupRecoveryService();
 
     /**
      * Tells a parent PROCESS step that this child's rollback ended. Not a constructor dependency, so
@@ -144,6 +147,12 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         }
 
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        // A failed step group recovers before anything else moves: its live steps are cancelled and its
+        // completed ones compensated, so the step-over below finds it recovered and starts its route.
+        if (recoverGroups(processId)) {
+            executions = stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow());
+            processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        }
         // Drive saga rollback before stepping the process over: a failed process starts (or
         // continues) compensating executed steps in reverse order here; step-over then just
         // sees the blocking error and holds the normal flow.
@@ -154,6 +163,87 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         if (cleanUpAbandonedBranches(processId)) {
             stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
         }
+    }
+
+    /**
+     * Applies {@link io.mateu.workflow.domain.services.GroupRecoveryService}: cancels what a failed step
+     * group still has running or waiting, then starts at most one compensation of its completed steps (or the
+     * fallback of one that failed).
+     *
+     * @return whether anything changed, so the caller reads the steps again
+     */
+    private boolean recoverGroups(String processId) {
+        boolean changed = false;
+        for (int round = 0; round < 3; round++) {
+            var process = processRepository.findById(processId).orElseThrow();
+            var executions = stepExecutionRepository.findByProcess(process);
+            var plan = groupRecoveryService.decide(process, executions);
+            if (plan.isEmpty()) {
+                return changed;
+            }
+            changed = true;
+            if (!plan.toCancel().isEmpty()) {
+                for (var execution : plan.toCancel()) {
+                    if (execution.getStatus().isInFlightAtAWorker()) {
+                        downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                                execution.topic());
+                    }
+                    if (execution.isContainer()) {
+                        for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
+                            if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
+                                if (iteration.getStatus().isInFlightAtAWorker()) {
+                                    downstreamEventPublisher.publish(new TaskCancellationRequested(iteration.getId(),
+                                            iteration.getInvocationId()), iteration.topic());
+                                }
+                                cancelChildProcessService.rollBackChildrenOf(iteration,
+                                        "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
+                                iteration.cancelQuietly();
+                                stepExecutionRepository.save(iteration);
+                            }
+                        }
+                    }
+                    if (execution.getStatus() == StepExecutionStatus.CREATED) {
+                        // Never started: nothing to tell a worker or a child, and nothing to announce.
+                        execution.cancelQuietly();
+                    } else {
+                        execution.logInfo("Step " + execution.getStepId() + " cancelled: its group '" + plan.groupId()
+                                + "' failed, and is being compensated before it routes on.");
+                        cancelChildProcessService.rollBackChildrenOf(execution,
+                                "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
+                        execution.updateStatus(StepExecutionStatus.CANCELLED);
+                    }
+                    stepExecutionRepository.save(execution);
+                }
+                continue;
+            }
+            if (plan.fallback() != null) {
+                var fallback = plan.fallback();
+                fallback.logInfo("Started: a compensation of group '" + plan.groupId() + "' failed, and this is its fallback.");
+                fallback.start(process);
+                stepExecutionRepository.save(fallback);
+                log.info("Process {}: a compensation of group '{}' failed; running its fallback {}.",
+                        processId, plan.groupId(), fallback.getStepId());
+                return true;
+            }
+            var units = plan.units();
+            var run = plan.compensation();
+            if (plan.runsAgain()) {
+                run.supersede(null);
+                stepExecutionRepository.save(run);
+                run = StepExecution.nextPassOf(run);
+            }
+            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
+            stepExecutionRepository.save(run);
+            for (int i = 0; i < units.size(); i++) {
+                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i, compensationScope(units.get(i)),
+                        units.get(i).getItemLabel()));
+            }
+            log.info("Process {}: group '{}' failed; compensating {} run(s) of step {}.",
+                    processId, plan.groupId(), units.size(), units.get(0).getStepId());
+            workflowMetrics.compensationTriggered(run.getWorkflowDefinitionId());
+            return true;
+        }
+        return changed;
     }
 
     /**

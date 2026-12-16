@@ -343,6 +343,123 @@ These compensations are a **cleanup beside the flow**, not a rollback:
   starts later for another reason does not halt on it either; it undoes the rest.
 - A run a cleanup undid counts as undone: a later rollback does not undo it twice.
 
+## Step groups: handle a failure in one part of the flow
+
+A whole-process rollback is right when a failure means the process cannot go on. Often only **a part**
+of it failed: the room could not be held, but the guest can still be offered something else. A **step
+group** scopes the failure to that part: its steps fail, are compensated and route on **as one**, and
+the process carries on.
+
+Declare the group in the top-level `groups`, and put steps in it with `group`:
+
+```yaml
+id: reserve-stay
+name: Reserve a stay
+groups:
+  - id: reserve
+    name: Reserve the stay
+    timeout: PT10M               # optional: the group's own time limit
+    onError: offer-alternatives  # where the flow goes on after a failure
+    onTimeout: ask-front-desk    # …and after the group's timeout (defaults to onError)
+steps:
+  - { id: start, type: START, name: Start }
+  - id: hold-room
+    type: ACTION
+    name: Hold the room
+    topic: rooms
+    preconditionStepId: start
+    group: reserve
+    compensable: true
+    compensationStepId: release-room
+  - id: charge-deposit
+    type: ACTION
+    name: Charge the deposit
+    topic: payments
+    preconditionStepId: hold-room
+    group: reserve
+    compensable: true
+    compensationStepId: refund-deposit
+  - id: confirm
+    type: ACTION
+    name: Confirm with the hotel
+    topic: rooms
+    preconditionStepId: charge-deposit
+    group: reserve
+  - { id: reserved, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer-alternatives, type: USER_TASK, name: Offer the guest alternatives, formId: offer-alternatives }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: ask-front-desk, type: USER_TASK, name: Ask the front desk, formId: supplier-silent }
+  - { id: front-desk-asked, type: END, name: Front desk asked, preconditionStepId: ask-front-desk }
+  - { id: release-room, type: ACTION, name: Release the room, topic: rooms }
+  - { id: refund-deposit, type: ACTION, name: Refund the deposit, topic: payments }
+```
+
+**When a group fails.** One of its steps fails for good — `ERROR` once its retries are spent, or a
+`TIMEOUT` the step does not route with its own `onTimeoutStepId` — or the group's `timeout` elapses,
+counted from the start of its first step.
+
+**What the engine does then:**
+
+1. It cancels what of the group is still running or waiting (a cancellation to the worker for a
+   step at one), and no other step of the group starts.
+2. It compensates the group's steps that **completed** and declare a compensation, one at a time,
+   **newest first** — exactly as a rollback would, but only these. The step that failed is not
+   compensated: it committed nothing.
+3. Once nothing of the group is left, the flow goes on at `onError` — or at `onTimeout` when the
+   group's own timeout fired (`onError` when the group has no `onTimeout`). That step runs whatever
+   its own preconditions say, like an on-timeout step.
+
+The failure is **handled** there: the process does not enter `ERROR`, the step that failed keeps its
+`ERROR`/`TIMEOUT` as the record of what happened, and the process ends wherever the route takes it.
+A group with no route for what happened — no `onError`, or a timeout with neither route — fails the
+process exactly as its step would have, and the whole-process rollback undoes everything, the group
+included.
+
+**The group's timeout** is a business limit, not a per-attempt budget: when it fires, the step of the
+group that is running times out **without spending its retries**, and the step's own
+`onTimeoutStepId`, if it has one, is not taken — the group's route is. A `TIMER` inside a group is not
+cut short by it.
+
+Rules the validation enforces:
+
+- A step names a group the definition declares; every group has at least one step; group ids are unique.
+- `onError` and `onTimeout` name steps **outside** the group, and not compensations.
+- `START`, `END` and `CONTINUE_AS_NEW` are not members, nor is a compensation or a fallback (the
+  recovery runs those, not the flow).
+- No `loopBack` re-runs part of a group: a group fails and recovers once per process.
+- Groups are for the top-level steps; the steps of an inline `PROCESS` body cannot name one.
+
+On the diagram a group is drawn as a box around its steps, which you can collapse to a single node.
+
+### When a compensation fails: `onErrorStepId`
+
+A compensation can fail too — the hotel's system is down, the refund is refused. Without a plan B the
+rollback stops there and the process reaches `COMPENSATION_FAILED`. Give the compensation an
+`onErrorStepId` and the engine runs that step instead, then carries on:
+
+```yaml
+steps:
+  - id: refund-deposit
+    type: ACTION
+    name: Refund the deposit
+    topic: payments
+    onErrorStepId: refund-by-hand   # runs if the refund fails after its retries
+  - id: refund-by-hand
+    type: USER_TASK
+    name: Refund the deposit by hand
+    formId: manual-refund
+```
+
+- When the compensation fails for good, its fallback starts; once the fallback **completes**, what that
+  compensation should have undone counts as undone and the rollback goes on with the next compensation,
+  newest first, as before. The process ends `COMPENSATED`.
+- If the fallback fails too, the rollback stops as it does today: `COMPENSATION_FAILED`.
+- It applies wherever the compensation runs: a whole-process rollback, a compensating `END`, and the
+  recovery of a step group.
+- Only a compensation step may declare `onErrorStepId`, and the fallback has **no preconditions** — it is
+  reached only through its compensation — and is not itself a compensation. For more than one step, make
+  the fallback an inline `PROCESS`.
+
 ## Conditional skipping
 
 Use `preconditionExpression` (a [JEXL](https://commons.apache.org/proper/commons-jexl/) expression) to skip steps based on process variables:

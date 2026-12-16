@@ -55,6 +55,8 @@ Spring) and workers that end their long-poll when they stop.
 | undo completed work on failure (saga) | `compensable: true` + `compensationStepId` (compensation step has no preconditions) |
 | undo what was done because of a business decision (the guest cancelled) | `END` with `compensate: true` on that branch: completed compensable steps undone newest first → `COMPENSATED` |
 | undo what losing / abandoned branches did | `compensateLosers: true` on an XOR `JOIN`; `compensateAbandoned: true` on `END` |
+| a failure in ONE part of the flow: undo that part and carry on elsewhere | step group: top-level `groups: [{id, timeout?, onError, onTimeout?}]` + `group: <id>` on its steps — a member failing (or the group's timeout) cancels the group, compensates its completed steps newest first, then routes to `onError`/`onTimeout`; the process does not fail |
+| plan B when a compensation itself fails | `onErrorStepId` on the compensation step (fallback has no preconditions): runs it, then the rollback goes on (`COMPENSATED`, not `COMPENSATION_FAILED`) |
 | undo a sub-process the engine cut short | automatic: a running child `PROCESS` stopped by a rollback, a `failFast` forEach or those opt-ins rolls itself back; a completed child is undone by the parent's `compensationStepId` |
 | no duplicates in the target system | `HTTP_CALL` header `Idempotency-Key: "${businessKey}-…"` (replaces the automatic one), or `GET` lookup + `CHOICE` |
 | wait a duration / until a date | `TIMER` (`duration`, `untilVariable`, or `until: {date, offset, at, zone}`) |

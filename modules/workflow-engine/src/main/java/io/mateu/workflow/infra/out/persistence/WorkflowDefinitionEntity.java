@@ -144,4 +144,8 @@ public class WorkflowDefinitionEntity {
     @Column(length = 40)
     String businessKeyPolicy;
 
+    /** The definition's step {@code groups} as a JSON array, or null when it declares none (V64). Part of the version. */
+    @Column(columnDefinition = "TEXT")
+    String groupsJson;
+
 }

@@ -45,6 +45,8 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `onTimeoutStepId` | waiting steps | on timeout route to that step instead of failing (guard the target with `preconditions: [{stepId: <this>, expression: "false"}]`) |
 | `deadline` | waiting steps | moment by which to finish (`{date, offset, at, zone}` or a date template); retries don't extend it |
 | `compensable` + `compensationStepId` | worker steps | saga undo; compensation step has NO preconditions (`rollbackable` = old spelling) |
+| `group` | worker/waiting steps | the step group it belongs to (top-level `groups: [{id, name?, timeout?, onError, onTimeout?}]`): a member's final failure or the group's `timeout` (counted from its first step; times out without retries) → live members cancelled, completed compensable members compensated newest first → flow goes on at `onError` / `onTimeout` (default `onError`); no route = fails the process as before. Routes outside the group; no START/END/compensations/fallbacks as members; no `loopBack` over a member; top-level steps only |
+| `onErrorStepId` | compensation steps | fallback run when this compensation fails for good (no preconditions, not a compensation); once it completes the rollback/group recovery goes on; if it fails → `COMPENSATION_FAILED` |
 | `priority` | ACTION, HTTP_CALL, LLM_CALL, RULE | 0–100, default 50 |
 | `topic` | worker steps | Kafka destination (default `downstream`; `http-calls`/`llm-calls`/`event-publications` for built-ins); embedded ignores it |
 | `task` | ACTION | task contract `<id>` or `<id>@<version>` (`.ectask`) |
