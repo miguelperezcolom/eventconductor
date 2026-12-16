@@ -57,7 +57,8 @@ public class FormDBRepository implements FormRepository {
                                 fieldEntity.isRequired(),
                                 fieldEntity.getDescription(),
                                 readOptions(fieldEntity.getOptions()),
-                                readOptionsSource(fieldEntity.getOptionsSource())
+                                readOptionsSource(fieldEntity.getOptionsSource()),
+                                fieldEntity.isOutput()
                         )).toList(),
                 readStrings(formEntity.getRequiredScopes()),
                 readStrings(formEntity.getRequiredRoles()));
@@ -144,7 +145,8 @@ public class FormDBRepository implements FormRepository {
                     field.description(),
                     writeOptions(field.options()),
                     field.optionsSource() == null ? null : JsonSerializer.toJson(field.optionsSource()),
-                    order
+                    order,
+                    field.output()
             ));
         }
         formEntityRepository.save(new FormEntity(

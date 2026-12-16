@@ -81,6 +81,7 @@ fields:
 | `stereotype` | enum | `regular` | How it is *rendered*: `regular`, `radio`, `checkbox`, `textarea`, `toggle`, `combobox`, `select`, `email`, `password`, `richText`, `listBox`, `html`, `markdown`, `image`, `icon`, `link`, `money`, `grid`, `color`, `choice`, `popover`, `slider`, `button`, `stars` |
 | `required` | boolean | `false` | Whether the user must answer before submitting |
 | `description` | string | — | Hint or help text shown below the field |
+| `output` | boolean | `false` | Shown, not asked: displays the process variable of the same id, read-only, and is never submitted (see below). Cannot be combined with `required` |
 | `options` | array | — | The choices offered, for the stereotypes that pick from a list (see below) |
 | `optionsSource` | object | — | Where to fetch the choices from instead: a REST endpoint called as the form renders (see below). Mutually exclusive with `options` |
 
@@ -188,6 +189,39 @@ mateu so by implementing `RestSourceSupplier`, which is how a view assembled at 
 what an annotated one declares with `@RestOptions` — mateu never takes a proxied endpoint from the
 request, or the proxy would be an open relay.
 :::
+
+### What the form shows: `output` fields and prefilled answers
+
+A person deciding something usually needs to see what they are deciding on — the guest, the amount,
+the reason — and those are already process variables. The `USER_TASK` hands the task every process
+variable, and the form uses them two ways, both matched by **field id = variable name**:
+
+- An **`output: true`** field shows the variable, **read-only**. It is never part of what completing
+  the task submits: a value posted under its id is dropped, like a name the form does not declare,
+  so the form can never overwrite the variable it displays. It cannot be `required`.
+- An **input** field whose id matches a variable **starts from that value**, so the person corrects
+  it instead of typing it again. Whatever they leave there is submitted as their answer.
+
+An answer already saved on the task wins over the variable; a `bool` field with nothing to start from
+opens as `false`. A variable that is still encrypted (the forms engine has no key to open it) is not
+shown.
+
+```yaml
+name: Approve a refund
+fields:
+  - id: guestName
+    label: Guest
+    dataType: string
+    output: true
+  - id: refundAmount
+    label: Amount to refund
+    dataType: money             # starts from the process's refundAmount; the approver may lower it
+    required: true
+  - id: approved
+    label: Approve the refund?
+    dataType: bool
+    required: true
+```
 
 ## Loading form definitions
 

@@ -68,6 +68,15 @@ public class FieldEntity {
      */
     private int fieldOrder;
 
+    /**
+     * Whether the field only shows the process variable of the same id (see {@code Field.output}).
+     * Declared last, after {@link #fieldOrder}, so the all-args constructor keeps its order for every
+     * existing caller but this one value. Its column is not called {@code output}, a reserved word in
+     * some databases.
+     */
+    @Column(name = "output_only", nullable = false)
+    private boolean output;
+
     @Getter@Setter
     @NoArgsConstructor@AllArgsConstructor
     @EqualsAndHashCode

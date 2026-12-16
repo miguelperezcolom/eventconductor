@@ -23,7 +23,8 @@ import java.util.Set;
  * declare is <b>dropped</b>: that is the standard defence against mass assignment, and it has to be
  * dropping rather than refusing because the page's own state legitimately carries keys that are not
  * fields. A declared field that is required and absent is <b>refused</b>, because completing the
- * task without it is precisely what the form said must not happen.
+ * task without it is precisely what the form said must not happen. A value for an {@code output}
+ * field is dropped too: that field shows a process variable, and is never the person's to set.
  */
 @Slf4j
 public final class FormSubmission {
@@ -75,8 +76,11 @@ public final class FormSubmission {
                     "Form '" + form.name() + "' was submitted with " + values.size()
                             + " values, over the limit of " + MAX_VALUES);
         }
+        // An output field is shown, not asked: what arrives under its id is dropped like an undeclared
+        // name, so a submission can never overwrite the process variable it displays.
         var declared = form.fields() == null ? Set.<String>of()
-                : form.fields().stream().map(Field::id).collect(java.util.stream.Collectors.toSet());
+                : form.fields().stream().filter(field -> !field.output())
+                        .map(Field::id).collect(java.util.stream.Collectors.toSet());
 
         for (var value : values) {
             if (value.value() != null && value.value().length() > MAX_VALUE_LENGTH) {
@@ -89,13 +93,13 @@ public final class FormSubmission {
 
         var accepted = values.stream().filter(value -> declared.contains(value.name())).toList();
         if (accepted.size() != values.size()) {
-            log.warn("Task {}: dropped {} submitted value(s) naming no field of form '{}' — {}",
+            log.warn("Task {}: dropped {} submitted value(s) naming no input field of form '{}' — {}",
                     taskId, values.size() - accepted.size(), form.name(),
                     values.stream().map(Value::name).filter(name -> !declared.contains(name)).toList());
         }
 
         var missing = (form.fields() == null ? List.<Field>of() : form.fields()).stream()
-                .filter(Field::required)
+                .filter(field -> field.required() && !field.output())
                 .map(Field::id)
                 .filter(id -> accepted.stream()
                         .noneMatch(value -> id.equals(value.name())

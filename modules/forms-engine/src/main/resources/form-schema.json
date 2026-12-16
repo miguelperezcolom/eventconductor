@@ -121,6 +121,11 @@
           "type": ["string", "null"],
           "description": "Optional hint or help text shown below the field."
         },
+        "output": {
+          "type": ["boolean", "null"],
+          "description": "Shown, not asked: the field displays the process variable of the same id, read-only, and is never submitted, so it cannot overwrite that variable. An output field cannot be required.",
+          "default": false
+        },
         "options": {
           "type": ["array", "null"],
           "description": "The choices this field offers, in the order they are shown, for the stereotypes that pick from a list: radio, select, combobox, listBox, choice. The value is what the form submits and what the process variable ends up holding; the label is what the user reads. Absent or empty means the field takes free input.",
@@ -190,6 +195,16 @@
         }
       },
       "allOf": [
+        {
+          "$comment": "An output field is shown, never submitted, so it cannot be required.",
+          "if": {
+            "required": ["output"],
+            "properties": { "output": { "const": true } }
+          },
+          "then": {
+            "properties": { "required": { "not": { "const": true } } }
+          }
+        },
         {
           "$comment": "A field declares its choices or where to fetch them, not both. Written against a non-empty options array rather than as a plain not/required, because a serialized field always carries options — as [] when it has none.",
           "if": {

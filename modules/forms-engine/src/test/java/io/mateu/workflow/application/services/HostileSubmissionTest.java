@@ -170,4 +170,21 @@ class HostileSubmissionTest {
         var bare = new Form("f-1", "Ack", "", null);
         assertThat(FormSubmission.accepted(bare, List.of(new Value("anything", "x")), "task-1")).isEmpty();
     }
+
+    private Field output(String id) {
+        return new Field(id, "Label " + id, FieldDataType.string, FieldStereotype.regular, false, "",
+                List.of(), null, true);
+    }
+
+    /**
+     * An output field shows a process variable; a value posted under its id is dropped like an
+     * undeclared name, so completing the task can never overwrite the variable it displays.
+     */
+    @Test
+    void aValueForAnOutputFieldIsDropped() {
+        var result = accepted(form(output("amount"), field("approved", true)),
+                new Value("amount", "1"), new Value("approved", "true"));
+
+        assertThat(result).containsExactly(new Value("approved", "true"));
+    }
 }
