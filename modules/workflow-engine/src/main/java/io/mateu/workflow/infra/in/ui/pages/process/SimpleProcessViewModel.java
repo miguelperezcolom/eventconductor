@@ -646,27 +646,44 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return triggers;
     }
 
+    /**
+     * What a toolbar action that only requests something (cancel, pause, resume, retry, restart) answers:
+     * the process loaded again.
+     *
+     * <p>Answering nothing made mateu redraw the page from the view rebuilt out of the page's state, and
+     * the state carries values, not components: {@link #diagram} came back null and drawing the Diagram
+     * tab failed («Component.style() because "component" is null») — after the request had gone out, so
+     * the process was cancelled and the operator saw an error. Loaded, the diagram is drawn again and the
+     * toolbar matches the process; what the request changes shows up on the next refresh.
+     */
+    Object redrawn(HttpRequest httpRequest) {
+        return load(id, httpRequest);
+    }
+
     @Toolbar(buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
     @Action(confirmationRequired = true)
     //@Hidden("state.status.type == 'SUCCESS' || state.status.type == 'DANGER'")
-    public void cancelProcess() {
+    public Object cancelProcess(HttpRequest httpRequest) {
         // Requested, not performed here: this pod is whichever one served the click, and the
         // process belongs to the pod holding its partition. The view polls, so the state shows
         // up on the next refresh. Cancellation was always a notification anyway — whether a
         // worker abandons what it is doing is the worker's business.
         commandDispatcher.dispatch(new ProcessCancellationRequested(null, id));
+        return redrawn(httpRequest);
     }
 
     @Toolbar(buttonStyle = ButtonStyle.secondary)
     @Action
-    public void pauseProcess() {
+    public Object pauseProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new PauseProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
     @Toolbar(buttonStyle = ButtonStyle.secondary)
     @Action
-    public void resumeProcess() {
+    public Object resumeProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new ResumeProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
     /**
@@ -677,11 +694,12 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Toolbar(buttonStyle = ButtonStyle.secondary)
     @Label("Retry from failure")
     @Action
-    public void retryProcess() {
+    public Object retryProcess(HttpRequest httpRequest) {
         // Requested, not performed here: like cancel/pause/resume, the retry runs on the pod that
         // owns the process, so an operator can re-drive a failed process from its detail view
         // without dropping to the cross-process Steps page.
         commandDispatcher.dispatch(new RetryProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
     /**
@@ -694,8 +712,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Action(confirmationRequired = true,
             confirmationMessage = "Every step runs again, including the ones that already "
                     + "succeeded. Continue?")
-    public void restartProcess() {
+    public Object restartProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new RestartProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
 

@@ -51,6 +51,8 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     // A provider, as Schedules holds its resolver: the page's own state must not reach into the service
     // (its repositories are proxies the page's serializer cannot write).
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.BatchOperationService> batchOperations;
+    // A provider too, for the same reason: to tell, after create, whether the process exists.
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
 
     @Override
     public Class<ProcessFilters> filtersClass() {
@@ -139,6 +141,12 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      *
      * <p>Returns the new id, which is what the Crud navigates to — landing on the new process's
      * detail — so the form does not have to describe where to go next.
+     *
+     * <p>The engine treats a business key as an idempotency key: a creation for a key another run holds
+     * (and its definition does not let go, see {@code businessKeyPolicy}) is dropped with a log line. The
+     * page then navigated to an id that was never created and showed «not found», saying nothing about
+     * why. So it checks: no process under the new id means it was not created, and the operator is told
+     * so — and which process holds the key.
      */
     @Override
     public String create(HttpRequest httpRequest) {
@@ -155,7 +163,26 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                 form.variables,
                 null,
                 callerResolver.current()));
+        requireCreated(processId, form.businessKey);
         return processId;
+    }
+
+    /** Fails with a message for the operator when the process {@code processId} was not created. */
+    void requireCreated(String processId, String businessKey) {
+        var repository = processes == null ? null : processes.getIfAvailable();
+        if (repository == null || repository.findById(processId).isPresent()) {
+            return;
+        }
+        var holder = businessKey == null || businessKey.isBlank() ? null
+                : repository.findByBusinessKey(businessKey).orElse(null);
+        if (holder != null) {
+            throw new io.mateu.uidl.UserFacingException("Process not created",
+                    "There is already a process with business key '" + businessKey + "' (" + holder.getId()
+                            + ", " + holder.getStatus() + "). A business key identifies one process: use another"
+                            + " one, or open that process.");
+        }
+        throw new io.mateu.uidl.UserFacingException("Process not created",
+                "The engine did not create the process. Check the engine log for the reason.");
     }
 
     @Override
