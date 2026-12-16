@@ -518,6 +518,16 @@
         "$ref": "#/$defs/Step"
       }
     },
+    "groups": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Step groups: steps that fail, are compensated and route on as one. A step joins one with `group: <id>`. When a step of the group fails for good (ERROR after its retries, or a TIMEOUT it does not route itself) or the group's own `timeout` elapses since its first step started, the engine cancels what of the group is still running or waiting, compensates — newest first — the group's steps that completed and declare a compensation, and routes the flow to `onError` (or `onTimeout` for the group's own timeout; `onError` when absent). The failure is handled there: the process does not fail and is not rolled back as a whole. A group with no route for what happened fails the process as its step would have.",
+      "items": {
+        "$ref": "#/$defs/StepGroup"
+      }
+    },
     "layout": {
       "type": [
         "object",
@@ -1211,33 +1221,59 @@
               "description": "Failures the step's retries apply to: 5xx, 4xx, io or specific codes. Default [5xx, io] — a 4xx is not retried."
             },
             "errorWhen": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "description": "A JEXL over {status, headers, body} that fails a response the status accepted — an API that answers 200 with ok: false. Final; the failure's code is HTTP_ERROR."
             },
             "errors": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "Named errors, checked in order on every response before the status: the first whose when holds fails the step with its name as the error code. Retried only with retryable: true.",
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["when"],
+                "required": [
+                  "when"
+                ],
                 "properties": {
-                  "when": {"type": "string", "description": "JEXL over {status, headers, body}."},
-                  "retryable": {"type": ["boolean", "null"], "default": false}
+                  "when": {
+                    "type": "string",
+                    "description": "JEXL over {status, headers, body}."
+                  },
+                  "retryable": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "default": false
+                  }
                 }
               }
             },
             "operation": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "pattern": "^[a-z0-9][a-z0-9_.-]*(@[1-9][0-9]*)?/[A-Za-z0-9][A-Za-z0-9_.-]*$",
               "description": "A connector operation, <connector>[@<version>]/<operation> (integration-connectors): expanded on import into the request (method, url or path, query, headers, body, output, errors) and pinned to a version. Leave method, url, path, query, headers and body out — the operation defines them; connection, auth, input, output, retryOn, successStatus, errorWhen and errors stay yours."
             },
             "operationTitle": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "description": "Set on import by the connector expansion (\"<connector> · <operation>\"), for the graph. Not written by hand."
             },
             "input": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "Named values (templates over the process). With a connector operation, its inputs. When present, the request's own templates are rendered over these inputs only; an input that renders to null leaves its body member, query parameter or header out."
             }
           }
@@ -1517,6 +1553,20 @@
             "null"
           ],
           "description": "ID of the step to run when THIS step times out (its timeout elapses with the step unfinished, after retries are exhausted). Instead of failing the process, flow routes to this step — the step's own on-timeout branch, a native alternative to racing the step against a parallel TIMER. The timed-out step ends TIMEOUT and is not counted as a process failure while it carries this. Unlike compensationStepId, which undoes steps that already succeeded, this routes forward (a timed-out step never succeeded, so there is nothing to compensate)."
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step group (top-level `groups`) this step belongs to. The steps of a group fail, are compensated and route on as one (see `groups`)."
+        },
+        "onErrorStepId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Compensation steps only: ID of the step to run when THIS compensation fails for good (its retries exhausted) — a person releasing by hand what it could not, a notification. Once that step completes the rollback goes on with the next compensation instead of stopping; if it fails too, the rollback stops as it does without one. The fallback needs no preconditions: being named here is what makes it reachable."
         },
         "maxSuccessfulExecutions": {
           "type": [
@@ -2575,6 +2625,57 @@
             null
           ],
           "description": "While the last start of the key is still running: skip the new one (REST answers 200 with the running process), or replace — cancel the running one and start the new one."
+        }
+      }
+    },
+    "StepGroup": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier the steps name in their `group`. Unique within the definition."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Human-readable name, shown on the diagram."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the group does."
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "description": "The group's own time limit, counted from the start of its first step. An ISO 8601 duration (e.g. PT10M) or an integer in milliseconds. 0 or null means none. Reaching it times out what of the group is running (no retry) and routes to `onTimeout`, or `onError` when it has none.",
+          "default": 0
+        },
+        "onError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step the flow goes on at once the group failed and was compensated. Outside the group."
+        },
+        "onTimeout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step the flow goes on at once the group's own timeout elapsed and the group was compensated. Outside the group. Defaults to `onError`."
         }
       }
     }

@@ -107,14 +107,13 @@ public class CompensationService {
         // The process's failure, its compensations and their progress are read off the current
         // execution of each step; the units of work to undo are every completed run.
         var current = StepExecutions.current(executions);
-        boolean failed = rollbackRequested || current.stream().anyMatch(CompensationService::failsTheProcess);
-        if (!failed) {
-            return Decision.of(Outcome.NONE);
-        }
-
         Map<String, StepExecution> byStepId = new HashMap<>();
         for (var execution : current) {
             byStepId.put(execution.getStepId(), execution);
+        }
+        boolean failed = rollbackRequested || current.stream().anyMatch(execution -> failsTheProcess(execution, byStepId));
+        if (!failed) {
+            return Decision.of(Outcome.NONE);
         }
 
         // Every completed run, grouped by step: a top-level execution that completed (a loop's earlier
@@ -157,7 +156,9 @@ public class CompensationService {
         // still in flight.
         boolean compensationInFlight = toCompensate.stream()
                 .map(c -> byStepId.get(c.step().compensationStepId()))
-                .anyMatch(c -> c != null && IN_FLIGHT.contains(c.getStatus()));
+                .anyMatch(c -> c != null && (IN_FLIGHT.contains(c.getStatus())
+                        || IN_FLIGHT.contains(java.util.Optional.ofNullable(StepGroups.fallbackOf(c, byStepId))
+                                .map(StepExecution::getStatus).orElse(StepExecutionStatus.CREATED))));
         for (var compensable : toCompensate) {
             var compensation = byStepId.get(compensable.step().compensationStepId());
             if (compensation == null) {
@@ -195,6 +196,17 @@ public class CompensationService {
                         // A cleanup of an abandoned branch that failed earlier: already an incident in
                         // the Errors tab. The rollback does not halt on it — it undoes the rest.
                         continue;
+                    }
+                    // A compensation that declares a fallback has it run instead of halting the
+                    // rollback; once the fallback completes, the rollback goes on with the next one.
+                    var fallback = StepGroups.fallbackOf(compensation, byStepId);
+                    if (fallback != null) {
+                        switch (fallback.getStatus()) {
+                            case CREATED -> { return new Decision(Outcome.RUN, fallback); }
+                            case COMPLETED -> { continue; }
+                            case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK -> { return Decision.of(Outcome.WAITING); }
+                            default -> { return Decision.of(Outcome.FAILED); }
+                        }
                     }
                     return Decision.of(Outcome.FAILED);
                 }
@@ -304,20 +316,22 @@ public class CompensationService {
      * back as well would both compensate and finish the process (the orchestrator and the process
      * status already treat a routed timeout as handled — this must agree with them).
      */
-    private static boolean failsTheProcess(StepExecution execution) {
+    private static boolean failsTheProcess(StepExecution execution, Map<String, StepExecution> byStepId) {
         if (!isFailure(execution.getStatus()) || execution.isCleanupCompensation()) {
             // A cleanup compensation that failed is an incident, not a failure of the process.
             return false;
         }
-        if (execution.getStatus() == StepExecutionStatus.TIMEOUT) {
-            try {
-                var onTimeout = step(execution).onTimeoutStepId();
-                return onTimeout == null || onTimeout.isBlank();
-            } catch (RuntimeException e) {
-                return true;
-            }
+        Step step;
+        try {
+            step = step(execution);
+        } catch (RuntimeException e) {
+            return true;
         }
-        return true;
+        // A routed timeout carries on down its route; a failure its group handles is recovered and routed
+        // on by the group; a failed compensation with a live fallback is the fallback's to handle.
+        return StepGroups.isFinalFailure(execution, step)
+                && !StepGroups.handledByGroup(execution, step)
+                && !StepGroups.handledByFallback(execution, step, byStepId);
     }
 
     private static boolean succeeded(StepExecutionStatus status) {

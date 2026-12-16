@@ -89,6 +89,8 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
                                 .withUpdates(def.updates())
                                 .withStartPolicy(def.startPolicy())
                                 .withBusinessKeyPolicy(def.businessKeyPolicy())
+
+                                .withGroups(def.groups())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }

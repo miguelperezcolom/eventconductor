@@ -89,7 +89,8 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 .withSensitiveVariables(sensitiveVariablesFromJson(entity.getSensitiveVariablesJson()))
                 .withUpdates(updatesFromJson(entity.getUpdatesJson()))
                 .withStartPolicy(startPolicyFromJson(entity.getStartPolicyJson()))
-                .withBusinessKeyPolicy(entity.getBusinessKeyPolicy());
+                .withBusinessKeyPolicy(entity.getBusinessKeyPolicy())
+                .withGroups(groupsFromJson(entity.getGroupsJson()));
     }
 
     /** The stored sensitive variables, or null when the definition declares none (read leniently, like the tags). */
@@ -217,6 +218,19 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
         }
     }
 
+    /** The stored step groups, or null when there are none (read leniently, like the updates). */
+    static List<io.mateu.workflow.domain.aggregates.StepGroup> groupsFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.readValue(json,
+                    new TypeReference<List<io.mateu.workflow.domain.aggregates.StepGroup>>() {});
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static String updatesToJson(List<io.mateu.workflow.domain.aggregates.UpdateDefinition> updates) {
         if (updates == null) {
             return null;
@@ -299,7 +313,8 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 workflowDefinition.sensitiveVariables() == null ? null : toJson(workflowDefinition.sensitiveVariables()),
                 updatesToJson(workflowDefinition.updates()),
                 workflowDefinition.startPolicy() == null ? null : toJson(workflowDefinition.startPolicy()),
-                workflowDefinition.businessKeyPolicy()
+                workflowDefinition.businessKeyPolicy(),
+                workflowDefinition.groups() == null ? null : toJson(workflowDefinition.groups())
         ));
         triggerCleanup().definitionSaved(workflowDefinition);
         return workflowDefinition.id();

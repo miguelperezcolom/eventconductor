@@ -339,6 +339,8 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                     .withUpdates(definition.updates())
                     .withStartPolicy(definition.startPolicy())
                     .withBusinessKeyPolicy(definition.businessKeyPolicy())
+
+                    .withGroups(definition.groups())
                     // The narrower constructor above declares ACTIVE: keep what the file says.
                     .withDeclaredStatus(definition.declaredStatus());
         }
@@ -420,7 +422,9 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                 .withSensitiveVariables(fromFile.sensitiveVariables())
                 .withUpdates(fromFile.updates())
                 .withStartPolicy(fromFile.startPolicy())
-                .withBusinessKeyPolicy(fromFile.businessKeyPolicy());
+                .withBusinessKeyPolicy(fromFile.businessKeyPolicy())
+
+                .withGroups(fromFile.groups());
     }
 
     /**

@@ -671,3 +671,35 @@ steps:
     name: End
     preconditionStepId: pay
 ```
+
+## 13. A failure in one part of the flow (step group + compensation fallback)
+
+```yaml
+id: reserve-stay
+name: Reserve a stay
+version: 1
+groups:
+  - id: reserve
+    timeout: PT10M                 # optional; counted from the group's first step
+    onError: offer-alternatives    # after a member fails and the group is compensated
+    onTimeout: ask-front-desk      # after the group's timeout (default: onError)
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold-room, type: ACTION, name: Hold the room, topic: rooms, preconditionStepId: start,
+      group: reserve, compensable: true, compensationStepId: release-room }
+  - { id: charge-deposit, type: ACTION, name: Charge the deposit, topic: payments, preconditionStepId: hold-room,
+      group: reserve, compensable: true, compensationStepId: refund-deposit }
+  - { id: confirm, type: ACTION, name: Confirm with the hotel, topic: rooms, preconditionStepId: charge-deposit,
+      group: reserve }
+  - { id: reserved, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer-alternatives, type: USER_TASK, name: Offer alternatives, formId: offer-alternatives }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: ask-front-desk, type: USER_TASK, name: Ask the front desk, formId: supplier-silent }
+  - { id: front-desk-asked, type: END, name: Front desk asked, preconditionStepId: ask-front-desk }
+  - { id: release-room, type: ACTION, name: Release the room, topic: rooms }   # compensations: no preconditions
+  - { id: refund-deposit, type: ACTION, name: Refund the deposit, topic: payments,
+      onErrorStepId: refund-by-hand }                                          # plan B if the refund fails
+  - { id: refund-by-hand, type: USER_TASK, name: Refund by hand, formId: manual-refund }
+```
+
+Guide: *Retries, Timeouts & Compensation › Step groups*.

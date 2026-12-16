@@ -155,6 +155,11 @@ public class WorkflowDefinitionVersioningService {
         if (d.businessKeyPolicy() != null) {
             canonical.put("businessKeyPolicy", d.businessKeyPolicy());
         }
+        // Step groups decide how a failure in a part of the flow is handled (compensated and routed on, with
+        // their own timeout), so they are part of the version; only written when present, as above.
+        if (d.groups() != null) {
+            canonical.put("groups", io.mateu.core.infra.JsonSerializer.toJson(d.groups()));
+        }
         canonical.put("defaultMaxStepExecutions", d.defaultMaxStepExecutions());
         canonical.put("steps", d.steps().stream()
                 .map(step -> normalizeSteps ? step.withWorkflowDefinitionId(d.id()) : step)

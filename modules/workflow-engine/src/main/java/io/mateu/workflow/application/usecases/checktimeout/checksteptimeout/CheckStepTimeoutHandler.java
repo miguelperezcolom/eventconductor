@@ -52,7 +52,9 @@ public class CheckStepTimeoutHandler {
 
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
 
-        if (!step.hasTimeLimit() || stepExecution.getStartedAt() == null) {
+        var groupDeadline = step.type() == io.mateu.workflow.domain.aggregates.StepType.TIMER ? null
+                : stepExecution.groupDeadline();
+        if ((!step.hasTimeLimit() && groupDeadline == null) || stepExecution.getStartedAt() == null) {
             return;
         }
 
@@ -60,13 +62,18 @@ public class CheckStepTimeoutHandler {
         if (timeoutAt == null || EngineClock.now().isBefore(timeoutAt)) {
             return;
         }
-        // Which limit was reached, for the log: the timeout counted from the start, or the deadline.
-        var byTimeout = step.timeout() > 0
+        // Which limit was reached: its group's timeout, the step's timeout counted from the start, or its deadline.
+        var byGroup = groupDeadline != null && !timeoutAt.isBefore(groupDeadline);
+        var byTimeout = !byGroup && step.timeout() > 0
                 && !timeoutAt.isBefore(stepExecution.getStartedAt().plus(step.timeout(), ChronoUnit.MILLIS));
+        if (byGroup) {
+            // The group's, not the step's: the group routes it (onTimeout), never the step's own on-timeout.
+            stepExecution.markTimedOutByGroup();
+        }
 
         // A deadline is a business moment, not a per-attempt budget: once reached, a retry would
-        // start past it, so the step's retries are not spent on it.
-        if (step.type() == io.mateu.workflow.domain.aggregates.StepType.AGENT) stepExecution.holdAgent("TIMEOUT");
+        // start past it, so the step's retries are not spent on it. A group's timeout neither.
+        if (!byGroup && step.type() == io.mateu.workflow.domain.aggregates.StepType.AGENT) stepExecution.holdAgent("TIMEOUT");
         else stepExecution.updateStatus(StepExecutionStatus.TIMEOUT, !byTimeout);
         // Parked for its retry in this same transaction when attempts remain, so the TIMEOUT is
         // never read as final in between (see AutoRetryService).
@@ -85,7 +92,8 @@ public class CheckStepTimeoutHandler {
                 stepExecution.getProcessId(),
                 stepExecution.id(),
                 MessageType.Error.name(),
-                byTimeout ? "Step timed out after " + Duration.ofMillis(step.timeout())
+                byGroup ? "Group '" + step.group() + "' timed out after " + Duration.ofMillis(step.groupSpec().timeout())
+                        : byTimeout ? "Step timed out after " + Duration.ofMillis(step.timeout())
                         : "Step reached its deadline (" + step.deadline().describe() + ", due " + timeoutAt + ")",
                 "system"
         ));

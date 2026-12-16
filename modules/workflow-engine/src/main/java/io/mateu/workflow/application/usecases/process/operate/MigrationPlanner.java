@@ -66,7 +66,9 @@ public class MigrationPlanner {
 
         /** The target's step of this id, or null. */
         public Step targetStep(String id) {
-            return target.steps().stream().filter(s -> Objects.equals(id, s.id())).findFirst().orElse(null);
+            // As a process created from the target carries it: with its group's definition copied on.
+            return target.steps().stream().filter(s -> Objects.equals(id, s.id())).findFirst()
+                    .map(target::runtimeStep).orElse(null);
         }
 
         /** The 1-based position of a target step, as a process created from the target would have it. */

@@ -1,0 +1,13 @@
+# A whole-process rollback whose compensation fails: refund has a fallback, refund-by-hand, so the rollback
+# runs it and goes on instead of stopping at COMPENSATION_FAILED.
+id: compensation-fallback
+name: Saga with a fallback for a failed refund
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: charge, type: ACTION, name: Charge card, topic: work, retries: 0, preconditionStepId: start,
+      compensable: true, compensationStepId: refund }
+  - { id: ship, type: ACTION, name: Ship order, topic: work, retries: 0, preconditionStepId: charge }
+  - { id: end, type: END, name: End, preconditionStepId: ship }
+  - { id: refund, type: ACTION, name: Refund, topic: work, retries: 0, onErrorStepId: refund-by-hand }
+  - { id: refund-by-hand, type: ACTION, name: Refund by hand, topic: work, retries: 0 }
