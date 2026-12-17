@@ -82,11 +82,21 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     public record ProcessDetail(
             String id, String name, String businessKey, String status,
             int completionPct, List<String> variables, List<StepSummary> steps,
-            String continuedFrom, String continuedAs, String outcome) {
+            String continuedFrom, String continuedAs, String outcome,
+            /* Who the process runs for (type, subject, roles, scopes, allowed claims); null when none was captured. */
+            io.mateu.workflow.security.Initiator initiator) {
 
         public ProcessDetail(String id, String name, String businessKey, String status,
                              int completionPct, List<String> variables, List<StepSummary> steps) {
             this(id, name, businessKey, status, completionPct, variables, steps, null, null, null);
+        }
+
+        /** The shape before initiators. */
+        public ProcessDetail(String id, String name, String businessKey, String status,
+                             int completionPct, List<String> variables, List<StepSummary> steps,
+                             String continuedFrom, String continuedAs, String outcome) {
+            this(id, name, businessKey, status, completionPct, variables, steps, continuedFrom, continuedAs, outcome,
+                    null);
         }
     }
 
@@ -159,7 +169,13 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
 
     /** Every process, unfiltered — what the tool answered before it took filters. */
     public List<ProcessSummary> listProcesses() {
-        return listProcesses(null, null, null, null, null, null, null);
+        return listProcesses(null, null, null, null, null, null, null, null);
+    }
+
+    /** The shape before the started-by filter. */
+    public List<ProcessSummary> listProcesses(String workflowDefinitionId, String status, String tag, String namespace,
+                                              String query, Integer page, Integer size) {
+        return listProcesses(workflowDefinitionId, status, tag, namespace, null, query, page, size);
     }
 
     /** The shape before namespaces. */
@@ -171,7 +187,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "List workflow processes with their ID, name, business key, status and completion"
             + " percentage. With no argument it lists every process the caller may see. Optional filters, all ANDed:"
             + " workflowDefinitionId; status (comma-separated: RUNNING,ERROR); tag (processes of the definitions carrying it);"
-            + " namespace (the definition's namespace; \"-\" for none); query —"
+            + " namespace (the definition's namespace; \"-\" for none); startedBy (the subject that started it, exact); query —"
             + " search-attribute conditions joined by AND, e.g. customerId = \"C-9\" AND amount > 100 (operators ="
             + " > >= < <=; the attributes are the ones the definitions declare in searchAttributes). With a filter the"
             + " answer is one page, newest first: page (0-based) and size (default 100, at most 500).")
@@ -180,16 +196,18 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Comma-separated statuses") String status,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes of the definitions carrying this tag") String tag,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes in this namespace; \"-\" for none") String namespace,
+            @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Only processes started by this subject (exact)") String startedBy,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Search-attribute conditions: name = value AND name > value") String query,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "0-based page") Integer page,
             @org.springframework.ai.tool.annotation.ToolParam(required = false, description = "Page size, at most 500") Integer size) {
         var listing = processListing == null ? null : processListing.getIfAvailable();
         var filtered = !isBlank(workflowDefinitionId) || !isBlank(status) || !isBlank(tag) || !isBlank(query)
-                || !isBlank(namespace);
+                || !isBlank(namespace) || !isBlank(startedBy);
         if (!filtered || listing == null) {
             log.info("Listing processes");
             return processRepository.findAll().stream()
                     .filter(p -> inNamespace(p.getWorkflowDefinitionId(), namespace))
+                    .filter(p -> isBlank(startedBy) || startedBy.trim().equals(p.getInitiatingActor()))
                     .map(p -> new ProcessSummary(
                             p.getId(), p.getName(), p.getBusinessKey(),
                             p.getStatus().name(), p.getCompletionPercentage(),
@@ -201,6 +219,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         InputLimits.checkIdentifier(workflowDefinitionId, "workflowDefinitionId");
         InputLimits.checkIdentifier(tag, "tag");
         InputLimits.checkIdentifier(namespace, "namespace");
+        InputLimits.checkIdentifier(startedBy, "startedBy");
         var filter = new io.mateu.workflow.application.out.ProcessListingFilter(null, false,
                 isBlank(workflowDefinitionId) ? null : workflowDefinitionId.trim(), statusesOf(status), null, null, null,
                 listing.definitionsTagged(isBlank(tag) ? null : tag.trim()),
@@ -211,6 +230,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             filter = new io.mateu.workflow.application.out.ProcessListingFilter(filter.searchText(), false,
                     filter.workflowDefinitionId(), filter.status(), null, null, null, ids, filter.searchAttributes());
         }
+        filter = filter.withStartedBy(isBlank(startedBy) ? null : startedBy.trim());
         var pageSize = size == null || size <= 0 ? 100 : Math.min(size, MAX_PAGE_SIZE);
         return listing.search(filter, page == null || page < 0 ? 0 : page, pageSize).content().stream()
                 .map(p -> new ProcessSummary(p.id(), p.name(), p.businessKey(), p.status().name(),
@@ -264,7 +284,8 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         return new ProcessDetail(
                 process.getId(), process.getName(), process.getBusinessKey(),
                 process.getStatus().name(), process.getCompletionPercentage(), vars, steps,
-                process.getContinuedFromProcessId(), process.getContinuedAsProcessId(), process.outcome());
+                process.getContinuedFromProcessId(), process.getContinuedAsProcessId(), process.outcome(),
+                process.getInitiator());
     }
 
     @Tool(description = "Find a workflow process by its business key — the run that holds the key now (with a"

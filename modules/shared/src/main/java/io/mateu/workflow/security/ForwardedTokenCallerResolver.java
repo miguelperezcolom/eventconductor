@@ -68,7 +68,23 @@ public class ForwardedTokenCallerResolver implements CallerResolver {
             // manufacturing a caller who holds nothing and letting it read as "authenticated".
             return null;
         }
-        return new AuthorizationContext(subject, scopes, roles);
+        return new AuthorizationContext(subject, scopes, roles, scalarClaims(payload));
+    }
+
+    /**
+     * The token's top-level claims that are a string, a number or a boolean, as strings — the candidates for
+     * {@code workflow.security.context.claims}. Nested objects and arrays are left out: what is kept on a process
+     * is a flat, small set the operator names one by one.
+     */
+    static java.util.Map<String, String> scalarClaims(JsonNode payload) {
+        var claims = new java.util.LinkedHashMap<String, String>();
+        payload.fields().forEachRemaining(field -> {
+            var value = field.getValue();
+            if (value != null && value.isValueNode() && !value.isNull()) {
+                claims.put(field.getKey(), value.asText());
+            }
+        });
+        return claims;
     }
 
     private static String authorizationHeaderOfCurrentRequest() {

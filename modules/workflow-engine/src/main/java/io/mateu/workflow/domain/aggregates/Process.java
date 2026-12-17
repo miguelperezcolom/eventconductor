@@ -154,6 +154,31 @@ public class Process extends AggregateRoot implements Identifiable {
     @Hidden
     private String structuredVariables;
 
+    /**
+     * Who this process runs for (see {@link io.mateu.workflow.security.Initiator}): captured from the caller
+     * when it was created, inherited by its sub-processes and later runs, never changed. Null for a process
+     * created before initiators were kept, or by a caller nobody identified. {@link #initiatingActor} is its
+     * subject.
+     */
+    @Hidden
+    private io.mateu.workflow.security.Initiator initiator;
+
+    /** Source compatibility for processes created before initiators were kept. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest, String rollbackReason,
+                   String inheritedBusinessKey, String structuredVariables) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, rollbackReason,
+                inheritedBusinessKey, structuredVariables, null);
+    }
+
     /** Source compatibility for processes created before inline bodies inherited the item and the key. */
     public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
                    String workflowDefinitionJson, String businessKey, List<Variable> variables,

@@ -130,7 +130,17 @@ public class WorkerApiController {
      */
     public record ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
                                 String topic, Map<String, String> variables, Integer attempt, int delivery,
-                                String leaseToken, String deadline) {
+                                String leaseToken, String deadline,
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                io.mateu.workflow.security.Initiator initiator) {
+
+        /** The shape before initiators: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, null);
+        }
     }
 
     public record Activation(List<ActivatedTask> tasks) {
@@ -401,7 +411,7 @@ public class WorkerApiController {
         task.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
         return new ActivatedTask(task.id(), task.processId(), task.workflowDefinitionId(), task.stepId(), task.taskId(),
                 task.topic(), variables, task.attempt(), task.deliveries(), task.leaseToken(),
-                instant(task.leaseUntil()));
+                instant(task.leaseUntil()), task.initiator());
     }
 
     /** The service's clock is UTC: a lease expiry as an ISO-8601 instant. */

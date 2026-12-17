@@ -394,4 +394,18 @@ class HttpLongPollTransportTest {
                 .isInstanceOf(RemoteTransportException.class)
                 .satisfies(e -> assertThat(((RemoteTransportException) e).retryable()).isTrue());
     }
+
+    @org.junit.jupiter.api.Test
+    void aTaskCarriesTheInitiatorTheEngineSentAndNoneWhenItSentNone() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var withOne = HttpLongPollTransport.toTask(json.readTree("""
+                {"id":"t1","processId":"p1","attempt":1,"delivery":1,
+                 "initiator":{"type":"user","subject":"ana","roles":["agent"],"claims":{"tenant":"acme"}}}"""));
+        var without = HttpLongPollTransport.toTask(json.readTree("{\"id\":\"t2\"}"));
+
+        org.assertj.core.api.Assertions.assertThat(withOne.initiator().subject()).isEqualTo("ana");
+        org.assertj.core.api.Assertions.assertThat(withOne.toRequested().initiator().claims())
+                .containsEntry("tenant", "acme");
+        org.assertj.core.api.Assertions.assertThat(without.initiator()).isNull();
+    }
 }

@@ -159,6 +159,13 @@ public class HttpTaskService implements AutoCloseable {
         }
     }
 
+    /** Finds who a process runs for, to hand a leased task over with it; null: tasks go without. */
+    private java.util.function.Function<String, io.mateu.workflow.security.Initiator> initiators;
+
+    public void initiators(java.util.function.Function<String, io.mateu.workflow.security.Initiator> initiators) {
+        this.initiators = initiators;
+    }
+
     /** The lease clock's now (wall clock, UTC in production). */
     public LocalDateTime now() {
         return LocalDateTime.now(clock);
@@ -171,6 +178,10 @@ public class HttpTaskService implements AutoCloseable {
         }
         var now = now();
         var tasks = queue.claim(topics, max, workerId, now, now.plus(lease));
+        if (initiators != null && !tasks.isEmpty()) {
+            tasks = tasks.stream().map(task -> task.processId() == null ? task
+                    : task.withInitiator(initiators.apply(task.processId()))).toList();
+        }
         for (var task : tasks) {
             metrics.activated(task.topic(), task.deliveries() > 1);
             if (task.deliveries() > 1) {

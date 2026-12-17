@@ -4,6 +4,7 @@ import time
 import pytest
 
 from eventconductor_worker import TaskError, Worker
+from eventconductor_worker.worker import Task
 
 
 def make_worker(engine, **kwargs):
@@ -268,3 +269,12 @@ def test_misconfiguration_is_reported_early(engine):
         make_worker(engine).start()
     with pytest.raises(ValueError):
         make_worker(engine).handle("", lambda task: None)
+
+
+def test_a_task_carries_who_its_process_runs_for():
+    with_one = Task.from_json({"id": "t1", "initiator": {"type": "user", "subject": "ana", "roles": ["agent"]}})
+    without = Task.from_json({"id": "t2"})
+
+    assert with_one.initiator["subject"] == "ana"
+    assert with_one.initiator["roles"] == ["agent"]
+    assert without.initiator is None

@@ -122,6 +122,7 @@ message Task {
   int32 delivery = 9;                // above 1: a redelivery
   string lease_token = 10;           // present it on Heartbeat
   string deadline = 11;              // when the lease expires, ISO-8601 instant (UTC)
+  string initiator_json = 12;        // who the process runs for (type, subject, roles, scopes, claims) as JSON; empty: none
 }
 
 // The message with request_id was taken. kind: hello, complete, fail, heartbeat, log, resource, variables.

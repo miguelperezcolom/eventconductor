@@ -36,7 +36,27 @@ public record HttpTask(
         int deliveries,
         boolean cancelled,
         /* 0–100, higher first (2.33): the step's priority, 50 when it declares none. */
-        int priority) {
+        int priority,
+        /*
+         * Who the task's process runs for: not stored in the queue, filled in when the task is leased (see
+         * HttpTaskService#claim), so every transport hands it over. Null when the process has none.
+         */
+        io.mateu.workflow.security.Initiator initiator) {
+
+    /** The shape before initiators: none. */
+    public HttpTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                    String topic, List<Variable> variables, Integer attempt, LocalDateTime createdAt,
+                    LocalDateTime leaseUntil, String workerId, String leaseToken, int deliveries, boolean cancelled,
+                    int priority) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt, leaseUntil,
+                workerId, leaseToken, deliveries, cancelled, priority, null);
+    }
+
+    /** This task, run for {@code initiator}. */
+    public HttpTask withInitiator(io.mateu.workflow.security.Initiator initiator) {
+        return new HttpTask(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt,
+                createdAt, leaseUntil, workerId, leaseToken, deliveries, cancelled, priority, initiator);
+    }
 
     public HttpTask {
         variables = variables == null ? List.of() : List.copyOf(variables);

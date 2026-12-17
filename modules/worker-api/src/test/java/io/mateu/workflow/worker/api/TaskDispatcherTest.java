@@ -352,4 +352,25 @@ class TaskDispatcherTest {
         assertThat(sink.completed).singleElement().satisfies(vars ->
                 assertThat(vars).containsExactly(new Variable("day", "2026-01-02")));
     }
+
+    @Test
+    void the_handler_reads_who_the_process_runs_for() {
+        var seen = new Object() { io.mateu.workflow.security.Initiator value; boolean called; };
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            seen.called = true;
+            seen.value = ctx.initiator();
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of("agent"), List.of(), Map.of());
+
+        dispatcher(registry, new RecordingSink(), Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of(new Variable("qty", "1"))).withInitiator(ana));
+        assertThat(seen.value).isEqualTo(ana);
+
+        dispatcher(registry, new RecordingSink(), Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of(new Variable("qty", "1"))));
+        assertThat(seen.called).isTrue();
+        assertThat(seen.value).isNull();
+    }
 }

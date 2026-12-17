@@ -218,6 +218,10 @@ public final class TaskDispatcher {
             return task.stepId();
         }
 
+        public io.mateu.workflow.security.Initiator initiator() {
+            return task.initiator();
+        }
+
         public boolean isCancelled() {
             return cancellations.isCancelled(task.taskExecutionId());
         }

@@ -367,7 +367,16 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
                 node.hasNonNull("attempt") ? node.get("attempt").asInt() : null,
                 node.path("delivery").asInt(1),
                 text(node, "leaseToken"),
-                text(node, "deadline"));
+                text(node, "deadline"),
+                initiatorOf(node.get("initiator")));
+    }
+
+    /** The task's initiator as the engine sent it; null when absent or unreadable (an unreadable one is nobody). */
+    static io.mateu.workflow.security.Initiator initiatorOf(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        return io.mateu.workflow.security.Initiator.fromJson(node.toString());
     }
 
     private static String text(JsonNode node, String field) {

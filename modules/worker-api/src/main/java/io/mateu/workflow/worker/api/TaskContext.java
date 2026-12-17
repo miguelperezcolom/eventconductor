@@ -91,6 +91,18 @@ public interface TaskContext {
     }
 
     /**
+     * Who the process this task belongs to runs for: the identity of whoever started it (inherited by
+     * sub-processes), with the roles, scopes and allowed claims it held then. Null when the process has none:
+     * one started before initiators were kept, or by a caller nothing identified. An identity, never a token.
+     *
+     * <p>Use it to authorize, audit or personalise by user. Before you trust it from a worker outside the
+     * engine's process, turn on task verification: see the security-defaults guide.
+     */
+    default io.mateu.workflow.security.Initiator initiator() {
+        return null;
+    }
+
+    /**
      * The W3C trace context the engine dispatched this task in, or null when it sent none. The
      * handler already runs inside it when the worker has a tracing bridge; this is for handing it
      * on by hand — to a call no instrumentation covers, or to a process this task starts.

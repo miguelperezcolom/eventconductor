@@ -133,6 +133,22 @@ class WorkerApiControllerMvcTest {
         assertThat(task.path("leaseToken").asText()).isNotBlank();
         var deadline = Instant.parse(task.path("deadline").asText());
         assertThat(deadline).isBetween(Instant.now().plusSeconds(20), Instant.now().plusSeconds(31));
+        assertThat(task.has("initiator")).as("no initiator known: none sent").isFalse();
+    }
+
+    @Test
+    void aLeasedTaskIsHandedOverWithWhoItsProcessRunsFor() throws Exception {
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of("agent"), List.of(),
+                java.util.Map.of("tenant", "acme"));
+        service.initiators(processId -> "p-se-9".equals(processId) ? ana : null);
+        dispatch("se-9", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        assertThat(task.path("initiator").path("type").asText()).isEqualTo("user");
+        assertThat(task.path("initiator").path("subject").asText()).isEqualTo("ana");
+        assertThat(task.path("initiator").path("roles").get(0).asText()).isEqualTo("agent");
+        assertThat(task.path("initiator").path("claims").path("tenant").asText()).isEqualTo("acme");
     }
 
     @Test
