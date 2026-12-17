@@ -73,12 +73,14 @@ public class FormDBRepository implements FormRepository {
                 display == null ? null : display.theme(),
                 display == null ? null : display.tag(),
                 display == null ? null : display.attributes(),
-                display == null ? null : display.src());
+                display == null ? null : display.src(),
+                fieldEntity.getLayoutRow(),
+                display != null && Boolean.TRUE.equals(display.answer()));
     }
 
     /** What a display element stores in {@code display_element}. */
     record StoredDisplay(String element, String text, Integer level, String theme, String tag,
-                         java.util.Map<String, String> attributes, String src) {
+                         java.util.Map<String, String> attributes, String src, Boolean answer) {
     }
 
     private StoredDisplay readDisplay(String json) {
@@ -92,14 +94,15 @@ public class FormDBRepository implements FormRepository {
             // reads as "nothing to see here", and it may have been the warning the person needed.
             log.error("A form's display element could not be read from '{}'", json, e);
             return new StoredDisplay("notice", "This part of the form could not be read.", null, "error",
-                    null, null, null);
+                    null, null, null, null);
         }
     }
 
     private String writeDisplay(Field field) {
         return !field.display() ? null : JsonSerializer.toJson(new StoredDisplay(field.element(), field.text(),
                 field.level(), field.theme(), field.tag(),
-                field.attributes() == null || field.attributes().isEmpty() ? null : field.attributes(), field.src()));
+                field.attributes() == null || field.attributes().isEmpty() ? null : field.attributes(), field.src(),
+                field.answer() ? Boolean.TRUE : null));
     }
 
     /**
@@ -185,7 +188,8 @@ public class FormDBRepository implements FormRepository {
                     field.optionsSource() == null ? null : JsonSerializer.toJson(field.optionsSource()),
                     order,
                     field.output(),
-                    writeDisplay(field)
+                    writeDisplay(field),
+                    field.row() == null || field.row().isBlank() ? null : field.row()
             ));
         }
         formEntityRepository.save(new FormEntity(

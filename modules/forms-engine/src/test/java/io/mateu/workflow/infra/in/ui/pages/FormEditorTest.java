@@ -53,6 +53,20 @@ class FormEditorTest {
     }
 
     @Test
+    void aPlaceholderInTheDefinitionReachesTheEditorAsWrittenAndTheNoteSaysWhereChangesGo() {
+        var repository = mock(FormRepository.class);
+        var header = new Field("title", null, null, null, false, null, null, null, false,
+                "header", "Hi ${guest}", null, null, null, null, null);
+        when(repository.findById("f-1")).thenReturn(Optional.of(new Form("f-1", "Contact", null, List.of(header))));
+
+        var loaded = view(repository).load("f-1");
+
+        // The renderer interpolates attributes: escaped, the editor gets `${guest}` to edit, not an empty string.
+        assertThat(loaded.editor.attributes().get("value")).contains("Hi \\${guest}").doesNotContain("Hi ${guest}");
+        assertThat(loaded.note.text()).contains("replaced by the next import");
+    }
+
+    @Test
     void saveDeserializesTheEmittedValueAndPersistsIt() {
         var repository = mock(FormRepository.class);
         when(repository.findById("f-1")).thenReturn(Optional.of(form("f-1")));

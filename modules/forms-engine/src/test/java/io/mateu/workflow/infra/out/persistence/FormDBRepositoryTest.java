@@ -265,4 +265,23 @@ class FormDBRepositoryTest {
         assertThat(fields.get(2).attributes()).containsEntry("value", "${score}");
         assertThat(fields.get(3).theme()).isEqualTo("warning");
     }
+
+    @Test
+    void roundTripsRowsAndAComponentThatAnswers() {
+        var rating = new Field("rating", "Rate your stay", FieldDataType.integer, null, true, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", java.util.Map.of("max", "5"), null, "feedback", true);
+        var badge = new Field("vip", null, null, null, false, null, List.of(), null, false,
+                "badge", "VIP", null, "success", null, null, null);
+        repository.save(new Form("fr", "Rows", "d", List.of(field("comment", "Comment").withRow("feedback"), rating, badge)));
+
+        var fields = repository.findById("fr").orElseThrow().fields();
+        assertThat(fields.get(0).row()).isEqualTo("feedback");
+        assertThat(fields.get(1).row()).isEqualTo("feedback");
+        assertThat(fields.get(1).answers()).isTrue();
+        assertThat(fields.get(1).dataType()).isEqualTo(FieldDataType.integer);
+        assertThat(fields.get(1).required()).isTrue();
+        assertThat(fields.get(2).row()).isNull();
+        assertThat(fields.get(2).answer()).isFalse();
+        assertThat(fields.get(2).element()).isEqualTo("badge");
+    }
 }

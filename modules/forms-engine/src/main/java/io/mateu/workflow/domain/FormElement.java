@@ -22,8 +22,18 @@ public enum FormElement {
     divider,
     /** A picture: {@link Field#src()}, alt text {@link Field#label()}. */
     image,
-    /** A custom element the operator registered: {@link Field#tag()} + {@link Field#attributes()}. */
-    component;
+    /**
+     * A custom element the operator registered: {@link Field#tag()} + {@link Field#attributes()}. With
+     * {@link Field#answer()} it answers like an input field.
+     */
+    component,
+    /** A short label: {@link Field#text()}, tone {@link Field#theme()} like a notice's. */
+    badge,
+    /**
+     * A card: title {@link Field#label()}, subtitle {@link Field#description()}, body {@link Field#text()}
+     * in Markdown, rendered sanitized.
+     */
+    card;
 
     /** The element a field declares, if it is one this engine knows. */
     public static Optional<FormElement> of(Field field) {

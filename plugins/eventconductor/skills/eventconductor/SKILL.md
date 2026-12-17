@@ -51,7 +51,7 @@ and `namespace` (filter + optional isolation, `workflow.security.namespaces.enab
 | classify / extract / summarize with a model | `LLM_CALL` (`llm: {connection, prompt, …}`; embedded: needs `worker-llm` or `builtin-workers` + a Spring AI provider; kafka: the orchestrator serves it) |
 | run a governed agent (tools, RAG, peers) published in the IA catalogue | `AGENT` (`agent: {ref, taskPrompt?, input?, outputVariable}`; the IA runtime serves `agent-calls`) |
 | human approval / data entry | `USER_TASK` (`formId`, `assignment`, `escalation`; forms-engine, or your own inbox with `CompleteStepManuallyUseCase` — [api.md](reference/api.md#user-tasks-without-forms-engine)) |
-| headings, notices, quotes, images or a web component on a form | form entries with `element:` (shown, never submitted); a `component` needs `forms.web-components.<tag>` — [patterns.md](reference/patterns.md#2-human-approval-with-an-exclusive-decision) |
+| headings, notices, quotes, badges, cards, images or a web component on a form; fields side by side | form entries with `element:` (shown, never submitted; a `component` with `answer: true` answers); `row:` for side by side; a `component` needs `forms.web-components.<tag>` — [patterns.md](reference/patterns.md#2-human-approval-with-an-exclusive-decision) |
 | pick ONE branch by data | `CHOICE` + guarded `preconditions` links, converge with `JOIN joinType: XOR` |
 | run branches in parallel, then wait for all | `FORK` … `JOIN` (`preconditionStepIds` = branch ends) |
 | run only when a condition holds | `preconditions: [{stepId, expression, onFalse}]` or `preconditionExpression` |

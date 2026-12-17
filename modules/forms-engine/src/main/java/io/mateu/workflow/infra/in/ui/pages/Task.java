@@ -177,29 +177,24 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         // never offered to someone whose answer would be refused.
         var mine = open && username != null && username.equals(execution.userId());
 
-        List<Component> rows = new ArrayList<>();
         var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(execution);
         var registry = webComponentRegistry(webComponents);
-        form.fields().forEach(field -> {
-            // A display element (a header, a notice, a web component…): shown, never an input.
-            var display = io.mateu.workflow.infra.in.ui.FormDisplay.component(field, variables, registry);
-            if (display.isPresent()) {
-                rows.add(display.get());
-                return;
-            }
-            rows.add(FormField.builder()
-                            .id(field.id())
-                            .label(field.label())
-                            .dataType(field.dataType())
-                            .stereotype(field.stereotype())
-                            .required(field.required() && !field.output())
-                            // An output shows a process variable: never editable, whoever holds the task.
-                            .readOnly(!mine || field.output())
-                            .description(field.description())
-                            .options(options(field))
-                            .optionsSource(optionsSource(field))
-                            .build());
-        });
+        // Entries sharing a row side by side; each one a display element (a header, a notice, a web
+        // component — shown, never an input, unless it answers) or an input field.
+        List<Component> rows = io.mateu.workflow.infra.in.ui.FormDisplay.layout(form.fields(), field ->
+                io.mateu.workflow.infra.in.ui.FormDisplay.component(field, variables, registry, mine)
+                        .orElseGet(() -> FormField.builder()
+                                .id(field.id())
+                                .label(field.label())
+                                .dataType(field.dataType())
+                                .stereotype(field.stereotype())
+                                .required(field.required() && !field.output())
+                                // An output shows a process variable: never editable, whoever holds the task.
+                                .readOnly(!mine || field.output())
+                                .description(field.description())
+                                .options(options(field))
+                                .optionsSource(optionsSource(field))
+                                .build()));
 
         var page = Form.builder()
                 .title(form.name() == null || form.name().isBlank() ? "Task " + _taskId : form.name())
@@ -276,6 +271,9 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
 
     @Override
     public Object handleAction(String actionId, HttpRequest httpRequest) {
+        if (actionId != null && actionId.startsWith(io.mateu.workflow.infra.in.ui.FormDisplay.ANSWER_ACTION)) {
+            return answer(actionId.substring(io.mateu.workflow.infra.in.ui.FormDisplay.ANSWER_ACTION.length()), httpRequest);
+        }
         if ("complete".equals(actionId)) {
             var execution = formExecutionRepository.findById(_taskId).orElseThrow();
             var username = SignedInUser.name(httpRequest).orElse(null);
@@ -287,11 +285,18 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 return this;
             }
             Map<String, Object> state = httpRequest.getComponentState(Map.class);
-            completeTaskUseCase.handle(new CompleteTaskCommand(_taskId,
-                    state.keySet().stream()
-                            .filter(key -> !"_taskId".equals(key))
-                            .filter(key -> state.get(key) != null)
-                            .map(key -> new Value(key, state.get(key).toString())).toList()));
+            try {
+                completeTaskUseCase.handle(new CompleteTaskCommand(_taskId,
+                        state.keySet().stream()
+                                .filter(key -> !"_taskId".equals(key))
+                                .filter(key -> state.get(key) != null)
+                                .map(key -> new Value(key, state.get(key).toString())).toList()));
+            } catch (io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException
+                     | io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException
+                     | io.mateu.workflow.application.services.FormSubmission.OversizedValueException e) {
+                // What the form refused is the person's to fix, not a bug: said as it is, the task stays open.
+                throw new io.mateu.uidl.UserFacingException("Not completed", e.getMessage(), e);
+            }
 
             return toTasks(httpRequest);
         }
@@ -324,6 +329,36 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
             return toTasks(httpRequest);
         }
         return this;
+    }
+
+    /**
+     * A web component that answers reported a new value: it goes into the page's state under the entry's id,
+     * as a typed field's value would, and is submitted with the rest on Complete — where it is checked like
+     * any answer. Only for whoever holds the open task, and only for an entry that answers: anything else is
+     * left as it was.
+     */
+    Object answer(String fieldId, HttpRequest httpRequest) {
+        var execution = formExecutionRepository.findById(_taskId).orElseThrow();
+        var form = formRepository.findById(execution.formId()).orElseThrow();
+        var username = SignedInUser.name(httpRequest).orElse(null);
+        var field = form.fields().stream().filter(f -> fieldId.equals(f.id()) && f.answers()).findFirst();
+        Map<String, Object> state = new HashMap<>();
+        var current = httpRequest.runActionRq() == null ? null : httpRequest.runActionRq().componentState();
+        if (current != null) {
+            state.putAll(current);
+        }
+        if (field.isEmpty() || !isOpen(execution) || username == null || !username.equals(execution.userId())) {
+            log.info("task {}: answer for '{}' from {} ignored", _taskId, fieldId, username);
+            return new State(state);
+        }
+        var parameters = httpRequest.runActionRq().parameters();
+        var value = io.mateu.workflow.infra.in.ui.FormDisplay.answered(parameters == null ? null : parameters.get("event"));
+        if (value == null) {
+            state.remove(fieldId);
+        } else {
+            state.put(fieldId, value);
+        }
+        return new State(state);
     }
 
     private static boolean isOpen(io.mateu.workflow.domain.FormExecution execution) {
