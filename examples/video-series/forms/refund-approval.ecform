@@ -1,0 +1,25 @@
+id: refund-approval
+name: Refund approval
+description: A manager reviews a refund the front desk asked for, and approves it (or not).
+fields:
+  - id: guest                 # output: shown read-only, never submitted
+    label: Guest
+    dataType: string
+    output: true
+  - id: reason
+    label: Why the front desk asks for it
+    dataType: string
+    output: true
+  - id: amount                # input: starts from the process variable
+    label: Amount to refund (EUR)
+    dataType: number
+    required: true
+  - id: approved
+    label: Approve the refund
+    dataType: bool
+    stereotype: checkbox
+    required: true
+  - id: comment
+    label: Comment
+    dataType: string
+    stereotype: textarea
