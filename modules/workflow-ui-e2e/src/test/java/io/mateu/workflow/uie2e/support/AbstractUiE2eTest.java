@@ -70,6 +70,13 @@ public abstract class AbstractUiE2eTest {
     protected Page page;
     protected WorkflowUi ui;
 
+    /**
+     * What the browser refused under the Content-Security-Policy the engine sends
+     * ({@code workflow.security.headers.*}). Every journey fails if this is not empty: a console
+     * that "works" while the browser silently blocks one of its scripts or styles is a regression.
+     */
+    private final List<String> cspViolations = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     @BeforeAll
     static void startBrowser() {
         playwright = Playwright.create();
@@ -129,6 +136,9 @@ public abstract class AbstractUiE2eTest {
         page.onConsoleMessage(message -> {
             if ("error".equals(message.type())) {
                 System.err.println("[browser console] " + message.text());
+                if (message.text().contains("Content Security Policy")) {
+                    cspViolations.add(message.text());
+                }
             }
         });
         page.onPageError(error -> System.err.println("[browser error] " + error));
@@ -160,6 +170,9 @@ public abstract class AbstractUiE2eTest {
             System.err.println("Could not capture UI diagnostics: " + e.getMessage());
         } finally {
             page.context().close();
+        }
+        if (!cspViolations.isEmpty()) {
+            throw new AssertionError("the browser refused content under the CSP: " + cspViolations);
         }
     }
 
