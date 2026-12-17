@@ -91,4 +91,20 @@ class CompensationAssertionsTest {
                 .hasOutput("reservationId", "R1").wasCompensated();
         assertThat(run).iterations("reserve").iteration(1).isFailed().wasNotCompensated();
     }
+
+    @Test
+    void aStepGroupUndoesTheLaterStepFirstEvenWhenBothFinishedAtTheSameInstant(WorkflowTestRuntime runtime) {
+        runtime.whenStep("hold-room").thenComplete();
+        runtime.whenStep("charge-deposit").thenComplete();
+        runtime.whenStep("confirm").thenFail("SOLD_OUT", false);
+        runtime.whenStep("release-room").thenComplete();
+        runtime.whenStep("refund-deposit").thenComplete();
+        runtime.whenStep("offer-alternatives").thenComplete();
+
+        var stay = runtime.start("group-reserve", "group-1", Map.of());
+
+        assertThat(stay).isCompleted()
+                .hasCompensatedInOrder("charge-deposit", "hold-room")
+                .hasPassedSteps("offer-alternatives");
+    }
 }

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Process index on MariaDB:** the listing's text filter used `||`, which MariaDB reads as OR (it matched nothing), and its page used `NULLS LAST`, which MariaDB does not accept.
+- **A step group undoes its steps newest first even when two finished at the same instant.** The group's recovery ordered its compensations by when each step finished, with no tie-break, so two steps that finished at the same instant (the workflow-test kit's frozen clock, or a coarse clock) were undone in definition order — the earlier step first. They are now tie-broken by definition order, the later step first, as a whole-process rollback already did.
 
 ## [2.52.0] - 2026-12-17
 
