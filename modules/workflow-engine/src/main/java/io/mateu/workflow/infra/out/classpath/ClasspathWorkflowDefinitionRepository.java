@@ -26,7 +26,7 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  * Active when workflow.persistence=memory.
  */
 @Service
-@io.mateu.workflow.infra.config.ConditionalOnMemoryOrMongo
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
 @Slf4j
 public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinitionRepository {
 
@@ -154,6 +154,14 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
         } catch (IOException e) {
             log.warn("No workflow definitions found at classpath:/workflows/ — directory may not exist");
         }
+    }
+
+    /**
+     * Puts back a definition a durable store kept (Mongo mode), with none of {@link #save}'s side effects: it
+     * replaces the classpath's copy only when it is a later version — a file edited since wins on a tie.
+     */
+    protected void restore(WorkflowDefinition def) {
+        definitions.merge(def.id(), def, (fromFile, kept) -> kept.version() > fromFile.version() ? kept : fromFile);
     }
 
     @Override

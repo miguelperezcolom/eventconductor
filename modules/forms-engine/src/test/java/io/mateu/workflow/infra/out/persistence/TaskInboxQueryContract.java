@@ -47,7 +47,7 @@ abstract class TaskInboxQueryContract {
 
     DataSource dataSource;
     AnnotationConfigApplicationContext context;
-    FormExecutionDBRepository db;
+    io.mateu.workflow.application.out.FormExecutionRepository db;
     InMemoryFormExecutionRepository memory;
 
     abstract DataSource newDatabase();
@@ -56,11 +56,7 @@ abstract class TaskInboxQueryContract {
 
     @BeforeEach
     void open() {
-        dataSource = newDatabase();
-        FormsJpaTestContext.migrate(dataSource);
-        // Opens only if every mapping matches a migrated column (hbm2ddl=validate).
-        context = FormsJpaTestContext.open(dataSource);
-        db = new FormExecutionDBRepository(context.getBean(FormExecutionEntityRepository.class));
+        db = openStore();
         memory = new InMemoryFormExecutionRepository();
 
         save(task("t-open").formId("approve").processId("p-1").businessKey("bk-1").priority(50)
@@ -78,6 +74,21 @@ abstract class TaskInboxQueryContract {
         save(task("t-released").priority(40).createdAt(NOW.minusHours(4)).restricted(true).build());
         save(task("t-done").status(FormExecutionStatus.COMPLETED).userId("alice").priority(30)
                 .dueDate(NOW.minusDays(3)).createdAt(NOW.minusHours(3)).restricted(false).build());
+        insertLegacyTask();
+        memory.save(task("t-legacy").formId("approve").processId("p-9").build());
+    }
+
+    /** The store under test, opened on a fresh database: the JPA store by default. */
+    io.mateu.workflow.application.out.FormExecutionRepository openStore() {
+        dataSource = newDatabase();
+        FormsJpaTestContext.migrate(dataSource);
+        // Opens only if every mapping matches a migrated column (hbm2ddl=validate).
+        context = FormsJpaTestContext.open(dataSource);
+        return new FormExecutionDBRepository(context.getBean(FormExecutionEntityRepository.class));
+    }
+
+    /** A task from before assignment existed, written as that version wrote it. */
+    void insertLegacyTask() {
         // A task from before assignment existed: every new column null.
         // "values" is reserved: quoted the way this database quotes (MariaDB with backticks).
         var jdbc = new JdbcTemplate(dataSource);
@@ -87,7 +98,6 @@ abstract class TaskInboxQueryContract {
                     %svalues%s, status, user_id, user_group)
                 values ('t-legacy', 'approve', 'p-9', 's1', 'se-t-legacy', '[]', '[]', 'PENDING', null, null)
                 """.formatted(quote, quote));
-        memory.save(task("t-legacy").formId("approve").processId("p-9").build());
     }
 
     @AfterEach
