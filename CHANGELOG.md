@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A collapsed step group draws its members' compensations.** Folding a group into one card hid the rollback lines of its members, so their compensation steps floated unconnected beside it. Those lines now leave from the card, and the layout places the compensations next to it. The IDE plugins get this with the bundle.
 - **The console on Mateu 3.0.26.** Mateu goes from 3.0.13 to 3.0.26 across the engine, the examples, the testbench and the demos.
   - A web component's `attributes` survive a save from the console's forms editor: the framework now rebuilds a map inside a row of the form's fields. The EventConductor-side workaround (`Forms.keepComponentAttributes`) is gone.
   - The fields grid shows those attributes as `value: 4, max: 5` instead of `[object Object]`.
