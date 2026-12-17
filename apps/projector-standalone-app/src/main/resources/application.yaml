@@ -12,6 +12,9 @@ spring:
     password: ${DB_PASSWORD:eventconductor}
     driver-class-name: ${DB_DRIVER:org.postgresql.Driver}
     hikari:
+      # READ COMMITTED, the engine\'s isolation: PostgreSQL\'s and Oracle\'s default already, and required on
+      # MariaDB, whose REPEATABLE READ default deadlocks concurrent SKIP LOCKED claims.
+      transaction-isolation: ${DB_TRANSACTION_ISOLATION:TRANSACTION_READ_COMMITTED}
       maximum-pool-size: ${DB_POOL_SIZE:8}
       connection-timeout: ${DB_CONNECTION_TIMEOUT:20000}
 

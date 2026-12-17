@@ -1,7 +1,6 @@
 package io.mateu.workflow.infra.out.persistence;
 
 import jakarta.persistence.EntityManagerFactory;
-import org.flywaydb.core.Flyway;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,12 +27,9 @@ class FormsJpaTestContext {
 
     /** Applies the forms migrations, as {@code FormsSchemaAutoConfiguration} does in a deployment. */
     static void migrate(DataSource dataSource) {
-        Flyway.configure()
-                .dataSource(dataSource)
-                .locations("classpath:db/migration/forms")
-                .table("flyway_schema_history_forms")
-                .load()
-                .migrate();
+        // Through ManagedSchema, so each database gets its own migrations (db/vendor/<db>/forms).
+        new io.mateu.workflow.schema.ManagedSchema("forms", "classpath:db/migration/forms", "flyway_schema_history_forms")
+                .migrate(dataSource);
     }
 
     static AnnotationConfigApplicationContext open(DataSource dataSource) {

@@ -147,7 +147,7 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 | event triggers consumed from Kafka | — (REST/embedded/loopback) | — | needs `inbound-events-kafka` | yes |
 | sync invocation across nodes | — | PostgreSQL NOTIFY | PostgreSQL NOTIFY (else polling) | `ON_ANOTHER_SHARD` refusal |
 
-Flyway migrations target PostgreSQL and H2; MariaDB/Oracle use `ddl-auto` and hand-made indexes.
+Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle still uses `ddl-auto` and hand-made indexes; MySQL is refused.
 With jpa always add `flyway-core` (without it the engine warns and runs without indexes).
 
 ## Kafka consumer behaviour (since 2.33.1)

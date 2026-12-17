@@ -214,4 +214,28 @@
         <!-- The distributed suite (real Kafka + PostgreSQL via Testcontainers) lives in the
              separate, Docker-gated modules/workflow-dist-e2e module. -->
     </dependencies>
+    <profiles>
+        <!-- The JPA suite on a real database (VendorDatabaseInitializer): the drivers and Flyway's support
+             for each, so the engine applies its own migrations there. Off by default: H2 needs none of it. -->
+        <profile>
+            <id>db-tests</id>
+            <dependencies>
+                <dependency>
+                    <groupId>org.flywaydb</groupId>
+                    <artifactId>flyway-core</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.flywaydb</groupId>
+                    <artifactId>flyway-mysql</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.mariadb.jdbc</groupId>
+                    <artifactId>mariadb-java-client</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 </project>

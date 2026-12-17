@@ -36,6 +36,7 @@ import static org.awaitility.Awaitility.await;
  */
 @SpringBootTest(classes = io.mateu.e2ejpa.durability.JpaE2eTestApplication.class)
 @Import(E2eConfig.class)
+@org.springframework.test.context.ContextConfiguration(initializers = VendorDatabaseInitializer.class)
 @TestPropertySource(properties = {
         "workflow.mode=embedded",
         "workflow.persistence=jpa",

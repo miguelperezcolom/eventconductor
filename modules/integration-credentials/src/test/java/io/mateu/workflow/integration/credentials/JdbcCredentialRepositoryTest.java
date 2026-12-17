@@ -16,10 +16,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** The JDBC store against the shipped migration, applied the way the auto-configuration applies it. */
 class JdbcCredentialRepositoryTest {
 
+    /** An empty database; H2 here, a real one in the subclasses. */
+    javax.sql.DataSource newDatabase() {
+        var h2 = new JdbcDataSource();
+        h2.setURL("jdbc:h2:mem:credentials-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        return h2;
+    }
+
     @Test
     void storesSealedAndReadsBack() throws Exception {
-        var dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:credentials-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        var dataSource = newDatabase();
         new ManagedSchemaInitializer(new ManagedSchema("credentials", CredentialsAutoConfiguration.LOCATION,
                 CredentialsAutoConfiguration.HISTORY_TABLE), dataSource).afterPropertiesSet();
         var jdbc = new JdbcTemplate(dataSource);

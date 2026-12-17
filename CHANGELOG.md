@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **MariaDB, with migrations and tests.** Every engine now ships MariaDB migrations of its own (`db/vendor/mariadb/<engine>`: a baseline with the schema PostgreSQL had reached, then each new migration for both), chosen from the JDBC connection with nothing to configure. CI runs the persistence contract tests (lock dialect, outbox claims, HTTP task queue, serialization locks, listing, search and batches, analytics, retention, updates, sensitive variables, the task inbox, the process index, credentials), a schema-parity check against PostgreSQL and the whole JPA end-to-end suite (114 tests) on MariaDB 11.4. Needs `flyway-mysql`, the MariaDB driver and `READ COMMITTED` (`spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; the engine warns otherwise). A schema built by `ddl-auto`, the advice until now, is adopted when the migrations are turned on. The standalone images carry the driver and Flyway's MariaDB support and run `READ COMMITTED` (`DB_TRANSACTION_ISOLATION`). MySQL is refused with a message. See *Configuration › MariaDB*.
+
+### Fixed
+
+- **Process index on MariaDB:** the listing's text filter used `||`, which MariaDB reads as OR (it matched nothing), and its page used `NULLS LAST`, which MariaDB does not accept.
+
 ## [2.52.0] - 2026-12-17
 
 ### Added

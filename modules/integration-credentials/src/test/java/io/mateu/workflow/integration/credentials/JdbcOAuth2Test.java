@@ -23,16 +23,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JdbcOAuth2Test {
 
     FakeOAuth2Provider provider;
-    JdbcDataSource dataSource;
+    javax.sql.DataSource dataSource;
     MutableClock clock = new MutableClock();
 
     @BeforeEach
     void setUp() throws Exception {
         provider = new FakeOAuth2Provider();
-        dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:oauth2-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000");
+        dataSource = newDatabase();
         new ManagedSchemaInitializer(new ManagedSchema("credentials", CredentialsAutoConfiguration.LOCATION,
                 CredentialsAutoConfiguration.HISTORY_TABLE), dataSource).afterPropertiesSet();
+    }
+
+    /** An empty database; H2 here, a real one in the subclasses. */
+    javax.sql.DataSource newDatabase() {
+        var h2 = new JdbcDataSource();
+        h2.setURL("jdbc:h2:mem:oauth2-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000");
+        return h2;
     }
 
     @AfterEach
