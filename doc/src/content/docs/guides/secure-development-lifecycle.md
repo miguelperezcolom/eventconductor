@@ -152,6 +152,7 @@ On a schedule:
 | Check | What it catches |
 |---|---|
 | OpenSSF Scorecard (weekly) | Repository hygiene: branch protection, pinned actions, token permissions |
+| OWASP ZAP baseline (weekly) | Missing security headers, cookie flags and information leaks on the running series app (passive; accepted findings with their reasons in `.zap/rules.tsv`) |
 | CodeQL (weekly) | New queries against unchanged code |
 | Dependabot | New advisories against existing dependencies |
 

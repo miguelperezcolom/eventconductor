@@ -1,0 +1,3 @@
+# OWASP ZAP baseline rules for .github/workflows/zap-baseline.yml — one line per rule:
+# <rule id>	<IGNORE|WARN|FAIL>	<why>   (tab-separated; lines starting with # are comments)
+# A rule not listed is a WARN. Every IGNORE says why the finding does not apply.
