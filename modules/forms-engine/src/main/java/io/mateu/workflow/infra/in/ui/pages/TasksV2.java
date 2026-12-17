@@ -85,6 +85,8 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
     final TaskInbox taskInbox;
     final TaskCallers taskCallers;
     final ClaimTaskUseCase claimTaskUseCase;
+    /** The operator's web components (forms.web-components) a form may show. */
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> webComponents;
 
     /**
      * The open tasks this person may see, most urgent first (the inbox's rule — what the task names
@@ -163,7 +165,10 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         var mine = username != null && username.equals(task.userId());
 
         var content = new ArrayList<Component>();
-        form.fields().forEach(field -> content.add(FormField.builder()
+        var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(task);
+        var registry = Task.webComponentRegistry(webComponents);
+        form.fields().forEach(field -> content.add(io.mateu.workflow.infra.in.ui.FormDisplay
+                .component(field, variables, registry).orElseGet(() -> FormField.builder()
                 .id(task.id() + SEPARATOR + field.id())
                 .label(field.label())
                 .dataType(field.dataType())
@@ -176,7 +181,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
                         .map(option -> new Option(option.value(), option.label()))
                         .toList())
                 .optionsSource(Task.optionsSource(field))
-                .build()));
+                .build())));
 
         var buttons = new ArrayList<Component>();
         if (!completed && unassigned) {
@@ -282,6 +287,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
             }
             var fieldsToValidate = form(task.formId(), formCache).stream()
                     .flatMap(form -> form.fields().stream())
+                    .filter(io.mateu.workflow.domain.Field::asks)
                     .map(field -> task.id() + SEPARATOR + field.id())
                     .collect(Collectors.joining(","));
             actions.add(Action.builder()
@@ -302,7 +308,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
                 List.of(FormExecutionStatus.PENDING.name(), FormExecutionStatus.ASSIGNED.name()),
                 PageRequest.of(0, 1000, Sort.by("id"))).getContent()) {
             form(task.getFormId(), formCache).ifPresent(form -> form.fields().stream()
-                    .filter(field -> field.required() && !field.output())
+                    .filter(field -> field.required() && field.asks())
                     .forEach(field -> {
                         var fieldId = task.getId() + SEPARATOR + field.id();
                         validations.add(Validation.builder()

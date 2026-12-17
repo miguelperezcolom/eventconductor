@@ -137,6 +137,12 @@ Clones Git repositories at startup and imports form definition files (`.json`, `
 
 The webhook endpoint is `POST /forms/webhooks/{provider}` (`github`/`gitlab`/`bitbucket`/`generic`); it reloads only the pushed repository/branch and deletes forms removed from the repo. See [Form Definitions — Importing from Git](/guides/form-definitions/#importing-from-git) for setup instructions.
 
+## Web components on forms — Forms engine (`forms.web-components.*`)
+
+| Property | Default | Description |
+|---|---|---|
+| `forms.web-components.<tag>` | — | The JavaScript module (relative to the application, or `https://`) that defines the custom element `<tag>`, which a form's `component` element may then show. A tag that is not registered here is not rendered: a form definition never chooses a script. See [Form Definitions — display elements](/guides/form-definitions/#headers-notices-and-web-components-display-elements). |
+
 ## Git import — Rule engine (`rules.git-import.*`)
 
 Clones Git repositories at startup and imports rule definition files (`.json`, `.yaml`, `.yml`). Provided by the `rule-engine` module.

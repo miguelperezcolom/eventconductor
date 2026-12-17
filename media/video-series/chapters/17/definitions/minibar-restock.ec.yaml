@@ -1,0 +1,19 @@
+# Chapter 17 — housekeeping's workflow. One line puts it, its processes and its tasks in a namespace.
+id: minibar-restock
+name: Minibar restock
+namespace: housekeeping
+steps:
+  - id: start
+    type: START
+    name: Minibar to restock
+
+  - id: restock
+    type: USER_TASK
+    name: Restock the minibar
+    formId: minibar-restock
+    preconditionStepId: start
+
+  - id: done
+    type: END
+    name: Restocked
+    preconditionStepId: restock

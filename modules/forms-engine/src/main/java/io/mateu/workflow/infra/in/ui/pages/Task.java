@@ -61,6 +61,8 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
     final io.mateu.workflow.application.services.TaskCallers taskCallers;
     final io.mateu.workflow.application.usecases.claimtask.ClaimTaskUseCase claimTaskUseCase;
     final io.mateu.workflow.application.usecases.releasetask.ReleaseTaskUseCase releaseTaskUseCase;
+    /** The operator's web components (forms.web-components); absent in a context that does not bind them. */
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> webComponents;
 
     String _taskId;
 
@@ -176,7 +178,15 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         var mine = open && username != null && username.equals(execution.userId());
 
         List<Component> rows = new ArrayList<>();
+        var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(execution);
+        var registry = webComponentRegistry(webComponents);
         form.fields().forEach(field -> {
+            // A display element (a header, a notice, a web component…): shown, never an input.
+            var display = io.mateu.workflow.infra.in.ui.FormDisplay.component(field, variables, registry);
+            if (display.isPresent()) {
+                rows.add(display.get());
+                return;
+            }
             rows.add(FormField.builder()
                             .id(field.id())
                             .label(field.label())
@@ -223,6 +233,13 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 .build();
     }
 
+    /** The registry of web components a form may show, or none when it is not configured. */
+    static Map<String, String> webComponentRegistry(
+            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> provider) {
+        var properties = provider == null ? null : provider.getIfAvailable();
+        return properties == null || properties.getWebComponents() == null ? Map.of() : properties.getWebComponents();
+    }
+
     /** Where the task stands, in the words the person needs to know what to do next. */
     static String subtitle(io.mateu.workflow.domain.FormExecution execution, boolean open, boolean unassigned,
                            boolean mine) {
@@ -247,7 +264,7 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         var execution = formExecutionRepository.findById(_taskId).orElseThrow();
         var form = formRepository.findById(execution.formId()).orElseThrow();
         List<Validation> validations = new ArrayList<>();
-        form.fields().stream().filter(field -> field.required() && !field.output()).forEach(field -> {
+        form.fields().stream().filter(field -> field.required() && field.asks()).forEach(field -> {
             validations.add(Validation.builder()
                             .fieldId(field.id())
                     .condition("state['" + field.id() + "']")

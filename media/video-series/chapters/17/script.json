@@ -1,0 +1,434 @@
+{
+  "chapter": 17,
+  "slug": "namespaces",
+  "app": "examples/video-series",
+  "port": 8096,
+  "prompt": "~/video-series $",
+  "appArgs": "--workflow.security.namespaces.enabled=true --workflow.directory-import.directories[0]={here}/chapters/17/definitions --forms.directory-import.directories[0]=forms --forms.directory-import.directories[1]={here}/chapters/17/forms",
+  "recordedOn": "2.52.0",
+  "codeRef": "main",
+  "docs": "guides/namespaces/",
+  "code": "media/video-series/chapters/17",
+  "title": {
+    "en": "Namespaces: one engine, many teams",
+    "es": "Namespaces: un motor, muchos equipos"
+  },
+  "hook": {
+    "en": "One engine runs the processes of several teams. New in 2.52: namespaces group them, filter every listing, and can let each team see only its own.",
+    "es": "Un motor ejecuta los procesos de varios equipos. Nuevo en la 2.52: los namespaces los agrupan, filtran cada listado y pueden hacer que cada equipo vea solo lo suyo."
+  },
+  "about": {
+    "en": "EventConductor 2.52's namespaces: one line in a definition (namespace: housekeeping) puts the workflow, its processes and its human tasks in a namespace; the console's Namespace column, search and filter; the REST filter (?namespace=, '-' for none) on processes and tasks, also on the MCP tools; isolation with workflow.security.namespaces.enabled and a role or scope namespace:NAME (namespace:* for all; what has no namespace stays global) — two callers seeing different processes and task inboxes, and a process of another namespace refused with a 403 that names the missing grant. Recorded on the series app (examples/video-series) with isolation switched on.",
+    "es": "Los namespaces de EventConductor 2.52: una línea en la definición (namespace: housekeeping) mete el workflow, sus procesos y sus tareas humanas en un namespace; la columna Namespace, la búsqueda y el filtro de la consola; el filtro de la API REST (?namespace=, '-' para ninguno) en procesos y tareas, también en las herramientas MCP; el aislamiento con workflow.security.namespaces.enabled y un rol o scope namespace:NOMBRE (namespace:* para todos; lo que no tiene namespace sigue siendo global): dos usuarios que ven procesos y bandejas distintas, y un proceso de otro namespace rechazado con un 403 que nombra el permiso que falta. Grabado sobre la app de la serie (examples/video-series) con el aislamiento activado."
+  },
+  "standIns": {
+    "en": "the users sign in with unsigned test tokens (a laptop-only switch)",
+    "es": "los usuarios entran con tokens de prueba sin firmar (un interruptor solo para el portátil)"
+  },
+  "youtubeChapters": [
+    {
+      "at": "title",
+      "en": "Namespaces",
+      "es": "Namespaces"
+    },
+    {
+      "at": "declare",
+      "en": "One line in the definition",
+      "es": "Una línea en la definición"
+    },
+    {
+      "at": "definitions",
+      "en": "Filter in the console",
+      "es": "Filtrar en la consola"
+    },
+    {
+      "at": "api",
+      "en": "Filter over REST",
+      "es": "Filtrar por REST"
+    },
+    {
+      "at": "isolation",
+      "en": "Isolation",
+      "es": "Aislamiento"
+    },
+    {
+      "at": "two",
+      "en": "Two teams, two views",
+      "es": "Dos equipos, dos vistas"
+    },
+    {
+      "at": "refused",
+      "en": "Another team's process: refused",
+      "es": "El proceso de otro equipo: rechazado"
+    },
+    {
+      "at": "close",
+      "en": "Recap",
+      "es": "Resumen"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "title",
+      "view": "title",
+      "spec": {
+        "eyebrow": "eyebrow",
+        "title": "title",
+        "sub": "sub",
+        "subAt": "c2",
+        "top": 190,
+        "visual": "flow",
+        "size": 104
+      },
+      "narration": {
+        "en": [
+          "One engine often runs the processes of several teams.",
+          "Housekeeping wants to see its own work, finance its own, and neither wants to wade through the other's.",
+          {
+            "text": "New in 2.52: namespaces, in EventConductor.",
+            "say": "New in two point fifty-two: namespaces, in Event Conductor."
+          }
+        ],
+        "es": [
+          "Un mismo motor suele ejecutar los procesos de varios equipos.",
+          {
+            "text": "Housekeeping quiere ver su trabajo, finance el suyo, y ninguno quiere bucear en el del otro.",
+            "say": "Jáuskiping quiere ver su trabajo, fáinans el suyo, y ninguno quiere bucear en el del otro."
+          },
+          {
+            "text": "Nuevo en la 2.52: namespaces, en EventConductor.",
+            "say": "Nuevo en la dos punto cincuenta y dos: néimspeisis, en Event Conductor."
+          }
+        ]
+      }
+    },
+    {
+      "id": "declare",
+      "view": "code",
+      "code": {
+        "file": "media/video-series/chapters/17/definitions/minibar-restock.ec.yaml",
+        "from": "^id: minibar-restock"
+      },
+      "spec": {
+        "geom": {
+          "x": 70,
+          "y": 110,
+          "w": 1250,
+          "h": 860
+        },
+        "fontSize": 26,
+        "emphasis": [
+          {
+            "at": "c0",
+            "match": [
+              "namespace: housekeeping"
+            ]
+          },
+          {
+            "at": "c2",
+            "match": [
+              "type: USER_TASK",
+              "formId: minibar-restock"
+            ]
+          }
+        ]
+      },
+      "narration": {
+        "en": [
+          "A namespace is one line of the definition.",
+          "This workflow is housekeeping's; refund approval, beside it, is finance's.",
+          "Its processes belong to it, read through the definition, and so do its human tasks.",
+          "A definition without one is global."
+        ],
+        "es": [
+          "Un namespace es una línea de la definición.",
+          "Este workflow es de housekeeping; la aprobación de reembolsos, a su lado, es de finance.",
+          "Sus procesos le pertenecen, a través de la definición, y también sus tareas humanas.",
+          "Una definición sin namespace es global."
+        ]
+      }
+    },
+    {
+      "id": "definitions",
+      "view": "live",
+      "spec": {},
+      "extra": 0.4,
+      "narration": {
+        "en": [
+          "In the console, the workflow list shows each one's namespace,",
+          "and its search box matches the namespace too."
+        ],
+        "es": [
+          "En la consola, la lista de workflows muestra el namespace de cada uno,",
+          "y su buscador también encuentra por namespace."
+        ]
+      }
+    },
+    {
+      "id": "filter",
+      "view": "live",
+      "spec": {},
+      "extra": 0.6,
+      "narration": {
+        "en": [
+          "The processes list has a Namespace filter, beside status, tag and definition.",
+          "Finance: only the refund is left."
+        ],
+        "es": [
+          "La lista de procesos tiene un filtro Namespace, junto al estado, la etiqueta y la definición.",
+          "Finance: solo queda el reembolso."
+        ]
+      }
+    },
+    {
+      "id": "api",
+      "view": "terminal",
+      "spec": {
+        "geom": {
+          "x": 80,
+          "y": 70,
+          "w": 1760,
+          "h": 900
+        },
+        "title": "examples/video-series — olga, granted every namespace",
+        "items": [
+          {
+            "id": "olga",
+            "at": 0.3
+          },
+          {
+            "id": "ns-finance",
+            "at": "c0+0.8"
+          },
+          {
+            "id": "ns-none",
+            "at": "c1"
+          },
+          {
+            "id": "tasks-hk",
+            "at": "c2"
+          }
+        ],
+        "opts": {
+          "cps": 110,
+          "lineGap": 0.08
+        }
+      },
+      "extra": 1.0,
+      "narration": {
+        "en": [
+          "Over REST, Olga, who may see every namespace, asks for finance's processes.",
+          "A dash asks for the ones with no namespace.",
+          "Human tasks are filtered the same way, and so are the MCP tools."
+        ],
+        "es": [
+          "Por REST, Olga, que puede ver todos los namespaces, pide los procesos de finance.",
+          "Un guion pide los que no tienen namespace.",
+          "Las tareas humanas se filtran igual, y también las herramientas MCP."
+        ]
+      }
+    },
+    {
+      "id": "isolation",
+      "view": "code",
+      "code": {
+        "file": "doc/src/content/docs/guides/namespaces.md",
+        "from": "^## Isolation",
+        "to": "^Isolation is in addition"
+      },
+      "spec": {
+        "geom": {
+          "x": 50,
+          "y": 110,
+          "w": 1820,
+          "h": 640
+        },
+        "fontSize": 19,
+        "emphasis": [
+          {
+            "at": "c0",
+            "match": [
+              "workflow.security.namespaces.enabled=true"
+            ]
+          },
+          {
+            "at": "c1",
+            "match": [
+              "`namespace:<name>`",
+              "`namespace:*`"
+            ]
+          },
+          {
+            "at": "c2",
+            "match": [
+              "what has no namespace is everyone's"
+            ]
+          }
+        ],
+        "pills": [
+          {
+            "key": "isolation.main",
+            "from": 0.6,
+            "x": 110,
+            "y": 820,
+            "cls": "amber"
+          }
+        ]
+      },
+      "narration": {
+        "en": [
+          {
+            "text": "Filtering alone hides nothing. To isolate the teams, switch one property on."
+          },
+          "Then a role or a scope named namespace, colon, and the name, grants that namespace; namespace star grants them all.",
+          {
+            "text": "What has no namespace stays everyone's. The engine's own work, timers and schedules, still sees everything."
+          }
+        ],
+        "es": [
+          {
+            "text": "Filtrar no oculta nada. Para aislar a los equipos, activa una propiedad."
+          },
+          "Entonces un rol o un scope llamado namespace, dos puntos, y el nombre, da acceso a ese namespace; namespace asterisco, a todos.",
+          {
+            "text": "Lo que no tiene namespace sigue siendo de todos. El trabajo del propio motor, temporizadores y planificaciones, lo sigue viendo todo."
+          }
+        ]
+      }
+    },
+    {
+      "id": "two",
+      "view": "live",
+      "spec": {},
+      "extra": 0.6,
+      "narration": {
+        "en": [
+          {
+            "text": "Hana, of housekeeping, opens the processes: the global room cleaning, and her minibar restock. Nothing of finance."
+          },
+          "Felix, of finance, sees the same global process, and the refund.",
+          "Here they sign in with test tokens, a laptop-only switch."
+        ],
+        "es": [
+          {
+            "text": "Hana, de housekeeping, abre los procesos: la limpieza de habitación, que es global, y su reposición del minibar. Nada de finance."
+          },
+          "Félix, de finance, ve el mismo proceso global, y el reembolso.",
+          "Aquí entran con tokens de prueba, un interruptor solo para el portátil."
+        ]
+      }
+    },
+    {
+      "id": "inbox",
+      "view": "live",
+      "spec": {},
+      "extra": 0.6,
+      "narration": {
+        "en": [
+          "Hana's task inbox is narrowed the same way: one task, housekeeping's.",
+          "Even a task admin is an admin only within the namespaces it is granted."
+        ],
+        "es": [
+          "La bandeja de tareas de Hana se acota igual: una tarea, la de housekeeping.",
+          "Incluso un administrador de tareas lo es solo dentro de los namespaces que tiene concedidos."
+        ]
+      }
+    },
+    {
+      "id": "refused",
+      "view": "terminal",
+      "spec": {
+        "geom": {
+          "x": 80,
+          "y": 70,
+          "w": 1760,
+          "h": 900
+        },
+        "title": "examples/video-series — isolation on: hana (housekeeping), olga (every namespace)",
+        "items": [
+          {
+            "id": "hana",
+            "at": 0.3
+          },
+          {
+            "id": "hana-list",
+            "at": "c0"
+          },
+          {
+            "id": "refund-id",
+            "at": "c1-1.2"
+          },
+          {
+            "id": "hana-read",
+            "at": "c1+0.4"
+          }
+        ],
+        "opts": {
+          "cps": 110,
+          "lineGap": 0.08
+        }
+      },
+      "extra": 1.2,
+      "narration": {
+        "en": [
+          "For Hana, finance's refund is not there at all.",
+          {
+            "text": "Asked for by its id, it is refused: 403, naming the grant she lacks.",
+            "say": "Asked for by its id, it is refused: four oh three, naming the grant she lacks."
+          },
+          "Starting, cancelling or retrying a process of another namespace is refused the same way."
+        ],
+        "es": [
+          "Para Hana, el reembolso de finance sencillamente no existe.",
+          {
+            "text": "Si lo pide por su identificador, se rechaza: 403, con el permiso que le falta.",
+            "say": "Si lo pide por su identificador, se rechaza: cuatro cero tres, con el permiso que le falta."
+          },
+          "Arrancar, cancelar o reintentar un proceso de otro namespace se rechaza igual."
+        ]
+      }
+    },
+    {
+      "id": "denied",
+      "view": "live",
+      "spec": {},
+      "extra": 0.8,
+      "narration": {
+        "en": [
+          "Opened from a link in the console, it is refused too, and the message says why."
+        ],
+        "es": [
+          "Abierto desde un enlace en la consola, también se rechaza, y el mensaje dice por qué."
+        ]
+      }
+    },
+    {
+      "id": "close",
+      "view": "close",
+      "spec": {
+        "line": "close.line",
+        "next": "close.next",
+        "links": [
+          "close.docs",
+          "close.repo",
+          "close.license"
+        ]
+      },
+      "extra": 1.5,
+      "narration": {
+        "en": [
+          {
+            "text": "A namespace groups and isolates; it is not a separate database. For data that must never share one, run one engine per tenant."
+          },
+          "The namespaces guide is linked below."
+        ],
+        "es": [
+          {
+            "text": "Un namespace agrupa y aísla; no es una base de datos aparte. Para datos que nunca deben compartirla, un motor por cliente."
+          },
+          "La guía de namespaces está enlazada abajo."
+        ]
+      }
+    }
+  ]
+}

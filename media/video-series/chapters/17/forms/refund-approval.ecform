@@ -1,0 +1,9 @@
+id: refund-approval
+name: Refund approval
+description: Finance approves (or rejects) a refund to a guest.
+fields:
+  - id: approved
+    label: Approve this refund
+    dataType: bool
+    stereotype: checkbox
+    required: true

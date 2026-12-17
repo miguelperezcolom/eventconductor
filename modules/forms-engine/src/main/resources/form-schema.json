@@ -43,8 +43,9 @@
   "$defs": {
     "Field": {
       "title": "Field",
+      "description": "One entry of the form, in the order it is shown: an input field (the default) or, when element is set, a display element (a header, paragraph, markdown, quote, notice, divider, image or web component) that is shown, never submitted and never becomes a process variable.",
       "type": "object",
-      "required": ["id", "label", "dataType"],
+      "required": ["id"],
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -53,13 +54,14 @@
           "minLength": 1
         },
         "label": {
-          "type": "string",
-          "description": "Label shown to the user.",
+          "type": ["string", "null"],
+          "description": "Label shown to the user. Required for an input field; for an image, its alt text.",
           "minLength": 1
         },
         "dataType": {
           "type": "string",
-          "description": "Data type of the field value.",
+          "description": "Data type of the field value. Required for an input field; not used by a display element.",
+          "type": ["string", "null"],
           "enum": [
             "integer",
             "string",
@@ -77,7 +79,8 @@
             "range",
             "action",
             "actionGroup",
-            "dateRange"
+            "dateRange",
+            null
           ]
         },
         "stereotype": {
@@ -125,6 +128,47 @@
           "type": ["boolean", "null"],
           "description": "Shown, not asked: the field displays the process variable of the same id, read-only, and is never submitted, so it cannot overwrite that variable. An output field cannot be required.",
           "default": false
+        },
+        "element": {
+          "type": ["string", "null"],
+          "description": "Makes this entry a display element instead of an input field. Shown, never asked: it is never submitted, never becomes a process variable and cannot be required or an output. Absent means an input field.",
+          "enum": ["header", "paragraph", "markdown", "quote", "notice", "divider", "image", "component", null]
+        },
+        "text": {
+          "type": ["string", "null"],
+          "description": "What a header, paragraph, markdown, quote or notice shows. ${name} is replaced by the task's process variable of that name (empty when there is none), always as text: a variable never becomes markup."
+        },
+        "level": {
+          "type": ["integer", "null"],
+          "description": "A header's level, 1 (largest) to 4.",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 2
+        },
+        "theme": {
+          "type": ["string", "null"],
+          "description": "A notice's tone.",
+          "enum": ["info", "success", "warning", "error", null],
+          "default": "info"
+        },
+        "tag": {
+          "type": ["string", "null"],
+          "description": "A component's custom element name. It must contain a hyphen, and the operator registers where its script comes from (workflow.forms.web-components.<tag>=<module url>): a definition never names a script.",
+          "pattern": "^[a-z][a-z0-9._]*-[a-z0-9._-]*$"
+        },
+        "attributes": {
+          "type": ["object", "null"],
+          "description": "A component's attributes, values interpolated like text (${name} becomes the process variable, as text). Event handlers (on...), style, and the attributes that load or run code (import, src, href, srcdoc, formaction...) are refused.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "not": { "pattern": "^(on.*|import|src|srcset|href|srcdoc|formaction|action|style|is|slot)$" }
+          },
+          "additionalProperties": { "type": "string" }
+        },
+        "src": {
+          "type": ["string", "null"],
+          "description": "An image's url: relative to this server (/images/map.png) or http(s). The label is its alt text.",
+          "pattern": "^(/(?!/)|https?://)[^\\s\"'<>]*$"
         },
         "options": {
           "type": ["array", "null"],
@@ -195,6 +239,41 @@
         }
       },
       "allOf": [
+        {
+          "$comment": "An input field needs a label and a data type; a display element needs neither.",
+          "if": { "properties": { "element": { "type": "null" } } },
+          "then": {
+            "required": ["label", "dataType"],
+            "properties": { "label": { "type": "string", "minLength": 1 }, "dataType": { "type": "string" } }
+          }
+        },
+        {
+          "$comment": "A display element is shown, never asked: never required, never an output, no choices.",
+          "if": { "required": ["element"], "properties": { "element": { "type": "string" } } },
+          "then": {
+            "properties": {
+              "required": { "not": { "const": true } },
+              "output": { "not": { "const": true } },
+              "options": { "type": ["array", "null"], "maxItems": 0 },
+              "optionsSource": { "type": "null" }
+            }
+          }
+        },
+        {
+          "$comment": "A header, paragraph, markdown, quote or notice needs its text.",
+          "if": { "required": ["element"], "properties": { "element": { "enum": ["header", "paragraph", "markdown", "quote", "notice"] } } },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "$comment": "An image needs its src.",
+          "if": { "required": ["element"], "properties": { "element": { "const": "image" } } },
+          "then": { "required": ["src"], "properties": { "src": { "type": "string" } } }
+        },
+        {
+          "$comment": "A component needs its tag.",
+          "if": { "required": ["element"], "properties": { "element": { "const": "component" } } },
+          "then": { "required": ["tag"], "properties": { "tag": { "type": "string" } } }
+        },
         {
           "$comment": "An output field is shown, never submitted, so it cannot be required.",
           "if": {
