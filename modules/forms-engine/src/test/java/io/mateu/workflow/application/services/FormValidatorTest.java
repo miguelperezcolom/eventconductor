@@ -112,4 +112,76 @@ class FormValidatorTest {
         assertThatThrownBy(() -> validator.validate(form))
                 .isInstanceOf(FormValidator.FormValidationException.class);
     }
+
+    private static Field element(String id, String element, String text, String theme, String tag,
+                                 java.util.Map<String, String> attributes, String src) {
+        return new Field(id, null, null, null, false, null, List.of(), null, false,
+                element, text, null, theme, tag, attributes, src);
+    }
+
+    private void accepts(Field... fields) {
+        assertThatNoException().isThrownBy(() ->
+                validator.validate(new Form("f-1", "My Form", "desc", List.of(fields))));
+    }
+
+    private void refuses(Field... fields) {
+        assertThatThrownBy(() -> validator.validate(new Form("f-1", "My Form", "desc", List.of(fields))))
+                .isInstanceOf(FormValidator.FormValidationException.class);
+    }
+
+    @Test
+    void displayElementsNeedNoLabelOrDataType() {
+        accepts(element("h", "header", "Check ${guest}", null, null, null, null),
+                element("p", "paragraph", "Text", null, null, null, null),
+                element("m", "markdown", "**bold**", null, null, null, null),
+                element("q", "quote", "Said", null, null, null, null),
+                element("n", "notice", "Careful", "warning", null, null, null),
+                element("d", "divider", null, null, null, null, null),
+                element("i", "image", null, null, null, null, "/images/map.png"),
+                element("c", "component", null, null, "star-rating", java.util.Map.of("max", "5", "value", "${score}"), null),
+                field("comment"));
+    }
+
+    @Test
+    void aTextElementWithoutTextIsRefused() {
+        refuses(element("h", "header", null, null, null, null, null));
+        refuses(element("n", "notice", "", null, null, null, null));
+    }
+
+    @Test
+    void anUnknownElementOrThemeIsRefused() {
+        refuses(element("x", "carousel", "t", null, null, null, null));
+        refuses(element("n", "notice", "t", "purple", null, null, null));
+    }
+
+    @Test
+    void aComponentNeedsAHyphenatedTagAndNoCodeAttributes() {
+        refuses(element("c", "component", null, null, null, null, null));
+        refuses(element("c", "component", null, null, "rating", null, null));
+        refuses(element("c", "component", null, null, "star-rating", java.util.Map.of("onclick", "x()"), null));
+        refuses(element("c", "component", null, null, "star-rating", java.util.Map.of("import", "https://evil.example/x.js"), null));
+        refuses(element("c", "component", null, null, "star-rating", java.util.Map.of("src", "x"), null));
+    }
+
+    @Test
+    void anImageLoadsOnlyFromThisServerOrHttp() {
+        refuses(element("i", "image", null, null, null, null, null));
+        refuses(element("i", "image", null, null, null, null, "javascript:alert(1)"));
+        refuses(element("i", "image", null, null, null, null, "//evil.example/x.png"));
+        accepts(element("i", "image", null, null, null, null, "https://cdn.example.com/x.png"));
+    }
+
+    @Test
+    void aDisplayElementIsNeverRequiredOrAnOutput() {
+        refuses(new Field("h", null, null, null, true, null, List.of(), null, false,
+                "header", "t", null, null, null, null, null));
+        refuses(new Field("h", null, null, null, false, null, List.of(), null, true,
+                "header", "t", null, null, null, null, null));
+    }
+
+    @Test
+    void anInputFieldStillNeedsItsLabelAndDataType() {
+        refuses(new Field("x", null, FieldDataType.string, FieldStereotype.regular, false, null));
+        refuses(new Field("x", "X", null, FieldStereotype.regular, false, null));
+    }
 }

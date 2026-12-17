@@ -76,14 +76,15 @@ fields:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `id` | string | — | Identifier, unique **within this form**. It is the name of the process variable the answer lands in |
-| `label` | string | — | Label shown to the user |
-| `dataType` | enum | — | What the value *is*: `string`, `integer`, `number`, `bool`, `date`, `time`, `dateTime`, `dateRange`, `money`, `array`, `file`, `status`, `component`, `menu`, `range`, `action`, `actionGroup` |
+| `label` | string | — | Label shown to the user. Required for an input field (for an `image`, its alt text) |
+| `dataType` | enum | — | Required for an input field. What the value *is*: `string`, `integer`, `number`, `bool`, `date`, `time`, `dateTime`, `dateRange`, `money`, `array`, `file`, `status`, `component`, `menu`, `range`, `action`, `actionGroup` |
 | `stereotype` | enum | `regular` | How it is *rendered*: `regular`, `radio`, `checkbox`, `textarea`, `toggle`, `combobox`, `select`, `email`, `password`, `richText`, `listBox`, `html`, `markdown`, `image`, `icon`, `link`, `money`, `grid`, `color`, `choice`, `popover`, `slider`, `button`, `stars` |
 | `required` | boolean | `false` | Whether the user must answer before submitting |
 | `description` | string | — | Hint or help text shown below the field |
 | `output` | boolean | `false` | Shown, not asked: displays the process variable of the same id, read-only, and is never submitted (see below). Cannot be combined with `required` |
 | `options` | array | — | The choices offered, for the stereotypes that pick from a list (see below) |
 | `optionsSource` | object | — | Where to fetch the choices from instead: a REST endpoint called as the form renders (see below). Mutually exclusive with `options` |
+| `element` | enum | — | Makes the entry a **display element** instead of an input field: `header`, `paragraph`, `markdown`, `quote`, `notice`, `divider`, `image`, `component` (see [Headers, notices and web components](#headers-notices-and-web-components-display-elements)). A display element needs no `label` or `dataType` |
 
 Two properties, not one, decide a field: `dataType` is what the value is, `stereotype` is how it is
 asked for. A yes/no answer is `dataType: bool` whether it is drawn as a checkbox or as a toggle.
@@ -223,6 +224,79 @@ fields:
     required: true
 ```
 
+### Headers, notices and web components: display elements
+
+A form is more than its questions: a heading that says what the task is about, a warning about a
+policy, the guest's own words, a picture, a widget your team already has. Those go in the same ordered
+`fields` list, as entries with an **`element`**. A display element is **shown, never asked**: it is
+never submitted (a value posted under its id is dropped), never becomes a process variable, and cannot
+be `required` or an `output`. It still needs an `id`, unique within the form.
+
+| `element` | Properties | Renders |
+|---|---|---|
+| `header` | `text`, `level` (1–4, default 2) | A heading |
+| `paragraph` | `text` | Plain text |
+| `markdown` | `text` | Markdown, sanitized |
+| `quote` | `text`, `description` (who said it) | A quotation |
+| `notice` | `text`, `theme` (`info` default, `success`, `warning`, `error`) | A callout |
+| `divider` | — | A horizontal rule |
+| `image` | `src` (relative to this server, or http(s)), `label` (alt text) | A picture |
+| `component` | `tag`, `attributes` | A web component the operator registered (below) |
+
+**Process variables in the text.** `${name}` in a `text` (or in a component's attribute value) is
+replaced by the task's process variable of that name, empty when there is none. It is always shown
+**as text**: a variable never becomes markup, a script or an expression, whatever it contains — in a
+`markdown` element its value is escaped, so `<b>` in a guest's name reads as `<b>`. A variable that is
+still encrypted is not shown.
+
+```yaml
+name: Booking approval
+fields:
+  - id: title
+    element: header
+    text: Booking ${bookingId} for ${guest}
+  - id: policy
+    element: notice
+    theme: warning
+    text: Bookings over 5 rooms need a deposit of 30%.
+  - id: request
+    element: quote
+    text: We arrive late, around midnight. Please keep the rooms.
+    description: the guest, by email
+  - id: checklist
+    element: markdown
+    text: "**Before approving**\n\n- deposit received\n- group rate applied"
+  - id: line
+    element: divider
+  - id: score
+    element: component
+    tag: star-rating
+    attributes:
+      value: ${loyaltyScore}
+      max: "5"
+  - id: approved
+    label: Approve this booking
+    dataType: bool
+    required: true
+```
+
+#### Web components and who decides what they load
+
+A `component` element shows a custom element (its `tag` must contain a hyphen) with the `attributes`
+the definition gives it. The definition never says where the element's **script** comes from: the
+operator registers each tag with the JavaScript module that defines it, and only a registered tag is
+rendered.
+
+```properties
+forms.web-components.star-rating=/components/star-rating.js
+```
+
+The module url is relative to the application (served from its static resources) or `https://`. A tag
+that is not registered (or a framework element, `mateu-*`) shows a warning in its place instead. The
+schema refuses event-handler attributes (`on…`), `style`, and the attributes that load or run code
+(`import`, `src`, `srcset`, `href`, `srcdoc`, `formaction`, `action`, `is`, `slot`). So whoever may edit
+a form decides what a task page shows, but never what code it runs: that list is the operator's.
+
 ## Loading form definitions
 
 Forms reach the engine two ways: from **directories on disk**, and from **Git repositories**. Both
@@ -313,4 +387,4 @@ forms:
 
 ## Visual form editor
 
-The platform UI includes a **visual form editor** for building forms without writing the definition by hand: add and reorder fields, set their data type and stereotype, and — for the stereotypes that pick from a list — edit the value/label pairs of their choices, with a live preview that renders the form as the user will see it. Changes are persisted back as JSON definitions. Access it from the management UI under Form Definitions.
+The platform UI includes a **visual form editor** for building forms without writing the definition by hand: add and reorder fields, set their data type and stereotype, and — for the stereotypes that pick from a list — edit the value/label pairs of their choices, add display elements (headers, paragraphs, Markdown, quotes, notices, dividers, images, web components) from *Add element*, with a live preview that renders the form as the user will see it. Changes are persisted back as JSON definitions. Access it from the management UI under Form Definitions.

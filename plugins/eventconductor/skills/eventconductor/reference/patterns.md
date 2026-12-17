@@ -125,6 +125,17 @@ At runtime forms are loaded by `forms.directory-import.directories` or git impor
                 "options": [ { "value": "APPROVE", "label": "Approve" }, { "value": "REJECT", "label": "Reject" } ] } ] }
 ```
 
+A form can also show content beside its questions: entries with `element: header|paragraph|markdown|quote|notice|divider|image|component`
+(never submitted; `${name}` in their `text` shows a process variable, as text). A `component` (`tag` + `attributes`) renders only
+if the operator registered its module: `forms.web-components.<tag>=/components/x.js`.
+
+```json
+{ "id": "refund-review", "name": "Refund review",
+  "fields": [ { "id": "title", "element": "header", "text": "Refund for ${guest}" },
+              { "id": "policy", "element": "notice", "theme": "warning", "text": "Refunds over 500 need a second approver." },
+              { "id": "approved", "label": "Approve?", "dataType": "bool", "required": true } ] }
+```
+
 ## 3. HTTP integration (no worker)
 
 ```yaml

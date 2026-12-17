@@ -176,7 +176,10 @@ public class ImportFormsFromDirectoryUseCase {
             // created last time rather than adding another one beside it.
             var derivedId = DerivedIds.forFile(repoRoot, file);
             DerivedIds.refuseIfTaken(derivedId, declaredIds, importedIds);
-            form = new Form(derivedId, form.name(), form.description(), form.fields());
+            // Every component kept: the four-argument shape dropped requiredScopes/requiredRoles, which
+            // opened a restricted form's tasks to anyone whenever its file declared no id.
+            form = new Form(derivedId, form.name(), form.description(), form.fields(),
+                    form.requiredScopes(), form.requiredRoles());
         }
 
         // Validation (schema + invariants) is handled inside formRepository.save().

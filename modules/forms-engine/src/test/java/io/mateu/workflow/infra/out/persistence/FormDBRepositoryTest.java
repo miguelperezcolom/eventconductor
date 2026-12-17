@@ -242,4 +242,27 @@ class FormDBRepositoryTest {
         assertThat(fields.get(0).output()).isTrue();
         assertThat(fields.get(1).output()).isFalse();
     }
+
+    @Test
+    void roundTripsDisplayElementsInPlaceAmongTheFields() {
+        var header = new Field("intro", null, null, null, false, null, List.of(), null, false,
+                "header", "Booking ${bookingId}", 3, null, null, null, null);
+        var rating = new Field("stars", null, null, null, false, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", java.util.Map.of("value", "${score}"), null);
+        var notice = new Field("warn", null, null, null, false, null, List.of(), null, false,
+                "notice", "Check the deposit", null, "warning", null, null, null);
+        repository.save(new Form("fd", "Display", "d", List.of(header, field("comment", "Comment"), rating, notice)));
+
+        var fields = repository.findById("fd").orElseThrow().fields();
+        assertThat(fields).extracting(Field::id).containsExactly("intro", "comment", "stars", "warn");
+        assertThat(fields.get(0).element()).isEqualTo("header");
+        assertThat(fields.get(0).text()).isEqualTo("Booking ${bookingId}");
+        assertThat(fields.get(0).level()).isEqualTo(3);
+        assertThat(fields.get(0).dataType()).isNull();
+        assertThat(fields.get(1).display()).isFalse();
+        assertThat(fields.get(1).stereotype()).isEqualTo(FieldStereotype.regular);
+        assertThat(fields.get(2).tag()).isEqualTo("star-rating");
+        assertThat(fields.get(2).attributes()).containsEntry("value", "${score}");
+        assertThat(fields.get(3).theme()).isEqualTo("warning");
+    }
 }
