@@ -1,0 +1,71 @@
+package io.mateu.workflow.infra.security;
+
+import io.mateu.workflow.application.out.DeadLetterPublisher;
+import io.mateu.workflow.security.signing.ProducerSigningAutoConfiguration;
+import io.mateu.workflow.security.signing.SigningKeys;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+
+import java.util.List;
+
+/** Wires inbound authenticity and engine-verified tokens (design/security-context.md, phase 2). */
+@Configuration
+@EnableConfigurationProperties({SecurityContextProperties.Jwt.class, SecurityContextProperties.Inbound.class})
+public class SecurityContextConfiguration {
+
+    @Bean
+    EngineBearerTokens engineBearerTokens(SecurityContextProperties.Jwt jwt,
+                                          @Value("${workflow.security.claims.subject:preferred_username,sub}") List<String> subject,
+                                          @Value("${workflow.security.claims.scopes:scope,scp}") List<String> scopes,
+                                          @Value("${workflow.security.claims.roles:realm_access.roles,roles}") List<String> roles) {
+        return new EngineBearerTokens(jwt, subject, scopes, roles);
+    }
+
+    @Bean
+    InboundAuthenticity inboundAuthenticity(SecurityContextProperties.Inbound inbound, SigningKeys keys,
+                                            ProducerSigningAutoConfiguration.SigningProperties signing,
+                                            @Value("${spring.application.name:eventconductor}") String appName,
+                                            EngineBearerTokens tokens,
+                                            @Value("${workflow.security.context.claims:}") List<String> claims,
+                                            ObjectProvider<DeadLetterPublisher> deadLetters) {
+        var issuer = signing.issuerOr(appName);
+        return new InboundAuthenticity(inbound, InboundAuthenticity.verifier(inbound, keys, issuer, tokens, claims),
+                deadLetters);
+    }
+
+    @Bean
+    EngineSigning engineSigning(ProducerSigningAutoConfiguration.ProducerSigningInstaller installer,
+                                InboundAuthenticity inbound, SigningKeys keys,
+                                ProducerSigningAutoConfiguration.SigningProperties signing,
+                                @Value("${spring.application.name:eventconductor}") String appName) {
+        if (inbound.active() && signing.getKeys().isEmpty()) {
+            org.slf4j.LoggerFactory.getLogger(SecurityContextConfiguration.class).warn("Inbound authenticity is on but"
+                    + " workflow.security.signing.keys is not set: this engine signs with a key generated at start, so"
+                    + " another replica or shard refuses what it re-routes, and a restart invalidates messages in"
+                    + " flight. Give every engine pod the same key (or register each one's JWKS as a producer).");
+        }
+        if (installer.signing() != null) return new EngineSigning(installer.signing());
+        if (!inbound.active()) return new EngineSigning(null);
+        var own = new io.mateu.workflow.security.signing.ProducerSigning(keys, signing.issuerOr(appName),
+                signing.getAudience(), signing.getTtl(), true);
+        // The replies a co-located worker or the forms engine send through WorkerReply are signed too.
+        io.mateu.workflow.security.signing.ProducerSigning.install(own);
+        return new EngineSigning(own);
+    }
+
+    @Bean
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    FilterRegistrationBean<BearerTokenVerificationFilter> bearerTokenVerificationFilter(EngineBearerTokens tokens) {
+        var registration = new FilterRegistrationBean<>(new BearerTokenVerificationFilter(tokens,
+                List.of("/workflow/api", "/mcp", "/workflow/mcp", "/sse")));
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
+        registration.setEnabled(tokens.configured());
+        return registration;
+    }
+}

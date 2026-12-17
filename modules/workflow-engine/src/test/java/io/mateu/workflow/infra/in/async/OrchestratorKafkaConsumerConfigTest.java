@@ -265,4 +265,40 @@ class OrchestratorKafkaConsumerConfigTest {
                     assertThat(e.getIndex()).isEqualTo(1);
                 });
     }
+
+    @Test
+    void underEnforceOnlyTheRecordsWhoseEnvelopeVerifiesAreProcessedAndTheRestAreParked() {
+        var engine = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var inbound = new io.mateu.workflow.infra.security.SecurityContextProperties.Inbound();
+        inbound.setMode(io.mateu.workflow.infra.security.SecurityContextProperties.Mode.ENFORCE);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("deadLetters", deadLetters);
+        var seen = new CopyOnWriteArrayList<String>();
+        doAnswer(invocation -> {
+            seen.add(invocation.getArgument(0, ProcessUpstreamEventCommand.class).event().toString());
+            return null;
+        }).when(upstream).handle(any());
+        var signed = new io.mateu.workflow.dtos.events.integration.MessageReceived("approved", "INV-1", List.of());
+        var unsigned = new io.mateu.workflow.dtos.events.integration.MessageReceived("approved", "INV-2", List.of());
+        var envelope = io.mateu.workflow.security.signing.SignedEnvelope.sign(engine, "eventconductor", "eventconductor",
+                signed, null, null, java.time.Duration.ofMinutes(5));
+        var headers = new org.apache.kafka.common.header.internals.RecordHeaders();
+        headers.add(io.mateu.workflow.security.signing.SignedEnvelope.HEADER, envelope.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var consumer = config(1);
+        consumer.inboundAuthenticity = new io.mateu.workflow.infra.security.InboundAuthenticity(inbound,
+                io.mateu.workflow.infra.security.InboundAuthenticity.verifier(inbound, engine, "eventconductor", null, List.of()),
+                beans.getBeanProvider(DeadLetterPublisher.class));
+        consumer.consumeMessages().accept(org.springframework.messaging.support.MessageBuilder
+                .withPayload(List.<DomainEvent>of(signed, unsigned))
+                .setHeader(org.springframework.kafka.support.KafkaHeaders.BATCH_CONVERTED_HEADERS,
+                        List.of(java.util.Map.of(io.mateu.workflow.security.signing.SignedEnvelope.HEADER, envelope.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                                java.util.Map.of()))
+                .build());
+
+        assertThat(seen).containsExactly(signed.toString());
+        org.mockito.Mockito.verify(deadLetters).park(org.mockito.ArgumentMatchers.eq(unsigned),
+                org.mockito.ArgumentMatchers.argThat(e -> e.getMessage().contains("unsigned")),
+                org.mockito.ArgumentMatchers.eq("messages"));
+    }
 }

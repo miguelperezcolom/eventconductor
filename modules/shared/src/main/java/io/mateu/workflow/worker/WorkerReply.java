@@ -234,9 +234,16 @@ public final class WorkerReply {
     private static void publish(StreamOperations streamBridge, Object reply,
                                 java.util.function.Function<RuntimeException, ReplyNotAcceptedException> onExhausted) {
         RuntimeException lastFailure = null;
+        // Signed once, when this application signs (workflow.security.signing.enabled): the engine may enforce it.
+        var envelope = io.mateu.workflow.security.signing.ProducerSigning.envelopeFor("upstream", reply);
+        Object outgoing = envelope == null ? reply
+                : org.springframework.messaging.support.MessageBuilder.withPayload(reply)
+                        .setHeader(io.mateu.workflow.security.signing.SignedEnvelope.HEADER,
+                                envelope.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        .build();
         for (var attempt = 1; attempt <= ATTEMPTS; attempt++) {
             try {
-                if (streamBridge.send("upstream", reply)) {
+                if (streamBridge.send("upstream", outgoing)) {
                     return;
                 }
                 lastFailure = null;

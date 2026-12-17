@@ -100,11 +100,108 @@ topic or the outbox.
 The initiator is a snapshot: a role the person loses later does not change processes already running. A step
 that must re-check authority is a human task whose form has `requiredRoles`.
 
-An initiator is only as trustworthy as the channel the process was started from. A REST call the engine
-authenticated is solid. A creation request on a Kafka topic is as good as the broker ACLs on that topic.
-Signed inbound messages, verifiable task assertions for workers and tokens for the initiator are designed in
+An initiator comes **only from a verified credential** — a token the engine or the application verified, a
+signed message (below) — or is the engine itself. Never from a field of a message: a creation request's
+`caller` on a Kafka topic is replaced by what its envelope proves, or by nothing when the topic is not checked
+and the payload is all there is (then it is as good as the broker ACLs on that topic, see the next section).
+Verifiable task assertions for workers and tokens for the initiator are designed in
 [`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md)
 and arrive in the next releases.
+
+## Every inbound command is authenticated, whatever the channel
+
+A command — start a process, update it, a message, a signal, a task's completion, an operation — reaches the
+engine over HTTP (REST, MCP, the consoles, synchronous invocation) or over Kafka (`upstream`,
+`upstream-<shard>`, `messages`). Each channel has a way to prove who sent it.
+
+### HTTP: the engine verifies the bearer token itself
+
+Set the identity provider and the engine verifies every bearer token on `/workflow/api/**` and the MCP
+endpoints, with no gateway and no Spring Security:
+
+```properties
+workflow.security.jwt.issuer-uri=https://idp.example.com/realms/acme
+# or the keys directly:  workflow.security.jwt.jwk-set-uri=https://idp.example.com/realms/acme/protocol/openid-connect/certs
+workflow.security.jwt.audiences=eventconductor
+workflow.security.jwt.clock-skew=60s
+```
+
+| The request carries | The engine |
+|---|---|
+| a token that verifies (signature by a key of the issuer, `iss`, `aud` when audiences are set, `exp`/`nbf` within the skew) | lets it through the API's door (no `X-Api-Key` needed) and makes it the caller: the initiator of what it starts |
+| a token that does not | answers **401** with `WWW-Authenticate: Bearer error="invalid_token"` and the reason. Never an anonymous caller, never passed on to be read unverified |
+| no bearer token | applies the other rules: the api key, the application's Spring Security, `allow-anonymous` |
+
+The keys are discovered from `<issuer-uri>/.well-known/openid-configuration` at the first token (an identity
+provider that is down at start does not stop the engine) and refreshed when a token names a key not seen
+yet, which is how a key rotation at the provider is picked up. The claims are read with
+`workflow.security.claims.*`, like a forwarded token. An identity the application's own Spring Security
+authenticated still wins over this one, which wins over a forwarded token nobody verified.
+
+| Mode | When |
+|---|---|
+| `workflow.security.jwt.*` | the engine faces callers with tokens directly |
+| Spring Security in your application | you already have it (embedded engine) |
+| `trust-forwarded-token=true` | a gateway in front verifies every token |
+| `X-Api-Key` | service-to-service with one shared secret, no user |
+
+### Kafka: producer-signed messages
+
+A message on a command topic is believed when it carries a **signed envelope** in the `ec-auth` record
+header: a JWS by a producer the engine knows, over a digest of the message, for this engine (`aud`), short
+lived (`exp`) and once (`jti`, remembered until it expires). Every EventConductor component signs when
+`workflow.security.signing.enabled=true`: a Kafka worker's replies, the forms engine's task completions, a
+service using the engine's publishers. Any other producer can build the same envelope (a compact JWS, ES256
+or RS256, `typ: ec-envelope+jwt`):
+
+| Claim | Value |
+|---|---|
+| `iss` | the producer's name, as registered on the engine |
+| `aud` | the engine's `workflow.security.inbound.audience` (`eventconductor`) |
+| `iat`, `exp`, `jti` | issued, expiry (the longest a message may wait), a unique id |
+| `ec_dig` | base64url SHA-256 of the message's canonical JSON: keys sorted, nulls, `false`, empty strings, arrays and objects left out |
+| `ec_user` | optional: the end user, as the producer identified them (believed only from a producer trusted to assert users) |
+| `ec_user_token` | optional: the end user's own token, which the engine verifies with `workflow.security.jwt.*` and a grace for the time in the queue |
+
+On the engine, the producers and the mode of each topic:
+
+```properties
+workflow.security.inbound.mode=enforce               # off | warn | enforce, every command topic
+workflow.security.inbound.topics.messages.mode=warn  # a topic of its own
+workflow.security.inbound.producers.billing.jwks-uri=https://billing.internal/.well-known/jwks.json
+workflow.security.inbound.producers.gateway.public-keys.gw-2026=-----BEGIN PUBLIC KEY-----...
+workflow.security.inbound.producers.gateway.trusted-to-assert-users=true
+workflow.security.inbound.user-token-grace=15m
+```
+
+| Mode | A message whose envelope is missing, forged, expired, replayed, for another engine or about another message |
+|---|---|
+| `off` (default) | is not checked: whoever can write to the topic is trusted, as before |
+| `warn` | is logged (`would be refused (<reason>)`) and processed as it came: turn it on first, watch, then enforce |
+| `enforce` | is **parked on the dead-letter topic** with the reason (`Refused on 'upstream': replayed`) and never processed |
+
+A message that passes runs as the identity its envelope establishes: the end user whose token it carried,
+the end user a trusted producer asserted, or else the producer itself — a `service` initiator
+`producer:<name>`. The `caller` in the message's own fields is ignored.
+
+The engine is always a producer of its own (its REST doors in Kafka mode, its re-routes between shards),
+trusted to assert the users it verified, and signs with `workflow.security.signing.keys` — give **every engine
+pod the same key**, or one replica refuses what another re-routes (the engine warns at start when the keys are
+generated). Its public keys are at `/workflow/.well-known/jwks.json`.
+
+**Key rotation.** Add the new key to `workflow.security.signing.keys` *after* the current one (the first
+signs, all are published), roll it out, swap the order, roll it out again, and remove the old key once the
+longest `ttl` has passed. A producer with a `jwks-uri` is re-read when an envelope names a key not seen yet.
+
+### Webhooks, CloudEvents and the topics nobody signs
+
+- **Webhooks** keep their HMAC signature (`X-Signature`, below): the sender is the endpoint's secret holder.
+- **CloudEvents** that trigger processes are believed about who sent them only with a signature (`ecauth`
+  attribute) or from a source bound to a trusted producer; until then the event's source is the identity.
+- **The engine's internal topics** (`outbox`, domain events, task topics, replies between shards when they
+  carry no command) are not signed: they are the engine talking to itself. Protect them with broker ACLs
+  and mTLS: only the engine's principal writes `outbox`, `upstream*` and the task topics; workers read their
+  task topics and write `upstream`; nobody else writes any of them.
 
 ## Definitions cannot pick their own secrets
 

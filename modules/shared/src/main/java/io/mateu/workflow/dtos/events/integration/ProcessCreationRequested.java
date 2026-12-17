@@ -46,6 +46,12 @@ public record ProcessCreationRequested(String workflowDefinitionId, String busin
     }
 
     /** This same request, joining {@code traceContext}'s trace. */
+    /** This request, made by {@code caller} (the identity a verified credential established). */
+    public ProcessCreationRequested withCaller(AuthorizationContext caller) {
+        return new ProcessCreationRequested(workflowDefinitionId, businessKey, variables, parentStepExecutionId,
+                caller, traceContext);
+    }
+
     public ProcessCreationRequested withTraceContext(TraceContext traceContext) {
         return new ProcessCreationRequested(workflowDefinitionId, businessKey, variables, parentStepExecutionId,
                 caller, traceContext);

@@ -27,6 +27,9 @@ Otherwise **401**. The startup log says which rule applies.
 | `spring.ai.mcp.server.enabled=false` | switch an MCP server off |
 | `@EnableWorkflowUi` (`io.mateu.workflow.autoconfigure`) | needed beside `@WorkflowEmbeddedApplication` when your app mounts `WorkflowMenu`/`FormsMenu`/`RulesMenu` (since 2.28) |
 | `workflow.security.trust-forwarded-token=true` | trust an unverified bearer token's claims (`workflow.security.claims.*`) — only behind a verifying gateway |
+| `workflow.security.jwt.issuer-uri` (or `jwk-set-uri`, `audiences`, `clock-skew`) | the engine verifies bearer tokens itself on `/workflow/api/**` + MCP; valid = the caller (initiator), invalid = 401, absent = other rules |
+| `workflow.security.inbound.mode=off\|warn\|enforce` (+ `topics.<t>.mode`, `producers.<name>.jwks-uri\|public-keys\|trusted-to-assert-users`) | producer-signed `ec-auth` envelopes on `upstream*`/`messages`; enforce parks what fails on the DLT with the reason; a passing message runs as its verified user or `service` `producer:<name>`, never the payload's `caller` |
+| `workflow.security.signing.enabled=true` (+ `keys.<kid>` PKCS#8 PEM, `issuer`, `ttl`) | sign what this app sends the engine (worker-kafka replies, forms, services); engine JWKS at `/workflow/.well-known/jwks.json`; every engine pod needs the same keys |
 | `workflow.security.flow-authorization.enabled=true` | enforce a definition's `requiredScopes`/`requiredRoles` on start, reads, commands, schedules, triggers (403) |
 | `workflow.security.operations.required-roles` | roles for manual operations (set variables, complete step, retry-from, incident retry) |
 | `workflow.security.sensitive.reveal-roles` | roles allowed to reveal a sensitive variable (default: nobody) |

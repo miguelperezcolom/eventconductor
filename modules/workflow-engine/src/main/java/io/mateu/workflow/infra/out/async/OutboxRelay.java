@@ -190,7 +190,7 @@ public class OutboxRelay {
             messageRouter.route(message);
             return;
         }
-        PartitionedEvents.send(streamBridge, bindingFor(event), event, currentTrace());
+        PartitionedEvents.send(streamBridge, bindingFor(event), event, currentTrace(), signing());
     }
 
     /**
@@ -205,5 +205,18 @@ public class OutboxRelay {
     /** See {@link RelayDestination} — where a relayed event goes, and why anything leaves `outbox`. */
     private String bindingFor(io.mateu.workflow.ddd.DomainEvent event) {
         return RelayDestination.bindingFor(event, sharedMessages, "remote".equals(projectionMode));
+    }
+
+    /** Signs what goes to the engine's command topics, when workflow.security.signing.enabled (see PartitionedEvents). */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.EngineSigning> signingInstaller;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void signingInstaller(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.EngineSigning> installer) {
+        this.signingInstaller = installer;
+    }
+
+    private io.mateu.workflow.security.signing.ProducerSigning signing() {
+        var installer = signingInstaller == null ? null : signingInstaller.getIfAvailable();
+        return installer == null ? null : installer.signing();
     }
 }

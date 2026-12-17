@@ -98,6 +98,13 @@
 
   <dependencyManagement>
     <dependencies>
+            <!-- JWS/JWT for the security context: engine-signed task assertions, signed inbound records,
+                 engine-verified bearer tokens (design/security-context.md). -->
+            <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>10.9.1</version>
+            </dependency>
       <!-- Security overrides — pull specific managed/transitive dependencies up to their
            CVE-fixed versions. Declared BEFORE the spring-boot-dependencies import so they win:
            property overrides (e.g. <tomcat.version>) do NOT apply to an *imported* BOM, only to a
