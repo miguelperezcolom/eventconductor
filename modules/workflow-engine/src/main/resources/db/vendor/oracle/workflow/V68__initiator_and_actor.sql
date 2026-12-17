@@ -1,4 +1,4 @@
--- See db/migration/workflow/V67: who a process runs for (the initiator, as JSON — an identity, never a token)
+-- See db/migration/workflow/V68: who a process runs for (the initiator, as JSON — an identity, never a token)
 -- and who did a step when it was a person. ORA-01430 (column already exists) is ignored: a schema ddl-auto
 -- built may have them already.
 
