@@ -44,10 +44,15 @@ public class PollingAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public PollStateRepository pollStateRepository(PollingProperties properties, ObjectProvider<DataSource> dataSources,
-                                                   Environment environment) {
+                                                   Environment environment,
+                                                   org.springframework.beans.factory.BeanFactory beans) {
         var mode = properties.getPersistence() == null ? "auto" : properties.getPersistence();
         var dataSource = dataSources.getIfAvailable();
         var engineOnJpa = "jpa".equals(environment.getProperty("workflow.persistence"));
+        var engineOnMongo = "mongo".equals(environment.getProperty("workflow.persistence"));
+        if ("mongo".equals(mode) || ("auto".equals(mode) && engineOnMongo)) {
+            return MongoStore.create(beans);
+        }
         if ("memory".equals(mode) || ("auto".equals(mode) && (dataSource == null || !engineOnJpa))) {
             log.info("Polling triggers keep their state in memory: on restart each starts again with its 'initial'.");
             return new InMemoryPollStateRepository();
@@ -126,6 +131,21 @@ public class PollingAutoConfiguration {
         @ConditionalOnProperty(prefix = "workflow.schema", name = "enabled", matchIfMissing = true)
         ManagedSchemaInitializer pollingSchemaInitializer(ObjectProvider<DataSource> dataSources) {
             return new ManagedSchemaInitializer(new ManagedSchema("polling", LOCATION, HISTORY_TABLE), dataSources);
+        }
+    }
+
+    /** Kept apart so this class loads without the MongoDB driver on the classpath. */
+    static final class MongoStore {
+
+        static PollStateRepository create(org.springframework.beans.factory.BeanFactory beans) {
+            if (!org.springframework.util.ClassUtils.isPresent("org.springframework.data.mongodb.core.MongoTemplate", null)) {
+                throw new IllegalStateException("Polling state in MongoDB needs spring-boot-starter-data-mongodb.");
+            }
+            var mongo = beans.getBeanProvider(org.springframework.data.mongodb.core.MongoTemplate.class).getIfAvailable();
+            if (mongo == null) {
+                throw new IllegalStateException("Polling state in MongoDB needs a configured MongoDB (spring.mongodb.uri).");
+            }
+            return new MongoPollStateRepository(mongo);
         }
     }
 }

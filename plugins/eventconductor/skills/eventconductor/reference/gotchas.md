@@ -149,7 +149,7 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 
 Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle too (`flyway-database-oracle`, `ojdbc11` — not in the standalone images: mount it and set `LOADER_PATH` —, grant `EXECUTE ON SYS.DBMS_LOCK`, `ddl-auto: none`); MySQL is refused.
 
-`workflow.persistence=mongo` (since 2.53, embedded mode only) needs `spring-boot-starter-data-mongodb` and `spring.mongodb.uri` (a standalone server is enough). It behaves like memory mode, durably: definitions still come from the classpath/git/a directory (no API deploys or version history), no kafka mode, no analytics; `forms.persistence`/`rules.persistence` are separate and have no `mongo`.
+`workflow.persistence=mongo` (since 2.53, embedded mode only) needs `spring-boot-starter-data-mongodb` and `spring.mongodb.uri` (a standalone server is enough). It behaves like memory mode, durably: API-deployed definitions, the HTTP task queue, polling state and credentials are kept too (latest definition version only, no version history); no kafka mode (by design: it needs one relational transaction per command), no analytics rollups. Forms and rules have their own switch: `forms.persistence=mongo`, `rules.persistence=mongo`.
 
 With jpa always add `flyway-core` (without it the engine warns and runs without indexes).
 

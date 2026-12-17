@@ -93,11 +93,21 @@ public class HttpWorkersConfiguration {
 
     @Configuration
     @ConditionalOnProperty(name = "workflow.workers.http.enabled", havingValue = "true")
-    @ConditionalOnMemoryOrMongo
+    @ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
     static class Memory {
         @Bean
         HttpTaskQueue httpTaskQueue() {
             return new InMemoryHttpTaskQueue();
+        }
+    }
+
+    @Configuration
+    @ConditionalOnProperty(name = "workflow.workers.http.enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
+    static class Mongo {
+        @Bean
+        HttpTaskQueue httpTaskQueue(org.springframework.data.mongodb.core.MongoTemplate mongo) {
+            return new io.mateu.workflow.infra.out.mongo.MongoHttpTaskQueue(mongo);
         }
     }
 
