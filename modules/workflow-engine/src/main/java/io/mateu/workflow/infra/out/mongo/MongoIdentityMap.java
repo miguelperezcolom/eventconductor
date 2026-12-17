@@ -3,6 +3,8 @@ package io.mateu.workflow.infra.out.mongo;
 import org.bson.Document;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -22,8 +24,15 @@ final class MongoIdentityMap<T> {
 
     static final String REV = "rev";
 
-    private record Held<T>(String rev, WeakReference<T> instance) {
+    /** {@code recent}: the revs this JVM wrote before {@code rev}, whose documents may still be read meanwhile. */
+    private record Held<T>(String rev, List<String> recent, WeakReference<T> instance) {
+
+        boolean knows(String documentRev) {
+            return documentRev != null && (documentRev.equals(rev) || recent.contains(documentRev));
+        }
     }
+
+    private static final int RECENT = 8;
 
     private final ConcurrentHashMap<String, Held<T>> held = new ConcurrentHashMap<>();
 
@@ -31,15 +40,26 @@ final class MongoIdentityMap<T> {
     void saving(String id, T instance, Document document) {
         var rev = UUID.randomUUID().toString();
         document.put(REV, rev);
-        held.put(id, new Held<>(rev, new WeakReference<>(instance)));
+        held.compute(id, (key, previous) -> {
+            var recent = new ArrayList<String>(RECENT);
+            if (previous != null) {
+                recent.add(previous.rev());
+                previous.recent().stream().limit(RECENT - 1).forEach(recent::add);
+            }
+            return new Held<>(rev, List.copyOf(recent), new WeakReference<>(instance));
+        });
     }
 
-    /** The instance for {@code document}: the one held, when it is still current, else {@code reader}'s. */
+    /**
+     * The instance for {@code document}: the one held when the document is at its rev — or at a rev this JVM
+     * wrote before it, a read that overtook a save still on its way, which must not hand out a stale copy nor
+     * forget the newer instance — else {@code reader}'s.
+     */
     T read(Document document, Function<Document, T> reader) {
         var id = document.getString("_id");
         var rev = document.getString(REV);
         var current = held.get(id);
-        if (current != null && rev != null && rev.equals(current.rev())) {
+        if (current != null && current.knows(rev)) {
             var instance = current.instance().get();
             if (instance != null) {
                 return instance;
@@ -47,7 +67,9 @@ final class MongoIdentityMap<T> {
         }
         var instance = reader.apply(document);
         if (rev != null) {
-            held.put(id, new Held<>(rev, new WeakReference<>(instance)));
+            var fresh = new Held<>(rev, List.<String>of(), new WeakReference<>(instance));
+            // Only over the entry this read looked at: a save that landed meanwhile keeps its own.
+            held.compute(id, (key, now) -> now == current ? fresh : now);
         }
         return instance;
     }
