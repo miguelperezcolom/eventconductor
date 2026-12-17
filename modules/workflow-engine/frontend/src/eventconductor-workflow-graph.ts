@@ -922,6 +922,29 @@ export const PALETTE_SECTIONS: {id: string; label: string; types: StepType[]}[] 
 ];
 export const RELATIONS_SECTION = {id: "relations", label: "Relations"};
 const PALETTE_COLLAPSED_KEY = "ec-graph-palette-collapsed";
+/** The properties panel's width, as the user last dragged it, remembered across editors. */
+const PROPERTIES_WIDTH_KEY = "ec-graph-properties-width";
+/** Wide enough for an Input/Output row (name, value, variable picker) to read without cutting either off. */
+export const PROPERTIES_DEFAULT_WIDTH = 360;
+export const PROPERTIES_MIN_WIDTH = 260;
+export const PROPERTIES_MAX_WIDTH = 720;
+
+/**
+ * A properties-panel width the workspace can hold: within [PROPERTIES_MIN_WIDTH, PROPERTIES_MAX_WIDTH] and never more
+ * than 70% of the workspace, so the canvas keeps room; a value that is not a number gives the default.
+ */
+export function clampPropertiesWidth(width: number, workspaceWidth?: number): number {
+    if (!Number.isFinite(width)) return PROPERTIES_DEFAULT_WIDTH;
+    const room = workspaceWidth && workspaceWidth > 0 ? Math.max(PROPERTIES_MIN_WIDTH, Math.floor(workspaceWidth * 0.7)) : PROPERTIES_MAX_WIDTH;
+    return Math.round(Math.max(PROPERTIES_MIN_WIDTH, Math.min(width, PROPERTIES_MAX_WIDTH, room)));
+}
+
+function storedPropertiesWidth(): number {
+    try {
+        const raw = window.localStorage.getItem(PROPERTIES_WIDTH_KEY);
+        return raw ? clampPropertiesWidth(Number(raw)) : PROPERTIES_DEFAULT_WIDTH;
+    } catch { return PROPERTIES_DEFAULT_WIDTH; }
+}
 
 /**
  * Words a palette search also finds each item by, besides its label and type id — what an author
@@ -1830,6 +1853,8 @@ export class MateuWorkflowElk extends LitElement {
     @property() agentCatalogueUrl = "/api/workflow-agents";
     /** IDE hosts supply catalogue metadata through events instead of browser HTTP or credentials. */
     @property({type: Boolean, attribute: "host-agent-catalogue"}) hostAgentCatalogue = false;
+    /** The properties panel's width in px: dragged by its left edge, double-click there for the default. */
+    @state() private propertiesWidth = storedPropertiesWidth();
     @state() private agentCatalogue: AgentCatalogueEntry[] = [];
     @state() private agentCatalogueError = "";
 
@@ -5105,7 +5130,8 @@ export class MateuWorkflowElk extends LitElement {
         const to = this.wf.steps.find(s => s.id === edge.to);
         if (!from || !to) return "";
         return html`
-            <div class="properties">
+            <div class="properties" style="width: ${this.propertiesWidth}px">
+                ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>${edge.comp ? "Compensation" : edge.timeout ? "On timeout" : "Connection"}</span>
                     <button class="del-btn" title="Delete connection"
@@ -6343,6 +6369,43 @@ export class MateuWorkflowElk extends LitElement {
             </div>`);
     }
 
+    /**
+     * The handle on the properties panel's left edge: drag it to make the panel wider or narrower (kept within
+     * {@link clampPropertiesWidth}, remembered in localStorage), double-click it to go back to the default.
+     */
+    private renderPropertiesResizer() {
+        const workspaceWidth = () => (this.renderRoot?.querySelector?.(".workspace") as HTMLElement | null)?.clientWidth;
+        const set = (width: number, remember: boolean) => {
+            this.propertiesWidth = clampPropertiesWidth(width, workspaceWidth());
+            if (remember) {
+                try { window.localStorage.setItem(PROPERTIES_WIDTH_KEY, String(this.propertiesWidth)); } catch { /* not remembered */ }
+            }
+        };
+        return html`<div class="prop-resizer" role="separator" aria-orientation="vertical"
+                aria-label="Resize the properties panel" title="Drag to resize · double-click for the default width"
+                @dblclick="${() => set(PROPERTIES_DEFAULT_WIDTH, true)}"
+                @pointerdown="${(e: PointerEvent) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    const handle = e.currentTarget as HTMLElement;
+                    const startX = e.clientX;
+                    const startWidth = this.propertiesWidth;
+                    handle.setPointerCapture?.(e.pointerId);
+                    handle.classList.add("dragging");
+                    const move = (m: PointerEvent) => set(startWidth + (startX - m.clientX), false);
+                    const up = (u: PointerEvent) => {
+                        handle.removeEventListener("pointermove", move);
+                        handle.removeEventListener("pointerup", up);
+                        handle.removeEventListener("pointercancel", up);
+                        handle.classList.remove("dragging");
+                        set(startWidth + (startX - u.clientX), true);
+                    };
+                    handle.addEventListener("pointermove", move);
+                    handle.addEventListener("pointerup", up);
+                    handle.addEventListener("pointercancel", up);
+                }}"></div>`;
+    }
+
     private renderPanel() {
         const step = this.wf.steps.find(s => s.id === this.selectedId);
         if (!step) return "";
@@ -6359,7 +6422,8 @@ export class MateuWorkflowElk extends LitElement {
         `;
 
         return html`
-            <div class="properties">
+            <div class="properties" style="width: ${this.propertiesWidth}px">
+                ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>Step Properties</span>
                     ${!ro ? html`<button class="del-btn" title="Delete step"
@@ -7502,11 +7566,17 @@ export class MateuWorkflowElk extends LitElement {
 
         /* properties panel */
         .properties {
-            width: 280px; flex-shrink: 0; color: var(--ec-text);
+            /* the width is the component's (propertiesWidth): dragged by .prop-resizer, 360px by default */
+            position: relative; width: 360px; flex-shrink: 0; color: var(--ec-text);
             border-left: 1px solid var(--ec-border);
             display: flex; flex-direction: column;
             background: var(--ec-surface);
         }
+        .prop-resizer {
+            position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 2;
+            cursor: col-resize; touch-action: none;
+        }
+        .prop-resizer:hover, .prop-resizer.dragging {background: var(--ec-primary); opacity: .45;}
         .prop-header {
             display: flex; align-items: center; gap: .4rem;
             padding: .6rem .75rem; font-size: .85rem; font-weight: 600;
@@ -7568,7 +7638,8 @@ export class MateuWorkflowElk extends LitElement {
         .field-problem {font-size: .75rem; color: var(--ec-danger); margin: -2px 0 6px;}
         .map-table {display: flex; flex-direction: column; gap: .45rem;}
         .map-row {display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem;}
-        .map-row .inp {flex: 1; min-width: 0;}
+        /* a name or value never shrinks below a few characters: the row wraps instead of cutting it off */
+        .map-row .inp {flex: 1; min-width: 5.5rem;}
         /* The value a mapping writes gets the panel's whole width, on a line of its own under its name. */
         .map-row .map-value {flex: 1 1 100%; order: 3;}
         .map-row.unknown .map-name {color: var(--ec-danger); text-decoration: line-through dotted;}
@@ -7579,7 +7650,7 @@ export class MateuWorkflowElk extends LitElement {
         .req {color: var(--ec-danger); margin-left: 1px;}
         .map-help {font-size: .7rem; color: var(--ec-text-faint);}
         .var-pick, .map-del {font: inherit; font-size: .7rem; padding: 1px 3px; border: 1px solid var(--ec-border, #ccc);
-            border-radius: 4px; background: var(--ec-surface, transparent); color: var(--ec-text-dim); cursor: pointer; max-width: 6.5rem;}
+            border-radius: 4px; background: var(--ec-surface, transparent); color: var(--ec-text-dim); cursor: pointer; max-width: 5rem;}
     `];
 }
 

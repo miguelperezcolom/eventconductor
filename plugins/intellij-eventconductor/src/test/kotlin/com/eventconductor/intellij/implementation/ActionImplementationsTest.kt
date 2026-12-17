@@ -211,4 +211,70 @@ class ActionImplementationsTest {
         assertEquals(listOf("case \"enviar\""), weak("enviar"))
         assertEquals(listOf("case \"apuntar\""), weak("apuntar"))
     }
+
+    // Registrations a @Bean method builds through a factory of the code's own — how the video-series app writes them.
+    private val factory = listOf(
+        Source("/ws/series/DeepDiveHandlers.java", """
+            |package series;
+            |
+            |@Configuration
+            |public class DeepDiveHandlers {
+            |
+            |    private static <O> TaskRegistration<Map<String, Object>, O> task(String id, Class<O> out,
+            |                                                                    TaskHandler<Map<String, Object>, O> handler) {
+            |        return new TaskRegistration<>(id, 1, "hotel", (Class) Map.class, out, handler);
+            |    }
+            |
+            |    @Bean
+            |    TaskRegistration<Map<String, Object>, Key> encodeKey() {
+            |        return task("encode-key", Key.class, (input, context) -> {
+            |            return new Key("KEY-" + input.get("room"));
+            |        });
+            |    }
+            |
+            |    @Bean
+            |    TaskRegistration<Map<String, Object>, Sent> sendKey(Concierge concierge) {
+            |        return task("send-key", Sent.class, concierge::send);
+            |    }
+            |
+            |    @Bean
+            |    TaskRegistration<Map<String, Object>, Charge> charge() throws Exception {
+            |        return Registrations.versioned("charge", 2, new ChargeHandler());
+            |    }
+            |
+            |    void notARegistration() {
+            |        log("encode-key", "only a log line");
+            |    }
+            |}
+            |""".trimMargin()),
+        Source("/ws/series/Concierge.java", """
+            |package series;
+            |
+            |public class Concierge {
+            |    Sent send(Map<String, Object> input, TaskContext context) { return null; }
+            |}
+            |""".trimMargin()),
+        Source("/ws/series/ChargeHandler.java", "package series;\npublic class ChargeHandler implements TaskHandler<Map<String, Object>, Charge> {}\n"),
+        Source("/ws/series/Workers.kt", """
+            |package series
+            |
+            |@Bean
+            |fun lateCheckout(): TaskRegistration<Map<String, Any>, Answer> = task("free-late-checkout", Answer::class.java) { input, _ ->
+            |    Answer("free")
+            |}
+            |""".trimMargin()),
+    )
+
+    @Test
+    fun `a registration a Bean builds through a factory - the call with the id, its lambda or its handler resolved`() {
+        assertEquals(listOf(Entry("DeepDiveHandlers.java:13", "TaskRegistration via task() (lambda)", "/ws/series/DeepDiveHandlers.java:13")),
+            ActionImplementations.find(factory, Target("encode-key")))
+        assertEquals(listOf(Entry("Concierge.send", "TaskHandler · DeepDiveHandlers.java:20", "/ws/series/Concierge.java:4")),
+            ActionImplementations.find(factory, Target("send-key")))
+        assertEquals(listOf("ChargeHandler" to "TaskHandler · DeepDiveHandlers.java:25"),
+            ActionImplementations.find(factory, Target("charge")).map { it.label to it.kind })
+        assertTrue(ActionImplementations.find(factory, Target("charge", 1)).isEmpty())
+        assertEquals(listOf("Workers.kt:4" to "TaskRegistration via task()"),
+            ActionImplementations.find(factory, Target("free-late-checkout")).map { it.label to it.kind })
+    }
 }

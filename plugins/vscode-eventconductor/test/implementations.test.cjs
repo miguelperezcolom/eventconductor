@@ -285,3 +285,69 @@ test('the workshop demo: hola-embebido\'s steps and the workshop worker', { skip
   assert.deepEqual(weak('borrar-del-registro'), ['case "borrar-del-registro"']);
   assert.match(found.enviar[0].ref, /EnviarSaludo\.java:11$/);
 });
+
+// Registrations a @Bean method builds through a factory of the code's own — how the video-series app writes them.
+const FACTORY = [
+  { path: '/ws/series/DeepDiveHandlers.java', text: `package series;
+
+@Configuration
+public class DeepDiveHandlers {
+
+    private static <O> TaskRegistration<Map<String, Object>, O> task(String id, Class<O> out,
+                                                                    TaskHandler<Map<String, Object>, O> handler) {
+        return new TaskRegistration<>(id, 1, "hotel", (Class) Map.class, out, handler);
+    }
+
+    @Bean
+    TaskRegistration<Map<String, Object>, Key> encodeKey() {
+        return task("encode-key", Key.class, (input, context) -> {
+            return new Key("KEY-" + input.get("room"));
+        });
+    }
+
+    @Bean
+    TaskRegistration<Map<String, Object>, Sent> sendKey(Concierge concierge) {
+        return task("send-key", Sent.class, concierge::send);
+    }
+
+    @Bean
+    TaskRegistration<Map<String, Object>, Charge> charge() throws Exception {
+        return Registrations.versioned("charge", 2, new ChargeHandler());
+    }
+
+    void notARegistration() {
+        log("encode-key", "only a log line");
+    }
+}
+` },
+  { path: '/ws/series/Concierge.java', text: `package series;
+
+public class Concierge {
+    Sent send(Map<String, Object> input, TaskContext context) { return null; }
+}
+` },
+  { path: '/ws/series/ChargeHandler.java', text: `package series;
+public class ChargeHandler implements TaskHandler<Map<String, Object>, Charge> {}
+` },
+  { path: '/ws/series/Workers.kt', text: `package series
+
+@Bean
+fun lateCheckout(): TaskRegistration<Map<String, Any>, Answer> = task("free-late-checkout", Answer::class.java) { input, _ ->
+    Answer("free")
+}
+` },
+];
+
+test('a registration a @Bean builds through a factory: the call with the id, its lambda or its handler resolved', () => {
+  assert.deepEqual(plain(findImplementations(FACTORY, { id: 'encode-key' })), [
+    { label: 'DeepDiveHandlers.java:13', kind: 'TaskRegistration via task() (lambda)', ref: '/ws/series/DeepDiveHandlers.java:13' },
+  ], 'the lambda: the registration line; a log call outside a TaskRegistration method is not one');
+  assert.deepEqual(plain(findImplementations(FACTORY, { id: 'send-key' })), [
+    { label: 'Concierge.send', kind: 'TaskHandler · DeepDiveHandlers.java:20', ref: '/ws/series/Concierge.java:4' },
+  ]);
+  assert.deepEqual(plain(findImplementations(FACTORY, { id: 'charge' })).map(f => [f.label, f.kind]),
+    [['ChargeHandler', 'TaskHandler · DeepDiveHandlers.java:25']]);
+  assert.deepEqual(plain(findImplementations(FACTORY, { id: 'charge', version: 1 })), [], 'a version the call states must match');
+  assert.deepEqual(plain(findImplementations(FACTORY, { id: 'free-late-checkout' })).map(f => [f.label, f.kind]),
+    [['Workers.kt:4', 'TaskRegistration via task()']], 'Kotlin: an expression-bodied fun declared as a TaskRegistration');
+});

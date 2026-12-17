@@ -9,6 +9,9 @@
  * 1. a class implementing the generated `<Id>V<n>Task` interface of a `.ectask` contract;
  * 2. a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)` (the handler resolved to its class,
  *    or to the method of a method reference such as `registro::apuntar`);
+ *    Also a registration a method builds through a factory of its own: in a method declared to return
+ *    `TaskRegistration` (a Spring `@Bean`, typically), a call whose first argument is the id —
+ *    `task("encode-key", Key.class, (input, context) -> …)` — the handler being its last argument;
  * 3. weaker: the id as a string literal in a `case` label (`switch (paso) { case "enviar" -> … }`, Kotlin `when`) or
  *    in an `equals` / `==` comparison — a hand-written worker dispatching on `stepId()` / `taskId()`.
  */
@@ -189,6 +192,22 @@ export function findImplementations(files: SourceFile[], target: DispatchTarget,
       }
     }
 
+    for (const call of factoryRegistrations(text, target.id)) {
+      const args = callArguments(text, call.open);
+      const version = /^\d+$/.test(args[1] ?? "") ? Number(args[1]) : undefined;
+      if (target.version !== undefined && version !== undefined && version !== target.version) continue;
+      const handler = (args[args.length - 1] ?? "").trim();
+      const line = lineAt(text, call.index);
+      const where = `${name}:${line}`;
+      const resolved = args.length > 1 ? resolveHandler(text, call.index, handler, index, files) : undefined;
+      if (resolved) {
+        found.push({ label: resolved.label, kind: `TaskHandler · ${where}`, ref: resolved.ref ?? at(file.path, line), rank: 1 });
+      } else {
+        found.push({ label: where, kind: `TaskRegistration via ${call.callee}()${handler.includes("->") ? " (lambda)" : ""}`,
+          ref: at(file.path, line), rank: 1 });
+      }
+    }
+
     const literal = (re: RegExp, kind: (m: RegExpMatchArray) => string, rank: number) => {
       for (const m of text.matchAll(re)) {
         const line = lineAt(text, m.index!);
@@ -207,6 +226,60 @@ export function findImplementations(files: SourceFile[], target: DispatchTarget,
     // A registration and the class it registers are the same thing: keep one row per place.
     .filter((entry, i, all) => entry.rank !== 2 && entry.rank !== 3 || !all.some((o, j) => j < i && o.ref === entry.ref))
     .map(({ rank: _rank, ...entry }) => entry);
+}
+
+/**
+ * The calls, inside a method declared to return `TaskRegistration` (Java `TaskRegistration<…> name(…) {`, Kotlin
+ * `fun name(…): TaskRegistration<…>`), whose first argument is the string literal [id]: a registration built by a
+ * factory of the code's own (`task("encode-key", …)`). `new TaskRegistration(…)` itself is left to the direct match.
+ */
+export function factoryRegistrations(text: string, id: string): { index: number; open: number; callee: string }[] {
+  const out: { index: number; open: number; callee: string }[] = [];
+  const bodies: [number, number][] = [];
+  const java = /\bTaskRegistration\s*(?:<[^{};]*?>)?\s+[\w$]+\s*\([^)]*\)\s*(?:throws\s[^{;]*)?\{/g;
+  for (const m of text.matchAll(java)) {
+    const start = m.index! + m[0].length - 1;
+    bodies.push([start, matchingBrace(text, start)]);
+  }
+  const kotlin = /\bfun\s+(?:<[^>]*>\s*)?[\w$.]+\s*\([^)]*\)\s*:\s*TaskRegistration\b[^{=\n]*(?:<[^{=]*>)?\s*([{=])/g;
+  for (const m of text.matchAll(kotlin)) {
+    const start = m.index! + m[0].length - 1;
+    if (m[1] === "{") bodies.push([start, matchingBrace(text, start)]);
+    else {
+      const rest = text.slice(start + 1);
+      const end = rest.search(/\n[ \t]*(?:@|fun\b|val\b|var\b|override\b|private\b|internal\b|public\b|\})/);
+      bodies.push([start, end < 0 ? text.length : start + 1 + end]);
+    }
+  }
+  const call = new RegExp(`(?<![\\w$.])((?:new\\s+)?[A-Za-z_$][\\w$.]*)\\s*(?:<[^<>()]*>)?\\s*\\(\\s*"${escapeRegex(id)}"\\s*[,)]`, "g");
+  for (const [from, to] of bodies) {
+    const body = text.slice(from, to);
+    for (const m of body.matchAll(call)) {
+      const callee = m[1].replace(/^new\s+/, "");
+      if (/(?:^|\.)TaskRegistration$/.test(callee)) continue;
+      const index = from + m.index!;
+      out.push({ index, open: index + m[0].indexOf("("), callee: callee.split(".").pop()! });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index).filter((c, i, all) => i === 0 || all[i - 1].index !== c.index);
+}
+
+/** The index of the `}` closing the `{` at [open] (strings skipped), or the end of [text]. */
+function matchingBrace(text: string, open: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") { i++; continue; }
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i;
+  }
+  return text.length;
 }
 
 /** What a registration's handler argument is: a class (and a method of it, for a method reference), located. */
