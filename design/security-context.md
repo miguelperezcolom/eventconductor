@@ -1,6 +1,6 @@
 # Security context: who a process runs for, and how that reaches workers, HTTP calls and events
 
-Status: accepted (2026-12-17). Delivered in four phases, one pull request each.
+Status: accepted (2026-12-17). Delivered in five phases, one pull request each.
 
 ## The problem
 
@@ -50,6 +50,13 @@ a human task (a form with `requiredRoles`), not by re-reading the initiator.
 
 `initiatingActor` stays, equal to `initiator.subject`, so every existing reader keeps working.
 
+**The rule: an initiator comes only from a verified credential, or is the system identity.** It never
+comes from a field of a payload that nobody verified. A token the engine verified, a login, a signed
+Kafka envelope from a registered producer, an HMAC-checked webhook and a signed CloudEvent all count.
+A `caller` object in a JSON message does not count on its own. Phase 2 enforces this on every channel.
+Until a channel enforces it, the initiator from that channel is only as trustworthy as that channel's
+access control (see "Open risks").
+
 Where it comes from:
 
 | Start | Initiator |
@@ -57,7 +64,7 @@ Where it comes from:
 | REST, console, MCP, synchronous invocation | the caller resolved at the door; a caller nobody identified (anonymous laptop mode) gives none |
 | PROCESS step (sub-process), CONTINUE_AS_NEW, test runs | **inherited** from the parent / previous run, so a child runs for the same person |
 | cron schedule | `system` |
-| domain event / webhook (phase 4) | `service` for a verified webhook; the event's `authcontext` when its source is trusted; otherwise `system` |
+| domain event / webhook (phase 5) | `service` for a verified webhook; the event's `authcontext` when its source is trusted; otherwise `system` |
 
 ### Actor
 
@@ -89,10 +96,66 @@ it.
 
 `TaskContext.initiator()` exposes it to handlers in `worker-embedded`, `worker-kafka` and the gRPC/HTTP
 workers, and `RemoteTask` carries it to `worker-remote`. On its own the initiator
-is only as trustworthy as the transport. Phase 2 makes it verifiable on every transport.
+is only as trustworthy as the transport. Phase 3 makes it verifiable on every transport.
 
 The process detail, REST (`initiator` on the process view) and MCP show it; the processes list filters by
 *started by* (the subject).
+
+### Phase 2: inbound authenticity (whatever the channel)
+
+The engine checks that a command (start a process, update one, send a message or signal, complete a
+task, an operator operation) comes from someone it can identify, on every channel it accepts commands from.
+
+**REST, MCP, console and synchronous invocation.** The engine can verify bearer JWTs itself, as a Spring
+resource server. It does not need a gateway, and it does not rely on the laptop-only `trust-forwarded-token`.
+
+- Configuration: `workflow.security.jwt.issuer-uri` or `jwk-set-uri`, plus `audiences` and `clock-skew`.
+- A verified token becomes the caller: subject, roles and scopes through the existing claim mappings,
+  and claims cut to the allow-list.
+
+There are three modes, documented side by side in the security-defaults guide:
+
+- **engine-verified**: this phase.
+- **application-verified**: the app's own Spring Security chain.
+- **gateway-verified**: `trust-forwarded-token`, only behind a gateway that verified the token.
+
+An unverifiable token is a 401, not an anonymous caller.
+
+**Kafka upstream and ingress.** Today, anyone who can write to `upstream` can start processes as anyone.
+That covers `ProcessCreationRequested` and every other inbound command: messages, signals, updates,
+task reports from outside the engine. The fix is a producer-signed JWS envelope per message:
+
+- The JWS goes in a record header, `ec-auth`, over a digest of the record value.
+- Claims:
+  - `iss`: the producing service, registered in `workflow.security.producers.<name>.jwks-uri` or a PEM key.
+  - `aud`: the engine (`workflow.security.inbound.audience`).
+  - `exp`, `jti`: the `jti` is checked against a replay cache sized to the `exp` window.
+  - `ec_dig`: the value digest.
+- Optionally, the end user, in one of two forms:
+  - `ec_user_token`: the user's own JWT. The engine verifies it like a REST token, with a configurable
+    grace for queue delay (`workflow.security.inbound.user-token-grace`).
+  - `ec_user`: claims asserted by a producer marked `trusted-to-assert-users`.
+- Otherwise the initiator is the producer itself (`service`, subject `producer:<name>`).
+
+Modes are per topic: `workflow.security.inbound.topics.<topic>.mode` = `off`, `warn` or `enforce`.
+`enforce` turns away an unsigned, badly signed, expired, replayed or tampered record: it goes to the
+dead-letter topic with a `refused: <reason>` header and a log line and metric. It is never dropped
+silently and never processed.
+
+**Webhooks** keep their per-provider HMAC. A verified delivery is the `service` identity
+`webhook:<endpoint>`.
+
+**CloudEvents** are believed as identity in either of two cases. The source may be bound as trusted
+(`workflow.events.trusted-authcontext-sources`, valid only on a topic whose ACLs the operator controls).
+Or the event may carry a JWS (same envelope, as the `ecauth` extension attribute) from a registered
+producer. Otherwise the event can still trigger a process, as `system`, but its `authcontext` is ignored.
+
+**Engine-internal topics** (outbox to self, shard re-routing, `downstream` replies from the engine's own
+built-in workers) are covered by mTLS and broker ACLs, not by signing. They carry the engine's own
+traffic: a principal that can write there can already act as the engine, and signing every hop would
+double the cost of the hot path for no new boundary. This is documented as a requirement of a Kafka
+deployment (an ACL matrix in the guide). Task reports from external Kafka workers are the exception: they
+come from outside, so they go under the per-topic modes above. A worker key is a registered producer.
 
 ### The two guarantees to workers
 
@@ -103,7 +166,7 @@ The process detail, REST (`initiator` on the process view) and MCP show it; the 
 2. **A worker can get a token for the initiator** to call another service from its own code, not only
    through the built-in `HTTP_CALL`. The token is minted for that audience, short-lived, and never persisted.
 
-### Phase 2: engine-signed task assertions (guarantee 1)
+### Phase 3: engine-signed task assertions (guarantee 1)
 
 With `workflow.security.task-assertions.enabled`, every `TaskExecutionRequested` carries an `assertion`.
 It is a compact JWS the engine signs at dispatch:
@@ -149,7 +212,7 @@ The re-signed copy is made at the single point every task leaves through (the do
 and the lease of an HTTP or gRPC task, so the expiry counts from the hand-over and a redelivery gets a
 fresh one). Sealed sensitive variables are hashed sealed, as the worker receives them.
 
-### Phase 3: a token for the initiator (guarantee 2)
+### Phase 4: a token for the initiator (guarantee 2)
 
 `TaskContext.tokenFor(audience[, scopes])` returns an access token for the initiator, for that audience.
 It uses OAuth 2.0 Token Exchange (RFC 8693):
@@ -190,7 +253,7 @@ workflow.http.auth.payments-obo:
 The profile is bound to hosts like every other credential (2.28). A process without a `user` initiator
 is refused with the non-retryable `HTTP_NO_INITIATOR`.
 
-### Phase 4: events
+### Phase 5: events (signed or trusted)
 
 `PUBLISH_EVENT` adds the CloudEvents [`authcontext`](https://github.com/cloudevents/spec/blob/main/cloudevents/extensions/authcontext.md)
 extension: `authtype` (`user`, `system`, `service_account`), `authid` (the subject) and `authclaims`
@@ -205,11 +268,14 @@ From a trusted source, a trigger starts its process with that identity as initia
 
 | Boundary | What crosses | Protection |
 |---|---|---|
-| Caller → engine | the caller's token or login | verified by Spring Security or a gateway (`trust-forwarded-token` only behind one); never stored |
+| Caller → engine (REST, MCP, console) | the caller's token or login | verified by the engine itself (resource server), the app's Spring Security chain, or a gateway (`trust-forwarded-token` only behind one); never stored |
+| Producer → engine (Kafka upstream/ingress) | commands, optionally the end user's identity | a producer-signed JWS per record (audience, expiry, replay cache, value digest). `enforce` dead-letters what fails, with the reason |
+| Engine ↔ its own internal topics | the engine's own traffic | mTLS and broker ACLs: the principal that can write there is the engine |
 | Engine → its database | the initiator (identity, roles, scopes, allowed claims) | no secret; still authorization data: allow-list the claims, protect the database |
 | Engine → any worker (embedded, Kafka, HTTP, gRPC) | the task, its initiator and a signed, short-lived assertion over both | signature, audience (topic), expiry, replay window and input digest. With `enforce`, a forged or replayed task is refused before the handler runs |
 | Worker → IdP → downstream service | the assertion as `subject_token`; a token for that audience back | minted at call time, cached in memory only. The IdP decides which audiences each worker may get |
-| Engine → event consumers | `authcontext` | informational for consumers; believed by EventConductor triggers only from trusted sources |
+| Event producer → engine (CloudEvents) | `authcontext` | believed only from a trusted-source binding or with a valid JWS from a registered producer; otherwise ignored (`system`) |
+| Engine → event consumers | `authcontext` | informational for consumers |
 
 ## Versioning
 
@@ -224,7 +290,12 @@ From a trusted source, a trigger starts its process with that identity as initia
 
 - No revocation: the initiator is a snapshot (by design, see above).
 - The claims allow-list is the operator's: a claim listed is stored on every process.
-- Event identities are as trustworthy as the configured sources and the broker ACLs behind them.
+- Event identities from a trusted-source binding are as trustworthy as the broker ACLs behind it; a
+  signed CloudEvent does not have that limit.
+- Inbound signing is per topic and off by default. On a topic left `off`, whoever can write to it can
+  start processes as anyone, as before. Turning it on is a coordinated change with the producers.
+- A user JWT carried in a Kafka message must outlive the queue delay. The grace setting trades how stale
+  a token may be against messages refused after a backlog.
 - The engine's signing key is a high-value secret. Whoever holds it can forge tasks and impersonate any
   initiator to workers and, through token exchange, to downstream services. Keep it in a secret store and
   rotate it (the JWKS serves the previous key during a rotation).

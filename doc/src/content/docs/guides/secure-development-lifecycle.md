@@ -110,9 +110,11 @@ Design: [`design/security-context.md`](https://github.com/miguelperezcolom/event
 The engine never stores, queues or forwards a caller's token. It keeps the caller's *identity* (the
 initiator: subject, roles, scopes and the claims `workflow.security.context.claims` allows) and hands
 that to workers, HTTP calls and events. Workers get two guarantees: they can verify that a task is legitimate, and they can get a token for the
-initiator. It lands in four steps after 2.52 (initiator and workers; signed
-task assertions every worker can verify; tokens for the initiator from worker code and `HTTP_CALL`; event
-`authcontext`); the CHANGELOG says which part a release carries.
+initiator. The engine also verifies every inbound command,
+whatever the channel. The initiator comes only from a verified credential or is the system identity. It
+lands in five steps after 2.52: initiator and workers; inbound authenticity (engine-verified JWTs,
+producer-signed Kafka records); signed task assertions every worker can verify; tokens for the initiator
+from worker code and `HTTP_CALL`; signed or trusted event `authcontext`; the CHANGELOG says which part a release carries.
 
 | | Threat | Mitigation | Open |
 |---|---|---|---|
@@ -120,7 +122,10 @@ task assertions every worker can verify; tokens for the initiator from worker co
 | S/T | A forged or replayed task reaches a worker (anyone with write access to the tasks topic, or a network attacker) | Every task carries a JWS the engine signs over its ids, initiator, input digest and expiry (JWKS at `/workflow/.well-known/jwks.json`). Workers verify it on every transport. In `enforce` mode they refuse unsigned, expired, replayed or mismatched tasks (`TASK_ASSERTION_INVALID`, non-retryable) | Verification is per worker and off by default. Whoever holds the signing key can forge tasks: keep it in a secret store and rotate it |
 | E | Worker code calls another service with its own broad credentials instead of the user's | `TaskContext.tokenFor(audience)`: an RFC 8693 token exchange with the engine's assertion as subject token, cached in memory only, refused without a user initiator. An engine-mediated mode exists for setups where only the engine is an IdP client | The IdP must trust the engine as an issuer: its token-exchange policy is the real boundary |
 | E | An `HTTP_CALL` runs with the platform's credentials where the user's own authority was meant | `auth: on-behalf-of` exchanges an engine assertion for a token for that audience and user (RFC 8693), cached in memory only, bound to hosts; refused (`HTTP_NO_INITIATOR`) for a process with no user initiator | The IdP's token-exchange policy decides which audiences the engine may obtain |
-| S | A produced event claims an identity it does not have and starts a process as that user | `authcontext` on inbound events is believed only from `workflow.events.trusted-authcontext-sources`; otherwise the process runs as `system` | As trustworthy as those sources and the broker ACLs behind them |
+| S | A forged bearer token at REST, MCP or the console | The engine can verify JWTs itself (issuer, JWKS, audience, clock skew) instead of trusting a gateway; an unverifiable token is a 401 | `trust-forwarded-token` remains for gateway setups and verifies nothing itself |
+| S | Anyone with write access to `upstream` starts processes, or sends messages, signals or task reports, as anyone | A producer-signed JWS per record (registered producer keys, audience, expiry, replay cache, value digest), optionally carrying a verified user token. Per-topic `off`, `warn` or `enforce`; enforce dead-letters what fails, with the reason | Off by default per topic. Engine-internal topics rely on mTLS and ACLs (documented matrix), not signing |
+| S | A produced event claims an identity it does not have and starts a process as that user | `authcontext` is believed only from a trusted-source binding or with a valid JWS from a registered producer; otherwise the process runs as `system` | A trusted-source binding is as good as the broker ACLs behind it |
+| S | A payload field claims an initiator | The initiator comes only from a verified credential (token, login, signed envelope, HMAC-checked webhook) or is the system identity | On a channel not yet enforcing, its ACLs are the boundary |
 | R | Nobody can tell who started a process or completed a step | Initiator on the process (REST, MCP, console, "started by" filter); the person who completed a human task on its step; operators in `OperatorAudit` | — |
 | E | A process keeps acting with authority its initiator has since lost | By design the initiator is a snapshot: a step that must re-check authority is a human task with `requiredRoles` | No revocation mid-flight |
 
