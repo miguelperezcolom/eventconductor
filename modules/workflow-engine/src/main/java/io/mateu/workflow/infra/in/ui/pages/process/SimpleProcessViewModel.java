@@ -310,8 +310,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         var access = namespaces == null ? null : namespaces.getIfAvailable();
         if (access != null && process != null) {
             var resolver = callers == null ? null : callers.getIfAvailable();
-            access.refuseIfHidden(process.getWorkflowDefinitionId(), resolver == null ? null : resolver.current(),
-                    "view process '" + process.getId() + "'");
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.refuseIfHidden(
+                    process.getWorkflowDefinitionId(), resolver == null ? null : resolver.current(),
+                    "view process '" + process.getId() + "'"));
         }
         this.name = process.getName();
         this.processStatus = process.getStatus();

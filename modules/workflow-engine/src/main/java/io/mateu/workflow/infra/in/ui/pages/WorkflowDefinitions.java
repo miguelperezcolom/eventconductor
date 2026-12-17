@@ -86,7 +86,8 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
         var access = namespaces == null ? null : namespaces.getIfAvailable();
         if (access != null) {
             var resolver = callers == null ? null : callers.getIfAvailable();
-            access.refuseIfHidden(id, resolver == null ? null : resolver.current(), "view workflow '" + id + "'");
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.refuseIfHidden(id,
+                    resolver == null ? null : resolver.current(), "view workflow '" + id + "'"));
         }
         return detailView.load(id);
     }
