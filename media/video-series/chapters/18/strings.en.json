@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor deep dive · 1",
+  "title": "Inputs and outputs: **what a step reads, what it writes**",
+  "sub": "`input` · `output` · on ACTION, USER_TASK, RULE and PROCESS",
+  "yaml.n1": "`input` — what the worker receives, **this and nothing else**",
+  "yaml.n2": "a whole `${…}` is **the value itself** · text around it makes a string",
+  "yaml.n3": "`output` — what reaches the process: each ← an **expression** over the result",
+  "close.line": "Send what the step needs. **Keep what the process needs.**",
+  "close.next": "Next deep dive · ACTION",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guide · Step inputs and outputs",
+  "close.license": "Open source · MIT",
+  "thumb.title": "Inputs and **outputs**",
+  "thumb.sub": "What a step reads, what it writes"
+}

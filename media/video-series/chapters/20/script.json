@@ -1,0 +1,255 @@
+{
+ "chapter": 20,
+ "badge": "03",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "choice-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "reference/step-types/#choice",
+ "code": "examples/video-series",
+ "title": {
+  "en": "CHOICE: one way out",
+  "es": "CHOICE: una sola salida"
+ },
+ "hook": {
+  "en": "A guest asks for a late checkout. Gold guests get it free, a short one is offered for a fee, and anything else gets help with the luggage: exactly one answer.",
+  "es": "Un huésped pide salir tarde. Los gold lo tienen gratis, uno corto se ofrece con cargo, y para lo demás se le guarda el equipaje: exactamente una respuesta."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 3: the CHOICE step, an exclusive split. In the VS Code graph editor's palette (Decisions & branches), its guards on the outgoing links, tried from the longest (most specific) to the shortest, the unguarded default, and an XOR join where the branches meet again. Three real runs on the series app (examples/video-series, late-checkout.ec.yaml).",
+  "es": "EventConductor a fondo, 3: el paso CHOICE."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Guards and the default",
+   "es": "Guardas y la opción por defecto"
+  },
+  {
+   "at": "runs",
+   "en": "Three guests",
+   "es": "Tres huéspedes"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A guest asks for a late checkout. There are three possible answers, and the guest must get exactly one.",
+     "That is a CHOICE: an exclusive split, one way out."
+    ],
+    "es": [
+     "Un huésped pide salir tarde. Hay tres respuestas posibles, y el huésped tiene que recibir exactamente una.",
+     "Eso es un CHOICE: una bifurcación exclusiva, una sola salida."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's Decisions and branches section, beside FORK and JOIN.",
+     "Here it decides which late checkout to offer. No worker runs: it decides the moment it is reached.",
+     "Each way out is a link, and each link carries its own condition, its guard."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección Decisions and branches de la paleta, junto a FORK y JOIN.",
+     "Aquí decide qué salida tardía ofrecer. No corre ningún worker: decide en cuanto se llega a él.",
+     "Cada salida es un enlace, y cada enlace lleva su propia condición, su guarda."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/late-checkout.ec.yaml",
+    "from": "- id: decide$",
+    "to": "preconditionStepIds:"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 21,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: CHOICE",
+       "expression:"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "tier == 'gold' && hours <= 4"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "no guard: the default way"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "joinType: XOR"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the guards are expressions on the links out of the CHOICE.",
+     "They are tried from the longest to the shortest, the most specific first: a gold guest staying up to four hours more is tried before any short stay.",
+     "The link with no guard is the default. It is tried last, and it always holds.",
+     "The ways meet again at an XOR join, which goes on along the one that ran. An AND join would wait forever for the others."
+    ],
+    "es": [
+     "En el fichero, las guardas son expresiones en los enlaces que salen del CHOICE.",
+     "Se prueban de la más larga a la más corta, la más específica primero: un huésped gold que se queda hasta cuatro horas más se prueba antes que cualquier estancia corta.",
+     "El enlace sin guarda es la opción por defecto. Se prueba el último, y siempre se cumple.",
+     "Las salidas se vuelven a juntar en un JOIN XOR, que sigue por la que se ejecutó. Un JOIN AND esperaría para siempre a las demás."
+    ]
+   }
+  },
+  {
+   "id": "runs",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "ana",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "ben",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "cy",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Ana is a gold guest, and asks for three more hours: it is free.",
+     "Ben is silver, and asks for two: he is offered it for a fee.",
+     "Cy asks for five: none of the guards holds, so the default answers, and the hotel keeps the luggage."
+    ],
+    "es": [
+     "Ana es una huésped gold y pide tres horas más: es gratis.",
+     "Ben es silver y pide dos: se le ofrece con cargo.",
+     "Cy pide cinco: no se cumple ninguna guarda, así que contesta la opción por defecto, y el hotel le guarda el equipaje."
+    ]
+   }
+  },
+  {
+   "id": "diagram",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console, Ben's run took one way. The others were discarded, not left waiting, and the process completed."
+    ],
+    "es": [
+     "En la consola, la ejecución de Ben tomó una salida. Las demás se descartaron, no se quedaron esperando, y el proceso terminó."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Without a default, a guest who matches nothing gets no answer at all, so the validator warns you.",
+     "The CHOICE step: the step types reference is linked below."
+    ],
+    "es": [
+     "Sin opción por defecto, un huésped que no encaja en nada se queda sin respuesta, así que el validador te avisa.",
+     "El paso CHOICE: la referencia de tipos de paso está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the answers come from local stand-in workers",
+  "es": "las respuestas vienen de workers sustitutos locales"
+ }
+}

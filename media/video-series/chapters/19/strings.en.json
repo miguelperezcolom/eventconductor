@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor deep dive · 2",
+  "title": "ACTION: **the step that hands work to a worker**",
+  "sub": "palette · Work · retries · TaskRegistration",
+  "code.n1": "a `TaskRegistration` serves the step **of the same id**",
+  "code.n2": "an exception is a **passing failure**: retried, with a growing pause",
+  "code.n3": "`TaskFailure(…, false)` is a **business answer**: not retried",
+  "close.line": "Name the work. **Let the engine wait, retry and remember.**",
+  "close.next": "Next deep dive · CHOICE",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · ACTION",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**ACTION**",
+  "thumb.sub": "Hand the work to a worker"
+}
