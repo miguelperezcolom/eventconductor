@@ -1,0 +1,19 @@
+{
+  "eyebrow": "EventConductor 2.52 · Novedades",
+  "title": "Namespaces: **un motor, muchos equipos**",
+  "sub": "Agrupar · filtrar · aislar",
+  "flow": [
+    ["housekeeping", "az", "c0"],
+    ["finance", "amb", "c1"],
+    ["global", "good", "c1"],
+    ["cada equipo ve lo suyo", "good", "c2"]
+  ],
+  "isolation.main": "guides/namespaces.md · una propiedad, y un rol o scope por namespace",
+  "close.line": "Agrupar, filtrar, aislar: **un motor, muchos equipos.**",
+  "close.next": "Novedades de la 2.52 · eventconductor.mateu.io",
+  "close.docs": "eventconductor.mateu.io · Namespaces",
+  "close.repo": "github.com/miguelperezcolom/eventconductor",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "Namespaces: **un motor, muchos equipos**",
+  "thumb.sub": "Nuevo en la 2.52 · agrupar · filtrar · aislar"
+}
