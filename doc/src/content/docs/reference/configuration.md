@@ -245,7 +245,15 @@ For `workflow.mode=kafka`, use `@SpringBootApplication` as normal — both engin
 
 ## Database (when `workflow.persistence=jpa`)
 
-The engine's schema — its Flyway migrations — is written for **PostgreSQL**, the database it is built and tested against in production, and **H2** (PostgreSQL mode), which the embedded path and the test suites use. **MariaDB/MySQL and Oracle** are supported at the JPA and locking level only: the lock dialect is auto-detected from the JDBC connection at startup (no extra property), the queries are portable, but several migrations do not run there (V7, V10, V22, V23, V24 and V36 fail on MariaDB; Oracle has neither `IF NOT EXISTS` nor `TEXT`). On those databases the schema comes from `ddl-auto` and the indexes are yours to create — see [below](#mariadbmysql-and-oracle-no-migrations).
+Every engine ships its schema as Flyway migrations and applies them itself, **for each database it supports**: the database is read from the JDBC connection and the matching set is applied — nothing to configure.
+
+| Database | Migrations | Tested in CI | Notes |
+|---|---|---|---|
+| **PostgreSQL** | `db/migration/<engine>` | contract tests + the whole JPA end-to-end suite | What production runs most; the only one with `LISTEN/NOTIFY` for synchronous invocation across nodes. |
+| **H2** (PostgreSQL mode) | `db/migration/<engine>` | the embedded path and the test suites | Development and demos. |
+| **MariaDB** 10.6+ | `db/vendor/mariadb/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on 11.4 | Needs `READ COMMITTED` — see [below](#mariadb). |
+| **Oracle** | none yet | — | JPA and locking only; the schema comes from `ddl-auto` and the indexes are yours — see [below](#oracle-no-migrations). |
+| MySQL | refused | — | Its `CREATE INDEX` has no `IF NOT EXISTS`. Use MariaDB, or set `*.schema.enabled=false` and own the schema. |
 
 **PostgreSQL** (default in examples):
 
@@ -256,14 +264,14 @@ spring.datasource.password=secret
 spring.jpa.hibernate.ddl-auto=update
 ```
 
-**MariaDB / MySQL:**
+**MariaDB:**
 
 ```properties
 spring.datasource.url=jdbc:mariadb://localhost:3306/workflow
 spring.datasource.username=workflow
 spring.datasource.password=secret
-spring.jpa.database-platform=org.hibernate.dialect.MariaDBDialect
-spring.jpa.hibernate.ddl-auto=update
+spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED
+spring.jpa.hibernate.ddl-auto=validate
 ```
 
 **Oracle:**
@@ -306,9 +314,18 @@ Two things follow from the engine owning its schema:
 - **It never writes to `flyway_schema_history`.** That table is yours. Your application's migrations are numbered from V1 and so are the engine's; a shared history would collide them and the second one to run would fail validation on a checksum mismatch. `spring.flyway.*` keeps meaning exactly what it meant before — your migrations, your history — and the engine stays out of it.
 - **It adopts an existing schema.** The migrations baseline at 0 and every `V1` is written `IF NOT EXISTS`, so turning this on over tables `ddl-auto` already created applies the indexes and nothing else.
 
-### MariaDB/MySQL and Oracle: no migrations
+### MariaDB
 
-The engines' Flyway migrations target **PostgreSQL** and **H2** only (the engine ships `flyway-database-postgresql` only), and some of them fail outright elsewhere. On MariaDB/MySQL or Oracle:
+Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb/<engine>` in each jar): a baseline holding the schema PostgreSQL had reached — every table, column and index — and, from then on, each new migration written for both. CI checks that both sets build the same schema and runs the contract tests and the whole JPA end-to-end suite on MariaDB 11.4.
+
+- **Dependencies.** Next to `flyway-core`, add `org.flywaydb:flyway-mysql` (Flyway's MariaDB support) and the driver, `org.mariadb.jdbc:mariadb-java-client`. Without `flyway-mysql` startup fails and says so. The standalone images ship both.
+- **`READ COMMITTED`.** MariaDB defaults to `REPEATABLE READ`, whose gap locks make the engine's concurrent claims (`FOR UPDATE SKIP LOCKED` on the outbox and the HTTP task queue) deadlock each other under load. Set `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`, or `transaction-isolation=READ-COMMITTED` on the server; the engine warns at startup otherwise. The standalone apps set it (`DB_TRANSACTION_ISOLATION`).
+- **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL. A database whose default collation is case-insensitive does not affect them.
+- **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone.
+
+### Oracle: no migrations
+
+The engines' Flyway migrations do not target Oracle yet. On Oracle:
 
 1. Set `workflow.schema.enabled=false` (and `forms.schema.enabled=false`, `rules.schema.enabled=false` for those engines).
 2. Let `spring.jpa.hibernate.ddl-auto=update` create the tables. It also creates the indexes the entities declare (the deadline, outbox, correlation, lock and event-trigger lookups).
@@ -798,7 +815,7 @@ workflow.persistence=memory
 
 Kafka and JPA autoconfiguration are excluded automatically — no `spring.autoconfigure.exclude` needed.
 
-### Mode: embedded + jpa (PostgreSQL or H2; MariaDB/Oracle without migrations)
+### Mode: embedded + jpa (PostgreSQL, MariaDB or H2; Oracle without migrations)
 
 ```properties
 workflow.mode=embedded
@@ -812,7 +829,7 @@ spring.jpa.hibernate.ddl-auto=update
 
 Kafka autoconfiguration is excluded automatically. Workflow definitions placed in `classpath:/workflows/` are imported into the database at startup.
 
-### Mode: kafka + jpa (full distributed; PostgreSQL, or MariaDB/Oracle without migrations)
+### Mode: kafka + jpa (full distributed; PostgreSQL or MariaDB, or Oracle without migrations)
 
 ```properties
 workflow.mode=kafka
@@ -950,12 +967,13 @@ The **rule-standalone-app** follows the same variable set with `SERVER_PORT` def
 
 ### Switching databases via environment variables
 
-To use MariaDB instead of PostgreSQL, override the three DB-related variables:
+To use MariaDB instead of PostgreSQL, override the three DB-related variables (the images carry the driver and Flyway's MariaDB support, and already run `READ COMMITTED`):
 
 ```shell
 DB_URL=jdbc:mariadb://db:3306/workflow
 DB_DRIVER=org.mariadb.jdbc.Driver
 JPA_DIALECT=org.hibernate.dialect.MariaDBDialect
+DDL_AUTO=validate
 ```
 
 For Oracle (remember the `DBMS_LOCK` grant prerequisite):

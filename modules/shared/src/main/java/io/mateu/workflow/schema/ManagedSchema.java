@@ -31,6 +31,13 @@ import javax.sql.DataSource;
  * the first migration that touches a table it never created. Every V1 creates only
  * {@code IF NOT EXISTS}, so applying it to a schema that already has those tables does nothing —
  * which is also what makes adopting this over a schema {@code ddl-auto} already built safe.
+ *
+ * <p><b>One set of migrations per database.</b> The migrations under {@code db/migration/<engine>} are
+ * PostgreSQL's (H2 runs them in its PostgreSQL mode). MariaDB and Oracle read theirs from
+ * {@code db/vendor/mariadb/<engine>} and {@code db/vendor/oracle/<engine>}: a baseline at the version
+ * PostgreSQL had reached when that database was added, then every later migration written for it too.
+ * The database is read from the connection, so nothing is configured. MySQL is refused: its
+ * {@code CREATE INDEX} has no {@code IF NOT EXISTS}, and it is not tested.
  */
 public final class ManagedSchema {
 
@@ -79,6 +86,12 @@ public final class ManagedSchema {
      * {@code EntityManagerFactory} is built, so Hibernate always sees the finished schema.
      */
     public void migrate(DataSource dataSource) {
+        var vendor = Vendor.of(dataSource);
+        var location = vendor.location(this.location);
+        vendor.requireFlywaySupport(engine);
+        if (vendor == Vendor.MARIADB) {
+            warnUnlessReadCommitted(dataSource);
+        }
         // The engine's own classloader rather than the thread context one: the migrations are
         // resources of the engine jar, and this has to resolve the same way whether the engine is
         // on a plain classpath, inside a Boot fat jar, or in a host application's module layer.
@@ -91,7 +104,7 @@ public final class ManagedSchema {
                 .validateOnMigrate(true)
                 .outOfOrder(false);
 
-        if (POSTGRES_SUPPORT) {
+        if (POSTGRES_SUPPORT && vendor == Vendor.POSTGRESQL) {
             // A session-level advisory lock rather than one held in an open transaction: an index built
             // CONCURRENTLY (2.33's V56.1) waits for every older transaction to end, Flyway's own included, and would
             // wait behind a transactional lock until it gave up. Only set where Flyway's PostgreSQL support is on the
@@ -102,10 +115,92 @@ public final class ManagedSchema {
         var result = flyway.migrate();
 
         if (result.migrationsExecuted == 0) {
-            log.info("EventConductor {} schema is up to date (history in {}).", engine, historyTable);
+            log.info("EventConductor {} schema is up to date (history in {}, {}).", engine, historyTable, location);
         } else {
-            log.info("EventConductor {} schema migrated to {} ({} migration(s) applied, history in {}).",
-                    engine, result.targetSchemaVersion, result.migrationsExecuted, historyTable);
+            log.info("EventConductor {} schema migrated to {} ({} migration(s) applied, history in {}, {}).",
+                    engine, result.targetSchemaVersion, result.migrationsExecuted, historyTable, location);
+        }
+    }
+
+    /**
+     * MariaDB's default isolation is REPEATABLE READ, whose gap locks make the engine's concurrent claims
+     * ({@code FOR UPDATE SKIP LOCKED} on the outbox and the HTTP task queue) deadlock each other under
+     * load. PostgreSQL and Oracle default to READ COMMITTED, which is what the engine is written for.
+     */
+    private void warnUnlessReadCommitted(DataSource dataSource) {
+        try (var connection = dataSource.getConnection()) {
+            if (connection.getTransactionIsolation() != java.sql.Connection.TRANSACTION_READ_COMMITTED) {
+                log.warn("EventConductor on MariaDB needs READ COMMITTED transactions: concurrent claims deadlock under "
+                        + "REPEATABLE READ, MariaDB's default. Set spring.datasource.hikari.transaction-isolation="
+                        + "TRANSACTION_READ_COMMITTED (or transaction-isolation=READ-COMMITTED on the server).");
+            }
+        } catch (java.sql.SQLException e) {
+            log.debug("Could not read the transaction isolation", e);
+        }
+    }
+
+    /** The database a data source points at, as far as the choice of migrations goes. */
+    public enum Vendor {
+        /** PostgreSQL, H2, and anything not recognised: the migrations under {@code db/migration}. */
+        POSTGRESQL(null, null),
+        MARIADB("mariadb", "org.flywaydb.database.mysql.mariadb.MariaDBDatabaseType"),
+        ORACLE("oracle", "org.flywaydb.database.oracle.OracleDatabaseType");
+
+        private final String folder;
+        private final String flywaySupport;
+
+        Vendor(String folder, String flywaySupport) {
+            this.folder = folder;
+            this.flywaySupport = flywaySupport;
+        }
+
+        /** Reads the database from a connection of the data source. */
+        public static Vendor of(DataSource dataSource) {
+            try (var connection = dataSource.getConnection()) {
+                var meta = connection.getMetaData();
+                return of(meta.getDatabaseProductName(), meta.getDatabaseProductVersion());
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Could not read the database product from the data source", e);
+            }
+        }
+
+        /** From the JDBC product name and version ({@code DatabaseMetaData}). */
+        public static Vendor of(String product, String version) {
+            var name = product == null ? "" : product.toLowerCase(java.util.Locale.ROOT);
+            var v = version == null ? "" : version.toLowerCase(java.util.Locale.ROOT);
+            if (name.contains("mariadb") || (name.contains("mysql") && v.contains("mariadb"))) {
+                return MARIADB;
+            }
+            if (name.contains("mysql")) {
+                throw new IllegalStateException("MySQL is not supported by EventConductor's schema migrations: use "
+                        + "MariaDB, or set <engine>.schema.enabled=false (workflow.schema.enabled, forms.schema.enabled, "
+                        + "rules.schema.enabled) and own the schema yourself.");
+            }
+            if (name.contains("oracle")) {
+                return ORACLE;
+            }
+            return POSTGRESQL;
+        }
+
+        /** Where this database's migrations of the given (PostgreSQL) location are. */
+        public String location(String location) {
+            if (folder == null) {
+                return location;
+            }
+            var marker = "db/migration/";
+            var at = location.indexOf(marker);
+            if (at < 0) {
+                throw new IllegalArgumentException("Not an engine migration location: " + location);
+            }
+            return location.substring(0, at) + "db/vendor/" + folder + "/" + location.substring(at + marker.length());
+        }
+
+        void requireFlywaySupport(String engine) {
+            if (flywaySupport != null && !present(flywaySupport)) {
+                var module = this == MARIADB ? "flyway-mysql" : "flyway-database-oracle";
+                throw new IllegalStateException("The EventConductor " + engine + " schema needs Flyway's " + name()
+                        + " support on the classpath: add org.flywaydb:" + module + ".");
+            }
         }
     }
 }

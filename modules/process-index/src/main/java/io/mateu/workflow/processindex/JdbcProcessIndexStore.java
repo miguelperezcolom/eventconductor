@@ -70,10 +70,44 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
 
     private final DataSource dataSource;
     private final boolean atomicUpsert;
+    /** The listing's order and page, as the database writes them: {@code NULLS LAST} and {@code LIMIT} are not everyone's. */
+    private final PageSql pageSql;
 
     public JdbcProcessIndexStore(DataSource dataSource) {
         this.dataSource = dataSource;
         this.atomicUpsert = detectPostgres(dataSource);
+        this.pageSql = PageSql.of(dataSource);
+    }
+
+    /** Newest first, rows without a creation time last, then one page. */
+    enum PageSql {
+        /** PostgreSQL and H2. Binds the size, then the offset. */
+        STANDARD(" ORDER BY created DESC NULLS LAST LIMIT ? OFFSET ?", false),
+        /** MariaDB sorts NULL lowest, so DESC already leaves it last; it has no NULLS LAST. */
+        MARIADB(" ORDER BY created DESC LIMIT ? OFFSET ?", false),
+        /** Oracle has no LIMIT: the offset is bound first. */
+        ORACLE(" ORDER BY created DESC NULLS LAST OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", true);
+
+        final String clause;
+        final boolean offsetFirst;
+
+        PageSql(String clause, boolean offsetFirst) {
+            this.clause = clause;
+            this.offsetFirst = offsetFirst;
+        }
+
+        static PageSql of(DataSource dataSource) {
+            try (var connection = dataSource.getConnection()) {
+                var meta = connection.getMetaData();
+                var product = meta.getDatabaseProductName().toLowerCase();
+                if (product.contains("mariadb") || product.contains("mysql")) {
+                    return MARIADB;
+                }
+                return product.contains("oracle") ? ORACLE : STANDARD;
+            } catch (SQLException e) {
+                return STANDARD;
+            }
+        }
     }
 
     private static boolean detectPostgres(DataSource dataSource) {
@@ -334,7 +368,8 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
             params.add(CHILD_BUSINESS_KEY_PREFIX + "%");
         }
         if (pattern != null) {
-            where.append(" AND lower(coalesce(name,'') || ' ' || coalesce(business_key,'')) LIKE ?");
+            // Nested two-argument CONCAT, not ||: MariaDB reads || as OR, and Oracle's CONCAT takes two arguments.
+            where.append(" AND lower(CONCAT(CONCAT(coalesce(name,''), ' '), coalesce(business_key,''))) LIKE ?");
             params.add(pattern);
         }
         var conditions = SearchAttributeConditions.of(SearchAttributeConditions.Dialect.SQL,
@@ -355,10 +390,15 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
             var served = ServedPage.of(page, size, total);
             var found = new ArrayList<ProcessIndexRow>();
             try (var statement = connection.prepareStatement("SELECT " + COLUMNS + " FROM process_index"
-                    + filter + " ORDER BY created DESC NULLS LAST LIMIT ? OFFSET ?")) {
+                    + filter + pageSql.clause)) {
                 var i = bindParams(statement, params) + 1;
-                statement.setInt(i++, served.size());
-                statement.setLong(i, served.offset());
+                if (pageSql.offsetFirst) {
+                    statement.setLong(i++, served.offset());
+                    statement.setInt(i, served.size());
+                } else {
+                    statement.setInt(i++, served.size());
+                    statement.setLong(i, served.offset());
+                }
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) {
                         found.add(readRow(rows));

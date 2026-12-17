@@ -79,11 +79,14 @@ abstract class TaskInboxQueryContract {
         save(task("t-done").status(FormExecutionStatus.COMPLETED).userId("alice").priority(30)
                 .dueDate(NOW.minusDays(3)).createdAt(NOW.minusHours(3)).restricted(false).build());
         // A task from before assignment existed: every new column null.
-        new JdbcTemplate(dataSource).update("""
+        // "values" is reserved: quoted the way this database quotes (MariaDB with backticks).
+        var jdbc = new JdbcTemplate(dataSource);
+        var quote = jdbc.execute((java.sql.Connection c) -> c.getMetaData().getIdentifierQuoteString());
+        jdbc.update("""
                 insert into form_execution_entity (id, form_id, process_id, step_id, step_execution_id, variables,
-                    "values", status, user_id, user_group)
+                    %svalues%s, status, user_id, user_group)
                 values ('t-legacy', 'approve', 'p-9', 's1', 'se-t-legacy', '[]', '[]', 'PENDING', null, null)
-                """);
+                """.formatted(quote, quote));
         memory.save(task("t-legacy").formId("approve").processId("p-9").build());
     }
 
