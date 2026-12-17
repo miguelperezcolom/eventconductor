@@ -58,6 +58,11 @@ final class OracleTestDatabase {
 
     /** A new, empty schema (no tables), behind a small Hikari pool. */
     static HikariDataSource freshDatabase() {
+        return freshDatabase(true);
+    }
+
+    /** {@link #freshDatabase()}, with or without the DBMS_LOCK grant a DBA has to give. */
+    static HikariDataSource freshDatabase(boolean lockGrant) {
         var c = container();
         var name = "T" + USERS.incrementAndGet();
         var sys = new Properties();
@@ -67,7 +72,9 @@ final class OracleTestDatabase {
         try (var con = DriverManager.getConnection(c.getJdbcUrl(), sys); var statement = con.createStatement()) {
             statement.execute("CREATE USER " + name + " IDENTIFIED BY secret QUOTA UNLIMITED ON USERS");
             statement.execute("GRANT CREATE SESSION, CREATE TABLE TO " + name);
-            statement.execute("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + name);
+            if (lockGrant) {
+                statement.execute("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + name);
+            }
         } catch (Exception e) {
             throw new IllegalStateException("Could not create test schema " + name, e);
         }
