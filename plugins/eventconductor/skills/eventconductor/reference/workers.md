@@ -33,6 +33,7 @@ public class SendGreeting implements TaskHandler<SendGreeting.In, SendGreeting.O
         // idempotency key: ctx.taskExecutionId() is stable across redeliveries and retries
         // who the process runs for: ctx.initiator() (subject, roles, scopes, allowed claims), null when none
         // the task is the engine's: eventconductor.worker.task-assertions.mode=enforce checks its signed assertion first
+        // as the user, from any worker: ctx.tokenFor("orders-api") / Python task.token_for(...) / POST /workflow/api/workers/token-exchange {assertion,audience,scopes}
         return new Out(java.time.Instant.now().toString());
     }
 }

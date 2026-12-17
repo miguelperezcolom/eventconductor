@@ -67,6 +67,12 @@ public class SecurityContextConfiguration {
     }
 
     @Bean
+    io.mateu.workflow.application.out.EventIdentities eventIdentities(InboundAuthenticity inbound,
+            @Value("${workflow.events.trusted-authcontext-sources:}") List<String> trustedSources) {
+        return new VerifiedEventIdentities(inbound.verifier(), trustedSources);
+    }
+
+    @Bean
     EngineSigning engineSigning(ProducerSigningAutoConfiguration.ProducerSigningInstaller installer,
                                 InboundAuthenticity inbound, SigningKeys keys,
                                 ProducerSigningAutoConfiguration.SigningProperties signing,

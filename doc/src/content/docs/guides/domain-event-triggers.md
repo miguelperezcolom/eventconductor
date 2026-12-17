@@ -125,6 +125,14 @@ The default correlation key is the record key: a `PUBLISH_EVENT` keyed by the bo
 
 Like any message, an event that arrives before the step waits is **not buffered**: it correlates with nothing. It leaves no receipt either, so a redelivery by the producer once the step waits is correlated as usual.
 
+## Who a triggered process runs for
+
+A process a trigger starts is started by the engine (`system`: flow-authorization requirements do not stop it).
+It runs **for** the identity in the event's CloudEvents authcontext (`authtype`, `authid`) only when that can be
+believed — an `ecauth` signature from a registered producer, or a source listed in
+`workflow.events.trusted-authcontext-sources` — and then that identity is its initiator ("Started by", the
+`startedBy` filter, `TaskContext.initiator()`, tokens on behalf of the initiator). Otherwise it runs as `system`.
+
 ## Each event is used once
 
 The same event — the same CloudEvents `source` and `id` — **never starts two processes through one trigger, and is never correlated twice** (not even into a later wait of the same process on the same message), however often it is delivered and through whichever channel:

@@ -642,5 +642,37 @@ It throws `TaskTokens.NoInitiatorException` when the process runs for no user, a
 `TokenExchanger.TokenExchangeException` when the identity provider refuses. Tokens are cached in memory until
 shortly before they expire and never stored. The identity provider's side is in
 [Security defaults › Tokens on behalf of the initiator](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange).
-A Python worker gets `Task.initiator_token` for its own exchange.
+
+### From a remote or non-Java worker
+
+The same works for any worker that talks to the engine over HTTP, so an agent or tool-calling worker can call
+other services as the process's user:
+
+- **Java over `worker-remote`**: `ctx.tokenFor(...)` as above. With `mode=engine` the worker calls the engine it
+  already talks to (`eventconductor.worker.token-exchange.engine-url` defaults to the remote worker's engine URL,
+  `api-key` to its credential).
+- **Python**: `task.token_for("orders-api", "orders:read")`. The engine does the exchange, and the call raises
+  `NoInitiatorError` (final) when the process runs for no user. For a worker's own direct exchange, read
+  `Task.initiator_token`.
+- **Any language**: the task you leased carries `assertion` (and `initiator`). Send it back to the engine:
+
+```http
+POST /workflow/api/workers/token-exchange
+X-Api-Key: <worker credential>
+Content-Type: application/json
+
+{"assertion": "<task.assertion>", "audience": "orders-api", "scopes": ["orders:read"]}
+```
+
+The answer is `{"accessToken": "...", "expiresIn": 300}`. A refusal is `application/problem+json`, and its `code`
+is one of these:
+
+- `NO_INITIATOR` (422): the process runs for no user, so fail the task as final.
+- `AUDIENCE_NOT_ALLOWED` (403): `workflow.security.token-exchange.allowed-audiences` does not list the audience.
+- `TASK_ASSERTION_INVALID` (401).
+- `TOKEN_EXCHANGE_FAILED` (502): the identity provider refused or could not be reached.
+
+The engine needs `workflow.security.token-exchange.*` set, and it must sign tasks
+(`workflow.security.task-assertions.enabled`, on by default). Keep tokens in memory only, until shortly before
+`expiresIn` runs out.
 

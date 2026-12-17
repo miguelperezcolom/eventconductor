@@ -78,6 +78,19 @@ public final class CloudEventMessages {
         attributes.put("time", event.time());
         attributes.put("processid", event.processId());
         attributes.put("stepid", event.stepId());
+        if (event.authType() != null) {
+            attributes.put(io.mateu.workflow.security.signing.EventAuthContext.TYPE, event.authType());
+            attributes.put(io.mateu.workflow.security.signing.EventAuthContext.ID, event.authId());
+        }
+        // Signed when this application signs (workflow.security.signing.enabled): a consumer may then believe the
+        // authcontext. Unsigned, it is a claim.
+        var signature = io.mateu.workflow.security.signing.EventAuthContext.sign(
+                io.mateu.workflow.security.signing.EventAuthContext.signed(event.eventId(), attributes.get("source"),
+                        event.eventType(), attributes.get("subject"), event.authType(), event.authId(), event.data()),
+                io.mateu.workflow.security.signing.EventAuthContext.initiatorOf(event.authType(), event.authId()));
+        if (signature != null) {
+            attributes.put(io.mateu.workflow.security.signing.EventAuthContext.SIGNATURE, signature);
+        }
         return attributes;
     }
 

@@ -79,3 +79,16 @@ The suite runs against an in-process fake of the engine's worker API. `tests/tes
 runs against a real engine when `EC_ENGINE_URL` (and `EC_API_KEY`, `EC_TOPIC`) are set.
 
 Not published to PyPI yet: install from this directory (`pip install ./sdks/python/eventconductor-worker`).
+
+## Calling another service as the process's user
+
+```python
+@worker.task("fetch-orders")
+def fetch_orders(task):
+    token = task.token_for("orders-api", "orders:read")   # RFC 8693, through the engine
+    ...
+```
+
+The engine checks the task's `assertion` and exchanges its initiator for a token (`workflow.security.token-exchange.*`
+on the engine). `NoInitiatorError` (final) when the process runs for no user. Tokens are kept in memory until shortly
+before they expire.
