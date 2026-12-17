@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A step group undoes its steps newest first even when two finished at the same instant.** The group's recovery ordered its compensations by when each step finished, with no tie-break, so two steps that finished at the same instant (the workflow-test kit's frozen clock, or a coarse clock) were undone in definition order — the earlier step first. They are now tie-broken by definition order, the later step first, as a whole-process rollback already did.
 
+### Security
+
+- **A documented secure development lifecycle.** A new docs page, *Secure development lifecycle*, sets out the security requirements for a change, a STRIDE threat model of the engine, REST API, workers, consoles, MCP, forms, connectors and webhooks (each threat with its mitigation in the code, or marked open), the review checklist for security-sensitive pull requests (also in the pull request template), the checks CI runs and the release checklist. `SECURITY.md` now states response targets: a fixed release within 7 days for critical, 30 for high and 90 for medium issues. Every pull request now runs a dependency review, which refuses new dependencies with high or critical vulnerabilities or a licence outside the allow-list. An OpenSSF Scorecard runs weekly, and its badge is in the README.
+
 ## [2.52.0] - 2026-12-17
 
 ### Added
