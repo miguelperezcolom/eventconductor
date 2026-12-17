@@ -69,6 +69,16 @@ class ClasspathDefinitionSuffixesTest {
                         + "{\"id\":\"start\",\"type\":\"START\",\"name\":\"Start\"},"
                         + "{\"id\":\"end\",\"type\":\"END\",\"name\":\"End\",\"preconditionStepId\":\"start\"}]}");
         Files.writeString(workflows.resolve("notes.md"), "not a definition");
+        Files.writeString(workflows.resolve("payroll.ec.yaml"), """
+                id: payroll
+                name: payroll
+                version: 1
+                requiredScopes: [payroll:start]
+                requiredRoles: [payroll-admins]
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: end, type: END, name: End, preconditionStepId: start }
+                """);
     }
 
     private <T> T onThisClasspath(Callable<T> action) throws Exception {
@@ -89,7 +99,7 @@ class ClasspathDefinitionSuffixesTest {
         var repository = onThisClasspath(() -> new ClasspathWorkflowDefinitionRepository(resolver));
 
         assertThat(repository.findAll()).extracting(WorkflowDefinition::id).containsExactlyInAnyOrder(
-                "plain", "order", "invoice", "refund", "payment", "ec-yaml", "ec-json");
+                "plain", "order", "invoice", "refund", "payment", "ec-yaml", "ec-json", "payroll");
     }
 
     @Test
@@ -106,6 +116,51 @@ class ClasspathDefinitionSuffixesTest {
         verify(repository, atLeast(0)).save(saved.capture());
         // containsExactlyInAnyOrder also proves nothing was saved twice by overlapping patterns.
         assertThat(saved.getAllValues()).extracting(WorkflowDefinition::id).containsExactlyInAnyOrder(
-                "plain", "order", "invoice", "refund", "payment", "ec-yaml", "ec-json");
+                "plain", "order", "invoice", "refund", "payment", "ec-yaml", "ec-json", "payroll");
+    }
+
+    /** Both classpath loaders rebuild each definition, and both used to drop requiredScopes/requiredRoles. */
+    @Test
+    void bothLoadersKeepTheFlowAuthorizationRequirements() throws Exception {
+        var memory = onThisClasspath(() -> new ClasspathWorkflowDefinitionRepository(resolver));
+        assertThat(memory.findById("payroll")).hasValueSatisfying(definition -> {
+            assertThat(definition.requiredScopes()).containsExactly("payroll:start");
+            assertThat(definition.requiredRoles()).containsExactly("payroll-admins");
+        });
+
+        var repository = mock(WorkflowDefinitionRepository.class);
+        var importer = new ClasspathWorkflowDefinitionImporter(repository, validator, resolver);
+        onThisClasspath(() -> {
+            importer.importDefinitions();
+            return null;
+        });
+        var saved = ArgumentCaptor.forClass(WorkflowDefinition.class);
+        verify(repository, atLeast(0)).save(saved.capture());
+        assertThat(saved.getAllValues()).filteredOn(d -> "payroll".equals(d.id())).singleElement()
+                .satisfies(definition -> assertThat(definition.requiredRoles()).containsExactly("payroll-admins"));
+    }
+
+    /** A definition stored open by an import before the fix gets its file's requirements back on the next boot. */
+    @Test
+    void theJpaImporterRestoresRequirementsAnEarlierImportLost() throws Exception {
+        var repository = mock(WorkflowDefinitionRepository.class);
+        var storedOpen = new WorkflowDefinition("payroll", "payroll", 1, null, false, 0, false, null, 0, java.util.List.of(
+                new io.mateu.workflow.domain.aggregates.Step("start", "payroll", io.mateu.workflow.domain.aggregates.StepType.START,
+                        "Start", null, null, null, null, false, null, null, null, null, null, 0, null, null, null, null,
+                        0, 0, false, null, 0, null)));
+        org.mockito.Mockito.when(repository.findById(org.mockito.ArgumentMatchers.anyString())).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.when(repository.findById("payroll")).thenReturn(java.util.Optional.of(storedOpen));
+        var importer = new ClasspathWorkflowDefinitionImporter(repository, validator, resolver);
+        onThisClasspath(() -> {
+            importer.importDefinitions();
+            return null;
+        });
+
+        var saved = ArgumentCaptor.forClass(WorkflowDefinition.class);
+        verify(repository, atLeast(0)).save(saved.capture());
+        assertThat(saved.getAllValues()).filteredOn(d -> "payroll".equals(d.id())).singleElement().satisfies(d -> {
+            assertThat(d.requiredRoles()).containsExactly("payroll-admins");
+            assertThat(d.requiredScopes()).containsExactly("payroll:start");
+        });
     }
 }

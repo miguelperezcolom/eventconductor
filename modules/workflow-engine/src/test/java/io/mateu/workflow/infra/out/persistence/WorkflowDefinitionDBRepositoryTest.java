@@ -131,4 +131,72 @@ class WorkflowDefinitionDBRepositoryTest {
             assertThat(loaded.name()).isEqualTo("Order");
         });
     }
+
+    // --- flow authorization: requiredScopes / requiredRoles (V66) -------------------------------------------
+
+    @Test
+    void requiredScopesAndRolesSurviveTheRoundTrip() {
+        var restricted = definition().withRequirements(List.of("payroll:start"), List.of("payroll-admins"));
+
+        var entity = savedEntity(restricted);
+        when(entities.findById("wf-1")).thenReturn(Optional.of(entity));
+
+        assertThat(repository.findById("wf-1")).hasValueSatisfying(loaded -> {
+            assertThat(loaded.requiredScopes()).containsExactly("payroll:start");
+            assertThat(loaded.requiredRoles()).containsExactly("payroll-admins");
+        });
+    }
+
+    @Test
+    void anOpenDefinitionIsStoredAsEmptyListsNotAsUnknown() {
+        var entity = savedEntity(definition());
+
+        // Written as [] so a row stored since V66 is never mistaken for one from before it.
+        assertThat(entity.getRequiredScopesJson()).isNotNull();
+        assertThat(entity.getRequiredRolesJson()).isNotNull();
+        when(entities.findById("wf-1")).thenReturn(Optional.of(entity));
+        assertThat(repository.findById("wf-1")).hasValueSatisfying(loaded -> {
+            assertThat(loaded.requiredScopes()).isEmpty();
+            assertThat(loaded.requiredRoles()).isEmpty();
+        });
+    }
+
+    @Test
+    void aRowStoredBeforeV66TakesItsRequirementsFromItsLatestVersion() {
+        var entity = savedEntity(definition());
+        entity.setRequiredScopesJson(null);
+        entity.setRequiredRolesJson(null);
+        var versions = mock(WorkflowDefinitionVersionEntityRepository.class);
+        var version = new WorkflowDefinitionVersionEntity();
+        version.setSnapshotJson(io.mateu.core.infra.JsonSerializer.toJson(
+                definition().withRequirements(List.of(), List.of("payroll-admins"))));
+        when(versions.findTopByDefinitionIdOrderByVersionDesc("wf-1")).thenReturn(Optional.of(version));
+        repository.setVersionRepository(versions);
+        when(entities.findById("wf-1")).thenReturn(Optional.of(entity));
+
+        assertThat(repository.findById("wf-1")).hasValueSatisfying(loaded ->
+                assertThat(loaded.requiredRoles()).containsExactly("payroll-admins"));
+    }
+
+    /**
+     * The guard against the next lost component: a definition with every optional component set comes back
+     * from the row equal to what was saved. requiredScopes/requiredRoles were missing from the row from the
+     * day flow authorization shipped, and nothing noticed, because no test compared the whole record.
+     */
+    @Test
+    void everyComponentSurvivesTheRoundTrip() {
+        var full = definition()
+                .withRequirements(List.of("orders:start"), List.of("ops"))
+                .withMaxSteps(50)
+                .withLayout(Map.of("start", new NodePosition(10, 20)))
+                .withTags(List.of("billing"))
+                .withBusinessKeyPolicy("allowAfterFinished")
+                .withNamespace("billing");
+
+        var entity = savedEntity(full);
+        when(entities.findById("wf-1")).thenReturn(Optional.of(entity));
+
+        assertThat(repository.findById("wf-1")).hasValueSatisfying(loaded ->
+                assertThat(loaded).usingRecursiveComparison().isEqualTo(full));
+    }
 }
