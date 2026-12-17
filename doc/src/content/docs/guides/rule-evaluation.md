@@ -97,7 +97,7 @@ See `testbench/rules-embedded-mvc` for the complete embedded example, and `testb
 
 | Property | Default | Description |
 |---|---|---|
-| `rules.persistence` | `memory` | Catalog storage: `memory` or `jpa` (rule-engine). |
+| `rules.persistence` | `memory` | Catalog storage: `memory`, `jpa` or `mongo` (rule-engine). |
 | `rules.source` | `local` | Runtime source: `local`, `classpath`, `rest`, `grpc`. |
 | `rules.catalog.url` | — | Catalog base URL for `rest`. |
 | `rules.catalog.grpc-target` | — | Catalog `host:port` for `grpc`. |

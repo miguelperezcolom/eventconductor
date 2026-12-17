@@ -596,6 +596,13 @@ paths:
         required: false
         schema:
           type: string
+      - description: Only processes started by this subject (exact; the initiator's
+          subject). A sub-process counts as started by whoever started its parent.
+        in: query
+        name: startedBy
+        required: false
+        schema:
+          type: string
       - description: "Search-attribute conditions joined by AND: customerId = \"C-9\"\
           \ AND amount > 100 (operators =, >, >=, <, <=). ANDed with every attr.<name>\
           \ parameter."
@@ -2566,6 +2573,11 @@ components:
     ActivatedTask:
       type: object
       properties:
+        assertion:
+          type: string
+          description: "The engine's signature over this task (a compact JWS, verifiable\
+            \ with /workflow/.well-known/jwks.json); absent when task assertions are\
+            \ off"
         attempt:
           type: integer
           format: int32
@@ -2576,6 +2588,13 @@ components:
           format: int32
         id:
           type: string
+        initiator:
+          $ref: "#/components/schemas/Initiator"
+        initiatorToken:
+          type: string
+          description: "The engine's signed statement of who the process runs for,\
+            \ to exchange for a token on their behalf (RFC 8693); only for a user\
+            \ initiator, with workflow.security.initiator-tokens.enabled"
         leaseToken:
           type: string
         processId:
@@ -3198,6 +3217,34 @@ components:
         truncated:
           type: boolean
           description: Whether the incident view was truncated (workflow.incidents.scan-limit).
+    Initiator:
+      type: object
+      description: Who a process runs for (see the security-defaults guide).
+      properties:
+        claims:
+          type: object
+          additionalProperties:
+            type: string
+          description: The caller's claims workflow.security.context.claims allows;
+            empty by default.
+        roles:
+          type: array
+          description: The roles the caller held when the process was created.
+          items:
+            type: string
+        scopes:
+          type: array
+          description: The scopes the caller held when the process was created.
+          items:
+            type: string
+        subject:
+          type: string
+          description: The caller's stable id; "system" for the system identity.
+        type:
+          type: string
+          description: "user (a caller identified at the door), system (the engine\
+            \ itself: a cron start) or service (a machine identity the engine verified:\
+            \ a signed webhook, a trusted event source)."
     InjectRequest:
       type: object
       properties:
@@ -3438,6 +3485,11 @@ components:
           type: string
         id:
           type: string
+        initiator:
+          $ref: "#/components/schemas/Initiator"
+          description: "Who the process runs for: captured from the caller that started\
+            \ it, inherited by sub-processes and later runs. An identity, never a\
+            \ token. Null when none was captured."
         name:
           type: string
           description: The definition's name.

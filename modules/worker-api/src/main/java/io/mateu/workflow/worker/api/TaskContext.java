@@ -91,6 +91,34 @@ public interface TaskContext {
     }
 
     /**
+     * Who the process this task belongs to runs for: the identity of whoever started it (inherited by
+     * sub-processes), with the roles, scopes and allowed claims it held then. Null when the process has none:
+     * one started before initiators were kept, or by a caller nothing identified. An identity, never a token.
+     *
+     * <p>Use it to authorize, audit or personalise by user. Before you trust it from a worker outside the
+     * engine's process, turn on task verification: see the security-defaults guide.
+     */
+    default io.mateu.workflow.security.Initiator initiator() {
+        return null;
+    }
+
+    /**
+     * An access token for {@code audience} on behalf of the user this task's process runs for: an OAuth 2.0 token
+     * exchange (RFC 8693) of the engine's signed statement of who that is, done by this worker with its own client
+     * ({@code eventconductor.worker.token-exchange.mode=direct}) or by the engine ({@code mode=engine}). Cached in
+     * memory until shortly before it expires; never stored. Call it when you need it, not before.
+     *
+     * @param scopes the scopes to ask for; none for the audience's defaults
+     * @throws TaskTokens.NoInitiatorException when the process runs for no user (none, the system or a service)
+     * @throws IllegalStateException           when this worker has no token exchange configured
+     * @throws io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException when the identity provider
+     *                                         (or the engine) refused
+     */
+    default String tokenFor(String audience, String... scopes) {
+        throw new UnsupportedOperationException("This context gets no tokens");
+    }
+
+    /**
      * The W3C trace context the engine dispatched this task in, or null when it sent none. The
      * handler already runs inside it when the worker has a tracing bridge; this is for handing it
      * on by hand — to a call no instrumentation covers, or to a process this task starts.

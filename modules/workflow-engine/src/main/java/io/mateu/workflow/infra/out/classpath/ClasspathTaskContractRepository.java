@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * test paths run on. The JPA implementation is what a deployed engine uses.
  */
 @Service
-@io.mateu.workflow.infra.config.ConditionalOnMemoryOrMongo
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
 @Slf4j
 public class ClasspathTaskContractRepository implements TaskContractRepository {
 

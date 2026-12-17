@@ -86,6 +86,9 @@ and `namespace` (filter + optional isolation, `workflow.security.namespaces.enab
 | endless / very long process | `CONTINUE_AS_NEW` + `businessKeyPolicy` |
 | find processes by business data | `searchAttributes` + `query=` |
 | separate teams/tenants (filter + optional isolation) | `namespace:` on the definition; `workflow.security.namespaces.enabled` + role/scope `namespace:<name>` |
+| authenticate inbound commands (REST token, Kafka producers) | `workflow.security.jwt.issuer-uri` (engine verifies tokens, 401 when invalid); `workflow.security.inbound.mode=warn→enforce` + `producers.<name>.*`; `workflow.security.signing.enabled` on producers — see reference/security.md |
+| call another service as the process's user | `ctx.tokenFor("orders-api", "orders:read")` or `HTTP_CALL auth: {type: on-behalf-of, audience}` (token exchange, RFC 8693) — see reference/security.md |
+| know who a process runs for (in a handler, a listing) | `TaskContext.initiator()` (subject, roles, scopes, allowed claims; null when none); `startedBy=` filter; `workflow.security.context.claims` allow-lists claims; never a token |
 | delete finished processes | `retention` |
 | protect PII | `sensitiveVariables` + `workflow.encryption.keys.*` |
 

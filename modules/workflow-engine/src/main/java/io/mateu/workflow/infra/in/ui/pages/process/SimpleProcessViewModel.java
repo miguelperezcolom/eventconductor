@@ -155,6 +155,13 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Label("Continued as run")
     String continuedAs;
 
+    /**
+     * Who the process runs for — its initiator: the subject, what kind of identity it is and the roles it held
+     * when the process was created. Hidden for a process with none (created before initiators were kept).
+     */
+    @Label("Started by")
+    String startedBy;
+
     /** Raw domain status, kept for the pause/resume toolbar visibility rules (the badge shows {@link #status}). */
     @Hidden
     ProcessStatus processStatus;
@@ -192,7 +199,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * {@code updates}, the Reply tab through {@code replyOutcome}) or a header field. Each can appear
      * mid-run, so each is part of {@link #toolbar}.
      */
-    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs",
+    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs", "startedBy",
             "replyOutcome", "updates", "operations", "aiUsage");
 
     // Explicit tab names: since mateu 379440d83 consecutive @Tab annotations with the SAME
@@ -349,6 +356,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         this.variables = io.mateu.workflow.application.services.SensitiveVariableMasking.variables(process).stream().map(variable -> new Variable(variable.name(), variable.value())).toList();
         this.continuedFrom = process.getContinuedFromProcessId();
         this.continuedAs = process.getContinuedAsProcessId();
+        this.startedBy = startedBy(process.getInitiator(), process.getInitiatingActor());
         if (this.continuedAs != null) {
             // COMPLETED, handed over: say so on the badge rather than as a plain completion.
             this.status = new Status(StatusType.SUCCESS, "Continued as new");
@@ -964,6 +972,24 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return new Status(statusType, toUpperCaseFirst(status.name()));
     }
 
+    /** «alice (user · roles: agent, admin)», «system», or the bare subject of a process from before initiators. */
+    static String startedBy(io.mateu.workflow.security.Initiator initiator, String initiatingActor) {
+        if (initiator == null) {
+            return initiatingActor;
+        }
+        if (initiator.isSystem()) {
+            return "system";
+        }
+        var detail = new StringBuilder(initiator.type());
+        if (!initiator.roles().isEmpty()) {
+            detail.append(" · roles: ").append(String.join(", ", initiator.roles()));
+        }
+        if (!initiator.scopes().isEmpty()) {
+            detail.append(" · scopes: ").append(String.join(", ", initiator.scopes()));
+        }
+        return initiator.subject() + " (" + detail + ")";
+    }
+
     @Override
     public boolean isHidden(String memberName, HttpRequest httpRequest) {
         if ("invocation".equals(memberName)) {
@@ -974,6 +1000,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         }
         if ("continuedAs".equals(memberName)) {
             return continuedAs == null;
+        }
+        if ("startedBy".equals(memberName)) {
+            return startedBy == null;
         }
         if (memberName != null && memberName.startsWith("repl")) {
             // The whole Reply tab: nothing to show until the process has answered.

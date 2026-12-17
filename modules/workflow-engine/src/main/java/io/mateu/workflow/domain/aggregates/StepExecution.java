@@ -254,6 +254,29 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      */
     private String itemLabel;
 
+    /**
+     * Who did this step when it was a person, not a worker: {@code user:<subject>} for whoever completed a human
+     * task. Audit only — the process's initiator is who the process runs for; this is who did this step. An
+     * operator's manual operations are audited in the process log ({@code OperatorAudit}). Null otherwise.
+     */
+    private String actor;
+
+    /** Source compatibility for the constructor shape before {@code actor}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson, String itemLabel) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, itemLabel, null);
+    }
+
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
     public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
@@ -1136,6 +1159,13 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * activation does). A redelivery to another worker replaces it; a retry or a rerun clears it.
      * Blank is ignored: the holder stays what it was.
      */
+    /** Records the person who did this step (see {@link #actor}); null or blank changes nothing. */
+    public void recordActor(String actor) {
+        if (actor != null && !actor.isBlank()) {
+            this.actor = actor;
+        }
+    }
+
     public void assignWorker(String workerId) {
         if (workerId != null && !workerId.isBlank()) {
             this.workerId = workerId;

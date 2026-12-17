@@ -42,9 +42,24 @@ Answer `200`, possibly with no tasks when the wait ran out:
     "attempt": 1,                      // echo it on every reply
     "delivery": 1,                     // how many times it was handed out; > 1 = redelivered
     "leaseToken": "c0d3…",             // present it on heartbeats
-    "deadline": "2026-10-18T10:01:00Z" // when the lease expires
+    "deadline": "2026-10-18T10:01:00Z", // when the lease expires
+    "initiator": {                     // who the process runs for; absent when it has none
+      "type": "user", "subject": "ana", "roles": ["agent"], "scopes": [], "claims": {"tenant": "acme"}
+    },
+    "assertion": "eyJraWQiOi…",        // the engine's signature over this task, signed at the lease
+    "initiatorToken": "eyJraWQiOi…"    // who the process runs for, to exchange for a token; with initiator-tokens enabled
 } ] }
 ```
+
+`POST /workflow/api/workers/token-exchange` `{assertion, audience, scopes}` → `{accessToken, expiresIn}`: the engine
+gets a token for `audience` on behalf of the user the presented task runs for (`workflow.security.token-exchange.*`).
+401 the assertion does not verify, 403 the audience is not allowed, 422 `NO_INITIATOR`, 502 the identity provider
+refused. Same credentials as the rest of this API.
+
+`assertion` is a compact JWS the engine signs when it leases the task (`workflow.security.task-assertions.enabled`,
+on by default): verify it against `GET /workflow/.well-known/jwks.json` to know the task is one the engine
+dispatched, for your topic, unchanged. Its claims and the check are in
+[Workers › Is this task real?](/guides/workers/#is-this-task-real).
 
 Variables are the engine's strings; a structured value is its JSON text.
 

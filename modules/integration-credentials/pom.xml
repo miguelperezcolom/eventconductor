@@ -27,6 +27,17 @@
     </properties>
 
     <dependencies>
+        <!-- workflow.credentials.persistence=mongo: the application adds spring-boot-starter-data-mongodb itself. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-mongodb</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-mongodb</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>workflow-engine</artifactId>

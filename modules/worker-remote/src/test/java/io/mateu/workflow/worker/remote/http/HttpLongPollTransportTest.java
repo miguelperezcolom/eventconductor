@@ -394,4 +394,46 @@ class HttpLongPollTransportTest {
                 .isInstanceOf(RemoteTransportException.class)
                 .satisfies(e -> assertThat(((RemoteTransportException) e).retryable()).isTrue());
     }
+
+    @org.junit.jupiter.api.Test
+    void aTaskCarriesTheInitiatorTheEngineSentAndNoneWhenItSentNone() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var withOne = HttpLongPollTransport.toTask(json.readTree("""
+                {"id":"t1","processId":"p1","attempt":1,"delivery":1,
+                 "initiator":{"type":"user","subject":"ana","roles":["agent"],"claims":{"tenant":"acme"}}}"""));
+        var without = HttpLongPollTransport.toTask(json.readTree("{\"id\":\"t2\"}"));
+
+        org.assertj.core.api.Assertions.assertThat(withOne.initiator().subject()).isEqualTo("ana");
+        org.assertj.core.api.Assertions.assertThat(withOne.toRequested().initiator().claims())
+                .containsEntry("tenant", "acme");
+        org.assertj.core.api.Assertions.assertThat(without.initiator()).isNull();
+    }
+
+    @org.junit.jupiter.api.Test
+    void aTaskSignedAtTheLeaseVerifiesAsTheWorkerReceivedIt() throws Exception {
+        var keys = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var engineSide = new io.mateu.workflow.dtos.events.integration.TaskExecutionRequested("t1", "p1", "invoice",
+                "charge", "charge", java.util.List.of(new io.mateu.workflow.dtos.Variable("b", "2"),
+                new io.mateu.workflow.dtos.Variable("a", "1")), 1)
+                .withInitiator(new io.mateu.workflow.security.Initiator("user", "ana", java.util.List.of("agent"), null, null));
+        var assertion = io.mateu.workflow.security.signing.TaskAssertion.sign(keys, "eventconductor", "payments",
+                engineSide, java.time.Duration.ofMinutes(5));
+        var task = HttpLongPollTransport.toTask(new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {"id":"t1","processId":"p1","workflowDefinitionId":"invoice","stepId":"charge","taskId":"charge",
+                 "topic":"payments","variables":{"a":"1","b":"2"},"attempt":1,"delivery":1,
+                 "initiator":{"type":"user","subject":"ana","roles":["agent"]},"assertion":"%s"}""".formatted(assertion)));
+
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, keys::publicJwks, "eventconductor",
+                java.util.List.of("payments"), null, null);
+        org.assertj.core.api.Assertions.assertThat(verifier.verify(task.toRequested()).valid()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(io.mateu.workflow.worker.remote.RemoteWorkers.engineJwks(properties("http://engine:8080/")))
+                .isEqualTo("http://engine:8080/workflow/.well-known/jwks.json");
+    }
+
+    private static io.mateu.workflow.worker.remote.RemoteWorkerProperties properties(String url) {
+        var properties = new io.mateu.workflow.worker.remote.RemoteWorkerProperties();
+        properties.setUrl(url);
+        return properties;
+    }
 }

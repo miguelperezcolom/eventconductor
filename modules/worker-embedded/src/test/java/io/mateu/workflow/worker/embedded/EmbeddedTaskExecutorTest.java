@@ -33,7 +33,7 @@ class EmbeddedTaskExecutorTest {
         var registry = new TaskRegistry(List.of(
                 new TaskRegistration<>("place-order", 1, "t", In.class, Out.class, handler)));
         var dispatcher = config.taskDispatcher(registry, sink, config.embeddedCancellations(),
-                new WorkerProperties());
+                new WorkerProperties(), provider(null), provider(null), provider(null));
         return config.dispatchingTaskExecutor(dispatcher);
     }
 

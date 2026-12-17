@@ -130,7 +130,40 @@ public class WorkerApiController {
      */
     public record ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
                                 String topic, Map<String, String> variables, Integer attempt, int delivery,
-                                String leaseToken, String deadline) {
+                                String leaseToken, String deadline,
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                io.mateu.workflow.security.Initiator initiator,
+                                @io.swagger.v3.oas.annotations.media.Schema(description = "The engine's signature over this task (a compact JWS, verifiable with /workflow/.well-known/jwks.json); absent when task assertions are off")
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String assertion,
+                                @io.swagger.v3.oas.annotations.media.Schema(description = "The engine's signed statement of who the process runs for, to exchange for a token on their behalf (RFC 8693); only for a user initiator, with workflow.security.initiator-tokens.enabled")
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String initiatorToken) {
+
+        /** The shape before initiator tokens: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline, io.mateu.workflow.security.Initiator initiator,
+                             String assertion) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, initiator, assertion, null);
+        }
+
+        /** The shape before task assertions: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline, io.mateu.workflow.security.Initiator initiator) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, initiator, null, null);
+        }
+
+        /** The shape before initiators: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, null);
+        }
     }
 
     public record Activation(List<ActivatedTask> tasks) {
@@ -401,7 +434,7 @@ public class WorkerApiController {
         task.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
         return new ActivatedTask(task.id(), task.processId(), task.workflowDefinitionId(), task.stepId(), task.taskId(),
                 task.topic(), variables, task.attempt(), task.deliveries(), task.leaseToken(),
-                instant(task.leaseUntil()));
+                instant(task.leaseUntil()), task.initiator(), task.assertion(), task.initiatorToken());
     }
 
     /** The service's clock is UTC: a lease expiry as an ISO-8601 instant. */

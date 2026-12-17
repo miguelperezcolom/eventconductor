@@ -72,6 +72,14 @@ public final class RemoteWorkers {
         private TaskTracing tracing = TaskTracing.NOOP;
         private WorkerVariableEncryption encryption = WorkerVariableEncryption.NONE;
         private UnaryOperator<TaskReplySink> replySink = UnaryOperator.identity();
+        private io.mateu.workflow.security.signing.TaskAssertionVerifier assertions;
+        private io.mateu.workflow.worker.api.TaskTokens tokens;
+
+        /** Where TaskContext.tokenFor gets tokens (null: none). */
+        public Builder tokens(io.mateu.workflow.worker.api.TaskTokens tokens) {
+            this.tokens = tokens;
+            return this;
+        }
 
         private Builder() {
         }
@@ -121,6 +129,12 @@ public final class RemoteWorkers {
         }
 
         /** How sealed (sensitive) variables are opened for handlers and their answers sealed; none by default. */
+        /** Checks every task's engine assertion before it runs (null: none). */
+        public Builder assertions(io.mateu.workflow.security.signing.TaskAssertionVerifier assertions) {
+            this.assertions = assertions;
+            return this;
+        }
+
         public Builder encryption(WorkerVariableEncryption encryption) {
             this.encryption = encryption == null ? WorkerVariableEncryption.NONE : encryption;
             return this;
@@ -148,8 +162,11 @@ public final class RemoteWorkers {
             var tracing = this.tracing;
             var encryption = this.encryption;
             var replySink = this.replySink;
+            var assertions = this.assertions;
+            var tokens = this.tokens;
             var worker = new RemoteWorker(transport, settings, (sink, cancellations) -> new TaskDispatcher(registry,
-                    replySink.apply(sink), cancellations, strict, tracing, encryption));
+                    replySink.apply(sink), cancellations, strict, tracing, encryption).verifyingAssertions(assertions)
+                    .withTokens(tokens));
             log.info("EventConductor remote worker serves {} on topics {} via {}", registry.refs(), topics,
                     transport.describe());
             return worker;
@@ -157,6 +174,14 @@ public final class RemoteWorkers {
     }
 
     // -- what the settings mean ----------------------------------------------------------------------------
+
+    /** The engine's JWKS, from the url the worker polls; null for a gRPC-only worker (set task-assertions.jwks-uri). */
+    public static String engineJwks(RemoteWorkerProperties properties) {
+        var url = properties.getUrl();
+        if (url == null || url.isBlank()) return null;
+        var base = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        return base + "/workflow/.well-known/jwks.json";
+    }
 
     /** The transport the settings describe: HTTP long-polling (default), SSE or gRPC. */
     public static RemoteTaskTransport transport(RemoteWorkerProperties properties) {

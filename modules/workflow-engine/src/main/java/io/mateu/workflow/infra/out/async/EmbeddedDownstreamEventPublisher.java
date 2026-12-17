@@ -174,8 +174,35 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         }
     }
 
+    /** Stamps every task with who its process runs for (see ProcessInitiators). Optional: absent, tasks go without. */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void initiators(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators) {
+        this.initiators = initiators;
+    }
+
+    /** Signs every task last, after its initiator is stamped and its variables sealed (see TaskAssertions). */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> taskAssertions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void taskAssertions(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions) {
+        this.taskAssertions = assertions;
+    }
+
+    private DomainEvent asserted(DomainEvent event, String topic) {
+        var found = taskAssertions == null ? null : taskAssertions.getIfAvailable();
+        return found == null ? event : found.sign(event, topic);
+    }
+
+    private DomainEvent stamped(DomainEvent event) {
+        var found = initiators == null ? null : initiators.getIfAvailable();
+        return found == null ? event : found.stamp(event);
+    }
+
     @Override
     public void publish(DomainEvent event, String topic) {
+        event = stamped(event);
         // An HTTP worker is out of process: what it leases is sealed. The embedded executor below is this
         // JVM — the engine's own trust boundary — and gets the task in clear.
         if (HttpWorkerRouter.taken(httpWorkers, event, topic, protection::sealEvent)) {
@@ -192,7 +219,7 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         // Cancellations (and any future downstream event type) also flow through here;
         // casting blindly would throw ClassCastException on TaskCancellationRequested.
         // Embedded executors run in this JVM, so there is no remote in-flight work to cancel.
-        if (!(event instanceof TaskExecutionRequested request)) {
+        if (!(asserted(event, topic) instanceof TaskExecutionRequested request)) {
             log.debug("Ignoring downstream event {} in embedded mode", event.getClass().getSimpleName());
             return;
         }

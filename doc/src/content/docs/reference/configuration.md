@@ -25,7 +25,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.projection.mode` | `embedded` \| `remote` | `embedded` | Where the read model is maintained. `embedded`: in-process, in the engine's own database — unchanged. `remote`: the outbox relay diverts `ProcessStatusChanged` to the shared `process-index` topic, the in-process projector is not created, and a [standalone projector](/guides/process-index/#running-a-standalone-projector) maintains one fleet-wide index in a read database |
 | `workflow.projection.datasource.url` / `.username` / `.password` / `.pool-size` | | — / — / — / `4` | The read database, in `remote` mode. Opened **read-only**: there the projector is the index's only writer |
 | `forms.tasks.admin-roles` | role names | `task-admin` | The roles that make a caller a **task admin**: they see, claim and reassign every human task whoever it names (the form's `requiredRoles`/`requiredScopes` still apply). A caller's groups are their roles — the same `workflow.security.claims.roles` the engine reads (add an identity provider's `groups` claim there). See [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-escalation/) |
-| `forms.persistence` | `jpa` \| `memory` | `memory` | Forms state persistence mode. Read only by the forms engine — `workflow.persistence` does not cover it, so an app that embeds both engines has to set both. The standalone forms app overrides the default to `jpa` (`FORMS_PERSISTENCE`) |
+| `forms.persistence` | `jpa` \| `mongo` \| `memory` | `memory` | Forms state persistence mode. Read only by the forms engine — `workflow.persistence` does not cover it, so an app that embeds both engines has to set both. The standalone forms app overrides the default to `jpa` (`FORMS_PERSISTENCE`) |
 | `workflow.time.zone` | IANA zone | JVM zone | The zone in which a date without one is read — an `untilVariable` holding `2026-08-01`, a moment (`until` / `deadline`) that names no `zone` |
 | `workflow.timeout-scan-interval-ms` | ms | `10000` | How often the scheduler looks for expired step timeouts and due `TIMER` steps. The lookup is an indexed query on the step's materialised deadline, so its cost tracks the work that is due — normally none — and not how many steps are waiting; lowering it tightens firing latency without a scan penalty |
 | `workflow.retry.backoff-base-ms` | ms | `1000` | Auto-retry backoff for the first retry. A failed step with retries left is parked in `AWAITING_RETRY` and re-dispatched only after this delay, so a worker that fails fast is never hammered in a tight loop |
@@ -57,6 +57,40 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.api.openapi.enabled` | boolean | `false` | With springdoc on the classpath, serve the OpenAPI description of `/workflow/api/**` as the `eventconductor` group (`/v3/api-docs/eventconductor`). See [Processes REST API — OpenAPI](/reference/processes-rest-api/#openapi) |
 | `workflow.security.trust-forwarded-token` | boolean | `false` | Read the caller's identity from a bearer token this application did **not** verify. Only behind something that did (a gateway, a mesh) — on its own it believes whatever the caller typed. The application's own Spring Security authentication is always preferred. It also decides who is signed in on the forms task pages (claim, release, complete) |
 | `workflow.security.claims.subject` / `.scopes` / `.roles` | csv | `preferred_username,sub` / `scope,scp` / `realm_access.roles,roles` | The token claims a forwarded token's caller id, scopes and roles are read from (first match wins; dotted names reach into nested objects) |
+| `workflow.security.context.claims` | csv | — (none) | The caller's claims kept on a process's initiator, beyond its subject, roles and scopes, and sent to its workers (`TaskContext.initiator()`). The others are dropped when the caller is identified. Top-level string, number and boolean claims of a token or OIDC login. See [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator) |
+| `workflow.security.jwt.issuer-uri` | url | — | The identity provider whose bearer tokens the engine verifies itself on `/workflow/api/**` and MCP: keys from its OpenID configuration, `iss` must match. An invalid token is 401. See [Security defaults](/guides/security-defaults/#http-the-engine-verifies-the-bearer-token-itself) |
+| `workflow.security.jwt.jwk-set-uri` | url | — | The provider's keys directly, instead of discovering them from `issuer-uri` |
+| `workflow.security.jwt.audiences` | csv | — (any) | The audiences a token must name one of |
+| `workflow.security.jwt.clock-skew` | duration | `60s` | Leeway on `exp` and `nbf` |
+| `workflow.security.signing.enabled` | boolean | `false` | Sign every message this application sends the engine's command topics (`ec-auth` header). See [Security defaults](/guides/security-defaults/#kafka-producer-signed-messages) |
+| `workflow.security.signing.issuer` | string | `spring.application.name` | The producer name this application signs as (its registration on the engine) |
+| `workflow.security.signing.audience` | string | `eventconductor` | The engine's inbound audience |
+| `workflow.security.signing.ttl` | duration | `10m` | How long an envelope is valid: the longest a message may wait in its topic |
+| `workflow.security.signing.keys.<kid>` | PEM | — (a key generated at start) | PKCS#8 private keys (EC P-256 → ES256, RSA → RS256); the first signs, all are published at `/workflow/.well-known/jwks.json`. Every engine pod needs the same keys |
+| `workflow.security.signing.assert-users` | boolean | `false` (the engine: always) | Assert a creation request's caller as the end user (`ec_user`): only for an application that authenticated the caller itself and that the engine trusts to assert users |
+| `workflow.security.inbound.mode` | `off`/`warn`/`enforce` | `off` | The envelope check on every command topic (`upstream`, `upstream-<shard>`, `messages`). `enforce` parks what fails on the dead-letter topic with the reason |
+| `workflow.security.inbound.topics.<topic>.mode` | `off`/`warn`/`enforce` | the global mode | A topic's own mode |
+| `workflow.security.inbound.audience` | string | `eventconductor` | The `aud` an envelope must carry |
+| `workflow.security.inbound.producers.<name>.jwks-uri` | url | — | Where producer `<name>` publishes its keys |
+| `workflow.security.inbound.producers.<name>.public-keys.<kid>` | PEM | — | Or its public keys directly (SubjectPublicKeyInfo) |
+| `workflow.security.inbound.producers.<name>.trusted-to-assert-users` | boolean | `false` | Whether its envelopes may name the end user (`ec_user`); otherwise its messages run as `service` `producer:<name>` and an asserted user is refused |
+| `workflow.security.inbound.user-token-grace` | duration | `15m` | How long past its expiry an end user's token carried in a message is accepted |
+| `workflow.security.inbound.clock-skew` | duration | `30s` | Leeway on an envelope's `exp` |
+| `workflow.security.task-assertions.enabled` | boolean | `true` | Sign every task the engine dispatches (`assertion`), on every transport, for its worker to verify. See [Workers › Is this task real?](/guides/workers/#is-this-task-real) |
+| `workflow.security.task-assertions.ttl` | duration | `24h` | How long a task's assertion is valid: the longest a task may wait for its worker (HTTP and gRPC tasks are signed again at the lease) |
+| `eventconductor.worker.task-assertions.mode` | `off`/`warn`/`enforce` | `off` | Worker side: check every task's assertion before the handler runs; `enforce` fails a task that does not verify with `[non-retryable] TASK_ASSERTION_INVALID` |
+| `eventconductor.worker.task-assertions.jwks-uri` | url | the remote worker's engine; the engine's own keys when embedded | The engine's keys (`<engine>/workflow/.well-known/jwks.json`) |
+| `eventconductor.worker.task-assertions.issuer` | string | — (any) | The engine name an assertion must carry |
+| `eventconductor.worker.task-assertions.audiences` | csv | — (any) | The topics this worker accepts assertions for |
+| `workflow.security.initiator-tokens.enabled` | boolean | `false` | Send a user initiator's signed statement (`initiatorToken`) with every task, for workers that exchange tokens directly. See [Security defaults](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange) |
+| `workflow.security.initiator-tokens.audience` | string | — | Its `aud`: the identity provider that exchanges it (Keycloak: the realm's issuer URL) |
+| `workflow.security.initiator-tokens.ttl` | duration | `15m` | How long it is valid (HTTP and gRPC tasks get a fresh one at the lease) |
+| `workflow.security.token-exchange.token-uri` | url | — | The engine's own RFC 8693 exchange, for workers in `engine` mode and those embedded in it |
+| `workflow.security.token-exchange.client-id`, `.client-secret` | string | — | The engine's client at the identity provider (the actor) |
+| `workflow.security.token-exchange.allowed-audiences` | csv | — (none) | The audiences the engine may obtain tokens for |
+| `eventconductor.worker.token-exchange.mode` | `none`/`direct`/`engine` | `none` | How `TaskContext.tokenFor` (and `HTTP_CALL` `on-behalf-of`) gets tokens |
+| `eventconductor.worker.token-exchange.token-uri`, `.client-id`, `.client-secret` | | — | `direct`: the identity provider's token endpoint and this worker's client |
+| `eventconductor.worker.token-exchange.engine-url`, `.api-key` | | a remote worker's own | `engine`: where to ask |
 | `workflow.stalled-step-after-ms` / `workflow.stalled-step-scan-interval-ms` | ms | `900000` / `60000` | How long a live ACTION/RULE step with no deadline may wait before `eventconductor.steps.stalled` counts it, and how often that is checked |
 | `workflow.stalled-process-after-ms` / `workflow.stalled-process-scan-interval-ms` | ms | `1800000` / `300000` | How long a RUNNING process with no step left to run may sit before it is logged (WARN, with up to 20 ids) and counted by `eventconductor.processes.stalled`, and how often that is checked |
 | `workflow.analytics.rollup` | boolean | `false` | `jpa` persistence: keep the analytics read model (daily rollup tables) current in the background instead of computing reports from the raw tables. Each finished process and step is counted once, even across retries and restarts |
@@ -71,7 +105,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.dynamic.max-steps-per-process` | int | `500` | Runaway guard for [dynamic workflows](/guides/dynamic-workflows/): the most step executions any one process may ever hold, runtime injections included. An injection that would push a process past this cap is rejected and its `DYNAMIC` step fails. A definition's own `maxSteps` overrides this when it declares one (`> 0`); this is the fallback for every definition that does not |
 | `workflow.foreach.max-items` | int | `1000` | Runaway guard for [forEach](/guides/loops-and-multi-instance/#foreach--once-per-item): the longest list one forEach step may run over. A longer one fails the step when it starts |
 | `workflow.loops.max-iterations` | int | `1000` | Runaway guard for [repeat and loopBack](/guides/loops-and-multi-instance/#caps): the most runs any loop may make, whatever its `maxIterations` says. Going past it fails the step |
-| `rules.persistence` | `jpa` \| `memory` | `memory` | Rule catalog persistence mode |
+| `rules.persistence` | `jpa` \| `mongo` \| `memory` | `memory` | Rule catalog persistence mode |
 | `rules.source` | `local` \| `classpath` \| `rest` \| `grpc` | `local` | Where the rule runtime reads rules from |
 | `rules.catalog.url` | URL | — | Catalog base URL for `rules.source=rest` |
 | `rules.catalog.grpc-target` | `host:port` | — | Catalog gRPC target for `rules.source=grpc` |
@@ -232,6 +266,9 @@ public class MyApplication {
     }
 }
 ```
+
+**`forms.persistence=mongo`:** the forms and the task inbox in MongoDB (`ec_form`, `ec_form_execution`) — add
+`spring-boot-starter-data-mongodb` and set `spring.mongodb.uri`; nothing else to annotate.
 
 `@FormsEmbeddedApplication` is provided by the `forms-engine` module and follows the same pattern as `@WorkflowEmbeddedApplication`.
 
@@ -613,7 +650,7 @@ See [Polling Triggers](/guides/polling-triggers/).
 | `workflow.poll.max-backoff-factor` | `8` | Back-off after failures: `every` × 2, × 4… up to this factor. |
 | `workflow.poll.seen-retention` | `P30D` | Item ids not seen again for this long are forgotten. |
 | `workflow.poll.topic` | `http-calls` | The topic `http-poll@1` is dispatched on (kafka mode). |
-| `workflow.poll.persistence` | `auto` | `auto` (the database with `workflow.persistence=jpa`), `jdbc` or `memory`. |
+| `workflow.poll.persistence` | `auto` | `auto` (the database with `workflow.persistence=jpa`, MongoDB with `mongo`), `jdbc`, `mongo` or `memory`. |
 
 ### LLM calls (`workflow.llm.*`, in whatever runs `worker-llm`)
 
@@ -689,18 +726,36 @@ works too).
 | `workflow.mongo.process-lock-lease-seconds` | `300` | How long a node's hold on a process lasts if it never lets go (it died); longer than any single step |
 | `workflow.outbox-poll-interval-ms`, `workflow.outbox.batch-size`, `workflow.outbox.relay-enabled` | `500`, `100`, `true` | The relay's pace, as in JPA mode |
 
-What `mongo` does not cover (yet):
+Also kept in MongoDB in this mode:
 
-- **Embedded mode only.** `workflow.mode=kafka` and sharding need `jpa`.
-- **Definitions and task contracts come from the classpath, git or a directory**, read again at every start,
-  as in memory mode: definitions deployed through the API, their version history and the admin UI's version
-  pages are `jpa` features.
-- **The HTTP workers' task queue** (`workflow.workers.http.*`) is held in the heap, as in memory mode.
-- **The analytics read model** and the process detail page's child tables (steps, logs, resources, errors in
-  their own grids) are `jpa` features; the process listing, incidents, retention purge, batch operations,
-  flow control, rate limits, locks, updates, synchronous invocations, AI usage and the process index work.
-- **Forms, rules and credentials** have persistence properties of their own (`forms.persistence`,
-  `rules.persistence`, …): keep them on `memory` or `jpa`.
+- **Definitions and task contracts** deployed through the API or the editor, or imported from git or a
+  directory (`ec_workflow_definition`, `ec_task_contract`). The classpath's are read again at every start, as
+  in memory mode; a kept definition wins over the classpath copy of the same id when it is a later version.
+- **The HTTP workers' task queue** (`ec_http_task`): a task leased by a worker, or waiting, survives a restart,
+  and several nodes share the queue (every change is a compare-and-set).
+- **Polling triggers' state** (`ec_poll_state`, `ec_poll_seen`) when `workflow.poll.persistence` is `auto`
+  (the default) or `mongo`: cursors survive a restart and one node runs each poll.
+- **Credentials and OAuth2 apps** (`ec_credential`, `ec_credential_audit`, `ec_oauth2_app`,
+  `ec_oauth2_authorization`) when the application has no data source, or with
+  `workflow.credentials.persistence=mongo`; the secrets sealed as in every store.
+- **Forms and rules**, with their own properties: `forms.persistence=mongo` (`ec_form`, `ec_form_execution`) and
+  `rules.persistence=mongo` (`ec_rule`). These can be on `mongo` whatever `workflow.persistence` is, as long as
+  the application configures `spring.mongodb.uri`.
+
+What `mongo` does not cover:
+
+- **Embedded mode only.** The distributed mode (`workflow.mode=kafka`, sharding) needs `jpa`, and that is a
+  design choice rather than a missing piece: there, a command's state change, its outbox rows, its event
+  receipt and its idempotency record commit in one relational transaction (Spring's `@Transactional` on the
+  JPA transaction manager), the outbox drain and the partition locks rely on row locks (`FOR UPDATE SKIP
+  LOCKED`), and the Kafka consumer's offsets follow that transaction. Doing the same on MongoDB would need
+  multi-document transactions on a replica set threaded through every use case, for no gain over the
+  relational databases the mode already supports (PostgreSQL, MariaDB, Oracle, H2).
+- **Version history of a definition** (the admin UI's version pages, deploying a version other than the
+  latest): MongoDB keeps the latest version of each definition, as memory mode does.
+- **Analytics are computed from the stores** on every request, as in memory mode: there are no daily
+  rollups (`workflow.analytics.rollups`), which are `jpa` only — fine for thousands of processes, slow for
+  millions.
 
 ## Kafka (when `workflow.mode=kafka`)
 

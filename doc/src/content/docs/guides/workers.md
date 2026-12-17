@@ -75,7 +75,7 @@ public class GreetHandler implements GreetV1Task {
 }
 ```
 
-Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries`. `TaskContext` gives you the ids, `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
+Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries`. `TaskContext` gives you the ids, `initiator()` (who the process runs for: subject, roles, scopes and allowed claims, or null; see [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator)), `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
 
 **Declaring a task obliges you to implement it**: if the handler bean is missing, the application fails to start with a message naming the interface — unless you opt out with `eventconductor.tasks.<id>.enabled=false`.
 
@@ -579,3 +579,68 @@ List.of(
     new Variable("approvedBy", "manager@example.com")
 )
 ```
+
+## Is this task real?
+
+Every task the engine dispatches carries its **assertion**: a short-lived JWS the engine signs over the task,
+on every transport (embedded, Kafka, HTTP, SSE and gRPC — an HTTP or gRPC task is signed again when it is
+leased). A worker that checks it knows the task is one the engine sent, for it, unchanged, and for whom.
+
+| Claim | Value |
+|---|---|
+| `iss` | the engine (`workflow.security.signing.issuer`, else `spring.application.name`) |
+| `aud` | the task's topic |
+| `sub` | the task execution id |
+| `ec_proc`, `ec_step`, `ec_wf`, `ec_att` | process, step, definition, attempt |
+| `ec_init` | who the process runs for (the initiator), when it has one |
+| `ec_dig` | SHA-256 (base64url) of the canonical JSON of `{id, processId, workflowDefinitionId, stepId, taskId, attempt, variables: [[name, value]…] sorted by name, initiator}`, empty values left out |
+| `iat`, `exp`, `jti` | when, until when (`workflow.security.task-assertions.ttl`, `24h`), a unique id |
+
+The Java SDK checks it before the handler runs, for every transport:
+
+```properties
+eventconductor.worker.task-assertions.mode=enforce   # off (default) | warn | enforce
+eventconductor.worker.task-assertions.jwks-uri=https://engine.example.com/workflow/.well-known/jwks.json
+eventconductor.worker.task-assertions.issuer=eventconductor     # optional: the engine's name
+eventconductor.worker.task-assertions.audiences=payments        # optional: this worker's topics
+```
+
+- `enforce`: a task that is unsigned, signed by another key, expired, for another topic or task, or whose
+  variables or initiator differ from what was signed is **not run**: the step fails with
+  `[non-retryable] TASK_ASSERTION_INVALID: <reason>`, which the engine does not retry.
+- `warn`: it runs, and the worker logs what would have been refused. Turn this on first.
+- A task this worker already finished that arrives again with the same assertion (a replayed record) is
+  not run again, in both modes.
+
+A remote worker defaults `jwks-uri` to its engine's (`eventconductor.worker.remote.url`); a worker embedded
+in the engine verifies with the engine's own keys. Python workers get `Task.assertion` and verify it with
+any JOSE library (PyJWT with `cryptography`, `jwt.PyJWKClient`). Rotating the engine's key is described in
+[Security defaults › Key rotation](/guides/security-defaults/#kafka-producer-signed-messages): the JWKS
+publishes the old and new keys while both may be in flight.
+
+## Calling another service as the user
+
+`ctx.tokenFor(audience, scopes...)` returns an access token for `audience` on behalf of the user the task's
+process runs for, by OAuth 2.0 token exchange (RFC 8693):
+
+```java
+var token = ctx.tokenFor("orders-api", "orders:read");
+orders.get("/orders/" + input.orderId(), headers -> headers.setBearerAuth(token));
+```
+
+```properties
+# the worker exchanges the engine's initiator token itself (the engine sends it: workflow.security.initiator-tokens.enabled)
+eventconductor.worker.token-exchange.mode=direct
+eventconductor.worker.token-exchange.token-uri=https://idp.example.com/realms/acme/protocol/openid-connect/token
+eventconductor.worker.token-exchange.client-id=billing-worker
+eventconductor.worker.token-exchange.client-secret=${BILLING_WORKER_SECRET}
+# or: the engine exchanges for you (workflow.security.token-exchange.* on the engine)
+# eventconductor.worker.token-exchange.mode=engine
+```
+
+It throws `TaskTokens.NoInitiatorException` when the process runs for no user, and
+`TokenExchanger.TokenExchangeException` when the identity provider refuses. Tokens are cached in memory until
+shortly before they expire and never stored. The identity provider's side is in
+[Security defaults › Tokens on behalf of the initiator](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange).
+A Python worker gets `Task.initiator_token` for its own exchange.
+

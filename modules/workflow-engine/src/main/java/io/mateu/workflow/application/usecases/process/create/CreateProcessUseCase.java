@@ -47,6 +47,13 @@ public class CreateProcessUseCase {
      * it changes nothing for a caller that sends no context, and a caller that sends one is asking
      * for exactly this. Off, every process keeps the trace derived from its id, as before.
      */
+    /**
+     * The caller's claims kept on the process's initiator, beyond its subject, roles and scopes (comma
+     * separated). Empty by default: whatever is listed is stored on every process and sent to every worker.
+     */
+    @org.springframework.beans.factory.annotation.Value("${workflow.security.context.claims:}")
+    List<String> initiatorClaims = List.of();
+
     @org.springframework.beans.factory.annotation.Value("${workflow.tracing.join-caller-trace:true}")
     boolean joinCallerTrace = true;
 
@@ -182,6 +189,7 @@ public class CreateProcessUseCase {
                         command.parentStepExecutionId()
                 );
         String initiatingActor = command.caller() == null ? null : command.caller().subject();
+        var initiator = io.mateu.workflow.security.Initiator.of(command.caller(), initiatorClaims);
         var parentExecution = command.parentStepExecutionId() == null ? null
                 : stepExecutionRepository.findById(command.parentStepExecutionId()).orElse(null);
         var origin = parentExecution == null ? null
@@ -194,8 +202,17 @@ public class CreateProcessUseCase {
         String testDigest = command.testRunRequestDigest() != null ? command.testRunRequestDigest()
                 : origin == null ? null : origin.getTestRunRequestDigest();
         if (origin != null && origin.isTestRun()) initiatingActor = origin.getInitiatingActor();
+        // A sub-process, a CONTINUE_AS_NEW run and a test run run for whoever their origin ran for: the
+        // engine starts them (caller SYSTEM), but on that person's behalf.
+        if (origin != null && (command.parentStepExecutionId() != null || command.continuedFromProcessId() != null
+                || origin.isTestRun())) {
+            initiator = origin.getInitiator();
+            if (command.continuedFromProcessId() != null && command.parentStepExecutionId() == null)
+                initiatingActor = origin.getInitiatingActor();
+        }
+        if (initiator != null && initiatingActor == null) initiatingActor = initiator.subject();
         var creationEvents = process.popEvents();
-        process = process.withInitiatingActor(initiatingActor).withTestRun(testRun)
+        process = process.withInitiatingActor(initiatingActor).withInitiator(initiator).withTestRun(testRun)
                 .withTestRunRequestDigest(testDigest);
         if (parentExecution != null && origin != null) {
             process = process.withInheritedBusinessKey(inheritedBusinessKey(parentExecution, origin))

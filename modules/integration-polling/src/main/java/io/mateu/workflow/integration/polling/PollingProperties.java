@@ -37,6 +37,6 @@ public class PollingProperties {
     /** The topic the {@code http-poll@1} task is dispatched on (kafka mode); the HTTP workers' topic. */
     private String topic = "http-calls";
 
-    /** {@code auto} (the database when the engine runs on jpa, else memory), {@code jdbc} or {@code memory}. */
+    /** {@code auto} (the engine's store when it runs on jpa or mongo, else memory), {@code jdbc}, {@code mongo} or {@code memory}. */
     private String persistence = "auto";
 }

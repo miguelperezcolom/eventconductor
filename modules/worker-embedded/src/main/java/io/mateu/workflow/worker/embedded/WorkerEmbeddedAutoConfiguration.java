@@ -55,8 +55,34 @@ public class WorkerEmbeddedAutoConfiguration {
     @Bean("eventconductorTaskDispatcher")
     @ConditionalOnMissingBean(TaskDispatcher.class)
     public TaskDispatcher taskDispatcher(TaskRegistry registry, TaskReplySink sink,
-                                         Cancellations cancellations, WorkerProperties properties) {
-        return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(), TaskTracing.NOOP);
+                                         Cancellations cancellations, WorkerProperties properties,
+                                         org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.signing.SigningKeys> engineKeys,
+                                         org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.worker.api.TaskTokens> tokens,
+                                         org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.WorkerTokenExchange> engineExchange) {
+        // In this JVM the engine's own keys verify its assertions (when task-assertions.mode asks for it).
+        var keys = engineKeys.getIfAvailable();
+        return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(), TaskTracing.NOOP)
+                .verifyingAssertions(properties.taskAssertionVerifier(null, keys == null ? null : keys::publicJwks))
+                // TaskContext.tokenFor: an application's TaskTokens, the worker's own settings, else the engine in process.
+                .withTokens(tokens.getIfAvailable(() -> {
+                    var configured = properties.taskTokens(null, null);
+                    if (configured != null) return configured;
+                    var exchange = engineExchange.getIfAvailable();
+                    return exchange == null ? null : engineMediated(exchange);
+                }));
+    }
+
+    /** TaskContext.tokenFor through the engine in this JVM: its token exchange, with the task's assertion as proof. */
+    static io.mateu.workflow.worker.api.TaskTokens engineMediated(io.mateu.workflow.infra.security.WorkerTokenExchange exchange) {
+        return (task, audience, scopes) -> {
+            io.mateu.workflow.worker.api.TaskTokens.requireUser(task);
+            try {
+                return exchange.exchange(task.assertion(), audience, scopes).accessToken();
+            } catch (io.mateu.workflow.infra.security.WorkerTokenExchange.Refused e) {
+                if ("NO_INITIATOR".equals(e.code())) throw new io.mateu.workflow.worker.api.TaskTokens.NoInitiatorException(task);
+                throw new io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException(e.status(), e.getMessage());
+            }
+        };
     }
 
     @Bean("eventconductorEmbeddedTaskExecutor")

@@ -53,7 +53,7 @@ workflow:
 
 Without a master key the store is **disabled**, never in clear: it starts, logs a WARN, lists nothing new, refuses to create, and steps that name a credential fail with `HTTP_CREDENTIAL`. A key of the wrong length stops the application at startup.
 
-With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in memory. `workflow.credentials.persistence` forces `jdbc` or `memory`.
+With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in MongoDB when the application has one configured (`workflow.persistence=mongo`: collections `ec_credential`, `ec_credential_audit`, `ec_oauth2_app`, `ec_oauth2_authorization`), else in memory. `workflow.credentials.persistence` forces `jdbc`, `mongo` or `memory`.
 
 ## How a secret is kept
 

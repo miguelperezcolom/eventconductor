@@ -133,6 +133,43 @@ class WorkerApiControllerMvcTest {
         assertThat(task.path("leaseToken").asText()).isNotBlank();
         var deadline = Instant.parse(task.path("deadline").asText());
         assertThat(deadline).isBetween(Instant.now().plusSeconds(20), Instant.now().plusSeconds(31));
+        assertThat(task.has("initiator")).as("no initiator known: none sent").isFalse();
+    }
+
+    @Test
+    void aLeasedTaskIsHandedOverWithWhoItsProcessRunsFor() throws Exception {
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of("agent"), List.of(),
+                java.util.Map.of("tenant", "acme"));
+        service.initiators(processId -> "p-se-9".equals(processId) ? ana : null);
+        dispatch("se-9", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        assertThat(task.path("initiator").path("type").asText()).isEqualTo("user");
+        assertThat(task.path("initiator").path("subject").asText()).isEqualTo("ana");
+        assertThat(task.path("initiator").path("roles").get(0).asText()).isEqualTo("agent");
+        assertThat(task.path("initiator").path("claims").path("tenant").asText()).isEqualTo("acme");
+    }
+
+    @Test
+    void aLeasedTaskIsSignedAtTheLeaseAndTheWorkerCanVerifyWhatItReceived() throws Exception {
+        var keys = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var assertions = new io.mateu.workflow.infra.security.TaskAssertions(true, keys, "eventconductor", Duration.ofMinutes(5));
+        service.assertions(task -> task.signedAs(assertions.sign(task.toRequested(), task.topic())));
+        dispatch("se-10", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        var variables = new java.util.ArrayList<io.mateu.workflow.dtos.Variable>();
+        task.path("variables").properties().forEach(f -> variables.add(new io.mateu.workflow.dtos.Variable(f.getKey(), f.getValue().asText())));
+        var received = new io.mateu.workflow.dtos.events.integration.TaskExecutionRequested(task.path("id").asText(),
+                task.path("processId").asText(), task.path("workflowDefinitionId").asText(null), task.path("stepId").asText(null),
+                task.path("taskId").asText(null), variables, task.hasNonNull("attempt") ? task.get("attempt").asInt() : null)
+                .withAssertion(task.path("assertion").asText());
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, keys::publicJwks, "eventconductor",
+                List.of(task.path("topic").asText()), null, null);
+        assertThat(verifier.verify(received).valid()).isTrue();
     }
 
     @Test

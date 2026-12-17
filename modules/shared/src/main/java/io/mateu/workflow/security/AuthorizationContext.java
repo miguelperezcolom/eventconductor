@@ -29,8 +29,14 @@ import java.util.Set;
  *                on-behalf-of decisions; {@code null} for a system-initiated process (cron, a timer).
  * @param scopes  the granted scope names at creation time.
  * @param roles   the granted role names at creation time.
+ * @param claims  the caller's other claims as strings (top-level scalar claims of a token, the attributes of an
+ *                OIDC login), as the resolver read them. Only the ones {@code workflow.security.context.claims}
+ *                names are ever kept on a process (see {@link Initiator#of}); the rest are dropped at the door.
+ *                Empty when the resolver has none.
  */
-public record AuthorizationContext(String subject, List<String> scopes, List<String> roles) {
+public record AuthorizationContext(String subject, List<String> scopes, List<String> roles,
+                                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+                                   java.util.Map<String, String> claims) {
 
     /**
      * A system identity — a process with no human caller (cron, timer, an internal spawn).
@@ -47,6 +53,12 @@ public record AuthorizationContext(String subject, List<String> scopes, List<Str
     public AuthorizationContext {
         scopes = scopes == null ? List.of() : List.copyOf(scopes);
         roles = roles == null ? List.of() : List.copyOf(roles);
+        claims = claims == null ? java.util.Map.of() : java.util.Map.copyOf(claims);
+    }
+
+    /** A caller with no claims beyond its subject, scopes and roles: the shape before claims were read. */
+    public AuthorizationContext(String subject, List<String> scopes, List<String> roles) {
+        this(subject, scopes, roles, null);
     }
 
     /** Whether {@code caller} is the engine acting for itself — the {@link #SYSTEM} instance, not a look-alike. */
@@ -62,8 +74,9 @@ public record AuthorizationContext(String subject, List<String> scopes, List<Str
     @com.fasterxml.jackson.annotation.JsonCreator
     public static AuthorizationContext fromJson(@com.fasterxml.jackson.annotation.JsonProperty("subject") String subject,
                                                 @com.fasterxml.jackson.annotation.JsonProperty("scopes") List<String> scopes,
-                                                @com.fasterxml.jackson.annotation.JsonProperty("roles") List<String> roles) {
-        var context = new AuthorizationContext(subject, scopes, roles);
+                                                @com.fasterxml.jackson.annotation.JsonProperty("roles") List<String> roles,
+                                                @com.fasterxml.jackson.annotation.JsonProperty("claims") java.util.Map<String, String> claims) {
+        var context = new AuthorizationContext(subject, scopes, roles, claims);
         return SYSTEM.equals(context) ? SYSTEM : context;
     }
 

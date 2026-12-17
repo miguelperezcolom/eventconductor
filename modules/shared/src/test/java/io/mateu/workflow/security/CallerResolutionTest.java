@@ -184,4 +184,17 @@ class CallerResolutionTest {
     void withNoSourceAtAllThereIsNobody() {
         assertThat(new CallerResolvers(List.of()).current()).isNull();
     }
+
+    /** The token's top-level scalar claims are offered for the initiator; nested ones and arrays are not. */
+    @Test
+    void aForwardedTokensScalarClaimsAreRead() {
+        requestCarrying(tokenWith("""
+                {"preferred_username":"ana","tenant":"acme","level":3,"admin":false,
+                 "groups":["a","b"],"realm_access":{"roles":["operator"]}}"""));
+
+        var caller = forwarded().current();
+
+        assertThat(caller.claims()).containsEntry("tenant", "acme").containsEntry("level", "3")
+                .containsEntry("admin", "false").doesNotContainKeys("groups", "realm_access");
+    }
 }

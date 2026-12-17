@@ -63,8 +63,12 @@ public class CredentialsAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public CredentialRepository credentialRepository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources) {
+    public CredentialRepository credentialRepository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources,
+                                                     org.springframework.beans.factory.BeanFactory beans) {
         var dataSource = dataSources.getIfAvailable();
+        if (useMongo(properties, dataSource, beans)) {
+            return MongoStores.credentials(beans);
+        }
         if (useMemory(properties, dataSource)) {
             log.info("Credentials are kept in memory: they are lost when this process stops.");
             return new InMemoryCredentialRepository();
@@ -99,8 +103,12 @@ public class CredentialsAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public OAuth2Repository oauth2Repository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources) {
+    public OAuth2Repository oauth2Repository(CredentialsProperties properties, ObjectProvider<DataSource> dataSources,
+                                             org.springframework.beans.factory.BeanFactory beans) {
         var dataSource = dataSources.getIfAvailable();
+        if (useMongo(properties, dataSource, beans)) {
+            return MongoStores.oauth2(beans);
+        }
         if (useMemory(properties, dataSource)) {
             return new InMemoryOAuth2Repository();
         }
@@ -121,6 +129,45 @@ public class CredentialsAutoConfiguration {
     @ConditionalOnMissingBean
     public OAuth2McpTools oauth2McpTools(OAuth2Service service) {
         return new OAuth2McpTools(service);
+    }
+
+    /**
+     * {@code mongo}, or {@code auto} with no data source and a MongoDB the application configured (the engine on
+     * {@code workflow.persistence=mongo}).
+     */
+    private static boolean useMongo(CredentialsProperties properties, DataSource dataSource,
+                                    org.springframework.beans.factory.BeanFactory beans) {
+        var mode = properties.getPersistence() == null ? "auto" : properties.getPersistence();
+        boolean available = MongoStores.available(beans);
+        if ("mongo".equals(mode)) {
+            if (!available) {
+                throw new IllegalStateException("workflow.credentials.persistence=mongo needs spring-boot-starter-data-mongodb "
+                        + "and a configured MongoDB.");
+            }
+            return true;
+        }
+        return "auto".equals(mode) && dataSource == null && available;
+    }
+
+    /** Kept apart so this class loads without the MongoDB driver on the classpath. */
+    static final class MongoStores {
+
+        static boolean available(org.springframework.beans.factory.BeanFactory beans) {
+            return org.springframework.util.ClassUtils.isPresent("org.springframework.data.mongodb.core.MongoTemplate", null)
+                    && template(beans) != null;
+        }
+
+        private static Object template(org.springframework.beans.factory.BeanFactory beans) {
+            return beans.getBeanProvider(org.springframework.data.mongodb.core.MongoTemplate.class).getIfAvailable();
+        }
+
+        static CredentialRepository credentials(org.springframework.beans.factory.BeanFactory beans) {
+            return new MongoCredentialRepository((org.springframework.data.mongodb.core.MongoTemplate) template(beans));
+        }
+
+        static OAuth2Repository oauth2(org.springframework.beans.factory.BeanFactory beans) {
+            return new MongoOAuth2Repository((org.springframework.data.mongodb.core.MongoTemplate) template(beans));
+        }
     }
 
     private static boolean useMemory(CredentialsProperties properties, DataSource dataSource) {

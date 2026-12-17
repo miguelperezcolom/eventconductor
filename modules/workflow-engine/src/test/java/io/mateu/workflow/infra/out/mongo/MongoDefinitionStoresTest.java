@@ -1,0 +1,41 @@
+package io.mateu.workflow.infra.out.mongo;
+
+import io.mateu.workflow.application.services.TaskReferenceResolver;
+import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
+import io.mateu.workflow.tasks.TaskContract;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Definitions and task contracts saved through the engine survive a restart in Mongo mode. */
+class MongoDefinitionStoresTest {
+
+    @Test
+    void aDeployedDefinitionIsThereAfterARestartAndADeletedOneIsNot() {
+        var mongo = MongoTestDatabase.fresh();
+        var contracts = new MongoTaskContractRepository(mongo);
+        contracts.restoreKept();
+        var definitions = new MongoWorkflowDefinitionRepository(new TaskReferenceResolver(contracts), null, null, mongo);
+        definitions.restoreKept();
+        var deployed = new WorkflowDefinition("deployed-1", "Deployed", 3, "via the API", false, 0, false, null, 0, List.of());
+        definitions.save(deployed);
+        definitions.save(new WorkflowDefinition("gone-1", "Gone", 1, null, false, 0, false, null, 0, List.of()));
+        definitions.deleteAllById(List.of("gone-1"));
+        contracts.save(new TaskContract("charge", 2, "payments", "charge", "Charges a card", null, null, null));
+
+        // A new node, or the same after a restart.
+        var contractsAgain = new MongoTaskContractRepository(mongo);
+        contractsAgain.restoreKept();
+        var again = new MongoWorkflowDefinitionRepository(new TaskReferenceResolver(contractsAgain), null, null, mongo);
+        again.restoreKept();
+        assertThat(again.findById("deployed-1")).hasValueSatisfying(d -> {
+            assertThat(d.version()).isEqualTo(3);
+            assertThat(d.description()).isEqualTo("via the API");
+        });
+        assertThat(again.findById("gone-1")).isEmpty();
+        assertThat(contractsAgain.find("charge", 2)).hasValueSatisfying(c -> assertThat(c.topic()).isEqualTo("charge"));
+        assertThat(contractsAgain.findLatest("charge")).isPresent();
+    }
+}

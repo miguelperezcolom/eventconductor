@@ -62,7 +62,9 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
                     if (!firstWins.claim(def.id(), file)) {
                         continue;
                     }
-                    if (workflowDefinitionRepository.findById(def.id()).isPresent()) {
+                    var stored = workflowDefinitionRepository.findById(def.id());
+                    if (stored.isPresent()) {
+                        restoreLostRequirements(stored.get(), def);
                         log.info("Workflow definition '{}' already in DB, skipping classpath import", def.id());
                         continue;
                     }
@@ -92,6 +94,7 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
 
                                 .withGroups(def.groups())
                                 .withNamespace(def.namespace())
+                                .withRequirements(def.requiredScopes(), def.requiredRoles())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }
@@ -104,5 +107,24 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
         } catch (IOException e) {
             log.warn("No workflow definitions found at classpath:/workflows/ — directory may not exist");
         }
+    }
+
+    /**
+     * Up to 2.52.0 this import dropped a definition's {@code requiredScopes}/{@code requiredRoles} (and JPA could
+     * not store them), so a definition imported then is stored open although its file restricts it — and since an
+     * existing definition is never re-imported, it would stay open. When the stored definition requires nothing
+     * and its file requires something, the file's requirements are restored: only ever adding a restriction the
+     * file declares, never removing one.
+     */
+    private void restoreLostRequirements(WorkflowDefinition stored, WorkflowDefinition fromFile) {
+        boolean storedOpen = (stored.requiredScopes() == null || stored.requiredScopes().isEmpty())
+                && (stored.requiredRoles() == null || stored.requiredRoles().isEmpty());
+        boolean fileRestricts = (fromFile.requiredScopes() != null && !fromFile.requiredScopes().isEmpty())
+                || (fromFile.requiredRoles() != null && !fromFile.requiredRoles().isEmpty());
+        if (!storedOpen || !fileRestricts) return;
+        log.warn("Workflow definition '{}' is stored without the requiredScopes {} / requiredRoles {} its classpath"
+                        + " file declares (lost by an import before 2.53): restoring them",
+                stored.id(), fromFile.requiredScopes(), fromFile.requiredRoles());
+        workflowDefinitionRepository.save(stored.withRequirements(fromFile.requiredScopes(), fromFile.requiredRoles()));
     }
 }

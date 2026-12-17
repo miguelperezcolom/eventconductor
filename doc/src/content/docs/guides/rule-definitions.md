@@ -89,7 +89,7 @@ Definitions are validated on save against the JSON schema (`rule-schema.json`) p
 
 ## Storage, API and UI
 
-- `rules.persistence=memory` (default) or `jpa`.
+- `rules.persistence=memory` (default), `jpa` or `mongo` (collection `ec_rule`; needs `spring.mongodb.uri`).
 - Read API for remote runtimes: `GET /rules` (optional `?tag=`), `GET /rules/{id}` — and the same over **gRPC** (`RuleService.GetRule` / `ListRules`) when `rules.grpc.enabled=true` (port `rules.grpc.port`, default 9090; off by default). The gRPC API is **plaintext and unauthenticated** — anyone who reaches the port reads every rule — so enable it only behind mTLS from a service mesh and a network policy; the REST read API sits behind the application's authentication.
 - Management UI at `/_rules` (Mateu), with the definition editable as JSON/YAML.
 - MCP tools: `listRules`, `getRule`, `saveRule`, `validateRule`, `deleteRule`, `evaluateRule`, `importRulesFromGit`.

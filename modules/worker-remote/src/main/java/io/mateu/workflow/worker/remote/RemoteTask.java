@@ -18,6 +18,7 @@ import java.util.List;
  * @param delivery             how many times it was handed out; more than 1 means a redelivery
  * @param leaseToken           what the transport presents to extend the lease
  * @param deadline             when the lease expires (ISO-8601), as the engine said; informational
+ * @param initiator            who the process runs for, as the engine sent it; null when it has none
  */
 public record RemoteTask(
         String id,
@@ -30,15 +31,45 @@ public record RemoteTask(
         Integer attempt,
         int delivery,
         String leaseToken,
-        String deadline) {
+        String deadline,
+        io.mateu.workflow.security.Initiator initiator,
+        /* The engine's signature over the task, checked by the dispatcher (TaskAssertionVerifier); null: none. */
+        String assertion,
+        /* The engine's initiator token, for TaskContext.tokenFor (direct token exchange); null: none. */
+        String initiatorToken) {
+
+    /** The shape before initiator tokens: none. */
+    public RemoteTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                      String topic, List<Variable> variables, Integer attempt, int delivery, String leaseToken,
+                      String deadline, io.mateu.workflow.security.Initiator initiator, String assertion) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                deadline, initiator, assertion, null);
+    }
+
+    /** The shape before task assertions: none. */
+    public RemoteTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                      String topic, List<Variable> variables, Integer attempt, int delivery, String leaseToken,
+                      String deadline, io.mateu.workflow.security.Initiator initiator) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                deadline, initiator, null, null);
+    }
 
     public RemoteTask {
         variables = variables == null ? List.of() : List.copyOf(variables);
     }
 
+    /** The shape before initiators: none. */
+    public RemoteTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                      String topic, List<Variable> variables, Integer attempt, int delivery, String leaseToken,
+                      String deadline) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                deadline, null);
+    }
+
     /** The task as the shared {@code TaskDispatcher} takes it — the same record every transport hands over. */
     public TaskExecutionRequested toRequested() {
-        return new TaskExecutionRequested(id, processId, workflowDefinitionId, stepId, taskId, variables, attempt);
+        return new TaskExecutionRequested(id, processId, workflowDefinitionId, stepId, taskId, variables, attempt)
+                .withInitiator(initiator).withAssertion(assertion).withInitiatorToken(initiatorToken);
     }
 
     /** For logs: the step and the task id, plus the delivery when it is a redelivery. */

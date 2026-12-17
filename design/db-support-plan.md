@@ -57,9 +57,17 @@ is what shipped, `workflow.persistence=mongo`:
 - **Coordination.** Unique indexes (business-key holder, idempotency keys) and lease documents
   (`MongoMutex`: per-process lock, serialization locks, flow-control keys, the cron scan with its last fire
   times persisted).
-- **Left out, documented:** kafka mode and sharding; API-deployed definitions and version history
-  (classpath/git/directory, as memory); the HTTP task queue across restarts; analytics and the admin UI's
-  JPA-only child views; forms/rules/credentials storage (their own persistence properties).
+- **Follow-up (same release):** API-deployed definitions and task contracts (`ec_workflow_definition`,
+  `ec_task_contract`, the latest version of each restored over the classpath's), the HTTP task queue
+  (`ec_http_task`, CAS on `rev`, `HttpTaskQueueContract`), polling state (`ec_poll_state`), credentials and
+  OAuth2 (`ec_credential*`, `ec_oauth2_*`), forms (`forms.persistence=mongo`, `TaskInboxQueryContract` on
+  Mongo) and rules (`rules.persistence=mongo`). The excluder keeps Mongo's auto-configuration when any of
+  those properties is `mongo`.
+- **Left out, on purpose, documented:** the distributed mode — every command commits state, outbox, receipt
+  and idempotency record in one JPA transaction, the drain and partition locks use `SKIP LOCKED`, and the
+  consumer's offsets follow it; on Mongo that is replica-set transactions threaded through every use case,
+  for no gain over the four relational databases supported. Also a definition's version history and analytics
+  rollups (analytics are computed from the stores, as in memory mode).
 
 The original sizing, for the record:
 
