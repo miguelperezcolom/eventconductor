@@ -112,7 +112,7 @@ public final class ManagedSchema {
             configuration.configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false"));
         }
         var flyway = configuration.load();
-        var result = flyway.migrate();
+        var result = waitingForAnotherReplica(flyway::migrate, engine, historyTable, CONCURRENT_START_WAIT);
 
         if (result.migrationsExecuted == 0) {
             log.info("EventConductor {} schema is up to date (history in {}, {}).", engine, historyTable, location);
@@ -127,6 +127,45 @@ public final class ManagedSchema {
      * ({@code FOR UPDATE SKIP LOCKED} on the outbox and the HTTP task queue) deadlock each other under
      * load. PostgreSQL and Oracle default to READ COMMITTED, which is what the engine is written for.
      */
+    /** How long a replica waits for another one that is creating the schema at the same time. */
+    static final java.time.Duration CONCURRENT_START_WAIT = java.time.Duration.ofSeconds(90);
+
+    /**
+     * {@code flyway.migrate()}, waiting while another replica creates the schema. Replicas started together on an
+     * empty database race: one creates the history table, and another, finding it "already exists, and is empty"
+     * (the first one's migrations not yet committed), is refused by Flyway's baseline and fails to start. That
+     * state only means somebody else is migrating: wait and try again, and the history is there (or the lock
+     * makes this one wait its turn). An empty history table that stays empty — a replica that died between
+     * creating it and its first migration — still fails, with Flyway's own message, once the wait is over.
+     *
+     * <p>The interleaving: this replica finds no history table; the other creates it; this one then finds the
+     * schema not empty (that table), so it baselines, and its baseline finds the table there and empty.
+     */
+    static <T> T waitingForAnotherReplica(java.util.function.Supplier<T> migrate, String engine, String historyTable,
+                                          java.time.Duration wait) {
+        var deadline = System.nanoTime() + wait.toNanos();
+        var pause = 250L;
+        while (true) {
+            try {
+                return migrate.get();
+            } catch (org.flywaydb.core.api.FlywayException e) {
+                var message = String.valueOf(e.getMessage());
+                if (!message.contains("already exists, and is empty") || System.nanoTime() > deadline) {
+                    throw e;
+                }
+                log.info("EventConductor {} schema: another instance is creating it ({}); waiting {} ms.",
+                        engine, historyTable, pause);
+                try {
+                    Thread.sleep(pause);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+                pause = Math.min(pause * 2, 4_000L);
+            }
+        }
+    }
+
     private void warnUnlessReadCommitted(DataSource dataSource) {
         try (var connection = dataSource.getConnection()) {
             if (connection.getTransactionIsolation() != java.sql.Connection.TRANSACTION_READ_COMMITTED) {
