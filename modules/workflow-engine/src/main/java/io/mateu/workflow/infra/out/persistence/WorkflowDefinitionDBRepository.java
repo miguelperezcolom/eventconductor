@@ -38,7 +38,7 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
     // self-referencing cycle and every process detail page fails.
     private org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.support.TransactionTemplate> transactions;
 
-    // Optional, like the trigger stores: only read for a row stored before V66 (see requiredGrants).
+    // Optional, like the trigger stores: only read for a row stored before V67 (see requiredGrants).
     private WorkflowDefinitionVersionEntityRepository versionRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -105,7 +105,7 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
     }
 
     /**
-     * The definition's required scopes (or roles). Before V66 the row had no column for them and every save
+     * The definition's required scopes (or roles). Before V67 the row had no column for them and every save
      * dropped them, so a definition restricted with {@code requiredScopes}/{@code requiredRoles} was open to
      * anyone on JPA. A row written since keeps them; a row from before (both columns null) takes them from its
      * latest recorded version, whose snapshot always carried them — so upgrading restores the restriction

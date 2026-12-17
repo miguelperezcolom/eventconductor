@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Flow authorization on JPA, with a definition imported from the classpath — the configuration in which a
  * definition's {@code requiredScopes}/{@code requiredRoles} used to be dropped on save, so anyone could start it
- * (fixed in V66). Each door that starts a process reads the definition through the repository, so the stored
+ * (fixed in V67). Each door that starts a process reads the definition through the repository, so the stored
  * row is what decides: the API/console/MCP door ({@link ProcessOperationsService#start}) and the creation event
  * (the Kafka/in-process upstream path, also the one synchronous invocations and triggers end in).
  */

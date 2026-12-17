@@ -155,9 +155,9 @@ public class WorkflowDefinitionEntity {
     String namespace;
 
     /**
-     * The definition's {@code requiredScopes} / {@code requiredRoles} as JSON arrays (V66): who may start its
+     * The definition's {@code requiredScopes} / {@code requiredRoles} as JSON arrays (V67): who may start its
      * processes when {@code workflow.security.flow-authorization.enabled}. Always written ({@code []} when
-     * open); null only on a row stored before V66, which never kept them — see
+     * open); null only on a row stored before V67, which never kept them — see
      * {@code WorkflowDefinitionDBRepository#map}.
      */
     @Column(columnDefinition = "TEXT")

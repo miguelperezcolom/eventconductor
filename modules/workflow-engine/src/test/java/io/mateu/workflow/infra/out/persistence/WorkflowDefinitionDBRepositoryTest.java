@@ -132,7 +132,7 @@ class WorkflowDefinitionDBRepositoryTest {
         });
     }
 
-    // --- flow authorization: requiredScopes / requiredRoles (V66) -------------------------------------------
+    // --- flow authorization: requiredScopes / requiredRoles (V67) -------------------------------------------
 
     @Test
     void requiredScopesAndRolesSurviveTheRoundTrip() {
@@ -151,7 +151,7 @@ class WorkflowDefinitionDBRepositoryTest {
     void anOpenDefinitionIsStoredAsEmptyListsNotAsUnknown() {
         var entity = savedEntity(definition());
 
-        // Written as [] so a row stored since V66 is never mistaken for one from before it.
+        // Written as [] so a row stored since V67 is never mistaken for one from before it.
         assertThat(entity.getRequiredScopesJson()).isNotNull();
         assertThat(entity.getRequiredRolesJson()).isNotNull();
         when(entities.findById("wf-1")).thenReturn(Optional.of(entity));
@@ -162,7 +162,7 @@ class WorkflowDefinitionDBRepositoryTest {
     }
 
     @Test
-    void aRowStoredBeforeV66TakesItsRequirementsFromItsLatestVersion() {
+    void aRowStoredBeforeV67TakesItsRequirementsFromItsLatestVersion() {
         var entity = savedEntity(definition());
         entity.setRequiredScopesJson(null);
         entity.setRequiredRolesJson(null);
