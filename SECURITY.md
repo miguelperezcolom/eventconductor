@@ -34,9 +34,17 @@ Please include:
 - The version / commit you tested against
 - Your assessment of the impact
 
-We will acknowledge receipt within 72 hours and aim to publish a fix within
-30 days for high-severity issues. Coordinated disclosure is appreciated:
-we will credit you in the release notes unless you ask otherwise.
+We will acknowledge receipt within 72 hours, assess severity with CVSS, and
+aim to ship a fixed release within **7 days for critical, 30 days for high
+and 90 days for medium** issues (low: the next convenient release). Fixes
+are prepared in a private advisory; the advisory is published (with a CVE
+where one applies) once the release is out. Coordinated disclosure is
+appreciated: we will credit you in the release notes unless you ask otherwise.
+
+How security is handled across the development lifecycle — requirements, the
+STRIDE threat model, the review checklist, CI checks, the release checklist —
+is described in the docs:
+<https://miguelperezcolom.github.io/eventconductor/guides/secure-development-lifecycle/>
 
 ## What is tested, and what that means
 

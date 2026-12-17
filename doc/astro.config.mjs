@@ -136,6 +136,7 @@ export default defineConfig({
 						{ label: 'Namespaces', slug: 'guides/namespaces' },
 						{ label: 'Secure by Default', slug: 'guides/security-defaults' },
 						{ label: 'Sensitive Data and Encryption', slug: 'guides/sensitive-data-and-encryption' },
+						{ label: 'Secure Development Lifecycle', slug: 'guides/secure-development-lifecycle' },
 						{ label: 'Process Index (CQRS Read Model)', slug: 'guides/process-index' },
 						{ label: 'Sharding', slug: 'guides/sharding' },
 						{ label: 'Event Storming', slug: 'guides/event-storming' },
