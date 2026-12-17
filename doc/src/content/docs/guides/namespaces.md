@@ -8,6 +8,11 @@ and tasks and not wade through the others'. A **namespace** is that grouping. A 
 and its human tasks belong to it, and every listing — the REST API, the MCP tools, the admin console and the task
 inbox — can be filtered by it. With isolation on, each caller sees only the namespaces it is granted.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/olaXi5imsJ0" title="EventConductor 2.52 · Namespaces: one engine, many teams" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor in N minutes</em> · What's new in 2.52 (2:22) · English, with English subtitles</p>
+</div>
+
 ## Declaring one
 
 `namespace` is one line of the definition:
