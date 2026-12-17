@@ -77,6 +77,15 @@ public class FieldEntity {
     @Column(name = "output_only", nullable = false)
     private boolean output;
 
+    /**
+     * What a display element is and shows ({@code Field.element}, {@code text}, {@code level},
+     * {@code theme}, {@code tag}, {@code attributes}, {@code src}), as one JSON object; null for an
+     * input field. Serialized like {@link #options} and for the same reasons. Declared last so the
+     * all-args constructor keeps its order for every existing caller but this one value.
+     */
+    @Column(name = "display_element", columnDefinition = "TEXT")
+    private String displayElement;
+
     @Getter@Setter
     @NoArgsConstructor@AllArgsConstructor
     @EqualsAndHashCode

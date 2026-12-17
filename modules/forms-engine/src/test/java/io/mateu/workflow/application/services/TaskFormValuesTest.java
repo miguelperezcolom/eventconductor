@@ -87,4 +87,14 @@ class TaskFormValuesTest {
 
         assertThat(state).doesNotContainKey("comment");
     }
+
+    @Test
+    void aDisplayElementOpensWithNoValueEvenWhenAVariableSharesItsId() {
+        var header = new Field("guestName", null, null, null, false, null, List.of(), null, false,
+                "header", "Refund for ${guestName}", null, null, null, null, null);
+        var state = TaskFormValues.initial(form(header),
+                task(List.of(new Variable("guestName", "Ada Lovelace")), List.of()));
+
+        assertThat(state).doesNotContainKey("guestName");
+    }
 }

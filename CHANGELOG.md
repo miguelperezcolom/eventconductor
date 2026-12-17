@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Forms: headers, paragraphs, Markdown, quotes, notices, dividers, images and web components.** A form's `fields` list can now hold display elements beside its questions: an entry with `element: header|paragraph|markdown|quote|notice|divider|image|component` is shown, never asked (never submitted, never a process variable, never required). `${name}` in its text shows the task's process variable, always as text. A `component` renders a custom element only when the operator registered its module under `forms.web-components.<tag>`: a definition never chooses a script, and the schema refuses `on…`, `style`, `src`, `href`, `import` and the other attributes that load or run code. The task page, the inbox and the visual form editor (*Add element*, per-kind properties, live preview) show them; JPA stores them in `field_entity.display_element` (forms Flyway `V11`).
+
 ### Fixed
 
 - **A step group undoes its steps newest first even when two finished at the same instant.** The group's recovery ordered its compensations by when each step finished, with no tie-break, so two steps that finished at the same instant (the workflow-test kit's frozen clock, or a coarse clock) were undone in definition order — the earlier step first. They are now tie-broken by definition order, the later step first, as a whole-process rollback already did.
+- **A form imported from a directory without an `id` kept its `requiredScopes` and `requiredRoles`.** The path-derived id was given through the old four-argument constructor, which dropped both, so the form's tasks were open to anyone.
 
 ## [2.52.0] - 2026-12-17
 

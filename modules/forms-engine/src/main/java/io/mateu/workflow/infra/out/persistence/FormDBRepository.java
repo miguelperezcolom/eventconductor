@@ -47,21 +47,59 @@ public class FormDBRepository implements FormRepository {
                 formEntity.getName(),
                 formEntity.getDescription(),
                 fieldEntityRepository.findByFormIdOrderByFieldOrderAsc(formEntity.getId()).stream()
-                        .map(fieldEntity -> new Field(
-                                fieldEntity.getId(),
-                                fieldEntity.getLabel(),
-                                FieldDataType.valueOf(fieldEntity.getDataType()),
-                                fieldEntity.getStereotype() == null
-                                        ? DEFAULT_STEREOTYPE
-                                        : FieldStereotype.valueOf(fieldEntity.getStereotype()),
-                                fieldEntity.isRequired(),
-                                fieldEntity.getDescription(),
-                                readOptions(fieldEntity.getOptions()),
-                                readOptionsSource(fieldEntity.getOptionsSource()),
-                                fieldEntity.isOutput()
-                        )).toList(),
+                        .map(this::field).toList(),
                 readStrings(formEntity.getRequiredScopes()),
                 readStrings(formEntity.getRequiredRoles()));
+    }
+
+    private Field field(FieldEntity fieldEntity) {
+        var display = readDisplay(fieldEntity.getDisplayElement());
+        return new Field(
+                fieldEntity.getId(),
+                fieldEntity.getLabel(),
+                fieldEntity.getDataType() == null ? null : FieldDataType.valueOf(fieldEntity.getDataType()),
+                display != null ? null
+                        : fieldEntity.getStereotype() == null
+                        ? DEFAULT_STEREOTYPE
+                        : FieldStereotype.valueOf(fieldEntity.getStereotype()),
+                fieldEntity.isRequired(),
+                fieldEntity.getDescription(),
+                readOptions(fieldEntity.getOptions()),
+                readOptionsSource(fieldEntity.getOptionsSource()),
+                fieldEntity.isOutput(),
+                display == null ? null : display.element(),
+                display == null ? null : display.text(),
+                display == null ? null : display.level(),
+                display == null ? null : display.theme(),
+                display == null ? null : display.tag(),
+                display == null ? null : display.attributes(),
+                display == null ? null : display.src());
+    }
+
+    /** What a display element stores in {@code display_element}. */
+    record StoredDisplay(String element, String text, Integer level, String theme, String tag,
+                         java.util.Map<String, String> attributes, String src) {
+    }
+
+    private StoredDisplay readDisplay(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return JsonSerializer.pojoFromJson(json, StoredDisplay.class);
+        } catch (Exception e) {
+            // Shown as a paragraph saying so rather than dropped: an entry silently missing from a form
+            // reads as "nothing to see here", and it may have been the warning the person needed.
+            log.error("A form's display element could not be read from '{}'", json, e);
+            return new StoredDisplay("notice", "This part of the form could not be read.", null, "error",
+                    null, null, null);
+        }
+    }
+
+    private String writeDisplay(Field field) {
+        return !field.display() ? null : JsonSerializer.toJson(new StoredDisplay(field.element(), field.text(),
+                field.level(), field.theme(), field.tag(),
+                field.attributes() == null || field.attributes().isEmpty() ? null : field.attributes(), field.src()));
     }
 
     /**
@@ -139,14 +177,15 @@ public class FormDBRepository implements FormRepository {
                     form.id(),
                     field.id(),
                     field.label(),
-                    field.dataType().name(),
-                    (field.stereotype() == null ? DEFAULT_STEREOTYPE : field.stereotype()).name(),
+                    field.dataType() == null ? null : field.dataType().name(),
+                    field.display() ? null : (field.stereotype() == null ? DEFAULT_STEREOTYPE : field.stereotype()).name(),
                     field.required(),
                     field.description(),
                     writeOptions(field.options()),
                     field.optionsSource() == null ? null : JsonSerializer.toJson(field.optionsSource()),
                     order,
-                    field.output()
+                    field.output(),
+                    writeDisplay(field)
             ));
         }
         formEntityRepository.save(new FormEntity(

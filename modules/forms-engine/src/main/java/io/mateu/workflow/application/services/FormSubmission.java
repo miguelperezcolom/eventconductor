@@ -76,10 +76,10 @@ public final class FormSubmission {
                     "Form '" + form.name() + "' was submitted with " + values.size()
                             + " values, over the limit of " + MAX_VALUES);
         }
-        // An output field is shown, not asked: what arrives under its id is dropped like an undeclared
-        // name, so a submission can never overwrite the process variable it displays.
+        // An output field or a display element is shown, not asked: what arrives under its id is dropped
+        // like an undeclared name, so a submission can never overwrite the process variable it displays.
         var declared = form.fields() == null ? Set.<String>of()
-                : form.fields().stream().filter(field -> !field.output())
+                : form.fields().stream().filter(Field::asks)
                         .map(Field::id).collect(java.util.stream.Collectors.toSet());
 
         for (var value : values) {
@@ -99,7 +99,7 @@ public final class FormSubmission {
         }
 
         var missing = (form.fields() == null ? List.<Field>of() : form.fields()).stream()
-                .filter(field -> field.required() && !field.output())
+                .filter(field -> field.required() && field.asks())
                 .map(Field::id)
                 .filter(id -> accepted.stream()
                         .noneMatch(value -> id.equals(value.name())

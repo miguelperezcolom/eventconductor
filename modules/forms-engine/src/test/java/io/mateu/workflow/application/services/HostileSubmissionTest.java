@@ -187,4 +187,15 @@ class HostileSubmissionTest {
 
         assertThat(result).containsExactly(new Value("approved", "true"));
     }
+
+    /** A display element is shown, never asked: a value posted under its id is dropped too. */
+    @Test
+    void aValueUnderADisplayElementsIdIsDropped() {
+        var header = new Field("intro", null, null, null, false, null, List.of(), null, false,
+                "header", "Refund", null, null, null, null, null);
+        var result = accepted(form(header, field("amount", false)),
+                new Value("intro", "overwritten"), new Value("amount", "100"));
+
+        assertThat(result).containsExactly(new Value("amount", "100"));
+    }
 }
