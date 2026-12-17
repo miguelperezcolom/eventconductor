@@ -124,13 +124,14 @@ public class HttpTaskWaiters {
      */
     public int deactivate(String workerId) {
         var ended = 0;
-        for (var waiter : waiters) {
+        for (var iterator = waiters.iterator(); iterator.hasNext(); ) {
+            var waiter = iterator.next();
             if (waiter.workerId.equals(workerId) && waiter.future.complete(List.of())) {
+                // Out of the queue here, not on the dispatcher's next pass: until then waitingCount (and its
+                // gauge) still counted an activation that had already answered.
+                iterator.remove();
                 ended++;
             }
-        }
-        if (ended > 0) {
-            signal.raise(); // the dispatcher drops them from the queue
         }
         return ended;
     }
