@@ -77,13 +77,13 @@
    "narration": {
     "en": [
      "In the graph editor, it is the first element of the palette's Work section.",
-     "Drop one on the canvas and give it a name: that is a step, ready to be wired in.",
+     "Dropped on the canvas, it is a new step, ready to be named and wired in.",
      "Here, a guest has checked in. The room key is encoded, then sent to the guest's phone.",
      "Its properties: a timeout, how many retries, an optional task contract, and the topic its tasks are sent on."
     ],
     "es": [
      "En el editor del grafo, es el primer elemento de la sección Work de la paleta.",
-     "Se suelta en el lienzo y se le da un nombre: ya es un paso, listo para conectarlo.",
+     "Al soltarlo en el lienzo, es un paso nuevo, listo para nombrarlo y conectarlo.",
      "Aquí, un huésped ha hecho el check-in. Se codifica la llave de la habitación y luego se envía al móvil del huésped.",
      "Sus propiedades: un timeout, cuántos reintentos, un contrato de tarea opcional y el topic por el que se envían sus tareas."
     ]
