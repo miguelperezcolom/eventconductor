@@ -57,14 +57,16 @@ interface FormOptionsSource {
  * Display elements: shown, never asked — never submitted, never a process variable. Kept in sync with
  * the engine's form schema (…/form-schema.json → $defs/Field/properties/element).
  */
-const ELEMENTS = ["header", "paragraph", "markdown", "quote", "notice", "divider", "image", "component"] as const;
+const ELEMENTS = ["header", "paragraph", "markdown", "quote", "notice", "badge", "card", "divider", "image", "component"] as const;
 type ElementKind = typeof ELEMENTS[number];
 const ELEMENT_LABELS: Record<ElementKind, string> = {
     header: "Header", paragraph: "Paragraph", markdown: "Markdown", quote: "Quote", notice: "Notice",
-    divider: "Divider", image: "Image", component: "Web component",
+    badge: "Badge", card: "Card", divider: "Divider", image: "Image", component: "Web component",
 };
 /** The elements whose content is a text, which may show process variables as ${name}. */
-const TEXT_ELEMENTS: readonly ElementKind[] = ["header", "paragraph", "markdown", "quote", "notice"];
+const TEXT_ELEMENTS: readonly ElementKind[] = ["header", "paragraph", "markdown", "quote", "notice", "badge", "card"];
+/** The data types a web component that answers may report (as text). */
+const ANSWER_TYPES = ["string", "integer", "number", "bool", "date", "time", "dateTime"] as const;
 const NOTICE_THEMES = ["info", "success", "warning", "error"] as const;
 
 interface FormField {
@@ -79,6 +81,10 @@ interface FormField {
     tag?: string | null;
     attributes?: Record<string, string> | null;
     src?: string | null;
+    /** Entries with the same row, one after another, are shown side by side. */
+    row?: string | null;
+    /** A web component that answers like an input field (submitted under its id). */
+    answer?: boolean | null;
     stereotype?: Stereotype | null;
     required?: boolean | null;
     description?: string | null;
@@ -122,6 +128,8 @@ function newElement(existing: FormField[], kind: ElementKind): FormField {
     switch (kind) {
         case "header": return { id, element: kind, text: "Section title", level: 2 };
         case "notice": return { id, element: kind, text: "Something the person should know", theme: "info" };
+        case "badge": return { id, element: kind, text: "New", theme: "info" };
+        case "card": return { id, element: kind, label: "Card title", text: "What the card says, in **Markdown**" };
         case "image": return { id, element: kind, src: "/images/example.png", label: "Describe the image" };
         case "component": return { id, element: kind, tag: "my-component", attributes: {} };
         case "divider": return { id, element: kind };
@@ -369,7 +377,7 @@ export class EventConductorFormEditor extends LitElement {
                 <div class="field-head" @click="${() => this.toggleEditing(f.id)}">
                     <span class="field-caret">${open ? "▾" : "▸"}</span>
                     <span class="field-name">${f.element ? elementTitle(f) : (f.label || f.id)}</span>
-                    <span class="field-meta">${f.element ? ELEMENT_LABELS[f.element] + " · shown, not asked" : html`${f.dataType}${f.stereotype && f.stereotype !== DEFAULT_STEREOTYPE ? " · " + f.stereotype : ""}${f.required ? " · required" : ""}${f.output ? " · output" : ""}`}</span>
+                    <span class="field-meta">${f.element ? ELEMENT_LABELS[f.element] + (f.element === "component" && f.answer ? " · answers" : " · shown, not asked") + (f.row ? " · row " + f.row : "") : html`${f.dataType}${f.stereotype && f.stereotype !== DEFAULT_STEREOTYPE ? " · " + f.stereotype : ""}${f.required ? " · required" : ""}${f.output ? " · output" : ""}`}</span>
                     <span class="spacer"></span>
                     ${ro ? nothing : html`
                         <button class="icon-btn" title="Move up" ?disabled="${i === 0}"
@@ -430,9 +438,19 @@ export class EventConductorFormEditor extends LitElement {
                 <label class="lbl">Description</label>
                 <textarea class="inp" rows="2" ?readonly="${ro}" .value="${f.description ?? ""}"
                           @input="${(e: Event) => this.updateField(i, { description: (e.target as HTMLTextAreaElement).value })}"></textarea>
+                ${this.renderRow(f, i, ro)}
                 ${OPTION_STEREOTYPES.includes(f.stereotype ?? DEFAULT_STEREOTYPE)
                     ? this.renderChoices(f, i, ro) : nothing}
             </div>`;
+    }
+
+    /** The row an entry shares with its neighbours: same name, one after another → side by side. */
+    private renderRow(f: FormField, i: number, ro: boolean) {
+        return html`
+            <label class="lbl">Row</label>
+            <input class="inp" placeholder="(a line of its own)" ?readonly="${ro}" .value="${f.row ?? ""}"
+                   @input="${(e: Event) => this.updateField(i, { row: (e.target as HTMLInputElement).value })}"/>
+            <div class="hint">Entries with the same row, one after another, are shown side by side (wrapping on a narrow screen).</div>`;
     }
 
     /** A display element's own properties: only what its kind uses. */
@@ -462,7 +480,7 @@ export class EventConductorFormEditor extends LitElement {
                                 ${[1, 2, 3, 4].map(l => html`<option value="${l}" ?selected="${l === (f.level ?? 2)}">${"H" + l}</option>`)}
                             </select>
                         </div>` : nothing}
-                    ${kind === "notice" ? html`
+                    ${kind === "notice" || kind === "badge" ? html`
                         <div>
                             <label class="lbl">Tone</label>
                             <select class="inp" ?disabled="${ro}" .value="${f.theme ?? "info"}"
@@ -476,6 +494,13 @@ export class EventConductorFormEditor extends LitElement {
                     <textarea class="inp" rows="${kind === "markdown" ? 5 : 2}" ?readonly="${ro}" .value="${f.text ?? ""}"
                               @input="${(e: Event) => this.updateField(i, { text: (e.target as HTMLTextAreaElement).value })}"></textarea>
                     <div class="hint">\${name} shows the process variable of that name, always as text.</div>` : nothing}
+                ${kind === "card" ? html`
+                    <label class="lbl">Title</label>
+                    <input class="inp" ?readonly="${ro}" .value="${f.label ?? ""}"
+                           @input="${(e: Event) => this.updateField(i, { label: val(e) })}"/>
+                    <label class="lbl">Subtitle</label>
+                    <input class="inp" ?readonly="${ro}" .value="${f.description ?? ""}"
+                           @input="${(e: Event) => this.updateField(i, { description: val(e) })}"/>` : nothing}
                 ${kind === "quote" ? html`
                     <label class="lbl">Who said it</label>
                     <input class="inp" ?readonly="${ro}" .value="${f.description ?? ""}"
@@ -487,7 +512,7 @@ export class EventConductorFormEditor extends LitElement {
                     <label class="lbl">Alt text</label>
                     <input class="inp" ?readonly="${ro}" .value="${f.label ?? ""}"
                            @input="${(e: Event) => this.updateField(i, { label: val(e) })}"/>
-                    <div class="hint">Relative to this server, or http(s).</div>` : nothing}
+                    <div class="hint">Relative to this server, or http(s). \${name} puts a process variable in it, URL-encoded; the address must then be on this server or https.</div>` : nothing}
                 ${kind === "component" ? html`
                     <label class="lbl">Custom element tag</label>
                     <input class="inp" placeholder="star-rating" ?readonly="${ro}" .value="${f.tag ?? ""}"
@@ -495,7 +520,37 @@ export class EventConductorFormEditor extends LitElement {
                     <label class="lbl">Attributes (one name=value per line)</label>
                     <textarea class="inp" rows="3" ?readonly="${ro}" .value="${attributesToText(f.attributes)}"
                               @change="${(e: Event) => this.updateField(i, { attributes: textToAttributes((e.target as HTMLTextAreaElement).value) })}"></textarea>
-                    <div class="hint">The script that defines the tag is the operator's to register (forms.web-components.&lt;tag&gt;); a tag that is not registered is not shown. No on… handlers, style, src or href.</div>` : nothing}
+                    <div class="hint">The script that defines the tag is the operator's to register (forms.web-components.&lt;tag&gt;); a tag that is not registered is not shown. No on… handlers, style, src or href.</div>
+                    <label class="checkline" title="The element reports its value with a value-changed event (detail.value); it is submitted under this entry's id">
+                        <input type="checkbox" ?disabled="${ro}" .checked="${!!f.answer}"
+                               @change="${(e: Event) => {
+                                   const answer = (e.target as HTMLInputElement).checked;
+                                   this.updateField(i, answer ? { answer, dataType: f.dataType ?? "string" } : { answer, required: false });
+                               }}"/>
+                        Answers (its value is submitted, like an input field's)
+                    </label>
+                    ${f.answer ? html`
+                        <div class="grid2">
+                            <div>
+                                <label class="lbl">Label</label>
+                                <input class="inp" ?readonly="${ro}" .value="${f.label ?? ""}"
+                                       @input="${(e: Event) => this.updateField(i, { label: val(e) })}"/>
+                            </div>
+                            <div>
+                                <label class="lbl">Data type</label>
+                                <select class="inp" ?disabled="${ro}" .value="${f.dataType ?? "string"}"
+                                        @change="${(e: Event) => this.updateField(i, { dataType: val(e) as DataType })}">
+                                    ${ANSWER_TYPES.map(t => html`<option value="${t}" ?selected="${t === (f.dataType ?? "string")}">${t}</option>`)}
+                                </select>
+                            </div>
+                        </div>
+                        <label class="checkline">
+                            <input type="checkbox" ?disabled="${ro}" .checked="${!!f.required}"
+                                   @change="${(e: Event) => this.updateField(i, { required: (e.target as HTMLInputElement).checked })}"/>
+                            Required
+                        </label>
+                        <div class="hint">The id is the name the answer is submitted under: letters, digits and _ only.</div>` : nothing}` : nothing}
+                ${this.renderRow(f, i, ro)}
             </div>`;
     }
 
@@ -606,7 +661,9 @@ export class EventConductorFormEditor extends LitElement {
                 ${this.form.description ? html`<div class="preview-desc">${this.form.description}</div>` : nothing}
                 ${this.form.fields.length === 0
                     ? html`<div class="empty">Add fields to see the form preview.</div>`
-                    : this.form.fields.map(f => this.renderPreviewField(f))}
+                    : groupRows(this.form.fields).map(group => group.length === 1 && !group[0].row
+                        ? this.renderPreviewField(group[0])
+                        : html`<div class="pv-row">${group.map(f => html`<div class="pv-cell">${this.renderPreviewField(f)}</div>`)}</div>`)}
             </div>`;
     }
 
@@ -624,10 +681,19 @@ export class EventConductorFormEditor extends LitElement {
             case "markdown": return html`<div class="pv-p pv-md" title="Rendered as Markdown on the task page">${text}</div>`;
             case "quote": return html`<blockquote class="pv-quote">${text}${f.description ? html`<div class="pv-cite">— ${f.description}</div>` : nothing}</blockquote>`;
             case "notice": return html`<div class="pv-notice ${f.theme ?? "info"}">${text}</div>`;
+            case "badge": return html`<span class="pv-badge ${f.theme ?? "info"}">${text}</span>`;
+            case "card": return html`<div class="pv-card"><div class="pv-card-title">${f.label ?? ""}</div>${
+                f.description ? html`<div class="pv-card-sub">${f.description}</div>` : nothing}${
+                text ? html`<div class="pv-p pv-md">${text}</div>` : nothing}</div>`;
             case "divider": return html`<hr class="pv-hr"/>`;
             case "image": return html`<div class="pv-image" title="${f.src ?? ""}">🖼 ${f.label || f.src || "image"}</div>`;
-            case "component": return html`<div class="pv-component">&lt;${f.tag || "my-component"}&gt;${
-                Object.keys(f.attributes ?? {}).length ? " " + Object.entries(f.attributes ?? {}).map(([k, v]) => k + "=\"" + v + "\"").join(" ") : ""}</div>`;
+            case "component": {
+                const tag = html`<div class="pv-component">&lt;${f.tag || "my-component"}&gt;${
+                    Object.keys(f.attributes ?? {}).length ? " " + Object.entries(f.attributes ?? {}).map(([k, v]) => k + "=\"" + v + "\"").join(" ") : ""}${
+                    f.answer ? html` <span class="pv-answers">answers → ${f.id}</span>` : nothing}</div>`;
+                return f.answer ? html`<div class="pv-field"><label class="pv-label">${f.label || f.id}${
+                    f.required ? html`<span class="pv-req">*</span>` : nothing}</label>${tag}</div>` : tag;
+            }
             default: return nothing;
         }
     }
@@ -843,6 +909,16 @@ export class EventConductorFormEditor extends LitElement {
         .pv-hr { border: none; border-top: 1px solid var(--ec-border); margin: .6rem 0; }
         .pv-image, .pv-component { margin: .4rem 0; padding: .5rem .75rem; border: 1px dashed var(--ec-border); border-radius: 6px; color: var(--ec-text-dim); font-size: .85rem; }
         .pv-component { font-family: var(--lumo-font-family-monospace, ui-monospace, monospace); }
+        .pv-answers { font-family: inherit; color: var(--ec-text); font-style: italic; }
+        .pv-row { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: flex-start; }
+        .pv-cell { flex: 1 1 10rem; min-width: min(10rem, 100%); }
+        .pv-badge { display: inline-block; margin: .3rem .3rem .3rem 0; padding: .1rem .6rem; border-radius: 999px; font-size: .8rem; background: #e7ecf3; color: #33475b; }
+        .pv-badge.success { background: #e2f3e6; color: #22703a; }
+        .pv-badge.warning { background: #fdf0dc; color: #925a13; }
+        .pv-badge.error { background: #f6e0da; color: #a5502e; }
+        .pv-card { margin: .5rem 0; padding: .6rem .8rem; border: 1px solid var(--ec-border); border-radius: 8px; }
+        .pv-card-title { font-weight: 600; }
+        .pv-card-sub { color: var(--ec-text-dim); font-size: .85rem; }
     `];
 }
 
@@ -854,6 +930,7 @@ function elementTitle(f: FormField): string {
     const raw = f.element === "component" ? "<" + (f.tag ?? "") + ">"
         : f.element === "image" ? (f.label || f.src || "")
         : f.element === "divider" ? "———"
+        : f.element === "card" ? (f.label || f.text || "")
         : (f.text ?? "");
     const oneLine = raw.replace(/\s+/g, " ").trim();
     return (oneLine.length > 48 ? oneLine.slice(0, 47) + "…" : oneLine) || f.id;
@@ -884,6 +961,13 @@ function normaliseField(f: FormField): FormField {
             tag: f.tag ?? undefined,
             attributes: f.attributes ? { ...f.attributes } : undefined,
             src: f.src ?? undefined,
+            row: f.row ?? undefined,
+            answer: f.answer ?? undefined,
+            dataType: f.answer && (ANSWER_TYPES as readonly string[]).includes(f.dataType ?? "") ? f.dataType : undefined,
+            required: f.answer ? (f.required ?? undefined) : undefined,
+            options: f.answer && Array.isArray(f.options)
+                ? f.options.map(option => ({ value: option?.value ?? "", label: option?.label ?? undefined }))
+                : undefined,
         };
     }
     return {
@@ -898,7 +982,19 @@ function normaliseField(f: FormField): FormField {
             ? f.options.map(option => ({ value: option?.value ?? "", label: option?.label ?? undefined }))
             : undefined,
         optionsSource: f?.optionsSource ? { ...f.optionsSource } : undefined,
+        row: f?.row ?? undefined,
     };
+}
+
+/** Consecutive entries with the same row, together; every other entry alone. */
+function groupRows(fields: FormField[]): FormField[][] {
+    const groups: FormField[][] = [];
+    for (const f of fields) {
+        const last = groups[groups.length - 1];
+        if (f.row && last && last[0].row === f.row) last.push(f);
+        else groups.push([f]);
+    }
+    return groups;
 }
 
 /** Back to the schema's JSON shape: drop the editor's undefined/empty optionals cleanly. */
@@ -919,13 +1015,23 @@ function serialiseElement(f: FormField): FormField {
     const kind = f.element as ElementKind;
     if (TEXT_ELEMENTS.includes(kind)) out.text = f.text ?? "";
     if (kind === "header" && f.level && f.level !== 2) out.level = f.level;
-    if (kind === "notice" && f.theme && f.theme !== "info") out.theme = f.theme;
+    if ((kind === "notice" || kind === "badge") && f.theme && f.theme !== "info") out.theme = f.theme;
+    if (kind === "card") { out.label = f.label ?? ""; if (f.description) out.description = f.description; if (!f.text) delete out.text; }
     if (kind === "quote" && f.description) out.description = f.description;
     if (kind === "image") { out.src = f.src ?? ""; if (f.label) out.label = f.label; }
     if (kind === "component") {
         out.tag = f.tag ?? "";
         if (f.attributes && Object.keys(f.attributes).length > 0) out.attributes = f.attributes;
+        if (f.answer) {
+            out.answer = true;
+            if (f.label) out.label = f.label;
+            if (f.dataType && f.dataType !== "string") out.dataType = f.dataType;
+            if (f.required) out.required = true;
+            const options = (f.options ?? []).filter(option => option.value);
+            if (options.length > 0) out.options = options;
+        }
     }
+    if (f.row) out.row = f.row;
     return out;
 }
 
@@ -936,6 +1042,7 @@ function serialiseField(f: FormField): FormField {
     if (f.output) out.output = true;
     else if (f.required) out.required = true;
     if (f.description != null && f.description !== "") out.description = f.description;
+    if (f.row) out.row = f.row;
     // A choice with no value is one being typed, not one the form offers, and a label equal to the
     // value is the default — neither belongs in the saved definition.
     const options = (f.options ?? []).filter(option => option.value)

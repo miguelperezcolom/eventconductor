@@ -1,5 +1,8 @@
 package io.mateu.workflow.infra.in.ui;
 
+import io.mateu.uidl.data.Badge;
+import io.mateu.uidl.data.Card;
+import io.mateu.uidl.data.Div;
 import io.mateu.uidl.data.Element;
 import io.mateu.uidl.data.Image;
 import io.mateu.uidl.data.Markdown;
@@ -13,10 +16,15 @@ import io.mateu.workflow.domain.Field;
 import io.mateu.workflow.domain.FormElement;
 import io.mateu.workflow.domain.FormExecution;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -35,6 +43,12 @@ import java.util.regex.Pattern;
  *   <li>A {@code component} renders only when its tag is registered by the operator
  *   ({@code forms.web-components}); its module comes from there, never from the definition, and the
  *   framework's own elements ({@code mateu-*}) are refused whatever the registry says.</li>
+ *   <li>An image's {@code src} may carry {@code ${name}}: the value is URL-encoded, so it can only fill a
+ *   part of the url, and the url it makes must be relative to this server or https — a variable never
+ *   decides which host the browser fetches from, nor downgrades it to http.</li>
+ *   <li>A component that {@link Field#answers() answers} is bound to the page's state under its id (a plain
+ *   identifier, the schema says so) and reports a new value through {@code value-changed}; what it reports
+ *   is checked on submission like any field's value ({@code FormSubmission}).</li>
  * </ul>
  */
 public final class FormDisplay {
@@ -45,6 +59,18 @@ public final class FormDisplay {
     private static final Pattern ATTRIBUTE = Pattern.compile("^[a-z][a-z0-9-]*$");
     private static final java.util.Set<String> REFUSED_ATTRIBUTES = java.util.Set.of(
             "import", "src", "srcset", "href", "srcdoc", "formaction", "action", "style", "is", "slot");
+    /** What an image's url must look like once a variable has been put into it. */
+    private static final Pattern SAFE_INTERPOLATED_SRC = Pattern.compile("^(/(?!/)|https://)[^\\s\"'<>]*$");
+    /** An answering component's id: bound in the page as {@code ${state.<id>}}, so a plain identifier. */
+    private static final Pattern ANSWER_ID = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,63}$");
+
+    /**
+     * The action an answering component's {@code value-changed} event runs, followed by the entry's id. The
+     * page that renders the component handles it ({@link #answered}).
+     */
+    public static final String ANSWER_ACTION = "answer-";
+    /** The DOM event an answering component dispatches with its new value in {@code detail.value}. */
+    public static final String VALUE_CHANGED = "value-changed";
 
     private FormDisplay() {
     }
@@ -68,6 +94,18 @@ public final class FormDisplay {
      */
     public static Optional<Component> component(Field field, Map<String, String> variables,
                                                 Map<String, String> webComponents) {
+        return component(field, variables, webComponents, false);
+    }
+
+    /**
+     * The component a display element shows, or empty for an input field.
+     *
+     * @param webComponents the operator's registry: tag → module url
+     * @param editable      whether the person may answer now: an answering component listens for its
+     *                      {@code value-changed} only then, and is {@code readonly} otherwise
+     */
+    public static Optional<Component> component(Field field, Map<String, String> variables,
+                                                Map<String, String> webComponents, boolean editable) {
         var element = FormElement.of(field);
         if (element.isEmpty()) {
             return field.display()
@@ -90,13 +128,92 @@ public final class FormDisplay {
             case quote -> quote(field, vars);
             case notice -> notice(text(field.text(), vars), field.theme());
             case divider -> new Separator();
-            case image -> Image.builder()
-                    .src(escapeTemplate(field.src() == null ? "" : field.src()))
-                    .alt(field.label() == null ? "" : escapeTemplate(field.label()))
-                    .style("max-width: 100%;")
+            case image -> image(field, vars);
+            case component -> webComponent(field, vars, webComponents == null ? Map.of() : webComponents, editable);
+            case badge -> Badge.builder()
+                    .text(text(field.text(), vars))
+                    .color(badgeColor(field.theme()))
+                    .pill(true)
                     .build();
-            case component -> webComponent(field, vars, webComponents == null ? Map.of() : webComponents);
+            case card -> Card.builder()
+                    .title(Text.builder().text(text(field.label(), vars)).container(TextContainer.h4).build())
+                    .subtitle(field.description() == null || field.description().isBlank() ? null
+                            : Text.builder().text(text(field.description(), vars)).container(TextContainer.span).build())
+                    .content(field.text() == null || field.text().isBlank() ? null
+                            : Markdown.builder().markdown(markdown(field.text(), vars)).build())
+                    .style("width: 100%;")
+                    .build();
         });
+    }
+
+    /**
+     * The form's entries as the page shows them, in order: consecutive entries with the same {@link Field#row}
+     * side by side in one row that wraps on a narrow screen, every other entry on a line of its own.
+     *
+     * @param render the component of one entry (a display element or an input field)
+     */
+    public static List<Component> layout(List<Field> fields, Function<Field, Component> render) {
+        var out = new ArrayList<Component>();
+        var i = 0;
+        while (i < fields.size()) {
+            var field = fields.get(i);
+            var row = field.row();
+            if (row == null || row.isBlank()) {
+                out.add(render.apply(field));
+                i++;
+                continue;
+            }
+            var cells = new ArrayList<Component>();
+            while (i < fields.size() && row.equals(fields.get(i).row())) {
+                cells.add(new Div(null, List.of(render.apply(fields.get(i))),
+                        "flex: 1 1 14rem; min-width: min(14rem, 100%);", null));
+                i++;
+            }
+            out.add(new Div(null, cells,
+                    "display: flex; flex-wrap: wrap; gap: 0 var(--lumo-space-l, 1.5rem); align-items: flex-start; width: 100%;",
+                    null));
+        }
+        return out;
+    }
+
+    private static String badgeColor(String theme) {
+        return switch (theme == null ? "info" : theme) {
+            case "success" -> "success";
+            case "warning" -> "warning";
+            case "error" -> "error";
+            default -> "normal";
+        };
+    }
+
+    /**
+     * An image; {@code ${name}} in its url is the variable, URL-encoded. A url that has a variable in it and
+     * does not come out relative to this server or https shows a notice instead: what the variable holds must
+     * not choose the host, or the scheme, the browser loads from.
+     */
+    private static Component image(Field field, Map<String, String> vars) {
+        var template = field.src() == null ? "" : field.src();
+        var src = template;
+        if (VARIABLE.matcher(template).find()) {
+            var out = new StringBuilder();
+            Matcher m = VARIABLE.matcher(template);
+            int last = 0;
+            while (m.find()) {
+                out.append(template, last, m.start());
+                out.append(URLEncoder.encode(vars.getOrDefault(m.group(1), ""), StandardCharsets.UTF_8).replace("+", "%20"));
+                last = m.end();
+            }
+            out.append(template.substring(last));
+            src = out.toString();
+            if (!SAFE_INTERPOLATED_SRC.matcher(src).matches()) {
+                return notice("This image is not shown: its address, once filled in, is not on this server or https.",
+                        "warning");
+            }
+        }
+        return Image.builder()
+                .src(escapeTemplate(src))
+                .alt(field.label() == null ? "" : text(field.label(), vars))
+                .style("max-width: 100%;")
+                .build();
     }
 
     private static TextContainer heading(Integer level) {
@@ -129,7 +246,8 @@ public final class FormDisplay {
                 .build();
     }
 
-    private static Component webComponent(Field field, Map<String, String> vars, Map<String, String> registry) {
+    private static Component webComponent(Field field, Map<String, String> vars, Map<String, String> registry,
+                                          boolean editable) {
         var tag = field.tag();
         var module = tag == null ? null : registry.get(tag);
         if (tag == null || !TAG.matcher(tag).matches() || tag.startsWith("mateu-")
@@ -149,12 +267,64 @@ public final class FormDisplay {
             });
         }
         attributes.put("import", module);
-        return Element.builder()
+        if (!field.answers()) {
+            return Element.builder()
+                    .name(tag)
+                    .attributes(attributes)
+                    .content("")
+                    .html(false)
+                    .build();
+        }
+        if (field.id() == null || !ANSWER_ID.matcher(field.id()).matches()) {
+            return notice("The component " + escapeTemplate(tag) + " cannot answer: its id must be a plain name.", "warning");
+        }
+        // Bound, not frozen: the renderer re-evaluates ${state.<id>} on every state update, so the element
+        // shows the answer as it stands (saved, prefilled from the variable, or just reported).
+        attributes.put("value", "${state." + field.id() + "}");
+        if (!editable) {
+            attributes.put("readonly", "");
+        }
+        var element = Element.builder()
                 .name(tag)
                 .attributes(attributes)
                 .content("")
-                .html(false)
-                .build();
+                .html(false);
+        if (editable) {
+            element.on(Map.of(VALUE_CHANGED, ANSWER_ACTION + field.id()));
+        }
+        var cell = new ArrayList<Component>();
+        if (field.label() != null && !field.label().isBlank()) {
+            cell.add(Text.builder()
+                    .text(text(field.label(), vars) + (field.required() ? " *" : ""))
+                    .container(TextContainer.div)
+                    .style("font-size: var(--lumo-font-size-s, .875rem); font-weight: 500;"
+                            + " color: var(--lumo-secondary-text-color, #475569); margin-top: var(--lumo-space-s, .5rem);")
+                    .build());
+        }
+        cell.add(element.build());
+        if (field.description() != null && !field.description().isBlank()) {
+            cell.add(Text.builder()
+                    .text(text(field.description(), vars))
+                    .container(TextContainer.div)
+                    .style("font-size: var(--lumo-font-size-xs, .8rem); color: var(--lumo-secondary-text-color, #64748b);")
+                    .build());
+        }
+        return new Div(null, cell, null, null);
+    }
+
+    /**
+     * The value an answering component reported with its {@code value-changed} event: {@code detail.value},
+     * or the detail itself when it is a plain value. Null when the event carries neither.
+     */
+    public static String answered(Object event) {
+        Object value = event;
+        if (event instanceof Map<?, ?> detail) {
+            value = detail.get("value");
+        }
+        if (value == null || value instanceof Map<?, ?> || value instanceof java.util.Collection<?>) {
+            return null;
+        }
+        return String.valueOf(value);
     }
 
     /** {@code ${name}} replaced by the variable, and the whole escaped for the renderer's interpolation. */
@@ -192,7 +362,7 @@ public final class FormDisplay {
     }
 
     /** What the renderer reads as a literal: {@code \} doubled, {@code ${} as {@code \${}. */
-    static String escapeTemplate(String s) {
+    public static String escapeTemplate(String s) {
         return s.replace("\\", "\\\\").replace("${", "\\${");
     }
 

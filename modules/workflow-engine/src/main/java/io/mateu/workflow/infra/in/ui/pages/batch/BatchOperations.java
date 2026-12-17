@@ -120,7 +120,13 @@ public class BatchOperations extends Crud<Object, BatchOperationForm, BatchOpera
     public String create(HttpRequest httpRequest) {
         var form = httpRequest.getComponentState(BatchOperationForm.class);
         var resolver = callerResolver == null ? null : callerResolver.getIfAvailable();
-        return batches.create(form.type, form.filter(), form.parameters(), resolver == null ? null : resolver.current()).id();
+        // A refusal (not allowed, or a filter/parameters the service rejects) is the operator's to read, not a bug.
+        try {
+            return io.mateu.workflow.infra.in.ui.ConsoleRefusals.shownResult(() ->
+                    batches.create(form.type, form.filter(), form.parameters(), resolver == null ? null : resolver.current()).id());
+        } catch (IllegalArgumentException refused) {
+            throw new io.mateu.uidl.UserFacingException("Batch operation not created", refused.getMessage(), refused);
+        }
     }
 
     @Override
