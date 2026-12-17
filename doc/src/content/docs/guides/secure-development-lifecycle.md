@@ -108,7 +108,7 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | | Threat | Mitigation | Open |
 |---|---|---|---|
 | T | A compromised dependency | Dependabot version and security updates; dependency review on pull requests; CodeQL; Trivy on images | — |
-| T | A tampered image or jar | Published only by the release workflow; Trivy scan of the pushed images | No signatures, provenance or SBOM yet (planned) |
+| T | A tampered image or jar | Published only by the release workflow, after a Trivy gate; images signed with cosign (keyless), SLSA build provenance for images and jars, CycloneDX SBOMs attached to each release ([Verifying a release](/guides/verifying-releases/)) | Signatures exist from the release after 2.52.0 |
 | T | A compromised GitHub Action | Actions pinned by commit SHA; OpenSSF Scorecard | — |
 
 ## 3. Implementation
@@ -165,7 +165,11 @@ Releases are cut by publishing a `vX.Y.Z` GitHub Release, which runs *Build and 
 - [ ] The CHANGELOG states security-relevant changes, and any change to a default is marked as breaking.
 - [ ] This page's threat model matches the release.
 
-The workflow then publishes to Maven Central, pushes the Docker images and scans them with Trivy.
+The workflow then publishes to Maven Central, scans the Docker images with Trivy before pushing any of them,
+and pushes them. It then attaches the CycloneDX SBOMs to the release, signs the images with cosign and records
+SLSA build provenance for the images and jars. A separate job does the image part, so a failure there can be
+re-run without publishing again. How to check all of it: [Verifying a release](/guides/verifying-releases/).
+After publishing, check that the *supply-chain* job is green and that the SBOMs are attached to the release.
 
 ## 6. Response
 
