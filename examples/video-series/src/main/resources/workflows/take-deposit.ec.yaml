@@ -1,0 +1,27 @@
+# Deep dive 1 — step inputs and outputs. The process holds the whole booking, the guest's card number included;
+# the payment worker needs three things, and the process needs two back. `input` says exactly what the worker
+# receives, `output` exactly what reaches the process: nothing else crosses, either way.
+id: take-deposit
+name: Take the deposit
+steps:
+  - id: start
+    type: START
+    name: Booking confirmed
+
+  - id: charge
+    type: ACTION
+    name: Charge the deposit
+    preconditionStepId: start
+    retries: 3
+    input:                                    # what the worker receives — this and nothing else
+      amount: "${booking.deposit}"            # exactly one ${…}: the value itself
+      currency: EUR                           # a constant
+      reference: "Booking ${businessKey}"     # interpolated text
+    output:                                   # what reaches the process — this and nothing else
+      depositId: "id"                         # each ← an expression over what the worker returned
+      depositTakenAt: "now"
+
+  - id: deposit-taken
+    type: END
+    name: Deposit taken
+    preconditionStepId: charge

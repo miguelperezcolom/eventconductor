@@ -1,0 +1,236 @@
+{
+ "chapter": 18,
+ "badge": "01",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "step-inputs-and-outputs",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/step-inputs-and-outputs/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "Inputs and outputs: what a step reads, what it writes",
+  "es": "Entradas y salidas: lo que un paso lee y lo que escribe"
+ },
+ "hook": {
+  "en": "By default a worker sees the whole process and writes back everything it returns. input and output say exactly what crosses, each way.",
+  "es": "Por defecto un worker ve todo el proceso y devuelve todo lo que retorna. input y output dicen exactamente qué cruza, en cada sentido."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 1: step input and output mappings. A deposit is charged from a booking that also holds the guest's card number: input sends the payment worker only the amount, the currency and a reference; output writes back only the deposit id and when it was taken. Shown in the VS Code graph editor's properties panel, in the YAML, and run for real on the series app (examples/video-series, take-deposit.ec.yaml).",
+  "es": "EventConductor a fondo, 1: entradas y salidas de un paso."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "panel",
+   "en": "In the editor",
+   "es": "En el editor"
+  },
+  {
+   "at": "yaml",
+   "en": "In the YAML",
+   "es": "En el YAML"
+  },
+  {
+   "at": "run",
+   "en": "Run for real",
+   "es": "Ejecución real"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1",
+    "size": 96
+   },
+   "narration": {
+    "en": [
+     "By default, a step that does work sees the whole process, and writes back everything it returns.",
+     "That is how a card number ends up in a worker that only needed an amount. Input and output say exactly what crosses, each way."
+    ],
+    "es": [
+     "Por defecto, un paso que trabaja ve todo el proceso y devuelve todo lo que retorna.",
+     "Así acaba un número de tarjeta en un worker que solo necesitaba un importe. input y output dicen exactamente qué cruza, en cada sentido."
+    ]
+   }
+  },
+  {
+   "id": "panel",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Here a booking is confirmed, and a deposit is charged. The process holds the whole booking, and the guest's card.",
+     "In the graph editor, the charge step's properties have an Input table: the worker gets these three values, and no others.",
+     "And an Output table: only these two reach the process, each one picked from what the worker returned."
+    ],
+    "es": [
+     "Aquí se confirma una reserva y se cobra un depósito. El proceso guarda la reserva entera, y la tarjeta del huésped.",
+     "En el editor del grafo, las propiedades del paso de cobro tienen una tabla Input: el worker recibe estos tres valores y ninguno más.",
+     "Y una tabla Output: solo estos dos llegan al proceso, cada uno sacado de lo que devolvió el worker."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/take-deposit.ec.yaml",
+    "from": "- id: charge$",
+    "to": "depositTakenAt"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 200,
+     "w": 1180,
+     "h": 620
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "input:",
+       "amount:",
+       "currency:",
+       "reference:"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "amount:",
+       "reference:"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "output:",
+       "depositId:",
+       "depositTakenAt:"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, input is a map of templates: a constant, a value from the process, or text built around one.",
+     "A value that is exactly one expression is passed as the value itself. Text around it builds a string.",
+     "Output is a map of expressions over what the step returned: here, its id, and the time it completed."
+    ],
+    "es": [
+     "En el fichero, input es un mapa de plantillas: una constante, un valor del proceso o un texto construido alrededor de uno.",
+     "Un valor que es exactamente una expresión se pasa como el valor mismo. Con texto alrededor, se construye una cadena.",
+     "output es un mapa de expresiones sobre lo que devolvió el paso: aquí, su id y la hora a la que terminó."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "dep-1",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "provider",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Now for real: a booking for Alba Ruiz, with a deposit of one hundred and twenty euros, and her card number.",
+     "The payment provider shows what the worker was sent: the amount, the currency, and the reference. No card, no booking.",
+     "The worker returned an id, a status and a trace. Only the deposit id and the time reached the process."
+    ],
+    "es": [
+     "Ahora de verdad: una reserva de Alba Ruiz, con un depósito de ciento veinte euros y su número de tarjeta.",
+     "El proveedor de pagos enseña lo que recibió el worker: el importe, la moneda y la referencia. Ni tarjeta ni reserva.",
+     "El worker devolvió un id, un estado y una traza. Al proceso solo llegaron el id del depósito y la hora."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Both are optional. Present, they mean only: a value that comes out empty fails the step instead of sending less.",
+     "Inputs and outputs, on actions, user tasks, rules and sub-processes. The guide is linked below."
+    ],
+    "es": [
+     "Los dos son opcionales. Si están, significan solo eso: un valor que sale vacío hace fallar el paso en lugar de enviar menos.",
+     "Entradas y salidas, en acciones, tareas de usuario, reglas y subprocesos. La guía está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the payment provider is a local stand-in that keeps what it was sent",
+  "es": "el proveedor de pagos es un sustituto local que guarda lo que recibe"
+ }
+}

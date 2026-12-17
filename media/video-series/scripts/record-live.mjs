@@ -287,7 +287,7 @@ const ctx = {
       'update.mode': 'none', 'telemetry.telemetryLevel': 'off', 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false,
       'workbench.tips.enabled': false, 'chat.disableAIFeatures': true, 'workbench.secondarySideBar.defaultVisibility': 'hidden',
       'redhat.telemetry.enabled': false, 'editor.fontSize': 15, 'window.title': '${rootName}', 'git.enabled': false,
-      'workbench.layoutControl.enabled': false, 'explorer.autoReveal': false, 'window.commandCenter': false, 'editor.minimap.enabled': false,
+      'workbench.layoutControl.enabled': false, 'extensions.ignoreRecommendations': true, 'explorer.autoReveal': false, 'window.commandCenter': false, 'editor.minimap.enabled': false,
     }));
     const ext = process.env.VSCODE_EXT === 'dev'
       ? [`--extensionDevelopmentPath=${resolve(repo, 'plugins/vscode-eventconductor')}`]
