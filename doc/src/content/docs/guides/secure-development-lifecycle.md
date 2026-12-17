@@ -104,6 +104,23 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | S | Forged gateway deliveries start processes | HMAC check, required for GitHub and for `generic` endpoints that have a `secret`; `workflow.webhooks.max-body-bytes` | A `generic` endpoint without a `secret` accepts anything |
 | R | A delivery processed twice | Idempotent triggers: the same source and id start at most one process per trigger | — |
 
+### Security context (who a process runs for)
+
+Design: [`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md).
+The engine never stores, queues or forwards a caller's token. It keeps the caller's *identity* (the
+initiator: subject, roles, scopes and the claims `workflow.security.context.claims` allows) and hands
+that to workers, HTTP calls and events. It lands in four steps after 2.52 (initiator and workers, signed
+assertions for HTTP workers, `on-behalf-of`, event `authcontext`); the CHANGELOG says which part a release carries.
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| I | A user's bearer token leaks from the database, the outbox, Kafka or a worker queue | Tokens are never persisted or queued: only the initiator snapshot is, with claims opt-in one by one | The initiator is authorization data: protect the database like the rest of the state |
+| S | A worker or downstream service is told it works for someone it does not | Kafka and embedded workers read the initiator over trusted transport; HTTP workers verify a short-lived assertion signed by the engine (JWKS at `/workflow/.well-known/jwks.json`) | Whoever holds the engine's signing key can impersonate any initiator: keep it in a secret store and rotate it |
+| E | An `HTTP_CALL` runs with the platform's credentials where the user's own authority was meant | `auth: on-behalf-of` exchanges an engine assertion for a token for that audience and user (RFC 8693), cached in memory only, bound to hosts; refused (`HTTP_NO_INITIATOR`) for a process with no user initiator | The IdP's token-exchange policy decides which audiences the engine may obtain |
+| S | A produced event claims an identity it does not have and starts a process as that user | `authcontext` on inbound events is believed only from `workflow.events.trusted-authcontext-sources`; otherwise the process runs as `system` | As trustworthy as those sources and the broker ACLs behind them |
+| R | Nobody can tell who started a process or completed a step | Initiator on the process (REST, MCP, console, "started by" filter); the person who completed a human task on its step; operators in `OperatorAudit` | — |
+| E | A process keeps acting with authority its initiator has since lost | By design the initiator is a snapshot: a step that must re-check authority is a human task with `requiredRoles` | No revocation mid-flight |
+
 ### Supply chain
 
 | | Threat | Mitigation | Open |
