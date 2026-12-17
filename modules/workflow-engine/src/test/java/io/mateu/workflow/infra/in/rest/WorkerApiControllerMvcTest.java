@@ -152,6 +152,27 @@ class WorkerApiControllerMvcTest {
     }
 
     @Test
+    void aLeasedTaskIsSignedAtTheLeaseAndTheWorkerCanVerifyWhatItReceived() throws Exception {
+        var keys = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var assertions = new io.mateu.workflow.infra.security.TaskAssertions(true, keys, "eventconductor", Duration.ofMinutes(5));
+        service.assertions(task -> assertions.assertionFor(task.toRequested(), task.topic()));
+        dispatch("se-10", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        var variables = new java.util.ArrayList<io.mateu.workflow.dtos.Variable>();
+        task.path("variables").properties().forEach(f -> variables.add(new io.mateu.workflow.dtos.Variable(f.getKey(), f.getValue().asText())));
+        var received = new io.mateu.workflow.dtos.events.integration.TaskExecutionRequested(task.path("id").asText(),
+                task.path("processId").asText(), task.path("workflowDefinitionId").asText(null), task.path("stepId").asText(null),
+                task.path("taskId").asText(null), variables, task.hasNonNull("attempt") ? task.get("attempt").asInt() : null)
+                .withAssertion(task.path("assertion").asText());
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, keys::publicJwks, "eventconductor",
+                List.of(task.path("topic").asText()), null, null);
+        assertThat(verifier.verify(received).valid()).isTrue();
+    }
+
+    @Test
     void aStoppingWorkerEndsItsLongPollSoTheNextTaskGoesToALiveOne() throws Exception {
         // w1's long-poll is held by the engine; the worker then stops without reading it.
         var held = mvc.perform(post("/workflow/api/workers/activate").contentType("application/json")

@@ -278,3 +278,11 @@ def test_a_task_carries_who_its_process_runs_for():
     assert with_one.initiator["subject"] == "ana"
     assert with_one.initiator["roles"] == ["agent"]
     assert without.initiator is None
+
+
+def test_a_task_carries_the_engines_assertion_and_none_when_it_sent_none():
+    signed = Task.from_json({"id": "t1", "assertion": "eyJ.a.b"})
+    unsigned = Task.from_json({"id": "t2"})
+
+    assert signed.assertion == "eyJ.a.b"
+    assert unsigned.assertion is None

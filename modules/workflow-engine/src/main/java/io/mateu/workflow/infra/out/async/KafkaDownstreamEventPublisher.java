@@ -57,7 +57,21 @@ public class KafkaDownstreamEventPublisher implements DownstreamEventPublisher {
         if (HttpWorkerRouter.taken(httpWorkers, event, topic)) {
             return;
         }
-        PartitionedEvents.send(streamBridge, DownstreamEventPublisher.destinationFor(topic), event,
+        PartitionedEvents.send(streamBridge, DownstreamEventPublisher.destinationFor(topic), asserted(event, topic),
                 workflowTracing.currentTraceContext());
     }
+
+    /** Signs every task last, after its initiator is stamped and its variables sealed (see TaskAssertions). */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> taskAssertions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void taskAssertions(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions) {
+        this.taskAssertions = assertions;
+    }
+
+    private DomainEvent asserted(DomainEvent event, String topic) {
+        var found = taskAssertions == null ? null : taskAssertions.getIfAvailable();
+        return found == null ? event : found.sign(event, topic);
+    }
+
 }

@@ -45,9 +45,15 @@ Answer `200`, possibly with no tasks when the wait ran out:
     "deadline": "2026-10-18T10:01:00Z", // when the lease expires
     "initiator": {                     // who the process runs for; absent when it has none
       "type": "user", "subject": "ana", "roles": ["agent"], "scopes": [], "claims": {"tenant": "acme"}
-    }
+    },
+    "assertion": "eyJraWQiOi…"         // the engine's signature over this task, signed at the lease
 } ] }
 ```
+
+`assertion` is a compact JWS the engine signs when it leases the task (`workflow.security.task-assertions.enabled`,
+on by default): verify it against `GET /workflow/.well-known/jwks.json` to know the task is one the engine
+dispatched, for your topic, unchanged. Its claims and the check are in
+[Workers › Is this task real?](/guides/workers/#is-this-task-real).
 
 Variables are the engine's strings; a structured value is its JSON text.
 

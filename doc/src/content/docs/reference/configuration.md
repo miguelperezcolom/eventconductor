@@ -76,6 +76,12 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.security.inbound.producers.<name>.trusted-to-assert-users` | boolean | `false` | Whether its envelopes may name the end user (`ec_user`); otherwise its messages run as `service` `producer:<name>` and an asserted user is refused |
 | `workflow.security.inbound.user-token-grace` | duration | `15m` | How long past its expiry an end user's token carried in a message is accepted |
 | `workflow.security.inbound.clock-skew` | duration | `30s` | Leeway on an envelope's `exp` |
+| `workflow.security.task-assertions.enabled` | boolean | `true` | Sign every task the engine dispatches (`assertion`), on every transport, for its worker to verify. See [Workers › Is this task real?](/guides/workers/#is-this-task-real) |
+| `workflow.security.task-assertions.ttl` | duration | `24h` | How long a task's assertion is valid: the longest a task may wait for its worker (HTTP and gRPC tasks are signed again at the lease) |
+| `eventconductor.worker.task-assertions.mode` | `off`/`warn`/`enforce` | `off` | Worker side: check every task's assertion before the handler runs; `enforce` fails a task that does not verify with `[non-retryable] TASK_ASSERTION_INVALID` |
+| `eventconductor.worker.task-assertions.jwks-uri` | url | the remote worker's engine; the engine's own keys when embedded | The engine's keys (`<engine>/workflow/.well-known/jwks.json`) |
+| `eventconductor.worker.task-assertions.issuer` | string | — (any) | The engine name an assertion must carry |
+| `eventconductor.worker.task-assertions.audiences` | csv | — (any) | The topics this worker accepts assertions for |
 | `workflow.stalled-step-after-ms` / `workflow.stalled-step-scan-interval-ms` | ms | `900000` / `60000` | How long a live ACTION/RULE step with no deadline may wait before `eventconductor.steps.stalled` counts it, and how often that is checked |
 | `workflow.stalled-process-after-ms` / `workflow.stalled-process-scan-interval-ms` | ms | `1800000` / `300000` | How long a RUNNING process with no step left to run may sit before it is logged (WARN, with up to 20 ids) and counted by `eventconductor.processes.stalled`, and how often that is checked |
 | `workflow.analytics.rollup` | boolean | `false` | `jpa` persistence: keep the analytics read model (daily rollup tables) current in the background instead of computing reports from the raw tables. Each finished process and step is counted once, even across retries and restarts |

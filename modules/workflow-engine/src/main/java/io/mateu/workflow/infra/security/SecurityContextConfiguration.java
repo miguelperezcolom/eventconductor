@@ -40,6 +40,14 @@ public class SecurityContextConfiguration {
     }
 
     @Bean
+    TaskAssertions taskAssertions(@Value("${workflow.security.task-assertions.enabled:true}") boolean enabled,
+                                  @Value("${workflow.security.task-assertions.ttl:24h}") java.time.Duration ttl,
+                                  SigningKeys keys, ProducerSigningAutoConfiguration.SigningProperties signing,
+                                  @Value("${spring.application.name:eventconductor}") String appName) {
+        return new TaskAssertions(enabled, keys, signing.issuerOr(appName), ttl);
+    }
+
+    @Bean
     EngineSigning engineSigning(ProducerSigningAutoConfiguration.ProducerSigningInstaller installer,
                                 InboundAuthenticity inbound, SigningKeys keys,
                                 ProducerSigningAutoConfiguration.SigningProperties signing,

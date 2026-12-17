@@ -373,4 +373,58 @@ class TaskDispatcherTest {
         assertThat(seen.called).isTrue();
         assertThat(seen.value).isNull();
     }
+
+    @Test
+    void under_enforce_only_a_task_the_engine_signed_runs_and_a_forged_one_is_a_final_failure() {
+        var engine = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var runs = new AtomicInteger();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            runs.incrementAndGet();
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, engine::publicJwks, null,
+                List.of(), null, null);
+        var sink = new RecordingSink();
+        var dispatcher = dispatcher(registry, sink, Cancellations.NONE, false).verifyingAssertions(verifier);
+        var task = request("place-order@1", List.of(new Variable("qty", "1")));
+        var signed = task.withAssertion(io.mateu.workflow.security.signing.TaskAssertion.sign(engine, "eventconductor",
+                "orders", task, java.time.Duration.ofMinutes(5)));
+
+        dispatcher.dispatch(signed);
+        assertThat(runs).hasValue(1);
+        assertThat(sink.completed).hasSize(1);
+
+        // The same task again, already done here: a replay, not run again and not answered.
+        dispatcher.dispatch(signed);
+        assertThat(runs).hasValue(1);
+        assertThat(sink.completed).hasSize(1);
+
+        dispatcher.dispatch(task);
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1000"))).withAssertion(signed.assertion()));
+        assertThat(runs).hasValue(1);
+        assertThat(sink.failed).containsExactly(
+                "[non-retryable] TASK_ASSERTION_INVALID: unsigned",
+                "[non-retryable] TASK_ASSERTION_INVALID: digest mismatch: the task is not the one the engine signed");
+    }
+
+    @Test
+    void under_warn_an_unsigned_task_still_runs() {
+        var runs = new AtomicInteger();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            runs.incrementAndGet();
+            return new OrderOutput("ok", 1);
+        };
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.WARN,
+                io.mateu.workflow.security.signing.SigningKeys.generated()::publicJwks, null, List.of(), null, null);
+        var sink = new RecordingSink();
+
+        dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                .verifyingAssertions(verifier).dispatch(request("place-order@1", List.of(new Variable("qty", "1"))));
+
+        assertThat(runs).hasValue(1);
+        assertThat(sink.failed).isEmpty();
+    }
 }

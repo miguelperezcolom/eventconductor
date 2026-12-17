@@ -104,7 +104,8 @@ An initiator comes **only from a verified credential** — a token the engine or
 signed message (below) — or is the engine itself. Never from a field of a message: a creation request's
 `caller` on a Kafka topic is replaced by what its envelope proves, or by nothing when the topic is not checked
 and the payload is all there is (then it is as good as the broker ACLs on that topic, see the next section).
-Verifiable task assertions for workers and tokens for the initiator are designed in
+Every task carries the engine's signature for its worker to check (see
+[Workers › Is this task real?](/guides/workers/#is-this-task-real)). Tokens for the initiator are designed in
 [`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md)
 and arrive in the next releases.
 

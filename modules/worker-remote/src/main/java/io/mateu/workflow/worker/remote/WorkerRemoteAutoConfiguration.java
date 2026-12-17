@@ -79,6 +79,7 @@ public class WorkerRemoteAutoConfiguration {
                 .strict(workerProperties.isStrict())
                 .tracing(tracing.getIfAvailable(() -> TaskTracing.NOOP))
                 .encryption(workerProperties.workerEncryption(keys.getIfAvailable()))
+                .assertions(workerProperties.taskAssertionVerifier(RemoteWorkers.engineJwks(properties), null))
                 .replySink(sink -> SPRING_TX ? new TransactionAwareReplySink(sink) : sink)
                 .build();
         return new RemoteWorkerLifecycle(worker, properties.isEnabled());

@@ -46,6 +46,14 @@ public final class TaskDispatcher {
     private final boolean strict;
     private final TaskTracing tracing;
     private final WorkerVariableEncryption encryption;
+    /** Checks each task is one the engine dispatched (TaskAssertionVerifier); null checks nothing. */
+    private volatile io.mateu.workflow.security.signing.TaskAssertionVerifier assertions;
+
+    /** This dispatcher, checking every task's engine assertion first (see {@link #legitimate}). */
+    public TaskDispatcher verifyingAssertions(io.mateu.workflow.security.signing.TaskAssertionVerifier assertions) {
+        this.assertions = assertions;
+        return this;
+    }
 
     /** A dispatcher binding variables with the SDK's own mapper (see {@code VariableBinding}). */
     public TaskDispatcher(TaskRegistry registry, TaskReplySink sink, Cancellations cancellations,
@@ -104,7 +112,47 @@ public final class TaskDispatcher {
         tracing.run(task, traceContext, () -> run(task, traceContext));
     }
 
+    /**
+     * Whether to run {@code task}: under {@code enforce} only a task whose engine assertion verifies; one that
+     * does not is answered with a final {@code TASK_ASSERTION_INVALID} failure and nothing runs. Under {@code warn}
+     * it runs, with a warning. A task this worker already did that arrives again with the same assertion is not run
+     * again, in either mode.
+     */
+    private io.mateu.workflow.security.signing.TaskAssertionVerifier.Result legitimate(TaskExecutionRequested task) {
+        var verifier = assertions;
+        if (verifier == null || verifier.mode() == io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.OFF) {
+            return null;
+        }
+        return verifier.verify(task);
+    }
+
     private void run(TaskExecutionRequested task, io.mateu.workflow.dtos.TraceContext traceContext) {
+        var check = legitimate(task);
+        if (check != null && !check.valid()) {
+            var verifier = assertions;
+            if (check.outcome() == io.mateu.workflow.security.signing.TaskAssertionVerifier.Outcome.ALREADY_DONE) {
+                log.warn("Task {} arrived again with an assertion already done here ({}): not run again.",
+                        task.taskExecutionId(), check.reason());
+                return;
+            }
+            if (verifier.mode() == io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE) {
+                log.error("Refused task {} (step '{}' of process {}): {} {}", task.taskExecutionId(), task.stepId(),
+                        task.processId(), io.mateu.workflow.security.signing.TaskAssertionVerifier.CODE, check.reason());
+                sink.failed(task, List.of(), io.mateu.workflow.worker.FailureMarkers.nonRetryable(
+                        io.mateu.workflow.security.signing.TaskAssertionVerifier.CODE + ": " + check.reason()));
+                return;
+            }
+            log.warn("Task {} would be refused ({} {}) — run anyway (task-assertions mode warn)",
+                    task.taskExecutionId(), io.mateu.workflow.security.signing.TaskAssertionVerifier.CODE, check.reason());
+        }
+        try {
+            execute(task, traceContext);
+        } finally {
+            if (check != null && check.jti() != null) assertions.done(check.jti());
+        }
+    }
+
+    private void execute(TaskExecutionRequested task, io.mateu.workflow.dtos.TraceContext traceContext) {
         var registration = registry.resolve(task.taskId(), task.stepId());
         if (registration == null) {
             var which = task.taskId() != null && !task.taskId().isBlank()

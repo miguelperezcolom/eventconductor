@@ -368,7 +368,8 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
                 node.path("delivery").asInt(1),
                 text(node, "leaseToken"),
                 text(node, "deadline"),
-                initiatorOf(node.get("initiator")));
+                initiatorOf(node.get("initiator")),
+                text(node, "assertion"));
     }
 
     /** The task's initiator as the engine sent it; null when absent or unreadable (an unreadable one is nobody). */
