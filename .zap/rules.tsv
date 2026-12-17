@@ -7,15 +7,13 @@
 10098	FAIL	Cross-Domain Misconfiguration: a permissive CORS policy on the engine or consoles.
 10023	FAIL	Information Disclosure - Debug Error Messages.
 90022	FAIL	Application Error Disclosure: stack traces or internals in a response.
-# --- Open findings (WARN): browser security headers. The series app runs without Spring Security, so
-# Spring's default headers (X-Content-Type-Options, X-Frame-Options, cache control) are absent here; an
-# app with a SecurityFilterChain sends them. The engine sets no CSP, Permissions-Policy or COOP/COEP/CORP
-# of its own: tracked as an open risk in the SDL threat model (admin console, forms, task inbox).
-10020	WARN	Missing anti-clickjacking header (no Spring Security in the series app; open risk otherwise).
-10021	WARN	X-Content-Type-Options missing (no Spring Security in the series app; open risk otherwise).
-10038	WARN	Content-Security-Policy not set by the engine: open risk.
-10063	WARN	Permissions-Policy not set by the engine: open risk.
-90004	WARN	Cross-Origin-*-Policy headers not set by the engine: open risk.
+# --- Browser security headers: sent by SecurityHeadersFilter (workflow.security.headers.*) since the
+# security-headers change; losing one is a regression. ---
+10020	FAIL	Missing anti-clickjacking header (X-Frame-Options / CSP frame-ancestors).
+10021	FAIL	X-Content-Type-Options missing.
+10038	FAIL	Content-Security-Policy missing.
+10063	FAIL	Permissions-Policy missing.
+90004	WARN	Cross-Origin-Embedder-Policy is not sent on purpose (require-corp would block forms' https: images and cross-origin web components); COOP and CORP are sent.
 # --- Informational findings that do not apply (IGNORE), each with its reason. ---
 10109	IGNORE	Modern Web Application: informational, the consoles are single-page apps.
 10094	IGNORE	Base64 Disclosure: base64 strings inside the bundled JavaScript and fonts, not data.

@@ -873,6 +873,23 @@ Calling it from outside: send `X-Api-Key` when the engine has a key; against the
 
 Otherwise it answers `403`, with a page (or a JSON body) that tells the operator what to do. Since 2.28.0: before, an application without Spring Security served them to anyone who could reach the port. The check is made on the handler Spring MVC resolved for the request, not on its path, so no spelling of a URL (encoded characters, `;parameters`, a UI mounted at the application's root) gets past it; the application's own endpoints, the actuator and static resources are not touched, and an application without a console (a worker with Mateu pages of its own) keeps its UIs as they were. The startup line of the engine says how the API and the consoles are protected.
 
+**Browser security headers** (`workflow.security.headers.*`, since the next release). Every servlet application that carries an EventConductor module — the engine, the consoles, the forms app — adds these headers to each response, unless the application already set the header itself:
+
+| Property | Default | Header |
+|---|---|---|
+| `workflow.security.headers.enabled` | `true` | All of them off with `false` |
+| `workflow.security.headers.content-security-policy` | `default-src 'self'; script-src 'self'{script-sources}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors {frame-ancestors}` | `Content-Security-Policy`. `{script-sources}` becomes the origins of the `https://` modules registered under `forms.web-components`, so those web components load and no other script does. Inline styles stay allowed (the UI components set them); inline and `eval`'d scripts do not |
+| `workflow.security.headers.extra-script-sources` | — | More script origins, space separated |
+| `workflow.security.headers.frame-ancestors` | `'self'` | Who may frame the pages (CSP `frame-ancestors`). The IDE plugins draw the graph from their own bundled files and do not frame the server |
+| `workflow.security.headers.frame-options` | `SAMEORIGIN` | `X-Frame-Options`, for older browsers. Blank it when `frame-ancestors` allows other sites |
+| `workflow.security.headers.permissions-policy` | camera, microphone, geolocation, payment, USB and motion sensors off | `Permissions-Policy` |
+| `workflow.security.headers.referrer-policy` | `strict-origin-when-cross-origin` | `Referrer-Policy` |
+| `workflow.security.headers.content-type-options` | `nosniff` | `X-Content-Type-Options` |
+| `workflow.security.headers.cross-origin-opener-policy` | `same-origin` | `Cross-Origin-Opener-Policy` |
+| `workflow.security.headers.cross-origin-resource-policy` | `same-site` | `Cross-Origin-Resource-Policy` |
+
+A blank value leaves that header out. `Cross-Origin-Embedder-Policy` is not sent: `require-corp` would block the `https:` images of forms and Markdown and any cross-origin web component that does not opt in.
+
 **Mounting the admin UI.** The consoles are the beans in `io.mateu.workflow.infra.in.ui` (pages, adapters and the controllers Mateu generates for them). Whether an application has them depends on two things:
 
 - **Mounted by a scan.** A `@SpringBootApplication` in a package under `io.mateu.workflow` — every standalone app — scans them with everything else. `@WorkflowEmbeddedApplication`, `@FormsEmbeddedApplication` and `@RulesEmbeddedApplication` leave them out on purpose, so a headless or in-memory app never loads them; an embedded application that shows the UI (its own `@UI` mounts `WorkflowMenu`, `FormsMenu` or `RulesMenu`) adds **`@EnableWorkflowUi`** beside the embedded annotation (since 2.28.0: until then Mateu's own scan of all of `io.mateu` swept them in, wanted or not).
