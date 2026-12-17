@@ -147,7 +147,10 @@ requerida 'name'`); set `MAVEN_OPTS=-Duser.language=en` to get English. The engi
 | event triggers consumed from Kafka | — (REST/embedded/loopback) | — | needs `inbound-events-kafka` | yes |
 | sync invocation across nodes | — | PostgreSQL NOTIFY | PostgreSQL NOTIFY (else polling) | `ON_ANOTHER_SHARD` refusal |
 
-Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle still uses `ddl-auto` and hand-made indexes; MySQL is refused.
+Flyway migrations exist for PostgreSQL/H2 and (since 2.53) MariaDB — add `flyway-mysql`, the driver and `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`; Oracle too (`flyway-database-oracle`, `ojdbc11` — not in the standalone images: mount it and set `LOADER_PATH` —, grant `EXECUTE ON SYS.DBMS_LOCK`, `ddl-auto: none`); MySQL is refused.
+
+`workflow.persistence=mongo` (since 2.53, embedded mode only) needs `spring-boot-starter-data-mongodb` and `spring.mongodb.uri` (a standalone server is enough). It behaves like memory mode, durably: definitions still come from the classpath/git/a directory (no API deploys or version history), no kafka mode, no analytics; `forms.persistence`/`rules.persistence` are separate and have no `mongo`.
+
 With jpa always add `flyway-core` (without it the engine warns and runs without indexes).
 
 ## Kafka consumer behaviour (since 2.33.1)

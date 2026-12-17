@@ -80,20 +80,30 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
     }
 
     /** Newest first, rows without a creation time last, then one page. */
+    /** {@code ||} is OR in MariaDB, so nested CONCAT; coalesce because MariaDB's CONCAT is NULL if any part is. */
+    private static final String PORTABLE_TEXT = "lower(CONCAT(CONCAT(coalesce(name,''), ' '), coalesce(business_key,'')))";
+
     enum PageSql {
         /** PostgreSQL and H2. Binds the size, then the offset. */
-        STANDARD(" ORDER BY created DESC NULLS LAST LIMIT ? OFFSET ?", false),
+        STANDARD(" ORDER BY created DESC NULLS LAST LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
         /** MariaDB sorts NULL lowest, so DESC already leaves it last; it has no NULLS LAST. */
-        MARIADB(" ORDER BY created DESC LIMIT ? OFFSET ?", false),
-        /** Oracle has no LIMIT: the offset is bound first. */
-        ORACLE(" ORDER BY created DESC NULLS LAST OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", true);
+        MARIADB(" ORDER BY created DESC LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
+        /**
+         * Oracle has no LIMIT: the offset is bound first. Its text columns are CLOBs, which {@code coalesce}
+         * will not mix with {@code ''}; its {@code ||} already reads NULL as empty.
+         */
+        ORACLE(" ORDER BY created DESC NULLS LAST OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", true,
+                "lower(name || ' ' || business_key)");
 
         final String clause;
         final boolean offsetFirst;
+        /** The name and business key as one lower-case text, for the listing's text filter. */
+        final String text;
 
-        PageSql(String clause, boolean offsetFirst) {
+        PageSql(String clause, boolean offsetFirst, String text) {
             this.clause = clause;
             this.offsetFirst = offsetFirst;
+            this.text = text;
         }
 
         static PageSql of(DataSource dataSource) {
@@ -369,7 +379,7 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
         }
         if (pattern != null) {
             // Nested two-argument CONCAT, not ||: MariaDB reads || as OR, and Oracle's CONCAT takes two arguments.
-            where.append(" AND lower(CONCAT(CONCAT(coalesce(name,''), ' '), coalesce(business_key,''))) LIKE ?");
+            where.append(" AND ").append(pageSql.text).append(" LIKE ?");
             params.add(pattern);
         }
         var conditions = SearchAttributeConditions.of(SearchAttributeConditions.Dialect.SQL,

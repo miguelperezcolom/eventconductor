@@ -19,13 +19,26 @@ public final class JdbcOAuth2Repository implements OAuth2Repository {
     private static final String APP_COLUMNS = "name, description, authorization_uri, token_uri, scopes, pkce,"
             + " client_authentication, authorization_parameters, hosts, key_id, wrapped_key, ciphertext, created_at,"
             + " created_by, updated_at, updated_by";
-    private static final String AUTHORIZATION_COLUMNS = "state_hash, credential_name, app, mode, description, hosts,"
+    private static final String AUTHORIZATION_COLUMNS = "state_hash, credential_name, app, %s, description, hosts,"
             + " scope, redirect_uri, key_id, wrapped_key, ciphertext, created_by, created_at, expires_at";
 
     private final JdbcTemplate jdbc;
+    /** The authorization columns, {@code mode} quoted on Oracle, where it is a reserved word. */
+    private volatile String authorizationColumns;
 
     public JdbcOAuth2Repository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    private String authorizationColumns() {
+        var columns = authorizationColumns;
+        if (columns == null) {
+            var product = jdbc.execute((java.sql.Connection c) -> c.getMetaData().getDatabaseProductName());
+            var oracle = product != null && product.toLowerCase(java.util.Locale.ROOT).contains("oracle");
+            columns = AUTHORIZATION_COLUMNS.formatted(oracle ? "\"MODE\"" : "mode");
+            authorizationColumns = columns;
+        }
+        return columns;
     }
 
     private final RowMapper<StoredApp> appMapper = (rs, row) -> new StoredApp(
@@ -90,7 +103,7 @@ public final class JdbcOAuth2Repository implements OAuth2Repository {
     @Override
     public void insertAuthorization(PendingAuthorization p) {
         var v = p.verifier();
-        jdbc.update("INSERT INTO workflow_oauth2_authorization (" + AUTHORIZATION_COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        jdbc.update("INSERT INTO workflow_oauth2_authorization (" + authorizationColumns() + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 p.stateHash(), p.credentialName(), p.app(), p.mode(), p.description(), write(p.hosts()), p.scope(),
                 p.redirectUri(), v == null ? null : v.keyId(), v == null ? null : v.wrappedKey(),
                 v == null ? null : v.ciphertext(), p.createdBy(), ts(p.createdAt()), ts(p.expiresAt()));
@@ -98,7 +111,7 @@ public final class JdbcOAuth2Repository implements OAuth2Repository {
 
     @Override
     public Optional<PendingAuthorization> takeAuthorization(String stateHash) {
-        var found = jdbc.query("SELECT " + AUTHORIZATION_COLUMNS + " FROM workflow_oauth2_authorization WHERE state_hash = ?",
+        var found = jdbc.query("SELECT " + authorizationColumns() + " FROM workflow_oauth2_authorization WHERE state_hash = ?",
                 authorizationMapper, stateHash).stream().findFirst();
         // Only the caller whose DELETE removed the row completes the flow: a replayed state gets nothing.
         if (found.isEmpty() || jdbc.update("DELETE FROM workflow_oauth2_authorization WHERE state_hash = ?", stateHash) != 1) {

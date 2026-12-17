@@ -111,7 +111,13 @@ abstract class DbLockDialectContract {
 
     private List<String> claim(Connection con, int limit) throws Exception {
         try (var ps = con.prepareStatement(dialect.claimPendingOutboxSql())) {
-            ps.setInt(1, limit);
+            // As the drain binds it: the limit as a parameter, or (Oracle) as the most rows fetched.
+            if (dialect.claimLimitsByFetch()) {
+                ps.setMaxRows(limit);
+                ps.setFetchSize(limit);
+            } else {
+                ps.setInt(1, limit);
+            }
             try (var rs = ps.executeQuery()) {
                 var ids = new ArrayList<String>();
                 while (rs.next()) {

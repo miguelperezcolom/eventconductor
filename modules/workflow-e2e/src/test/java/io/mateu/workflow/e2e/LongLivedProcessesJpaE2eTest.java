@@ -86,7 +86,11 @@ class LongLivedProcessesJpaE2eTest extends AbstractJpaE2eTest {
         createProcess("bk-terminate", "jbkt-1");
         awaitStatus("jbkt-1", ProcessStatus.RUNNING);
         var first = process("jbkt-1").getId();
-        createProcess("bk-terminate", "jbkt-1");
+        // RUNNING is saved before the first step is dispatched, and the dispatch holds the process lock: the
+        // reuse cancels the holder without waiting for it, and is refused while it is held — retried, as a
+        // redelivered request would be.
+        await().atMost(TIMEOUT).ignoreException(io.mateu.workflow.application.out.ConcurrentProcessAccessException.class)
+                .untilAsserted(() -> createProcess("bk-terminate", "jbkt-1"));
         await().atMost(TIMEOUT).untilAsserted(() -> {
             var runs = processRepository.findAllByBusinessKey("jbkt-1");
             assertThat(runs).extracting(Process::getStatus).containsExactly(ProcessStatus.CANCELLED, ProcessStatus.RUNNING);

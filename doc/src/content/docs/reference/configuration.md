@@ -20,7 +20,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.deployment.required-roles` | list | — | Roles an authenticated caller (HTTP Basic, OAuth2) must all hold to deploy. With neither roles nor scopes configured, only API keys can deploy |
 | `workflow.deployment.required-scopes` | list | — | Scopes an OAuth2 caller must all hold to deploy, e.g. `eventconductor.deploy` |
 | `workflow.deployment.allow-unidentified` | boolean | `false` | Let a caller with no identity deploy: only for the IDE's local engine on `127.0.0.1` (the dev engine's `local` profile), never one reachable on a network |
-| `workflow.persistence` | `jpa` \| `memory` | `memory` | Workflow state persistence mode |
+| `workflow.persistence` | `jpa` \| `memory` \| `mongo` | `memory` | Workflow state persistence mode (`mongo`: embedded mode only, see *MongoDB*) |
 | `workflow.projection.enabled` | `true` \| `false` | `false` | Turn on the [process-index read model](/guides/process-index/): emit `ProcessStatusChanged` from `ProcessRepository.save` and run the projector that maintains the `process_index` table. Off = no prior-status read, no event, no projector bean; the write path is unchanged |
 | `workflow.projection.mode` | `embedded` \| `remote` | `embedded` | Where the read model is maintained. `embedded`: in-process, in the engine's own database — unchanged. `remote`: the outbox relay diverts `ProcessStatusChanged` to the shared `process-index` topic, the in-process projector is not created, and a [standalone projector](/guides/process-index/#running-a-standalone-projector) maintains one fleet-wide index in a read database |
 | `workflow.projection.datasource.url` / `.username` / `.password` / `.pool-size` | | — / — / — / `4` | The read database, in `remote` mode. Opened **read-only**: there the projector is the index's only writer |
@@ -252,7 +252,7 @@ Every engine ships its schema as Flyway migrations and applies them itself, **fo
 | **PostgreSQL** | `db/migration/<engine>` | contract tests + the whole JPA end-to-end suite | What production runs most; the only one with `LISTEN/NOTIFY` for synchronous invocation across nodes. |
 | **H2** (PostgreSQL mode) | `db/migration/<engine>` | the embedded path and the test suites | Development and demos. |
 | **MariaDB** 10.6+ | `db/vendor/mariadb/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on 11.4 | Needs `READ COMMITTED` — see [below](#mariadb). |
-| **Oracle** | none yet | — | JPA and locking only; the schema comes from `ddl-auto` and the indexes are yours — see [below](#oracle-no-migrations). |
+| **Oracle** 19c+ | `db/vendor/oracle/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on Oracle Database 23ai Free | Needs the `DBMS_LOCK` grant — see [below](#oracle). |
 | MySQL | refused | — | Its `CREATE INDEX` has no `IF NOT EXISTS`. Use MariaDB, or set `*.schema.enabled=false` and own the schema. |
 
 **PostgreSQL** (default in examples):
@@ -277,11 +277,10 @@ spring.jpa.hibernate.ddl-auto=validate
 **Oracle:**
 
 ```properties
-spring.datasource.url=jdbc:oracle:thin:@localhost:1521:XE
+spring.datasource.url=jdbc:oracle:thin:@//localhost:1521/FREEPDB1
 spring.datasource.username=workflow
 spring.datasource.password=secret
-spring.jpa.database-platform=org.hibernate.dialect.OracleDialect
-spring.jpa.hibernate.ddl-auto=update
+spring.jpa.hibernate.ddl-auto=none
 ```
 
 :::caution[Oracle prerequisite]
@@ -293,7 +292,7 @@ GRANT EXECUTE ON DBMS_LOCK TO <your_schema_user>;
 ```
 :::
 
-**Each engine ships its own migrations and applies them itself** at startup, whenever it has a data source — embedded exactly as in the standalone apps. In production also set `DDL_AUTO=validate`, so the migrations own the schema and Hibernate only checks it.
+**Each engine ships its own migrations and applies them itself** at startup, whenever it has a data source — embedded exactly as in the standalone apps. In production also set `DDL_AUTO=validate` (`none` on Oracle), so the migrations own the schema and Hibernate only checks it.
 
 Do not turn this off. The migrations are the only place the engine's indexes come from: `ddl-auto=update` emits no index DDL at all, so a schema built without them has primary keys and nothing else, and every deadline scan, outbox claim and message correlation becomes a sequential scan. Measured on a cluster where they were missing, PostgreSQL pinned at 750m of CPU and throughput fell to a fraction.
 
@@ -323,29 +322,16 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 - **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL. A database whose default collation is case-insensitive does not affect them.
 - **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone.
 
-### Oracle: no migrations
+### Oracle
 
-The engines' Flyway migrations do not target Oracle yet. On Oracle:
+Since 2.53 the engines carry Oracle migrations too (`db/vendor/oracle/<engine>`), built and tested the same way as MariaDB's. CI runs the contract tests and the whole JPA end-to-end suite on Oracle Database 23ai Free.
 
-1. Set `workflow.schema.enabled=false` (and `forms.schema.enabled=false`, `rules.schema.enabled=false` for those engines).
-2. Let `spring.jpa.hibernate.ddl-auto=update` create the tables. It also creates the indexes the entities declare (the deadline, outbox, correlation, lock and event-trigger lookups).
-3. Create the indexes that exist **only** in the migrations yourself — `ddl-auto` cannot produce them. Without them the process listing, the definition pages and analytics fall back to table scans:
+- **Dependencies.** `org.flywaydb:flyway-database-oracle` next to `flyway-core`, and the driver, `com.oracle.database.jdbc:ojdbc11`. The standalone images ship the Flyway module but **not the driver**: its licence, Oracle's Free Use Terms, is not one the project redistributes. Add it at run time: put `ojdbc11.jar` in a directory of the container and point `LOADER_PATH` at it (for example a volume mounted at `/drivers` and `LOADER_PATH=/drivers`), or build your own image `FROM` ours with the jar copied in.
+- **Grants.** The engine's user needs `CREATE SESSION`, `CREATE TABLE`, a quota on its tablespace and `EXECUTE ON SYS.DBMS_LOCK` (the singleton jobs' locks — see [Distributed locking](#distributed-locking)).
+- **19c and later.** Each statement of the baseline ignores "already exists", so it runs on 19c (which has no `IF NOT EXISTS`) and adopts a schema `ddl-auto` built, the advice before 2.53: turn `workflow.schema.enabled` back on.
+- **Types.** Long text is `CLOB`, booleans `NUMBER(1)`, times `TIMESTAMP(6)`. Three column names are quoted because Oracle reserves them or will not start a name with `_`: `step_execution_entity."_order"`, `form_execution_entity."values"` and `workflow_oauth2_authorization."MODE"`. Mind them in your own SQL against the engine's tables.
+- **`ddl-auto=none`, not `validate`.** The migrations own the schema; Hibernate cannot check it on Oracle, because the entities map long text as `TEXT` and Oracle's is `CLOB` (reads and writes work: only the check does not).
 
-| Index | Table (columns) | Serves |
-|---|---|---|
-| `idx_process_status` | `process_entity (status)` | listing by status |
-| `idx_process_wf_def` | `process_entity (workflow_definition_id)` | processes of a definition |
-| `idx_process_wf_def_version` | `process_entity (workflow_definition_id, workflow_definition_version)` | counts per version |
-| `idx_process_created` | `process_entity (created DESC)` | the process listing's order |
-| `idx_process_status_created` | `process_entity (status, created DESC)` | the listing filtered by status |
-| `idx_step_exec_started_at` | `step_execution_entity (started_at DESC)` | the step listing's order |
-| `idx_step_exec_analytics` | `step_execution_entity (workflow_definition_id, step_id, status, _order)` | step analytics |
-| `idx_cron_schedule_workflow` | `cron_schedule (workflow_id)` | schedules of a definition |
-| `idx_cron_schedule_schedule_id` | `cron_schedule (schedule_id)` | a schedule by id |
-| `idx_process_created_daily_day`, `idx_process_finished_daily_created`, `idx_process_status_daily_created`, `idx_process_duration_daily_created`, `idx_step_status_daily_created`, `idx_step_duration_daily_created` | the analytics rollups (`created_day`) | the analytics report's window (only with `workflow.analytics.rollup=true`) |
-| `idx_process_index_status`, `idx_process_index_def_status`, `idx_process_index_business_key` | `process_index` | the process-index read model (only when it is on) |
-
-The exact statements are in `db/migration/workflow` in the `workflow-engine` jar; drop `NULLS LAST` and `IF NOT EXISTS` where your database does not take them.
 
 Embedding the engine needs `org.flywaydb:flyway-core` on the classpath (plus the driver module, e.g. `flyway-database-postgresql`) — it is an optional dependency, since a run with `workflow.persistence=memory` needs neither. With `persistence=jpa` and no Flyway the engine warns loudly at startup rather than running indexless in silence.
 
@@ -358,6 +344,7 @@ How the engine keeps two pods off the same process depends on the mode:
 - **`workflow.mode=kafka`** — no per-process lock. Events are keyed by process, so a consumer group hands each process's partition to exactly one orchestrator: a process has a single writer by construction. An optimistic-locking `version` on the `process_entity` and `step_execution_entity` aggregates fences the brief window a Kafka rebalance leaves uncovered (the outgoing pod finishing a record the incoming one now owns) and worker replies that arrive unkeyed — a stale write is rejected instead of overwriting the new owner's work.
 - **`workflow.mode=embedded` + `workflow.persistence=jpa`** — a **row lock**. The action runs in a transaction that opens with `SELECT … FOR UPDATE` on the process row and releases on commit; waiting is bounded by `workflow.process-lock-timeout-seconds` (default `10`). Embedded pods share no partitioning, so this is what keeps two of them off the same process. No separate connection and no watchdog are involved.
 - **`workflow.mode=embedded` + `workflow.persistence=memory`** — an in-JVM lock (single process only).
+- **`workflow.mode=embedded` + `workflow.persistence=mongo`** — an in-JVM lock plus a **lease document** in `ec_process_lock` naming its holder until a deadline (`workflow.mongo.process-lock-lease-seconds`, default `300`), so nodes sharing the database stay off each other's processes; waiting is bounded by `workflow.process-lock-timeout-seconds`. A node that dies holding a process gives it up when the lease runs out.
 
 Separately, the **singleton background jobs** — the timeout/timer scan, cron-scheduled starts, the embedded outbox relay, and the serialization-lock lease reaper (below) — take a short-lived **database advisory lock** so only one pod runs each. The lock dialect is auto-detected from the JDBC connection:
 
@@ -365,7 +352,7 @@ Separately, the **singleton background jobs** — the timeout/timer scan, cron-s
 |---|---|
 | PostgreSQL | `pg_try_advisory_lock(bigint)` / `pg_advisory_unlock(bigint)` |
 | MariaDB / MySQL | `GET_LOCK(name, 0)` / `RELEASE_LOCK(name)` |
-| Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE` (via PL/SQL) |
+| Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE`, handle from `ALLOCATE_UNIQUE_AUTONOMOUS` (via PL/SQL) |
 
 These locks are held only for the length of one scan and are session-scoped, so a crashed pod's locks are released automatically by the database when its JDBC connection closes — no watchdog needed.
 
@@ -661,6 +648,60 @@ The engine dispatches `run-agent@1` on the `agent-calls` topic; the agent runtim
 `upstream`. HTTP workers with `workflow.workers.http.topics=*` leave `agent-calls` to the runtime. The test kit
 replaces the catalogue with one that accepts every reference, so tests never contact it.
 
+## MongoDB (when `workflow.persistence=mongo`)
+
+The engine's state in MongoDB instead of a relational database, for embedded mode. It keeps memory mode's
+behaviour — the same synchronous progress, the same features, checked by running the whole memory-mode
+end-to-end suite on MongoDB in CI — and makes it durable and shareable by several nodes:
+
+- **Every store is a collection** (`ec_process`, `ec_step_execution`, `ec_log_message`, `ec_outbox`, …): one
+  document per value, the value as JSON plus the fields its queries filter on. Sensitive variables are sealed
+  as in JPA mode (`workflow.encryption.*`).
+- **Events survive a crash.** Every domain event a save raises is written to `ec_outbox` before it is handled
+  and deleted once handled. One whose handling never finished (the JVM died, or it failed retryably) is
+  delivered again by the relay of any node after `workflow.mongo.outbox.inline-grace-ms` (default `60000`),
+  at least once; one that can never be handled is parked as `Error`.
+- **Uniqueness and coordination** come from MongoDB itself: unique indexes for a business key's holder and for
+  idempotency keys; lease documents for the per-process lock, serialization locks, flow-control keys and the
+  cron scan, so one node fires each cron occurrence and remembers it across restarts.
+- **Indexes** are created at startup, idempotently — there are no migrations to run.
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-mongodb</artifactId>
+</dependency>
+```
+
+```properties
+workflow.mode=embedded
+workflow.persistence=mongo
+spring.mongodb.uri=mongodb://localhost:27017/workflow
+```
+
+A standalone server is enough: the engine needs no multi-document transactions, hence no replica set (one
+works too).
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.mongo.outbox.inline-grace-ms` | `60000` | How long an event's own delivery owns its outbox row before the relay may deliver it again |
+| `workflow.mongo.outbox.claim-lease-ms` | `60000` | How long the relay owns a row it claimed |
+| `workflow.mongo.process-lock-lease-seconds` | `300` | How long a node's hold on a process lasts if it never lets go (it died); longer than any single step |
+| `workflow.outbox-poll-interval-ms`, `workflow.outbox.batch-size`, `workflow.outbox.relay-enabled` | `500`, `100`, `true` | The relay's pace, as in JPA mode |
+
+What `mongo` does not cover (yet):
+
+- **Embedded mode only.** `workflow.mode=kafka` and sharding need `jpa`.
+- **Definitions and task contracts come from the classpath, git or a directory**, read again at every start,
+  as in memory mode: definitions deployed through the API, their version history and the admin UI's version
+  pages are `jpa` features.
+- **The HTTP workers' task queue** (`workflow.workers.http.*`) is held in the heap, as in memory mode.
+- **The analytics read model** and the process detail page's child tables (steps, logs, resources, errors in
+  their own grids) are `jpa` features; the process listing, incidents, retention purge, batch operations,
+  flow control, rate limits, locks, updates, synchronous invocations, AI usage and the process index work.
+- **Forms, rules and credentials** have persistence properties of their own (`forms.persistence`,
+  `rules.persistence`, …): keep them on `memory` or `jpa`.
+
 ## Kafka (when `workflow.mode=kafka`)
 
 ```properties
@@ -815,7 +856,17 @@ workflow.persistence=memory
 
 Kafka and JPA autoconfiguration are excluded automatically — no `spring.autoconfigure.exclude` needed.
 
-### Mode: embedded + jpa (PostgreSQL, MariaDB or H2; Oracle without migrations)
+### Mode: embedded + mongo
+
+```properties
+workflow.mode=embedded
+workflow.persistence=mongo
+spring.mongodb.uri=mongodb://localhost:27017/workflow
+```
+
+Needs `spring-boot-starter-data-mongodb` on the classpath. Kafka and JPA autoconfiguration are excluded automatically. See *MongoDB*.
+
+### Mode: embedded + jpa (PostgreSQL, MariaDB, Oracle or H2)
 
 ```properties
 workflow.mode=embedded
@@ -829,7 +880,7 @@ spring.jpa.hibernate.ddl-auto=update
 
 Kafka autoconfiguration is excluded automatically. Workflow definitions placed in `classpath:/workflows/` are imported into the database at startup.
 
-### Mode: kafka + jpa (full distributed; PostgreSQL or MariaDB, or Oracle without migrations)
+### Mode: kafka + jpa (full distributed; PostgreSQL, MariaDB or Oracle)
 
 ```properties
 workflow.mode=kafka
@@ -996,9 +1047,10 @@ DDL_AUTO=validate
 For Oracle (remember the `DBMS_LOCK` grant prerequisite):
 
 ```shell
-DB_URL=jdbc:oracle:thin:@db:1521:XE
+DB_URL=jdbc:oracle:thin:@//db:1521/FREEPDB1
 DB_DRIVER=oracle.jdbc.OracleDriver
 JPA_DIALECT=org.hibernate.dialect.OracleDialect
+DDL_AUTO=none
 ```
 
 ## ia-agent-service configuration

@@ -29,7 +29,7 @@
     <properties>
         <java.version>21</java.version>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <mateu.version>3.0.13</mateu.version>
+        <mateu.version>3.0.26</mateu.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -188,6 +188,10 @@
             <scope>runtime</scope>
         </dependency>
         <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-oracle</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
@@ -319,6 +323,9 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
+                    <!-- PropertiesLauncher: LOADER_PATH adds jars the image does not ship, such as the Oracle
+                         JDBC driver (its licence keeps it out of the images). -->
+                    <layout>ZIP</layout>
                     <excludes>
                         <exclude>
                             <groupId>org.projectlombok</groupId>

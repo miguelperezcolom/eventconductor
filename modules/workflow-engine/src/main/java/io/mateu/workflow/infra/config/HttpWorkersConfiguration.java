@@ -88,7 +88,7 @@ public class HttpWorkersConfiguration {
 
     @Configuration
     @ConditionalOnProperty(name = "workflow.workers.http.enabled", havingValue = "true")
-    @ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
+    @ConditionalOnMemoryOrMongo
     static class Memory {
         @Bean
         HttpTaskQueue httpTaskQueue() {

@@ -218,10 +218,17 @@ class HostileInputJpaE2eTest extends AbstractJpaE2eTest {
                 .findFirst().orElse(null);
     }
 
+    /** Through JDBC metadata, which every database answers (Oracle has no information_schema). */
     private boolean tableExists(String table) {
-        Long count = jdbc.queryForObject("""
-                select count(*) from information_schema.tables where lower(table_name) = lower(?)
-                """, Long.class, table);
-        return count != null && count > 0;
+        return Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection -> {
+            try (var tables = connection.getMetaData().getTables(connection.getCatalog(), connection.getSchema(), null, new String[]{"TABLE"})) {
+                while (tables.next()) {
+                    if (table.equalsIgnoreCase(tables.getString("TABLE_NAME"))) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }));
     }
 }

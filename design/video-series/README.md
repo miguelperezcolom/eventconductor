@@ -304,3 +304,11 @@ Defaults agreed with the owner; the owner can override any of them.
 | 14 | https://youtu.be/JJJTiJYDISY |
 
 Spanish masters and further languages: after the Mateu video work (owner decision). Order then: pt-BR, zh (only with a Bilibili owner), fr + it, ru (only on demand).
+
+## Published — what's new in 2.52 (English, 2026-12-17)
+
+| Chapter | Video |
+|---|---|
+| 15 Step groups | https://youtu.be/vg9JSoT0XKU |
+| 16 Forms: output fields and prefilled answers | https://youtu.be/9jiO6m0H_0I |
+| 17 Namespaces | https://youtu.be/olaXi5imsJ0 |

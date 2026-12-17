@@ -7,8 +7,9 @@ import java.sql.Types;
 
 /**
  * Uses Oracle DBMS_LOCK for session-scoped advisory locks equivalent to PostgreSQL's pg_advisory_lock.
- * Requires EXECUTE privilege on DBMS_LOCK (grant by DBA: GRANT EXECUTE ON DBMS_LOCK TO <user>).
- * The lock name is the string representation of the long ID.
+ * Requires EXECUTE privilege on DBMS_LOCK (grant by DBA: GRANT EXECUTE ON SYS.DBMS_LOCK TO <user>).
+ * The lock name is the string representation of the long ID, turned into a handle by
+ * {@code ALLOCATE_UNIQUE_AUTONOMOUS} — not {@code ALLOCATE_UNIQUE}, which commits the caller's transaction.
  * release_on_commit => FALSE means the lock persists until explicitly released or the session ends.
  */
 public class OracleDbLockDialect implements DbLockDialect {
@@ -17,7 +18,7 @@ public class OracleDbLockDialect implements DbLockDialect {
     public boolean tryLock(Connection con, long lockId) throws SQLException {
         try (CallableStatement cs = con.prepareCall(
                 "DECLARE l_h VARCHAR2(128); BEGIN " +
-                "DBMS_LOCK.ALLOCATE_UNIQUE(?, l_h); " +
+                "DBMS_LOCK.ALLOCATE_UNIQUE_AUTONOMOUS(?, l_h); " +
                 "? := DBMS_LOCK.REQUEST(l_h, DBMS_LOCK.X_MODE, 0, FALSE); " +
                 "END;")) {
             cs.setString(1, String.valueOf(lockId));
@@ -30,25 +31,25 @@ public class OracleDbLockDialect implements DbLockDialect {
     @Override
     public void unlock(Connection con, long lockId) throws SQLException {
         try (CallableStatement cs = con.prepareCall(
-                "DECLARE l_h VARCHAR2(128); BEGIN " +
-                "DBMS_LOCK.ALLOCATE_UNIQUE(?, l_h); " +
-                "DBMS_LOCK.RELEASE(l_h); " +
+                "DECLARE l_h VARCHAR2(128); l_r INTEGER; BEGIN " +
+                "DBMS_LOCK.ALLOCATE_UNIQUE_AUTONOMOUS(?, l_h); " +
+                // RELEASE is a function: 0 released, 4 not held — either way the lock is not ours any more.
+                "l_r := DBMS_LOCK.RELEASE(l_h); " +
                 "END;")) {
             cs.setString(1, String.valueOf(lockId));
             cs.execute();
         }
     }
 
-    /**
-     * Oracle rejects a row-limiting clause together with {@code FOR UPDATE} (ORA-02014), so the
-     * limit is applied in a {@code ROWNUM} subquery — which also keeps the ordering that a bare
-     * {@code ROWNUM} predicate would lose, since it is evaluated before {@code ORDER BY}.
-     */
+    /** No limit inside: the caller fetches at most the limit — see {@link DbLockDialect#claimLimitsByFetch()}. */
     @Override
     public String claimPendingOutboxSql() {
-        return "SELECT id FROM outbox_message_entity WHERE id IN ("
-                + "SELECT id FROM (SELECT id FROM outbox_message_entity WHERE status = 'Pending' "
-                + "ORDER BY timestamp) WHERE ROWNUM <= ?) FOR UPDATE SKIP LOCKED";
+        return "SELECT id FROM outbox_message_entity WHERE status = 'Pending' ORDER BY timestamp FOR UPDATE SKIP LOCKED";
+    }
+
+    @Override
+    public boolean claimLimitsByFetch() {
+        return true;
     }
 
     /** No {@code LIMIT} here either — same {@code ROWNUM}-outside-the-sort shape as the claim. */
@@ -58,12 +59,11 @@ public class OracleDbLockDialect implements DbLockDialect {
                 + "WHERE status = 'Sent' AND timestamp < ? ORDER BY timestamp) WHERE ROWNUM <= ?";
     }
 
-    /** The {@code ROWNUM}-in-a-subquery shape of the outbox claim, for the same ORA-02014 reason. */
+    /** Like the outbox claim: no limit parameter, bounded by the caller's fetch. */
     @Override
     public String claimHttpTasksSql(int topicCount) {
-        return "SELECT id FROM http_task WHERE id IN ("
-                + "SELECT id FROM (SELECT id FROM http_task WHERE topic IN (" + DbLockDialect.placeholders(topicCount)
-                + ") AND cancelled = ? AND (lease_until IS NULL OR lease_until < ?) ORDER BY priority DESC, created_at) "
-                + "WHERE ROWNUM <= ?) FOR UPDATE SKIP LOCKED";
+        return "SELECT id FROM http_task WHERE topic IN (" + DbLockDialect.placeholders(topicCount)
+                + ") AND cancelled = ? AND (lease_until IS NULL OR lease_until < ?) ORDER BY priority DESC, created_at "
+                + "FOR UPDATE SKIP LOCKED";
     }
 }

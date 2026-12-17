@@ -17,9 +17,10 @@ class HttpTaskClaimSqlTest {
     }
 
     @Test
-    void oracleLimitsWithRownumOutsideTheSort() {
-        var sql = new OracleDbLockDialect().claimHttpTasksSql(2);
-        assertThat(sql).contains("topic IN (?, ?)", "ORDER BY priority DESC, created_at) WHERE ROWNUM <= ?) FOR UPDATE SKIP LOCKED")
-                .doesNotContain("LIMIT");
+    void oracleLeavesTheLimitToTheFetch() {
+        var dialect = new OracleDbLockDialect();
+        assertThat(dialect.claimLimitsByFetch()).isTrue();
+        assertThat(dialect.claimHttpTasksSql(2)).contains("topic IN (?, ?)", "ORDER BY priority DESC, created_at FOR UPDATE SKIP LOCKED")
+                .doesNotContain("LIMIT").doesNotContain("ROWNUM");
     }
 }

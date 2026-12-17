@@ -340,6 +340,14 @@ public class OutboxDrain {
     private record Delivery(OutboxMessageEntity message, DomainEvent payload) {}
 
     private List<OutboxMessageEntity> claim(int batchSize) {
+        if (dbLockDialect.claimLimitsByFetch()) {
+            return load(jdbcTemplate.query(connection -> {
+                var statement = connection.prepareStatement(dbLockDialect.claimPendingOutboxSql());
+                statement.setMaxRows(batchSize);
+                statement.setFetchSize(batchSize);
+                return statement;
+            }, (rs, rowNum) -> rs.getString(1)));
+        }
         return load(jdbcTemplate.query(
                 dbLockDialect.claimPendingOutboxSql(),
                 ps -> ps.setInt(1, batchSize),
