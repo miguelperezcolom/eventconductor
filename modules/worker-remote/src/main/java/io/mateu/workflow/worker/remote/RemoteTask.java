@@ -34,14 +34,24 @@ public record RemoteTask(
         String deadline,
         io.mateu.workflow.security.Initiator initiator,
         /* The engine's signature over the task, checked by the dispatcher (TaskAssertionVerifier); null: none. */
-        String assertion) {
+        String assertion,
+        /* The engine's initiator token, for TaskContext.tokenFor (direct token exchange); null: none. */
+        String initiatorToken) {
+
+    /** The shape before initiator tokens: none. */
+    public RemoteTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                      String topic, List<Variable> variables, Integer attempt, int delivery, String leaseToken,
+                      String deadline, io.mateu.workflow.security.Initiator initiator, String assertion) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                deadline, initiator, assertion, null);
+    }
 
     /** The shape before task assertions: none. */
     public RemoteTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
                       String topic, List<Variable> variables, Integer attempt, int delivery, String leaseToken,
                       String deadline, io.mateu.workflow.security.Initiator initiator) {
         this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
-                deadline, initiator, null);
+                deadline, initiator, null, null);
     }
 
     public RemoteTask {
@@ -59,7 +69,7 @@ public record RemoteTask(
     /** The task as the shared {@code TaskDispatcher} takes it — the same record every transport hands over. */
     public TaskExecutionRequested toRequested() {
         return new TaskExecutionRequested(id, processId, workflowDefinitionId, stepId, taskId, variables, attempt)
-                .withInitiator(initiator).withAssertion(assertion);
+                .withInitiator(initiator).withAssertion(assertion).withInitiatorToken(initiatorToken);
     }
 
     /** For logs: the step and the task id, plus the delivery when it is a redelivery. */

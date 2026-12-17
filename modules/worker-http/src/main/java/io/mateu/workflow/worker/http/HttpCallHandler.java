@@ -150,6 +150,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var method = text(request, "method") == null ? "GET" : text(request, "method");
         var auth = authOf(request, connection);
         if (auth != null) {
+            auth.context = context;
             var refusal = credentialRefusal(auth, connection, uri);
             if (refusal != null) {
                 throw new TaskFailure("HTTP_FORBIDDEN_AUTH", refusal, false);
@@ -366,8 +367,12 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     + "'): list the hosts it may reach in workflow.http.auth." + auth.name()
                     + ".hosts (or restrict workflow.http.allowed-hosts), or call through a connection";
         }
-        if (connection != null || allowedHostsSet || !referencesSecrets(profile)) {
+        if (connection != null || allowedHostsSet || !(referencesSecrets(profile) || "on-behalf-of".equals(profile.getType()))) {
             return null;
+        }
+        if ("on-behalf-of".equals(profile.getType())) {
+            return "an inline on-behalf-of block may not send the user's token to an absolute URL (host '" + host
+                    + "') while workflow.http.allowed-hosts is empty: restrict it, or call through a connection";
         }
         return "an inline auth block's ${secret:…} credentials may not be sent to an absolute URL (host '" + host
                 + "') while workflow.http.allowed-hosts is empty: restrict it, or call through a connection";
@@ -438,6 +443,8 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         private final boolean fromDefinition;
         /** A credential from the store: its values are the material itself, never {@code ${secret:…}} references. */
         private final io.mateu.workflow.worker.api.credentials.CredentialAccess stored;
+        /** The task the call is made for: an on-behalf-of token is the user's of its process. */
+        private TaskContext context;
 
         ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition) {
             this(name, profile, fromDefinition, null);
@@ -458,6 +465,28 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
 
         String name() {
             return name;
+        }
+
+        /** The process's user's token for the profile's audience: HTTP_NO_INITIATOR when it runs for nobody. */
+        private String onBehalfOf() {
+            if (profile.getAudience() == null || profile.getAudience().isBlank()) {
+                throw new TaskFailure("HTTP_CONFIG", "auth '" + name + "' is on-behalf-of without an audience", false);
+            }
+            if (context == null) {
+                throw new TaskFailure("HTTP_CONFIG", "on-behalf-of needs the task's context", false);
+            }
+            var scopes = profile.getScope() == null || profile.getScope().isBlank() ? new String[0]
+                    : profile.getScope().trim().split("\\s+");
+            try {
+                return context.tokenFor(profile.getAudience(), scopes);
+            } catch (io.mateu.workflow.worker.api.TaskTokens.NoInitiatorException e) {
+                throw new TaskFailure("HTTP_NO_INITIATOR", e.getMessage(), false);
+            } catch (io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException e) {
+                // Unreachable or a 5xx: worth a retry; a refusal is not.
+                throw new TaskFailure("HTTP_TOKEN_EXCHANGE", e.getMessage(), e.status() == 0 || e.status() >= 500);
+            } catch (IllegalStateException | UnsupportedOperationException e) {
+                throw new TaskFailure("HTTP_CONFIG", e.getMessage(), false);
+            }
         }
 
         HttpWorkerProperties.AuthProfile profile() {
@@ -485,6 +514,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                             profile.getTokenUri(), secret(profile.getClientId()),
                             secret(profile.getClientSecret()), profile.getScope(),
                             fromDefinition ? hostGuard : null));
+                    case "on-behalf-of" -> headers.put("Authorization", "Bearer " + onBehalfOf());
                     default -> throw new TaskFailure("HTTP_CONFIG", "unknown auth type '" + profile.getType() + "'", false);
                 }
             } catch (SecretResolver.MissingSecretException e) {

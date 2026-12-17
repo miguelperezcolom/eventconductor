@@ -517,7 +517,8 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
                 task.hasAttempt() ? task.getAttempt() : null, Math.max(1, task.getDelivery()),
                 blankToNull(task.getLeaseToken()), blankToNull(task.getDeadline()),
                 io.mateu.workflow.security.Initiator.fromJson(task.getInitiatorJson()),
-                blankToNull(task.getAssertion()));
+                blankToNull(task.getAssertion()),
+                blankToNull(task.getInitiatorToken()));
     }
 
     private static String blankToNull(String value) {

@@ -46,9 +46,15 @@ Answer `200`, possibly with no tasks when the wait ran out:
     "initiator": {                     // who the process runs for; absent when it has none
       "type": "user", "subject": "ana", "roles": ["agent"], "scopes": [], "claims": {"tenant": "acme"}
     },
-    "assertion": "eyJraWQiOi…"         // the engine's signature over this task, signed at the lease
+    "assertion": "eyJraWQiOi…",        // the engine's signature over this task, signed at the lease
+    "initiatorToken": "eyJraWQiOi…"    // who the process runs for, to exchange for a token; with initiator-tokens enabled
 } ] }
 ```
+
+`POST /workflow/api/workers/token-exchange` `{assertion, audience, scopes}` → `{accessToken, expiresIn}`: the engine
+gets a token for `audience` on behalf of the user the presented task runs for (`workflow.security.token-exchange.*`).
+401 the assertion does not verify, 403 the audience is not allowed, 422 `NO_INITIATOR`, 502 the identity provider
+refused. Same credentials as the rest of this API.
 
 `assertion` is a compact JWS the engine signs when it leases the task (`workflow.security.task-assertions.enabled`,
 on by default): verify it against `GET /workflow/.well-known/jwks.json` to know the task is one the engine

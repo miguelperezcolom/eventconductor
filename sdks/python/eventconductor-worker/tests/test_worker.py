@@ -286,3 +286,5 @@ def test_a_task_carries_the_engines_assertion_and_none_when_it_sent_none():
 
     assert signed.assertion == "eyJ.a.b"
     assert unsigned.assertion is None
+    assert Task.from_json({"id": "t3", "initiatorToken": "eyJ.c.d"}).initiator_token == "eyJ.c.d"
+    assert unsigned.initiator_token is None

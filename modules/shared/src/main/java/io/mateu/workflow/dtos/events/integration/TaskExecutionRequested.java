@@ -49,7 +49,29 @@ public record TaskExecutionRequested(
          * checks it to know the task is one the engine dispatched, for it, unchanged. Null when assertions are off.
          */
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String assertion) implements DomainEvent {
+        String assertion,
+        /**
+         * The engine's signed statement of who the process runs for, for a worker to exchange for a token on their
+         * behalf ({@link io.mateu.workflow.security.signing.InitiatorToken}); only for a user initiator and only with
+         * {@code workflow.security.initiator-tokens.enabled}. Null otherwise.
+         */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String initiatorToken) implements DomainEvent {
+
+    /** The shape before initiator tokens: none. */
+    public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
+                                  String stepId, String taskId, List<Variable> variables, Integer attempt,
+                                  Integer priority, String invocationId, String namespace,
+                                  io.mateu.workflow.security.Initiator initiator, String assertion) {
+        this(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables, attempt, priority,
+                invocationId, namespace, initiator, assertion, null);
+    }
+
+    /** This task with the engine's initiator token. */
+    public TaskExecutionRequested withInitiatorToken(String initiatorToken) {
+        return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
+                attempt, priority, invocationId, namespace, initiator, assertion, initiatorToken);
+    }
 
     /** The shape before task assertions: none. */
     public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
@@ -63,7 +85,7 @@ public record TaskExecutionRequested(
     /** This task, signed by the engine with {@code assertion}. */
     public TaskExecutionRequested withAssertion(String assertion) {
         return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
-                attempt, priority, invocationId, namespace, initiator, assertion);
+                attempt, priority, invocationId, namespace, initiator, assertion, initiatorToken);
     }
 
     /** The shape before initiators: none. */
@@ -91,7 +113,7 @@ public record TaskExecutionRequested(
     /** This task in {@code namespace}. */
     public TaskExecutionRequested withNamespace(String namespace) {
         return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
-                attempt, priority, invocationId, namespace, initiator, assertion);
+                attempt, priority, invocationId, namespace, initiator, assertion, initiatorToken);
     }
 
     /** The shape before the attempt was carried: a task with no attempt is answered unchecked. */

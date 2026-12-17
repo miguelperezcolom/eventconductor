@@ -60,6 +60,9 @@ class Task:
     #: The engine's signature over the task: a compact JWS (ES256/RS256) to verify against
     #: ``<engine>/workflow/.well-known/jwks.json`` (see *Workers › Is this task real?*); None when assertions are off.
     assertion: Optional[str] = None
+    #: The engine's signed statement of who the process runs for, to exchange for a token on their behalf
+    #: (RFC 8693, ``subject_token_type=urn:ietf:params:oauth:token-type:jwt``); None unless the engine sends it.
+    initiator_token: Optional[str] = None
     _cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
     _client: Optional[EngineClient] = field(default=None, repr=False)
 
@@ -79,6 +82,7 @@ class Task:
             deadline=data.get("deadline"),
             initiator=dict(data["initiator"]) if isinstance(data.get("initiator"), Mapping) else None,
             assertion=data.get("assertion"),
+            initiator_token=data.get("initiatorToken"),
             _client=client,
         )
 

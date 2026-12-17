@@ -62,7 +62,7 @@ public final class SignedEnvelope {
         }
     }
 
-    static Map<String, Object> toClaim(Initiator user) {
+    public static Map<String, Object> toClaim(Initiator user) {
         var map = new LinkedHashMap<String, Object>();
         map.put("type", user.type());
         map.put("subject", user.subject());
@@ -73,7 +73,7 @@ public final class SignedEnvelope {
     }
 
     @SuppressWarnings("unchecked")
-    static Initiator fromClaim(Object claim) {
+    public static Initiator fromClaim(Object claim) {
         if (!(claim instanceof Map<?, ?> map) || !(map.get("subject") instanceof String subject)) return null;
         return new Initiator((String) map.get("type"), subject,
                 map.get("roles") instanceof java.util.List<?> r ? (java.util.List<String>) r : null,

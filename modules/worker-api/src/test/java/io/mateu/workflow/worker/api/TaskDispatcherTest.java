@@ -427,4 +427,49 @@ class TaskDispatcherTest {
         assertThat(runs).hasValue(1);
         assertThat(sink.failed).isEmpty();
     }
+
+    @Test
+    void a_handler_gets_a_token_on_behalf_of_the_processes_user_and_none_when_there_is_no_user() {
+        var asked = new ArrayList<String>();
+        TaskTokens tokens = (task, audience, scopes) -> {
+            TaskTokens.requireUser(task);
+            asked.add(task.initiator().subject() + "@" + audience + scopes);
+            return "token-for-" + task.initiator().subject();
+        };
+        var seen = new ArrayList<String>();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            try {
+                seen.add(ctx.tokenFor("orders-api", "orders:read"));
+            } catch (TaskTokens.NoInitiatorException e) {
+                seen.add("none: " + e.getMessage());
+            }
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var dispatcher = dispatcher(registry, new RecordingSink(), Cancellations.NONE, false).withTokens(tokens);
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of(), List.of(), Map.of());
+
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1"))).withInitiator(ana));
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1")))
+                .withInitiator(io.mateu.workflow.security.Initiator.SYSTEM));
+
+        assertThat(asked).containsExactly("ana@orders-api[orders:read]");
+        assertThat(seen.get(0)).isEqualTo("token-for-ana");
+        assertThat(seen.get(1)).startsWith("none: ").contains("runs for no user");
+    }
+
+    @Test
+    void direct_tokens_need_the_engines_initiator_token_and_say_how_to_get_it() {
+        var direct = new DirectTaskTokens(new io.mateu.workflow.security.signing.TokenExchanger("http://127.0.0.1:1/token", "c", "s"));
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of(), List.of(), Map.of());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> direct.tokenFor(
+                        request("place-order@1", List.of()).withInitiator(ana), "orders-api", List.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("workflow.security.initiator-tokens.enabled=true");
+        assertThat(new WorkerProperties().taskTokens(null, null)).as("mode none").isNull();
+        var engineMode = new WorkerProperties();
+        engineMode.getTokenExchange().setMode("engine");
+        assertThat(engineMode.taskTokens("http://engine:8080", "k")).isInstanceOf(EngineTaskTokens.class);
+    }
 }

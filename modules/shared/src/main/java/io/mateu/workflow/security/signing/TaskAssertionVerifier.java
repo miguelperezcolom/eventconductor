@@ -108,6 +108,35 @@ public final class TaskAssertionVerifier {
         }
     }
 
+    /** What a valid assertion proves on its own, without the task: which task, which process, for whom. */
+    public record Proof(String taskId, String processId, io.mateu.workflow.security.Initiator initiator) {
+    }
+
+    /**
+     * Checks {@code assertion} is the engine's (signature, issuer) and unexpired, and says what it proves — for the
+     * engine, when a worker presents it (engine-mediated token exchange).
+     *
+     * @throws IllegalArgumentException with the reason when it does not verify
+     */
+    public static Proof proofOf(String assertion, Supplier<JWKSet> engineKeys, String issuer, Duration clockSkew) {
+        if (assertion == null || assertion.isBlank()) throw new IllegalArgumentException("no assertion");
+        try {
+            var jwt = SignedJWT.parse(assertion.strip());
+            if (!signedBy(jwt, engineKeys.get())) throw new IllegalArgumentException("bad signature");
+            var claims = jwt.getJWTClaimsSet();
+            if (issuer != null && !issuer.equals(claims.getIssuer())) throw new IllegalArgumentException("wrong issuer");
+            var exp = claims.getExpirationTime();
+            if (exp == null || Instant.now().isAfter(exp.toInstant().plus(clockSkew == null ? Duration.ZERO : clockSkew)))
+                throw new IllegalArgumentException("expired");
+            return new Proof(claims.getSubject(), claims.getStringClaim(TaskAssertion.PROCESS),
+                    SignedEnvelope.fromClaim(claims.getClaim(TaskAssertion.INITIATOR)));
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("unreadable assertion");
+        }
+    }
+
     /** The task with this assertion was done (answered): seeing it again is a replay, until it would have expired. */
     public void done(String jti) {
         if (jti == null) return;

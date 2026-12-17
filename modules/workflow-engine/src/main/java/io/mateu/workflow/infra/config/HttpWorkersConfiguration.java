@@ -62,7 +62,7 @@ public class HttpWorkersConfiguration {
         if (found != null) service.initiators(found::of);
         // ... and signed then (TaskAssertions), so a task that waited in the queue gets a fresh assertion.
         var signing = assertions.getIfAvailable();
-        if (signing != null && signing.enabled()) service.assertions(task -> signing.assertionFor(task.toRequested(), task.topic()));
+        if (signing != null && signing.enabled()) service.assertions(task -> task.signedAs(signing.sign(task.toRequested(), task.topic())));
         return service;
     }
 

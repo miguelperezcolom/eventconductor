@@ -121,6 +121,71 @@ public class WorkerProperties {
                 taskAssertions.getIssuer(), taskAssertions.getAudiences(), taskAssertions.getClockSkew(), null);
     }
 
+    /** {@code eventconductor.worker.token-exchange.*}: how {@link TaskContext#tokenFor} gets tokens. */
+    private final TokenExchange tokenExchange = new TokenExchange();
+
+    public TokenExchange getTokenExchange() {
+        return tokenExchange;
+    }
+
+    /**
+     * {@code mode}: {@code none} (default), {@code direct} (this worker exchanges the engine's initiator token at
+     * {@code token-uri} with {@code client-id}/{@code client-secret}) or {@code engine} (the engine exchanges, asked at
+     * {@code engine-url} with {@code api-key}; a remote worker defaults both to its own).
+     */
+    public static class TokenExchange {
+        private String mode = "none";
+        private String tokenUri;
+        private String clientId;
+        private String clientSecret;
+        private String engineUrl;
+        private String apiKey;
+
+        public String getMode() { return mode; }
+        public void setMode(String mode) { this.mode = mode; }
+        public String getTokenUri() { return tokenUri; }
+        public void setTokenUri(String tokenUri) { this.tokenUri = tokenUri; }
+        public String getClientId() { return clientId; }
+        public void setClientId(String clientId) { this.clientId = clientId; }
+        public String getClientSecret() { return clientSecret; }
+        public void setClientSecret(String clientSecret) { this.clientSecret = clientSecret; }
+        public String getEngineUrl() { return engineUrl; }
+        public void setEngineUrl(String engineUrl) { this.engineUrl = engineUrl; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+    }
+
+    /**
+     * The token source these properties describe; null for {@code none}.
+     *
+     * @param defaultEngineUrl the engine this worker talks to, when it knows it (a remote worker)
+     * @param defaultApiKey    the key it talks to the engine with
+     */
+    public TaskTokens taskTokens(String defaultEngineUrl, String defaultApiKey) {
+        var mode = tokenExchange.getMode() == null ? "none" : tokenExchange.getMode().trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (mode) {
+            case "none", "" -> null;
+            case "direct" -> {
+                if (tokenExchange.getTokenUri() == null || tokenExchange.getTokenUri().isBlank()) {
+                    throw new IllegalStateException("eventconductor.worker.token-exchange.mode=direct needs token-uri,"
+                            + " client-id and client-secret (the identity provider's token endpoint and this worker's client)");
+                }
+                yield new DirectTaskTokens(new io.mateu.workflow.security.signing.TokenExchanger(
+                        tokenExchange.getTokenUri(), tokenExchange.getClientId(), tokenExchange.getClientSecret()));
+            }
+            case "engine" -> {
+                var url = tokenExchange.getEngineUrl() != null && !tokenExchange.getEngineUrl().isBlank()
+                        ? tokenExchange.getEngineUrl() : defaultEngineUrl;
+                if (url == null || url.isBlank()) {
+                    throw new IllegalStateException("eventconductor.worker.token-exchange.mode=engine needs engine-url");
+                }
+                yield new EngineTaskTokens(url, tokenExchange.getApiKey() != null ? tokenExchange.getApiKey() : defaultApiKey);
+            }
+            default -> throw new IllegalStateException("eventconductor.worker.token-exchange.mode must be none, direct or"
+                    + " engine, not '" + tokenExchange.getMode() + "'");
+        };
+    }
+
     /** The worker-side encryption these properties describe, over the application's keys. */
     public WorkerVariableEncryption workerEncryption(io.mateu.workflow.crypto.VariableEncryption keys) {
         if (!encryption.isEnabled() || keys == null || !keys.enabled()) {
