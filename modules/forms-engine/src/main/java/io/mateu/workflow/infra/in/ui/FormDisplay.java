@@ -362,7 +362,7 @@ public final class FormDisplay {
     }
 
     /** What the renderer reads as a literal: {@code \} doubled, {@code ${} as {@code \${}. */
-    static String escapeTemplate(String s) {
+    public static String escapeTemplate(String s) {
         return s.replace("\\", "\\\\").replace("${", "\\${");
     }
 

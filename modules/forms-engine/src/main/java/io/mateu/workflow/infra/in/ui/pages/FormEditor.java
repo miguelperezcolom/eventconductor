@@ -73,7 +73,9 @@ public class FormEditor implements TriggersSupplier {
         // form JSON; edits are pushed back through the value-changed event wired below in triggers().
         var attrs = new java.util.HashMap<String, String>();
         attrs.put("import", EDITOR_MODULE);
-        attrs.put("value", toJson(def));
+        // Escaped for the renderer, which interpolates attributes: a `${guest}` in an entry's text is the
+        // definition's own placeholder, to be edited as written, not something to fill in on this page.
+        attrs.put("value", io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(toJson(def)));
         // Bind the component's value-changed event to the save action, so an edit persists. The
         // trigger below (OnCustomEventTrigger) is the subscription; this is the DOM-level wiring.
         this.editor = Element.builder()

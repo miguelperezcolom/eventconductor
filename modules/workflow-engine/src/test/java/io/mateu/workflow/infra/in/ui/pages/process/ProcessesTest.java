@@ -173,6 +173,33 @@ class ProcessesTest {
                 .satisfies(e -> assertThat(((io.mateu.uidl.UserFacingException) e).title()).isEqualTo("Not allowed"));
     }
 
+    /**
+     * New in a namespace the caller is not granted: refused before anything is created, as the REST door refuses
+     * it — before, the console created the process and then could not show it.
+     */
+    @Test
+    void startingAProcessInANamespaceTheCallerIsNotGrantedCreatesNothing() {
+        var useCase = mock(io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase.class);
+        io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("carl", List.of(), List.of("namespace:other"));
+        var page = new Processes(null, commandDispatcher, null, useCase, caller, null, null);
+        var namespaces = mock(io.mateu.workflow.application.services.NamespaceAccess.class);
+        org.mockito.Mockito.doThrow(io.mateu.workflow.security.FlowAuthorizationDeniedException.of("start workflow 'payroll'", "carl",
+                        List.of(), List.of("namespace:payroll")))
+                .when(namespaces).refuseIfHidden(org.mockito.ArgumentMatchers.eq("payroll"), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("namespaces", namespaces);
+        page.namespaceAccess = beans.getBeanProvider(io.mateu.workflow.application.services.NamespaceAccess.class);
+        var form = new CreateProcessForm();
+        form.workflowDefinitionId = "payroll";
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        org.mockito.Mockito.when(request.getComponentState(CreateProcessForm.class)).thenReturn(form);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> page.create(request))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("namespace:payroll");
+        org.mockito.Mockito.verifyNoInteractions(useCase);
+    }
+
     /** "Retry/Cancel all matching" refused for the caller: an error message, like a filter the service rejects. */
     @Test
     void aBatchTheCallerMayNotCreateIsAnErrorMessage() {

@@ -53,6 +53,11 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.BatchOperationService> batchOperations;
     // A provider too, for the same reason: to tell, after create, whether the process exists.
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+    // Namespace isolation for New: the REST and MCP doors refuse a start in a namespace the caller is not granted
+    // (ProcessOperationsService), and the use case this page calls does not, so the page asks too. Field-injected,
+    // as a provider, so the constructor (and what the page's state serializes) stays as it was.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
     @Override
     public Class<ProcessFilters> filtersClass() {
@@ -158,13 +163,21 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         var processId = UUID.randomUUID().toString();
         // A definition the caller may not start (requiredRoles/requiredScopes, another namespace) is refused by
         // the use case: shown as what it is — "Not allowed", naming the grant — not as an unexpected error.
+        var caller = callerResolver.current();
+        var namespaces = namespaceAccess == null ? null : namespaceAccess.getIfAvailable();
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> {
+            if (namespaces != null) {
+                namespaces.refuseIfHidden(form.workflowDefinitionId, caller,
+                        "start workflow '" + form.workflowDefinitionId + "'");
+            }
+        });
         io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> createProcessUseCase.handle(new CreateProcessCommand(
                 processId,
                 form.workflowDefinitionId,
                 form.businessKey,
                 form.variables,
                 null,
-                callerResolver.current())));
+                caller)));
         requireCreated(processId, form.businessKey);
         return processId;
     }

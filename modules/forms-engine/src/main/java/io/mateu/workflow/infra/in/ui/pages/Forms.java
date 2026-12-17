@@ -67,7 +67,7 @@ public class Forms extends AutoCrud<Form> {
      * A new form, opened in the visual editor. It starts with a heading so that it is a valid form from the
      * first save (a form has at least one entry); the id is fresh and can be changed in the editor.
      */
-    @ListToolbarButton
+    @ListToolbarButton(rowsSelectedRequired = false)
     @Label("New in visual editor")
     public FormEditor newInVisualEditor() {
         var id = "form-" + java.util.UUID.randomUUID().toString().substring(0, 8);
