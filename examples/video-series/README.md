@@ -41,10 +41,12 @@ The app is laptop-only: `workflow.message-api.allow-anonymous=true` (no login fo
 | `room-quote.ec.yaml` | request/response: synchronous invocation answered by REPLY | 9 |
 | `special-request-agent.ec.yaml` | AGENT against the demo catalogue/runtime, CHOICE on its JSON result | 10 |
 | `channel-sync.ec.yaml` | an HTTP_CALL that becomes an incident while the channel manager is down | 11 |
+| `reserve-stay.ec.yaml` | **step groups** (2.52): hold, deposit and confirmation fail as one — the group is undone newest first and routes to `onError` (`offer-alternatives`), its own `timeout` routes to `onTimeout`; a compensation with an `onErrorStepId` fallback (refund by hand) | 15 |
 
 | Code (`src/main/java/com/example/series`) | |
 |---|---|
 | `workers/SeriesTaskHandlers` | the ACTION handlers (plain `TaskRegistration` beans, deterministic) |
+| `workers/StayReservationHandlers` | chapter 15's handlers: the hotel cannot confirm a `sea-view` room, a refund to a `closed` card bounces |
 | `agents/DemoAgentCatalogue` | **demo stand-in** for the IA catalogue: publishes `front-desk-assistant` and its output schema (AGENT refs are checked against it at import) |
 | `agents/DemoAgentRuntime` | **demo stand-in** for the agent runtime: serves `run-agent@1`, answers by rules, checks its result against the schema |
 | `fakes/*` | **local stand-ins**: hotel (`/fake/hotel`), channel manager with an outage switch (`/fake/channel-manager`), taxis (`/fake/taxis`), and `GET /fake/events` — what PUBLISH_EVENT published |
