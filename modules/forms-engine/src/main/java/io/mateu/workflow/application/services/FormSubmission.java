@@ -109,7 +109,74 @@ public final class FormSubmission {
             throw new IncompleteSubmissionException(
                     "Form '" + form.name() + "' cannot be completed without " + missing);
         }
+        checkComponentAnswers(form, accepted);
         return accepted;
+    }
+
+    /**
+     * What a web component that answers reported, checked against what the entry declares: its data type
+     * (string when it declares none) and, when it offers options, one of them. A component is third-party
+     * code running in the browser, and its value arrives like any other posted value — so it is held to the
+     * entry's declaration rather than trusted because the page produced it.
+     */
+    static void checkComponentAnswers(Form form, List<Value> accepted) {
+        if (form.fields() == null) {
+            return;
+        }
+        for (var field : form.fields()) {
+            if (!field.answers()) {
+                continue;
+            }
+            for (var value : accepted) {
+                if (!field.id().equals(value.name()) || value.value() == null || value.value().isBlank()) {
+                    continue;
+                }
+                var text = value.value().trim();
+                if (!conforms(field.dataType(), text)) {
+                    throw new InvalidSubmissionException("Field '" + field.id() + "' of form '" + form.name()
+                            + "' was submitted with a value that is not a " + field.dataType() + ": " + abbreviate(text));
+                }
+                if (field.options() != null && !field.options().isEmpty()
+                        && field.options().stream().noneMatch(option -> text.equals(option.value()))) {
+                    throw new InvalidSubmissionException("Field '" + field.id() + "' of form '" + form.name()
+                            + "' was submitted with a value it does not offer: " + abbreviate(text));
+                }
+            }
+        }
+    }
+
+    private static boolean conforms(io.mateu.uidl.data.FieldDataType type, String text) {
+        if (type == null) {
+            return true;
+        }
+        try {
+            switch (type) {
+                case integer -> Long.parseLong(text);
+                case number -> new java.math.BigDecimal(text);
+                case bool -> {
+                    if (!"true".equalsIgnoreCase(text) && !"false".equalsIgnoreCase(text)) return false;
+                }
+                case date -> java.time.LocalDate.parse(text);
+                case time -> java.time.LocalTime.parse(text);
+                case dateTime -> java.time.LocalDateTime.parse(text);
+                default -> {
+                }
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String abbreviate(String text) {
+        return text.length() <= 40 ? text : text.substring(0, 40) + "…";
+    }
+
+    /** A value does not match what its field declares. */
+    public static class InvalidSubmissionException extends RuntimeException {
+        public InvalidSubmissionException(String message) {
+            super(message);
+        }
     }
 
     /** A required field was missing or blank. */

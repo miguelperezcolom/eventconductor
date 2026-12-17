@@ -1,6 +1,10 @@
 package io.mateu.workflow.infra.in.ui;
 
+import io.mateu.uidl.data.Badge;
+import io.mateu.uidl.data.Card;
+import io.mateu.uidl.data.Div;
 import io.mateu.uidl.data.Element;
+import io.mateu.uidl.data.Image;
 import io.mateu.uidl.data.Markdown;
 import io.mateu.uidl.data.Notice;
 import io.mateu.uidl.data.Text;
@@ -88,5 +92,100 @@ class FormDisplayTest {
                 Map.of("mateu-ui", "/x.js")).orElseThrow()).isInstanceOf(Notice.class);
         assertThat(FormDisplay.component(element("component", null, null, null, "star-rating", null), VARS,
                 Map.of("star-rating", "http://plain.example/x.js")).orElseThrow()).isInstanceOf(Notice.class);
+    }
+
+    private static Field answering(String id, boolean required) {
+        return new Field(id, "Rate your stay", FieldDataType.integer, null, required, "1 to 5", List.of(), null, false,
+                "component", null, null, null, "star-rating", Map.of("max", "5"), null, null, true);
+    }
+
+    private static Field withSrc(String src) {
+        return new Field("img", "Map of ${guest}", null, null, false, null, List.of(), null, false,
+                "image", null, null, null, null, null, src);
+    }
+
+    @Test
+    void aBadgeShowsItsTextInItsTone() {
+        var badge = (Badge) FormDisplay.component(element("badge", "VIP ${guest}", null, "success", null, null), VARS, Map.of()).orElseThrow();
+        assertThat(badge.text()).isEqualTo("VIP Bea");
+        assertThat(badge.color()).isEqualTo("success");
+        var plain = (Badge) FormDisplay.component(element("badge", "New", null, null, null, null), VARS, Map.of()).orElseThrow();
+        assertThat(plain.color()).isEqualTo("normal");
+    }
+
+    @Test
+    void aCardHasATitleASubtitleAndAMarkdownBodyWhoseVariablesReadAsText() {
+        var card = (Card) FormDisplay.component(new Field("c", "Booking ${guest}", null, null, false, "Arrives ${guest}",
+                List.of(), null, false, "card", "**Room** ${evil}", null, null, null, null, null), VARS, Map.of()).orElseThrow();
+        assertThat(((Text) card.title()).text()).isEqualTo("Booking Bea");
+        assertThat(((Text) card.subtitle()).text()).isEqualTo("Arrives Bea");
+        assertThat(((Markdown) card.content()).markdown()).startsWith("**Room** ").doesNotContain("<b>");
+    }
+
+    @Test
+    void entriesSharingARowAreLaidOutSideBySideAndTheRestOnALineOfTheirOwn() {
+        var a = new Field("a", "A", FieldDataType.string, FieldStereotype.regular, false, null).withRow("names");
+        var b = new Field("b", "B", FieldDataType.string, FieldStereotype.regular, false, null).withRow("names");
+        var c = new Field("c", "C", FieldDataType.string, FieldStereotype.regular, false, null);
+        var d = new Field("d", "D", FieldDataType.string, FieldStereotype.regular, false, null).withRow("names");
+        var out = FormDisplay.layout(List.of(a, b, c, d), f -> Text.builder().text(f.id()).build());
+        // a+b share a row; c alone; d starts a new row though it names the same one (rows are consecutive).
+        assertThat(out).hasSize(3);
+        var row = (Div) out.get(0);
+        assertThat(row.children()).hasSize(2);
+        assertThat(row.style()).contains("flex-wrap: wrap");
+        assertThat(out.get(1)).isInstanceOf(Text.class);
+        assertThat(((Div) out.get(2)).children()).hasSize(1);
+    }
+
+    @Test
+    void aVariableInAnImageUrlIsUrlEncodedAndTheUrlMustStayOnThisServerOrHttps() {
+        var vars = Map.of("guest", "Bea Ruiz", "room", "12/../../admin?x=1", "host", "https://evil.example");
+        var ok = (Image) FormDisplay.component(withSrc("/maps/${room}.png"), vars, Map.of()).orElseThrow();
+        assertThat(ok.src()).isEqualTo("/maps/12%2F..%2F..%2Fadmin%3Fx%3D1.png");
+        assertThat(ok.alt()).isEqualTo("Map of Bea Ruiz");
+        var https = (Image) FormDisplay.component(withSrc("https://cdn.example/${guest}.png"), vars, Map.of()).orElseThrow();
+        assertThat(https.src()).isEqualTo("https://cdn.example/Bea%20Ruiz.png");
+        // A variable cannot choose the host, nor downgrade to http.
+        assertThat(FormDisplay.component(withSrc("${host}/x.png"), vars, Map.of()).orElseThrow()).isInstanceOf(Notice.class);
+        assertThat(FormDisplay.component(withSrc("http://cdn.example/${guest}.png"), vars, Map.of()).orElseThrow()).isInstanceOf(Notice.class);
+        // Without a variable the url is as written (the schema decides what is allowed).
+        assertThat(((Image) FormDisplay.component(withSrc("http://cdn.example/a.png"), vars, Map.of()).orElseThrow()).src())
+                .isEqualTo("http://cdn.example/a.png");
+    }
+
+    @Test
+    void anAnsweringComponentIsBoundToTheStateAndReportsItsValueOnlyWhenEditable() {
+        var registry = Map.of("star-rating", "/components/star-rating.js");
+        var editable = (Div) FormDisplay.component(answering("rating", true), VARS, registry, true).orElseThrow();
+        var label = (Text) editable.children().get(0);
+        assertThat(label.text()).isEqualTo("Rate your stay *");
+        var element = (Element) editable.children().get(1);
+        assertThat(element.attributes()).containsEntry("value", "${state.rating}")
+                .containsEntry("max", "5")
+                .containsEntry("import", "/components/star-rating.js")
+                .doesNotContainKey("readonly");
+        assertThat(element.on()).containsEntry("value-changed", "answer-rating");
+
+        var readOnly = (Div) FormDisplay.component(answering("rating", true), VARS, registry, false).orElseThrow();
+        var shown = (Element) readOnly.children().get(1);
+        assertThat(shown.attributes()).containsKey("readonly");
+        assertThat(shown.on()).isNullOrEmpty();
+    }
+
+    @Test
+    void anAnsweringComponentWhoseIdIsNotAPlainNameIsNotBound() {
+        var registry = Map.of("star-rating", "/components/star-rating.js");
+        assertThat(FormDisplay.component(answering("rating}-x", false), VARS, registry, true).orElseThrow())
+                .isInstanceOf(Notice.class);
+    }
+
+    @Test
+    void theAnswerIsTheEventsDetailValueOrThePlainDetail() {
+        assertThat(FormDisplay.answered(Map.of("value", 4))).isEqualTo("4");
+        assertThat(FormDisplay.answered("yes")).isEqualTo("yes");
+        assertThat(FormDisplay.answered(Map.of("other", 1))).isNull();
+        assertThat(FormDisplay.answered(Map.of("value", Map.of("x", 1)))).isNull();
+        assertThat(FormDisplay.answered(null)).isNull();
     }
 }

@@ -125,9 +125,11 @@ At runtime forms are loaded by `forms.directory-import.directories` or git impor
                 "options": [ { "value": "APPROVE", "label": "Approve" }, { "value": "REJECT", "label": "Reject" } ] } ] }
 ```
 
-A form can also show content beside its questions: entries with `element: header|paragraph|markdown|quote|notice|divider|image|component`
-(never submitted; `${name}` in their `text` shows a process variable, as text). A `component` (`tag` + `attributes`) renders only
-if the operator registered its module: `forms.web-components.<tag>=/components/x.js`.
+A form can also show content beside its questions: entries with `element: header|paragraph|markdown|quote|notice|badge|card|divider|image|component`
+(never submitted; `${name}` in their `text` shows a process variable, as text; in an image `src` it is URL-encoded and the url must stay
+relative or https). A `component` (`tag` + `attributes`) renders only if the operator registered its module:
+`forms.web-components.<tag>=/components/x.js`; with `answer: true` it answers like a field (gets `value`, reports `value-changed`
+with `detail.value`; checked server-side against `dataType`/`required`/`options`). Consecutive entries with the same `row` sit side by side.
 
 ```json
 { "id": "refund-review", "name": "Refund review",

@@ -84,7 +84,15 @@ public class TestWorkerUi {
     public java.util.List<String> listedColumns() {
         // Waits rather than samples, like every other assertion here: the grid is rendered after
         // the page title it is on, so reading straight after navigating reads an empty grid.
-        page.waitForFunction("(" + COLUMN_PATHS + ")().length > 0");
+        // polled from here, not page.waitForFunction: a string predicate is eval'd in the page, which
+        // the engine's Content-Security-Policy (no 'unsafe-eval') refuses
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (((Number) page.evaluate("() => (" + COLUMN_PATHS + ")().length")).intValue() == 0) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("the overrides listing shows no columns");
+            }
+            page.waitForTimeout(100);
+        }
         return (java.util.List<String>) page.evaluate("""
                 () => {
                   const out = [];
