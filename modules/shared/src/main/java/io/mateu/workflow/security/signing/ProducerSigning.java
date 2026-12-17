@@ -71,6 +71,14 @@ public final class ProducerSigning {
         return SignedEnvelope.sign(keys, issuer, audience, message, user, null, ttl);
     }
 
+    /**
+     * The envelope for anything else this application vouches for (an event's {@link EventAuthContext}): with
+     * {@code assertUsers}, {@code user} is asserted as who it is for; without, it is this producer's word only.
+     */
+    public String signFor(Object message, Initiator user) {
+        return SignedEnvelope.sign(keys, issuer, audience, message, assertUsers ? user : null, null, ttl);
+    }
+
     /** The envelope header for {@code message} when a signer is installed and the destination is a command topic. */
     public static String envelopeFor(String binding, Object message) {
         var signing = current;

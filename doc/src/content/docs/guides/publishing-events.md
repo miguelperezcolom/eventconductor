@@ -28,6 +28,16 @@ The engine renders and checks the event when the step starts — an unknown dest
 
 Being a task, the step has what every worker step has: `timeout` (and `workflow.default-step-timeout-ms`), `retries`, incidents. The worker fails it with `EVENT_DESTINATION` (the destination has no topic in the worker's configuration — final), `EVENT_IO` (the broker refused the event — retried) or `EVENT_REQUEST` (a malformed task — final). In kafka mode the task goes to topic **`event-publications`** (a step's `topic` overrides), served by the orchestrator itself; `workflow.events.worker.enabled=false` turns the built-in worker off.
 
+## Who the event is from
+
+The event carries the process's initiator as the CloudEvents *authcontext* extension — `authtype` (`user`,
+`service_account`, `system`) and `authid` (the subject) — and, when the sender signs
+(`workflow.security.signing.enabled`), an `ecauth` attribute that lets a consumer believe it: a JWS by the
+sender's key (published at its JWKS), over the event's id, source, type, subject, authcontext and data. Another
+EventConductor engine consuming the event starts its triggered processes for that user when it has the sender
+registered as a producer trusted to assert users; see
+[security defaults](/guides/security-defaults/#webhooks-cloudevents-and-the-topics-nobody-signs).
+
 ## Destinations are configuration
 
 A definition names a **destination**, never a topic — so a definition imported from git cannot write into the engine's own topics:

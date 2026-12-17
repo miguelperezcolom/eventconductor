@@ -190,6 +190,14 @@ public class CreateProcessUseCase {
                 );
         String initiatingActor = command.caller() == null ? null : command.caller().subject();
         var initiator = io.mateu.workflow.security.Initiator.of(command.caller(), initiatorClaims);
+        // The engine starting on someone's behalf (an event trigger whose authcontext was verified): them. From
+        // any other caller the field means nothing.
+        if (io.mateu.workflow.security.AuthorizationContext.isSystem(command.caller()) && command.onBehalfOf() != null) {
+            var behalf = command.onBehalfOf();
+            initiator = new io.mateu.workflow.security.Initiator(behalf.type(), behalf.subject(), behalf.roles(),
+                    behalf.scopes(), io.mateu.workflow.security.Initiator.allowed(behalf.claims(), initiatorClaims));
+            initiatingActor = behalf.subject();
+        }
         var parentExecution = command.parentStepExecutionId() == null ? null
                 : stepExecutionRepository.findById(command.parentStepExecutionId()).orElse(null);
         var origin = parentExecution == null ? null

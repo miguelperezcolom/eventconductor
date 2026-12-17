@@ -57,6 +57,12 @@ public final class EnvelopeVerifier {
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
+    /** Whether {@code producer} may assert users (and what they are for). */
+    public boolean trusted(String producer) {
+        var known = producer == null ? null : producers.get(producer);
+        return known != null && known.trustedToAssertUsers();
+    }
+
     public Result verify(String envelope, Object message) {
         return verify(envelope, message, null);
     }

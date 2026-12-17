@@ -100,7 +100,9 @@ public final class ExternalEventRenderer {
         }
         return new ExternalEventRequested(eventId, event.destination(), event.type(), key, event.format(),
                 data, process.getId(), process.getWorkflowDefinitionId(), step.id(), process.getBusinessKey(),
-                EngineClock.instant().toString());
+                EngineClock.instant().toString())
+                // Who the process runs for travels with the event (CloudEvents authcontext; signed by the sender).
+                .withAuthContext(process.getInitiator());
     }
 
     private static boolean blank(String s) {

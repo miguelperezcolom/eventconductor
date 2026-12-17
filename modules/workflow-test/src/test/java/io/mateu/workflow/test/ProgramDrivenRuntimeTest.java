@@ -45,14 +45,20 @@ class ProgramDrivenRuntimeTest {
         var process = runtime.start("slow-supplier", "DUE-1", Map.of());
         var start = runtime.now();
 
-        var next = runtime.nextDueMoment();
+        // The supplier's timeout is an hour away. Other things may fall due first: this context's other
+        // definitions have cron starts (nightly-report at 09:00 UTC), and the clock is shared with the tests
+        // that ran before, so how far the next one is depends on the time of day they left it at. Following
+        // nextDueMoment from moment to moment still has to reach the timeout, and only the timeout.
+        var steps = 0;
+        while (process.status() != io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR && steps++ < 10) {
+            var next = runtime.nextDueMoment();
+            assertThat(next).isPresent();
+            assertThat(next.get()).isAfter(runtime.now());
+            runtime.advanceTimeTo(next.get());
+        }
 
-        assertThat(next).isPresent();
-        assertThat(Duration.between(start, next.get())).isBetween(Duration.ofMinutes(59), Duration.ofMinutes(61));
-        runtime.advanceTimeTo(next.get());
-        runtime.advanceTimeTo(runtime.nextDueMoment().orElseThrow());
         assertThat(process).hasStatus(io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR);
-        // (What is due after it is the cron starts of this context's other definitions; a local run has none.)
+        assertThat(Duration.between(start, runtime.now())).isBetween(Duration.ofMinutes(59), Duration.ofMinutes(61));
     }
 
     @Test

@@ -64,7 +64,7 @@ public class WebhookController {
         var provider = providers.get(endpoint.getProvider());
         WebhookEvent event;
         try {
-            event = provider.read(endpointName, endpoint, lowerCase(headers), body);
+            event = withAuthContext(provider.read(endpointName, endpoint, lowerCase(headers), body), endpointName);
         } catch (WebhookRejectedException e) {
             metrics.count(endpointName, e.status() == 401 ? "unauthorized" : "rejected");
             throw e;
@@ -101,5 +101,18 @@ public class WebhookController {
             });
         }
         return map;
+    }
+
+    /**
+     * The webhook's sender, as the CloudEvents authcontext of its event: the service {@code webhook:<endpoint>},
+     * whose signature this gateway checked. The engine believes it when it trusts this gateway's sources
+     * ({@code workflow.events.trusted-authcontext-sources}); otherwise it is a claim and the process runs as the engine.
+     */
+    static WebhookEvent withAuthContext(WebhookEvent event, String endpointName) {
+        var extensions = new LinkedHashMap<String, String>(event.extensions() == null ? java.util.Map.of() : event.extensions());
+        extensions.put("authtype", "service_account");
+        extensions.put("authid", "webhook:" + endpointName);
+        return new WebhookEvent(event.id(), event.source(), event.type(), event.subject(), event.time(), event.key(),
+                event.dataContentType(), event.data(), extensions);
     }
 }

@@ -264,7 +264,7 @@ class HttpLongPollTransportTest {
 
     @Test
     void anEngineThatIsNotThereIsARetryableNetworkError() {
-        var nowhere = transport("http://127.0.0.1:" + FakeEngine.freePort(), "k", null, Map.of());
+        var nowhere = transport("http://127.0.0.1:" + FakeEngine.closedPort(), "k", null, Map.of());
         assertThatThrownBy(() -> nowhere.receive(List.of("payments"), 1, Duration.ofSeconds(30), Duration.ZERO))
                 .isInstanceOfSatisfying(RemoteTransportException.class, e -> {
                     assertThat(e.retryable()).isTrue();

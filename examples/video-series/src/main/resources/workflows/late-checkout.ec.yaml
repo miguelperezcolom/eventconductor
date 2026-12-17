@@ -1,0 +1,45 @@
+# Deep dive 3 — CHOICE, the exclusive split: exactly one way out, the first guard that holds, tried from the
+# most specific (longest) to the most general. The unguarded way is the default. The branches meet again at an
+# XOR join, which goes on along the one that ran.
+id: late-checkout
+name: Late checkout request
+steps:
+  - id: start
+    type: START
+    name: Late checkout asked
+
+  - id: decide
+    type: CHOICE
+    name: Which late checkout?
+    preconditionStepId: start
+
+  - id: free-late-checkout
+    type: ACTION
+    name: Grant it free
+    preconditions:
+      - stepId: decide
+        expression: "tier == 'gold' && hours <= 4"
+
+  - id: paid-late-checkout
+    type: ACTION
+    name: Offer it for a fee
+    preconditions:
+      - stepId: decide
+        expression: "hours <= 2"
+
+  - id: suggest-luggage
+    type: ACTION
+    name: Offer to keep the luggage
+    preconditions:
+      - stepId: decide                     # no guard: the default way
+
+  - id: answered
+    type: JOIN
+    name: Guest answered
+    joinType: XOR
+    preconditionStepIds: [free-late-checkout, paid-late-checkout, suggest-luggage]
+
+  - id: done
+    type: END
+    name: Request answered
+    preconditionStepId: answered

@@ -17,6 +17,10 @@ from .client import ApiError, EngineClient, TaskGone
 
 log = logging.getLogger("eventconductor_worker")
 
+# Tokens Task.token_for obtained, by (user, audience, scopes): (token, monotonic deadline). In memory only.
+_TOKENS: Dict[Any, Any] = {}
+_TOKENS_LOCK = threading.Lock()
+
 Handler = Callable[["Task"], Optional[Mapping[str, Any]]]
 
 
@@ -32,6 +36,17 @@ class TaskError(Exception):
         self.code = code
         self.message = message
         self.retryable = retryable
+
+
+class NoInitiatorError(TaskError):
+    """The task runs for no user (no initiator, or the system or a service): there is nobody to get a token for.
+
+    Not retryable: raising it from a handler fails the task for good.
+    """
+
+    def __init__(self, task_id: str) -> None:
+        super().__init__("NO_INITIATOR", f"Task {task_id} runs for no user: there is nobody to act on behalf of",
+                         retryable=False)
 
 
 @dataclass
@@ -94,6 +109,42 @@ class Task:
     def wait_cancelled(self, timeout: Optional[float] = None) -> bool:
         """Blocks until the task is cancelled or ``timeout`` seconds pass; returns whether it was."""
         return self._cancelled.wait(timeout)
+
+    def token_for(self, audience: str, *scopes: str) -> str:
+        """An access token for the process's user at ``audience`` (RFC 8693 token exchange, through the engine).
+
+        The Python twin of Java's ``TaskContext.tokenFor``: the engine checks this task's ``assertion`` and
+        exchanges its initiator for a token (``workflow.security.token-exchange.*`` on the engine). Tokens are kept
+        in memory until shortly before they expire, never persisted. Raises :class:`NoInitiatorError` when the task
+        runs for no user.
+        """
+        initiator = self.initiator or {}
+        if initiator.get("type") != "user" or not initiator.get("subject"):
+            raise NoInitiatorError(self.id)
+        if self._client is None:
+            raise RuntimeError("This task is not bound to an engine client")
+        if not self.assertion:
+            raise RuntimeError(f"Task {self.id} came without the engine's assertion: the engine must sign tasks"
+                               " (workflow.security.task-assertions.enabled) to mediate tokens")
+        key = (initiator["subject"], audience, " ".join(scopes))
+        now = time.monotonic()
+        with _TOKENS_LOCK:
+            cached = _TOKENS.get(key)
+            if cached and cached[1] > now:
+                return cached[0]
+        try:
+            answer = self._client.token_exchange(self.assertion, audience, scopes) or {}
+        except ApiError as error:
+            if error.reason == "NO_INITIATOR":
+                raise NoInitiatorError(self.id) from None
+            raise
+        token = answer["accessToken"]
+        expires_in = int(answer.get("expiresIn") or 60)
+        with _TOKENS_LOCK:
+            if len(_TOKENS) > 10_000:
+                _TOKENS.clear()
+            _TOKENS[key] = (token, now + max(0, expires_in - min(30, expires_in // 2)))
+        return token
 
     def inject(self, steps: List[Mapping[str, Any]]) -> None:
         """Injects steps into the process (DYNAMIC steps only); return from the handler to complete."""

@@ -61,7 +61,7 @@ public final class FakeEngine implements AutoCloseable {
         }
     }
 
-    private final int port;
+    private int port;
     private HttpServer server;
     private final Deque<Task> queue = new ArrayDeque<>();
     public final Map<String, Task> tasks = new ConcurrentHashMap<>();
@@ -76,14 +76,19 @@ public final class FakeEngine implements AutoCloseable {
     /** Overrides by endpoint ({@code activate}, {@code complete}, {@code fail}, {@code heartbeat}); null = default. */
     public final Map<String, Function<Request, Answer>> overrides = new ConcurrentHashMap<>();
 
+    /** On a port the system picks when it binds: no gap in which another test can take it. */
     public FakeEngine() {
-        this(freePort());
+        this(0);
     }
 
     public FakeEngine(int port) {
         this.port = port;
     }
 
+    /**
+     * A port free a moment ago. Another test may take it before it is used, so only for a port that has to be known
+     * before the engine starts (a restart on the same port); for "nothing listens here" use {@link #closedPort()}.
+     */
     public static int freePort() {
         try (var socket = new ServerSocket(0)) {
             return socket.getLocalPort();
@@ -92,9 +97,15 @@ public final class FakeEngine implements AutoCloseable {
         }
     }
 
+    /** A port nothing listens on: 1 (tcpmux), refused on any machine that runs these tests. */
+    public static int closedPort() {
+        return 1;
+    }
+
     public FakeEngine start() {
         try {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+            port = server.getAddress().getPort();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
