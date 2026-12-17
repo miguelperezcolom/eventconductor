@@ -87,6 +87,16 @@ class EngineClient:
         """Injects steps into the process of a DYNAMIC step (complete the task afterwards)."""
         self._post(f"/tasks/{_quote(task_id)}/inject", {"attempt": attempt, "steps": list(steps)})
 
+    def token_exchange(self, assertion: str, audience: str, scopes: Iterable[str] = ()) -> Dict[str, Any]:
+        """Engine-mediated token exchange (RFC 8693): an access token for the task's user at ``audience``.
+
+        The task's ``assertion`` is the proof; the engine must have ``workflow.security.token-exchange.*`` set.
+        Answers ``{"accessToken": ..., "expiresIn": seconds}``; a refusal raises :class:`ApiError` with
+        ``reason`` ``NO_INITIATOR`` (422), ``AUDIENCE_NOT_ALLOWED`` (403), ``TASK_ASSERTION_INVALID`` (401) or
+        ``TOKEN_EXCHANGE_FAILED`` (502).
+        """
+        return self._post("/token-exchange", {"assertion": assertion, "audience": audience, "scopes": list(scopes)})
+
     def _post(self, path: str, body: Mapping[str, Any], timeout: Optional[float] = None) -> Any:
         data = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(self.base_url + API_PATH + path, data=data, method="POST")
@@ -109,7 +119,7 @@ def _api_error(error: urllib.error.HTTPError) -> ApiError:
     detail = error.reason if isinstance(error.reason, str) else str(error.reason)
     try:
         payload = json.loads(error.read().decode("utf-8") or "{}")
-        reason = payload.get("reason")
+        reason = payload.get("reason") or payload.get("code")
         detail = payload.get("detail") or payload.get("message") or detail
     except Exception:  # noqa: BLE001 - an unreadable error body still has a status
         pass

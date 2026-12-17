@@ -42,6 +42,7 @@ class FakeEngine:
     max_wait_ms: int = 2_000
     unavailable_replies: int = 0  # the next N replies answer 503
     overloaded_activations: int = 0  # the next N activations answer 429
+    exchanges: List[Dict[str, Any]] = field(default_factory=list)  # token-exchange requests
 
     def __post_init__(self) -> None:
         self.lock = threading.Condition()
@@ -117,6 +118,12 @@ class FakeEngine:
     # -- protocol ---------------------------------------------------------------------------------
 
     def handle(self, path: str, body: Dict[str, Any]):
+        if path == API + "/token-exchange":
+            with self.lock:
+                self.exchanges.append(body)
+            if body.get("audience") == "nobody":
+                return 422, {"code": "NO_INITIATOR", "detail": "runs for no user"}
+            return 200, {"accessToken": "at-" + body["audience"], "expiresIn": 300}
         if path == API + "/activate":
             return self._activate(body)
         if path == API + "/deactivate":
