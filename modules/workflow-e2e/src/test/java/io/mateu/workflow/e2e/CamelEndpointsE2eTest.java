@@ -123,6 +123,10 @@ class CamelEndpointsE2eTest extends AbstractE2eTest {
         assertThat(String.join("\n", errorsOf("quote-2"))).contains("pricing service unavailable");
         assertThat(worker.invocationsOf("audit")).isZero();
         assertThat(quotes.getReceivedCounter()).isZero();
+        // Its retry is due in about a second: cancelled, so it does not run during a later test, through that
+        // test's worker and route (it once recorded a second quote in the next test's mock endpoint).
+        cancelProcessUseCase.handle(new io.mateu.workflow.application.usecases.process.cancel.CancelProcessCommand(
+                process("quote-2").getId()));
     }
 
     @Test
