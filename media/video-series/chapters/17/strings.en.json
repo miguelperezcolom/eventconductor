@@ -1,0 +1,19 @@
+{
+  "eyebrow": "EventConductor 2.52 · What's new",
+  "title": "Namespaces: **one engine, many teams**",
+  "sub": "Group · filter · isolate",
+  "flow": [
+    ["housekeeping", "az", "c0"],
+    ["finance", "amb", "c1"],
+    ["global", "good", "c1"],
+    ["each team sees its own", "good", "c2"]
+  ],
+  "isolation.main": "guides/namespaces.md · one property, and a role or scope per namespace",
+  "close.line": "Group, filter, isolate: **one engine, many teams.**",
+  "close.next": "What's new in 2.52 · eventconductor.mateu.io",
+  "close.docs": "eventconductor.mateu.io · Namespaces",
+  "close.repo": "github.com/miguelperezcolom/eventconductor",
+  "close.license": "Open source · MIT",
+  "thumb.title": "Namespaces: **one engine, many teams**",
+  "thumb.sub": "New in 2.52 · group · filter · isolate"
+}

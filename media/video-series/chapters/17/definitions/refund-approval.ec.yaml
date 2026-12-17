@@ -1,0 +1,19 @@
+# Chapter 17 — finance's workflow, in its own namespace.
+id: refund-approval
+name: Refund approval
+namespace: finance
+steps:
+  - id: start
+    type: START
+    name: Refund requested
+
+  - id: approve
+    type: USER_TASK
+    name: Approve the refund
+    formId: refund-approval
+    preconditionStepId: start
+
+  - id: done
+    type: END
+    name: Decided
+    preconditionStepId: approve
