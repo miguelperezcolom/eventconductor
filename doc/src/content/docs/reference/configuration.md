@@ -326,7 +326,7 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 
 Since 2.53 the engines carry Oracle migrations too (`db/vendor/oracle/<engine>`), built and tested the same way as MariaDB's. CI runs the contract tests and the whole JPA end-to-end suite on Oracle Database 23ai Free.
 
-- **Dependencies.** `org.flywaydb:flyway-database-oracle` next to `flyway-core`, and the driver, `com.oracle.database.jdbc:ojdbc11`. The standalone images ship both.
+- **Dependencies.** `org.flywaydb:flyway-database-oracle` next to `flyway-core`, and the driver, `com.oracle.database.jdbc:ojdbc11`. The standalone images ship the Flyway module but **not the driver**: its licence, Oracle's Free Use Terms, is not one the project redistributes. Add it at run time: put `ojdbc11.jar` in a directory of the container and point `LOADER_PATH` at it (for example a volume mounted at `/drivers` and `LOADER_PATH=/drivers`), or build your own image `FROM` ours with the jar copied in.
 - **Grants.** The engine's user needs `CREATE SESSION`, `CREATE TABLE`, a quota on its tablespace and `EXECUTE ON SYS.DBMS_LOCK` (the singleton jobs' locks — see [Distributed locking](#distributed-locking)).
 - **19c and later.** Each statement of the baseline ignores "already exists", so it runs on 19c (which has no `IF NOT EXISTS`) and adopts a schema `ddl-auto` built, the advice before 2.53: turn `workflow.schema.enabled` back on.
 - **Types.** Long text is `CLOB`, booleans `NUMBER(1)`, times `TIMESTAMP(6)`. Three column names are quoted because Oracle reserves them or will not start a name with `_`: `step_execution_entity."_order"`, `form_execution_entity."values"` and `workflow_oauth2_authorization."MODE"`. Mind them in your own SQL against the engine's tables.
