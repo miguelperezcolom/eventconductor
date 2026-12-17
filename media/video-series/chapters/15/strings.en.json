@@ -1,0 +1,27 @@
+{
+  "eyebrow": "EventConductor 2.52 · What's new",
+  "title": "Step **groups**",
+  "sub": "When one part of the flow fails, undo it and go on",
+  "flow": [["hold the room", "az", "c0"], ["take the deposit", "az", "c0"], ["confirm", "az", "c0"], ["fails as one", "amb", "c1"], ["undone · goes on", "good", "c1"]],
+  "code.n1": "`groups` — a part of the flow, with **where to go on** when it fails",
+  "code.n2": "`group: reserve` — one line per member",
+  "code.n3": "each step keeps **its own compensation**",
+  "code.n4": "the group's own **time limit**, and its route",
+  "fallback.n1": "`onErrorStepId` — a **plan B** for a compensation that fails",
+  "fallback.n2": "whole-process rollback → `COMPENSATED`, not `COMPENSATION_FAILED`",
+  "standin.hotel": "hotel and payments: deterministic workers of the series app",
+  "recap.head": "Step groups · 2.52",
+  "recap.items": [
+    ["groups", "", "fail, are undone and route on **as one** — the process carries on", "c0"],
+    ["timeout", "", "the group's own limit · `onTimeout` route", "c1"],
+    ["onErrorStepId", "", "a plan B for a compensation — the rollback goes on", "c2"],
+    ["graph", "", "dashed frame · **collapse** to one card · what did not run is dimmed", "c3"]
+  ],
+  "close.line": "One part fails, **the rest goes on.**",
+  "close.next": "EventConductor 2.52 · What's new",
+  "close.docs": "eventconductor.mateu.io · Retries, timeouts and compensation",
+  "close.app": "examples/video-series",
+  "close.license": "Open source · MIT",
+  "thumb.title": "Step **groups**",
+  "thumb.sub": "New in 2.52 · undo one part, go on"
+}

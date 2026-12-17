@@ -17,6 +17,8 @@ const DOCS = 'https://eventconductor.mateu.io/';
 const docsUrl = DOCS + script.docs;
 const codeUrl = `https://github.com/miguelperezcolom/eventconductor/tree/${script.codeRef ?? `v${recordedOn}`}/${script.code}`;
 const N = script.chapter;
+// "EventConductor · 9." for a series chapter; "EventConductor 2.52 ·" for a release's what's-new video (script.badge).
+const prefix = script.badge ? `EventConductor ${script.badge} ·` : `EventConductor · ${N}.`;
 
 const L = {
   en: {
@@ -50,8 +52,8 @@ for (const lang of ['en', 'es']) {
   md += `
 ## ${L[lang].master} — \`ch${chapter}-${lang}.mp4\` (${mmss(tl.duration)})
 
-- **Title (EN):** EventConductor · ${N}. ${script.title.en} (${mmss(tl.duration)})
-- **Title (ES):** EventConductor · ${N}. ${script.title.es} (${mmss(tl.duration)})
+- **Title (EN):** ${prefix} ${script.title.en} (${mmss(tl.duration)})
+- **Title (ES):** ${prefix} ${script.title.es} (${mmss(tl.duration)})
 - **${L.en.audio}:** ${L[lang].lang} · voice ${tl.voice} (${tl.engine})
 - **${L.en.subs}:** \`ch${chapter}-${lang}.srt\` (${lang.toUpperCase()}), \`ch${chapter}-${lang}.${other}.srt\` (${other.toUpperCase()}, timed to this master)
 - **${L.en.playlist}:** EventConductor in N minutes

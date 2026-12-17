@@ -1,0 +1,27 @@
+{
+  "eyebrow": "EventConductor 2.52 · Novedades",
+  "title": "Grupos de **pasos**",
+  "sub": "Cuando falla una parte del flujo, se deshace y se sigue",
+  "flow": [["retener la habitación", "az", "c0"], ["cobrar el depósito", "az", "c0"], ["confirmar", "az", "c0"], ["falla como una", "amb", "c1"], ["se deshace · sigue", "good", "c1"]],
+  "code.n1": "`groups` — una parte del flujo, con **por dónde seguir** si falla",
+  "code.n2": "`group: reserve` — una línea por miembro",
+  "code.n3": "cada paso conserva **su propia compensación**",
+  "code.n4": "el **tiempo límite** del grupo, y su ruta",
+  "fallback.n1": "`onErrorStepId` — un **plan B** para una compensación que falla",
+  "fallback.n2": "marcha atrás de todo el proceso → `COMPENSATED`, no `COMPENSATION_FAILED`",
+  "standin.hotel": "hotel y pagos: workers deterministas de la app de la serie",
+  "recap.head": "Grupos de pasos · 2.52",
+  "recap.items": [
+    ["groups", "", "fallan, se deshacen y siguen su ruta **como uno** — el proceso continúa", "c0"],
+    ["timeout", "", "el límite propio del grupo · ruta `onTimeout`", "c1"],
+    ["onErrorStepId", "", "un plan B para una compensación — la marcha atrás sigue", "c2"],
+    ["grafo", "", "marco discontinuo · **colapsar** en una tarjeta · lo que no se ejecutó, atenuado", "c3"]
+  ],
+  "close.line": "Falla una parte, **el resto sigue.**",
+  "close.next": "EventConductor 2.52 · Novedades",
+  "close.docs": "eventconductor.mateu.io · Reintentos, timeouts y compensación",
+  "close.app": "examples/video-series",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "Grupos de **pasos**",
+  "thumb.sub": "Novedad 2.52 · deshacer una parte y seguir"
+}

@@ -49,7 +49,7 @@ export function excerpt(spec) {
 }
 
 function data() {
-  if (flag('thumb')) return { chapter: script.chapter, lang, strings, logo, duration: 1, scenes: [{ id: 'thumb', view: 'thumb', spec: {}, start: 0, dur: 1, cues: [] }], code: {}, term: {}, live: {} };
+  if (flag('thumb')) return { chapter: script.chapter, badge: script.badge, lang, strings, logo, duration: 1, scenes: [{ id: 'thumb', view: 'thumb', spec: {}, start: 0, dur: 1, cues: [] }], code: {}, term: {}, live: {} };
   const tl = json(`${build}/timeline.json`);
   const byId = Object.fromEntries(script.scenes.map((s) => [s.id, s]));
   const scenes = tl.scenes.map((s) => ({ ...s, view: byId[s.id].view, spec: byId[s.id].spec || {} }));
