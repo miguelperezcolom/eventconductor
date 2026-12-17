@@ -43,8 +43,9 @@ public final class TaskFormValues {
         }
         var state = new LinkedHashMap<String, Object>();
         for (var field : fields) {
-            // A display element holds no value: it shows content, and nothing is submitted under its id.
-            if (field.id() == null || field.display()) {
+            // A display element holds no value: it shows content, and nothing is submitted under its id — but a
+            // web component that answers holds one, like an input field.
+            if (field.id() == null || (field.display() && !field.answers())) {
                 continue;
             }
             // An output shows the process's value, never an answer: it is not submitted, so an answer

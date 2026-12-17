@@ -156,13 +156,15 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         InputLimits.checkNamedValues(form.variables, Variable::name, Variable::value, "this process");
 
         var processId = UUID.randomUUID().toString();
-        createProcessUseCase.handle(new CreateProcessCommand(
+        // A definition the caller may not start (requiredRoles/requiredScopes, another namespace) is refused by
+        // the use case: shown as what it is — "Not allowed", naming the grant — not as an unexpected error.
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> createProcessUseCase.handle(new CreateProcessCommand(
                 processId,
                 form.workflowDefinitionId,
                 form.businessKey,
                 form.variables,
                 null,
-                callerResolver.current()));
+                callerResolver.current())));
         requireCreated(processId, form.businessKey);
         return processId;
     }
@@ -289,7 +291,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                     .text("Batch operation " + created.id() + " created: " + type + " over " + created.matched()
                             + " process(es). Follow it on the Batch operations page.")
                     .build();
-        } catch (IllegalArgumentException refused) {
+        } catch (IllegalArgumentException | io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
             return io.mateu.uidl.data.Message.builder()
                     .variant(io.mateu.uidl.data.NotificationVariant.error)
                     .text(refused.getMessage())

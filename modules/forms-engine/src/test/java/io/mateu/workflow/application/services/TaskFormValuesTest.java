@@ -97,4 +97,14 @@ class TaskFormValuesTest {
 
         assertThat(state).doesNotContainKey("guestName");
     }
+
+    @Test
+    void aComponentThatAnswersOpensWithItsAnswerOrTheVariableLikeAnInputField() {
+        var rating = new Field("rating", "Rating", FieldDataType.integer, null, false, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", null, null, null, true);
+        assertThat(TaskFormValues.initial(form(rating), task(List.of(new Variable("rating", "3")), List.of())))
+                .containsEntry("rating", "3");
+        assertThat(TaskFormValues.initial(form(rating), task(List.of(new Variable("rating", "3")), List.of(new Value("rating", "5")))))
+                .containsEntry("rating", "5");
+    }
 }

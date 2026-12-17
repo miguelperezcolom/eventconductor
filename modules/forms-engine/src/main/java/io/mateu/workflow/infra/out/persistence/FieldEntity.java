@@ -86,6 +86,13 @@ public class FieldEntity {
     @Column(name = "display_element", columnDefinition = "TEXT")
     private String displayElement;
 
+    /**
+     * The row this entry shares with its neighbours ({@code Field.row}); null for an entry on a line of its
+     * own. Its column is not called {@code row}, a reserved word in more than one database.
+     */
+    @Column(name = "layout_row")
+    private String layoutRow;
+
     @Getter@Setter
     @NoArgsConstructor@AllArgsConstructor
     @EqualsAndHashCode

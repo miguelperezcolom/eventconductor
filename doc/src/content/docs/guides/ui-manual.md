@@ -320,9 +320,14 @@ The form definitions list shows all registered forms with their ID, name, and de
 
 | Button | Description |
 |--------|-------------|
-| **New** | Create a new form definition |
+| **New** | Create a new form definition with the generic form |
+| **New in visual editor** | Create a form and open it in the visual drag-and-drop editor |
 | **Delete** | Delete selected form definitions |
 | **Search** | Filter forms by name or ID |
+
+A definition's detail has **Visual editor**, which opens it in the drag-and-drop editor with a live preview;
+changes are saved as you make them. A form imported from git or a directory is replaced by the next import of its file,
+so keep a change to one by committing it where the definition lives (the editor says so above the canvas).
 
 ### Form Executions
 

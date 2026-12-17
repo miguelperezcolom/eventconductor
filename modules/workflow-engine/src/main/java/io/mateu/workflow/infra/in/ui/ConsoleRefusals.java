@@ -24,4 +24,13 @@ public final class ConsoleRefusals {
             throw new UserFacingException(TITLE, e.getMessage(), e);
         }
     }
+
+    /** Runs {@code action} and returns what it returns; a refusal it throws reaches the user as a "Not allowed" message. */
+    public static <T> T shownResult(java.util.function.Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (FlowAuthorizationDeniedException e) {
+            throw new UserFacingException(TITLE, e.getMessage(), e);
+        }
+    }
 }

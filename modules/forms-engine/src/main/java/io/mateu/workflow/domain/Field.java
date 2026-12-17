@@ -61,13 +61,46 @@ public record Field(
          * ({@code on…}) and the names that load or run code are refused by the schema.
          */
         Map<String, String> attributes,
-        /** An {@code image}'s url: relative to this server, or http(s). Its alt text is the {@link #label}. */
-        String src
+        /**
+         * An {@code image}'s url: relative to this server, or http(s). Its alt text is the {@link #label}.
+         * {@code ${name}} in it is replaced by the process variable, URL-encoded, and the url it makes must
+         * then be relative to this server or https — otherwise a notice is shown instead of the image.
+         */
+        String src,
+        /**
+         * Entries with the same {@code row}, one after another, are shown side by side (wrapping on a
+         * narrow screen). Absent: the entry takes a line of its own. Any entry may have one: an input
+         * field, an output or a display element.
+         */
+        String row,
+        /**
+         * For a {@code component} only: the custom element answers, like an input field. Its value is
+         * submitted under the entry's {@link #id} and checked like any field's ({@link #dataType},
+         * {@link #required}, {@link #options}). The element reports a new value by dispatching a
+         * {@code value-changed} event whose {@code detail.value} is the value, and receives the current
+         * one in its {@code value} attribute.
+         */
+        boolean answer
 ) {
 
     public Field {
         options = options == null ? List.of() : List.copyOf(options);
         attributes = attributes == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(attributes));
+    }
+
+    /** An entry without a row or an answering component — the shape this record had before them. */
+    public Field(String id, String label, FieldDataType dataType, FieldStereotype stereotype,
+                 boolean required, String description, List<FieldOption> options,
+                 FieldOptionsSource optionsSource, boolean output, String element, String text, Integer level,
+                 String theme, String tag, Map<String, String> attributes, String src) {
+        this(id, label, dataType, stereotype, required, description, options, optionsSource, output,
+                element, text, level, theme, tag, attributes, src, null, false);
+    }
+
+    /** This entry with another {@link #row}. */
+    public Field withRow(String row) {
+        return new Field(id, label, dataType, stereotype, required, description, options, optionsSource, output,
+                element, text, level, theme, tag, attributes, src, row, answer);
     }
 
     /** An input field — the shape this record had before display elements. */
@@ -84,12 +117,18 @@ public record Field(
     }
 
     /**
-     * True when the person answers this entry: an input field that is not an output. Only these are
-     * submitted, accepted and can be required — an output shows a variable and a display element
-     * shows content, and what arrives under either id is dropped.
+     * True when the person answers this entry: an input field that is not an output, or a web
+     * component that {@link #answer answers}. Only these are submitted, accepted and can be required —
+     * an output shows a variable and any other display element shows content, and what arrives under
+     * either id is dropped.
      */
     public boolean asks() {
-        return !output && !display();
+        return !output && (!display() || answers());
+    }
+
+    /** True for a web {@code component} that {@link #answer answers}: shown like an element, submitted like a field. */
+    public boolean answers() {
+        return answer && "component".equals(element);
     }
 
     /** An input field — the shape this record had before {@code output}. */
