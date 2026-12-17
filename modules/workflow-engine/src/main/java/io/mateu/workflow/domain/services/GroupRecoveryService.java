@@ -98,9 +98,12 @@ public class GroupRecoveryService {
                 entries.add(new Entry(step, notUndone));
             }
         }
-        // Newest work first, across the group's steps.
+        // Newest work first, across the group's steps; steps that finished at the same instant (a frozen test
+        // clock, a coarse one) by definition order, the later first — as a whole-process rollback does.
         entries.sort(Comparator.comparing((Entry e) -> e.notUndone().get(0).getFinishedAt(),
-                Comparator.nullsFirst(Comparator.naturalOrder())).reversed());
+                        Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparingLong(e -> e.notUndone().get(0).getOrder())
+                .reversed());
         for (var entry : entries) {
             var compensation = byStepId.get(entry.step().compensationStepId());
             if (compensation == null) {

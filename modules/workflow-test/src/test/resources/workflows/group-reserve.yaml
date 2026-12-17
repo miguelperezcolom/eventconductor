@@ -1,0 +1,21 @@
+# A step group whose last step fails: the kit's clock does not move, so both compensable steps finish at the same
+# instant — the group's recovery must still undo the later one (in definition order) first.
+id: group-reserve
+name: Reserve as a group
+groups:
+  - id: reserve
+    name: Reserve the stay
+    onError: offer-alternatives
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold-room, type: ACTION, name: Hold the room, topic: work, retries: 0, preconditionStepId: start,
+      group: reserve, compensable: true, compensationStepId: release-room }
+  - { id: charge-deposit, type: ACTION, name: Charge the deposit, topic: work, retries: 0, preconditionStepId: hold-room,
+      group: reserve, compensable: true, compensationStepId: refund-deposit }
+  - { id: confirm, type: ACTION, name: Confirm with the hotel, topic: work, retries: 0, preconditionStepId: charge-deposit,
+      group: reserve }
+  - { id: done, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer-alternatives, type: ACTION, name: Offer the guest alternatives, topic: work, retries: 0 }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: release-room, type: ACTION, name: Release the room, topic: work, retries: 0 }
+  - { id: refund-deposit, type: ACTION, name: Refund the deposit, topic: work, retries: 0 }
