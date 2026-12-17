@@ -15,5 +15,5 @@
 
 Console notes (not narrated): with the group open, its routes are written in the frame's header (`on error → offer-alternatives …`)
 and no edge is drawn from the frame to the route step, so the layout puts `Offer the guest alternatives` apart; collapsed, the
-card's route edge is drawn. In the workflow-test kit's frozen clock, two compensations finishing at the same instant are undone
-in definition order rather than newest first (the sort has no tie-break) — not visible with a real clock.
+card's route edge is drawn. Found while recording: in the workflow-test kit's frozen clock, a group's two compensations finishing at the same
+instant were undone earlier-first (no tie-break) — fixed in PR #817; `ReserveStayTest` asserts `hasCompensated` (no order).
