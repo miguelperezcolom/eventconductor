@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.52.0] - 2026-12-17
+
 ### Added
 
 - **Namespaces: group workflows, processes and tasks by team or tenant, and isolate them.** A definition declares `namespace: billing`; its processes belong to it (read through the definition, so moving a definition moves them) and its human tasks carry it. Every listing filters by it, with `-` for none: REST `GET /workflow/api/processes?namespace=` and `GET /forms/api/tasks?namespace=`, the MCP `listProcesses`/`searchTasks` `namespace` parameter (and `listWorkflowDefinitions` shows it), a *Namespace* filter on the console's Processes and Tasks pages, and a column on Workflows. With `workflow.security.namespaces.enabled=true` a caller sees only the global definitions and the namespaces a role or scope `namespace:<name>` grants it (`namespace:*` for all), with their processes and tasks: the rest is missing from every listing, and reading or operating on it is refused (403). This applies to task admins too, and on top of `requiredScopes`/`requiredRoles`. The forms engine reads the same property. Stored as `workflow_definition_entity.namespace` (Flyway `V65`) and `form_execution_entity.namespace` (forms `V10`); part of the version. See *Namespaces*.
