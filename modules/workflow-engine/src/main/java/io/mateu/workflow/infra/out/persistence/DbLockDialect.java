@@ -20,6 +20,18 @@ public interface DbLockDialect {
     String claimPendingOutboxSql();
 
     /**
+     * True where the claims ({@link #claimPendingOutboxSql()}, {@link #claimHttpTasksSql}) carry no limit
+     * parameter and the caller bounds them by fetching: Oracle rejects a row limit together with
+     * {@code FOR UPDATE} (ORA-02014), and a limit applied in a subquery picks rows before the lock skips
+     * any — two pods would pick the same first rows and one would come back empty. With {@code SKIP LOCKED}
+     * Oracle locks a row as it is fetched, so fetching at most the limit ({@code setMaxRows} and a fetch
+     * size of the limit) locks exactly the rows claimed.
+     */
+    default boolean claimLimitsByFetch() {
+        return false;
+    }
+
+    /**
      * Selects the ids of at most {@code ?} outbox rows that were sent before {@code ?}, oldest
      * first, so retention can delete them by primary key.
      *

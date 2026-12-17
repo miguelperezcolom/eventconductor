@@ -50,10 +50,10 @@ for m in re.finditer(r"CREATE (UNIQUE )?INDEX (\w+) ON public\.(\w+) USING btree
 if re.search(r"FOREIGN KEY|CREATE SEQUENCE|CREATE FUNCTION|CREATE TRIGGER|CREATE VIEW", text):
     raise SystemExit("unhandled object in dump")
 
-# Oracle: names it reserves (MODE, VALUES) or cannot start an identifier with (_), quoted exactly as the code
-# names them: "values" lower-case, because the entity maps it with backticks and Hibernate keeps the case;
-# the others upper-case, which is what an unquoted name means to Oracle.
-QUOTE_ORACLE = {"_order": '"_ORDER"', "mode": '"MODE"', "values": '"values"'}
+# Oracle: names it reserves (MODE, VALUES) or will not start an identifier with (_), quoted exactly as the code
+# emits them: Hibernate quotes "values" (backticks in the mapping) and "_order" (not a legal bare name) and keeps
+# their case; the JDBC store writes "MODE", which is what the bare name means to Oracle.
+QUOTE_ORACLE = {"_order": '"_order"', "mode": '"MODE"', "values": '"values"'}
 
 
 def coltype(t, indexed=True):

@@ -79,8 +79,21 @@ public class JdbcHttpTaskQueue implements HttpTaskQueue {
             var args = new ArrayList<Object>(topics);
             args.add(false);
             args.add(Timestamp.valueOf(now));
-            args.add(max);
-            var ids = jdbc.queryForList(dialect.claimHttpTasksSql(topics.size()), String.class, args.toArray());
+            List<String> ids;
+            if (dialect.claimLimitsByFetch()) {
+                ids = jdbc.query(connection -> {
+                    var statement = connection.prepareStatement(dialect.claimHttpTasksSql(topics.size()));
+                    for (int i = 0; i < args.size(); i++) {
+                        statement.setObject(i + 1, args.get(i));
+                    }
+                    statement.setMaxRows(max);
+                    statement.setFetchSize(max);
+                    return statement;
+                }, (rs, row) -> rs.getString(1));
+            } else {
+                args.add(max);
+                ids = jdbc.queryForList(dialect.claimHttpTasksSql(topics.size()), String.class, args.toArray());
+            }
             var claimed = new ArrayList<HttpTask>(ids.size());
             for (var id : ids) {
                 var token = HttpTaskService.newLeaseToken();

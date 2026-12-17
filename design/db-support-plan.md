@@ -32,15 +32,41 @@ Findings fixed: concurrent `SKIP LOCKED` claims deadlock under MariaDB's default
 COMMITTED required, warned at startup, set in the standalone apps); the process index's text filter used `||`
 (OR in MariaDB) and its page `NULLS LAST`.
 
-## PR B — Oracle
+## PR B — Oracle (done)
 
 Same shape: `db/vendor/oracle`, each statement wrapped to ignore "already exists" so it runs on 19c (no
 `IF NOT EXISTS`) and adopts `ddl-auto` schemas; `CLOB` for `TEXT`; reserved/illegal identifiers
 (`_order`, `mode`, `values`) quoted consistently with what Hibernate emits; empty string = NULL; no `LIMIT`.
 Testcontainers `gvenzl/oracle-free`.
 
-## PR C — MongoDB
+## PR C — MongoDB: sized, not started (a decision for the owner)
 
-A `workflow.persistence=mongo` adapter (Spring Data MongoDB) implementing the repository ports, held to the
-same contracts as JPA, with transactions (replica set) where a write must be atomic and the indexes the
-queries need. Stores that cannot sensibly live in MongoDB are documented as such, not faked.
+A `workflow.persistence=mongo` adapter is not "the ports over another driver". What `jpa` gives today, and what
+a Mongo store would have to give for the same promises:
+
+- **The outbox.** Every save writes the process row and its domain events in one transaction, and a relay
+  (`OutboxDrain`: `FOR UPDATE SKIP LOCKED` claims, per-key ordering, retention) delivers them. Memory mode
+  dispatches events in-process instead, which is fine for memory and wrong for a durable store: a crash between
+  the save and the dispatch leaves a process that never moves. So Mongo needs its own outbox (multi-document
+  transactions, hence a replica set) and a relay built on `findOneAndUpdate` claims.
+- **The size.** The `jpa` side is 57 conditional beans, about 7,400 lines (8,900 in workflow-engine's
+  persistence package alone): processes, steps and their 26 hand-written queries, definitions and versions,
+  locks and waiters, rate limits and flow control, HTTP task queue, batch operations, search attributes,
+  analytics, purge, timers/cron/lease-reaper schedulers that read the tables directly, the admin UI's child
+  views, plus forms, rules, credentials, polling and the process index. Memory mode is about 2,500 lines
+  because it gives up durability, multi-node claims and the read models.
+- **The parity tax.** Every later feature that touches persistence would need a third implementation
+  (JPA, memory, Mongo) and a third run of its contracts.
+
+Options, smallest first:
+
+1. **Documented non-goal.** Relational only (PostgreSQL, MariaDB, Oracle, H2). No cost.
+2. **Embedded-only Mongo**, the memory mode's feature set made durable: processes, steps, definitions,
+   task contracts, logs, locks, timers, with a Mongo outbox for at-least-once delivery. No kafka/distributed
+   mode, no analytics read model or HTTP worker queue across nodes. A few thousand lines and its own contract
+   suite.
+3. **Full parity** with `jpa`, distributed mode included: in effect a second persistence layer to keep in step.
+
+The original plan, if the owner picks 2 or 3: Spring Data MongoDB adapters for the repository ports, held to
+the same contracts as JPA (Testcontainers mongo), transactions where a write must be atomic, the indexes
+the queries need; stores that cannot sensibly live in MongoDB documented as such, not faked.

@@ -40,6 +40,20 @@ class FormsJpaTestContext {
         return context;
     }
 
+    /**
+     * {@code validate} everywhere but Oracle: the entities declare {@code columnDefinition = "TEXT"}, which
+     * Hibernate does not take for Oracle's CLOB — there the migrations alone own the schema ({@code none}),
+     * as the configuration reference tells Oracle deployments to run, and the tests still read and write it.
+     */
+    private static String ddlAuto(DataSource dataSource) {
+        try (var connection = dataSource.getConnection()) {
+            return connection.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("oracle")
+                    ? "none" : "validate";
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
         var factory = new LocalContainerEntityManagerFactoryBean();
@@ -47,7 +61,7 @@ class FormsJpaTestContext {
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
         factory.setPackagesToScan(FormExecutionEntity.class.getPackageName());
         factory.setJpaPropertyMap(Map.of(
-                "hibernate.hbm2ddl.auto", "validate",
+                "hibernate.hbm2ddl.auto", ddlAuto(dataSource),
                 "hibernate.physical_naming_strategy",
                 "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
         return factory;
