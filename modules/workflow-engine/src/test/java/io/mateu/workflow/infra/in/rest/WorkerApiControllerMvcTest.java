@@ -155,7 +155,7 @@ class WorkerApiControllerMvcTest {
     void aLeasedTaskIsSignedAtTheLeaseAndTheWorkerCanVerifyWhatItReceived() throws Exception {
         var keys = io.mateu.workflow.security.signing.SigningKeys.generated();
         var assertions = new io.mateu.workflow.infra.security.TaskAssertions(true, keys, "eventconductor", Duration.ofMinutes(5));
-        service.assertions(task -> assertions.assertionFor(task.toRequested(), task.topic()));
+        service.assertions(task -> task.signedAs(assertions.sign(task.toRequested(), task.topic())));
         dispatch("se-10", 1);
 
         var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);

@@ -2590,6 +2590,11 @@ components:
           type: string
         initiator:
           $ref: "#/components/schemas/Initiator"
+        initiatorToken:
+          type: string
+          description: "The engine's signed statement of who the process runs for,\
+            \ to exchange for a token on their behalf (RFC 8693); only for a user\
+            \ initiator, with workflow.security.initiator-tokens.enabled"
         leaseToken:
           type: string
         processId:

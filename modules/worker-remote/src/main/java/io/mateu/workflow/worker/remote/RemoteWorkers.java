@@ -73,6 +73,13 @@ public final class RemoteWorkers {
         private WorkerVariableEncryption encryption = WorkerVariableEncryption.NONE;
         private UnaryOperator<TaskReplySink> replySink = UnaryOperator.identity();
         private io.mateu.workflow.security.signing.TaskAssertionVerifier assertions;
+        private io.mateu.workflow.worker.api.TaskTokens tokens;
+
+        /** Where TaskContext.tokenFor gets tokens (null: none). */
+        public Builder tokens(io.mateu.workflow.worker.api.TaskTokens tokens) {
+            this.tokens = tokens;
+            return this;
+        }
 
         private Builder() {
         }
@@ -156,8 +163,10 @@ public final class RemoteWorkers {
             var encryption = this.encryption;
             var replySink = this.replySink;
             var assertions = this.assertions;
+            var tokens = this.tokens;
             var worker = new RemoteWorker(transport, settings, (sink, cancellations) -> new TaskDispatcher(registry,
-                    replySink.apply(sink), cancellations, strict, tracing, encryption).verifyingAssertions(assertions));
+                    replySink.apply(sink), cancellations, strict, tracing, encryption).verifyingAssertions(assertions)
+                    .withTokens(tokens));
             log.info("EventConductor remote worker serves {} on topics {} via {}", registry.refs(), topics,
                     transport.describe());
             return worker;

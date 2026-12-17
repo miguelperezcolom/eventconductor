@@ -618,3 +618,29 @@ any JOSE library (PyJWT with `cryptography`, `jwt.PyJWKClient`). Rotating the en
 [Security defaults › Key rotation](/guides/security-defaults/#kafka-producer-signed-messages): the JWKS
 publishes the old and new keys while both may be in flight.
 
+## Calling another service as the user
+
+`ctx.tokenFor(audience, scopes...)` returns an access token for `audience` on behalf of the user the task's
+process runs for, by OAuth 2.0 token exchange (RFC 8693):
+
+```java
+var token = ctx.tokenFor("orders-api", "orders:read");
+orders.get("/orders/" + input.orderId(), headers -> headers.setBearerAuth(token));
+```
+
+```properties
+# the worker exchanges the engine's initiator token itself (the engine sends it: workflow.security.initiator-tokens.enabled)
+eventconductor.worker.token-exchange.mode=direct
+eventconductor.worker.token-exchange.token-uri=https://idp.example.com/realms/acme/protocol/openid-connect/token
+eventconductor.worker.token-exchange.client-id=billing-worker
+eventconductor.worker.token-exchange.client-secret=${BILLING_WORKER_SECRET}
+# or: the engine exchanges for you (workflow.security.token-exchange.* on the engine)
+# eventconductor.worker.token-exchange.mode=engine
+```
+
+It throws `TaskTokens.NoInitiatorException` when the process runs for no user, and
+`TokenExchanger.TokenExchangeException` when the identity provider refuses. Tokens are cached in memory until
+shortly before they expire and never stored. The identity provider's side is in
+[Security defaults › Tokens on behalf of the initiator](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange).
+A Python worker gets `Task.initiator_token` for its own exchange.
+

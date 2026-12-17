@@ -49,6 +49,15 @@ public final class TaskDispatcher {
     /** Checks each task is one the engine dispatched (TaskAssertionVerifier); null checks nothing. */
     private volatile io.mateu.workflow.security.signing.TaskAssertionVerifier assertions;
 
+    /** Where {@link TaskContext#tokenFor} gets its tokens; {@link TaskTokens#NONE} until configured. */
+    private volatile TaskTokens tokens = TaskTokens.NONE;
+
+    /** This dispatcher, getting tokens on behalf of a task's initiator from {@code tokens} (null: none). */
+    public TaskDispatcher withTokens(TaskTokens tokens) {
+        this.tokens = tokens == null ? TaskTokens.NONE : tokens;
+        return this;
+    }
+
     /** This dispatcher, checking every task's engine assertion first (see {@link #legitimate}). */
     public TaskDispatcher verifyingAssertions(io.mateu.workflow.security.signing.TaskAssertionVerifier assertions) {
         this.assertions = assertions;
@@ -266,6 +275,11 @@ public final class TaskDispatcher {
             return task.stepId();
         }
 
+        public String tokenFor(String audience, String... scopes) {
+            return tokens.tokenFor(task, audience, scopes == null ? List.of() : List.of(scopes));
+        }
+
+        @Override
         public io.mateu.workflow.security.Initiator initiator() {
             return task.initiator();
         }

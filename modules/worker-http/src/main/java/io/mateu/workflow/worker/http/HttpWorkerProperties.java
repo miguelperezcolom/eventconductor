@@ -110,8 +110,14 @@ public class HttpWorkerProperties {
     @Getter
     @Setter
     public static class AuthProfile {
-        /** {@code none}, {@code basic}, {@code bearer}, {@code api-key} or {@code oauth2-client-credentials}. */
+        /**
+         * {@code none}, {@code basic}, {@code bearer}, {@code api-key}, {@code oauth2-client-credentials} or
+         * {@code on-behalf-of} (a token for {@code audience} and {@code scope} on behalf of the process's user, from
+         * the worker's token exchange: {@code TaskContext.tokenFor}).
+         */
         private String type = "none";
+        /** on-behalf-of: the audience to get the user's token for. */
+        private String audience;
         private String username;
         private String password;
         private String token;

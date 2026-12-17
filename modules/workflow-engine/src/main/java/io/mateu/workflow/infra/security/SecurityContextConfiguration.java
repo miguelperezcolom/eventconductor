@@ -16,7 +16,8 @@ import java.util.List;
 
 /** Wires inbound authenticity and engine-verified tokens (design/security-context.md, phase 2). */
 @Configuration
-@EnableConfigurationProperties({SecurityContextProperties.Jwt.class, SecurityContextProperties.Inbound.class})
+@EnableConfigurationProperties({SecurityContextProperties.Jwt.class, SecurityContextProperties.Inbound.class,
+        SecurityContextProperties.InitiatorTokens.class, SecurityContextProperties.TokenExchange.class})
 public class SecurityContextConfiguration {
 
     @Bean
@@ -40,11 +41,29 @@ public class SecurityContextConfiguration {
     }
 
     @Bean
-    TaskAssertions taskAssertions(@Value("${workflow.security.task-assertions.enabled:true}") boolean enabled,
+    TaskAssertions taskAssertions(SecurityContextProperties.InitiatorTokens initiatorTokens,
+                                  @Value("${workflow.security.task-assertions.enabled:true}") boolean enabled,
                                   @Value("${workflow.security.task-assertions.ttl:24h}") java.time.Duration ttl,
                                   SigningKeys keys, ProducerSigningAutoConfiguration.SigningProperties signing,
                                   @Value("${spring.application.name:eventconductor}") String appName) {
-        return new TaskAssertions(enabled, keys, signing.issuerOr(appName), ttl);
+        var assertions = new TaskAssertions(enabled, keys, signing.issuerOr(appName), ttl);
+        return initiatorTokens.isEnabled()
+                ? assertions.withInitiatorTokens(initiatorTokens.getAudience(), initiatorTokens.getTtl()) : assertions;
+    }
+
+    /**
+     * The engine's token exchange ({@code workflow.security.token-exchange.*}): for workers that ask it
+     * ({@code POST /workflow/api/workers/token-exchange}) and for those in its JVM. Only with a token-uri.
+     */
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "workflow.security.token-exchange.token-uri")
+    WorkerTokenExchange workerTokenExchange(SecurityContextProperties.TokenExchange exchange,
+                                            SecurityContextProperties.InitiatorTokens initiatorTokens, SigningKeys keys,
+                                            ProducerSigningAutoConfiguration.SigningProperties signing,
+                                            @Value("${spring.application.name:eventconductor}") String appName) {
+        return new WorkerTokenExchange(new io.mateu.workflow.security.signing.TokenExchanger(exchange.getTokenUri(),
+                exchange.getClientId(), exchange.getClientSecret()), keys, signing.issuerOr(appName),
+                initiatorTokens.getAudience(), java.time.Duration.ofMinutes(5), exchange.getAllowedAudiences());
     }
 
     @Bean

@@ -34,7 +34,8 @@ public final class TaskAssertion {
 
     /**
      * What the digest covers: the fields every transport hands a worker unchanged — the task's id, process,
-     * definition, step, task id, attempt, variables (as the worker receives them: sealed ones sealed) and initiator.
+     * definition, step, task id, attempt, variables (as the worker receives them: sealed ones sealed), initiator and
+     * initiator token.
      * Not its priority, namespace or trace, which some transports do not carry.
      */
     public static String digestOf(TaskExecutionRequested task) {
@@ -52,6 +53,7 @@ public final class TaskAssertion {
         }
         bound.put("variables", variables);
         bound.put("initiator", task.initiator() == null ? null : SignedEnvelope.toClaim(task.initiator()));
+        bound.put("initiatorToken", task.initiatorToken());
         return CanonicalDigest.of(bound);
     }
 

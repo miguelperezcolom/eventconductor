@@ -105,9 +105,43 @@ signed message (below) — or is the engine itself. Never from a field of a mess
 `caller` on a Kafka topic is replaced by what its envelope proves, or by nothing when the topic is not checked
 and the payload is all there is (then it is as good as the broker ACLs on that topic, see the next section).
 Every task carries the engine's signature for its worker to check (see
-[Workers › Is this task real?](/guides/workers/#is-this-task-real)). Tokens for the initiator are designed in
-[`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md)
-and arrive in the next releases.
+[Workers › Is this task real?](/guides/workers/#is-this-task-real)), and a worker or an `HTTP_CALL` can get a
+token for the initiator (next section).
+
+## Tokens on behalf of the initiator (token exchange)
+
+A worker that must call another service **as the user** — so that service applies the user's own permissions —
+asks for a token: `ctx.tokenFor("orders-api", "orders:read")` in a handler, or `auth: { type: on-behalf-of }` on an
+`HTTP_CALL`. It is an OAuth 2.0 **Token Exchange** (RFC 8693): the *subject token* is the engine's signed statement
+of who the process runs for (an **initiator token**: `iss` the engine, `sub` the user, `aud` the identity
+provider, 15 minutes), and the client that asks is the *actor*. The identity provider decides — it must trust the
+engine as an issuer and allow that client to exchange for that audience. No user token is ever stored or queued.
+
+| Mode | Who exchanges | Worker settings | Engine settings |
+|---|---|---|---|
+| `direct` | the worker, with its own client | `eventconductor.worker.token-exchange.mode=direct`, `token-uri`, `client-id`, `client-secret` | `workflow.security.initiator-tokens.enabled=true`, `.audience` = the provider's issuer: every task of a user's process carries `initiatorToken` |
+| `engine` | the engine, with its client, for audiences it lists | `eventconductor.worker.token-exchange.mode=engine` (a remote worker uses its engine url and key; others set `engine-url`, `api-key`) | `workflow.security.token-exchange.token-uri`, `client-id`, `client-secret`, `allowed-audiences`; the worker presents the task's assertion to `POST /workflow/api/workers/token-exchange` |
+
+Workers embedded in the engine use the engine's exchange in process. Tokens are cached in memory, per user,
+audience and scopes, until 30 seconds before they expire. A process with no user initiator (none, `system`, a
+`service`) gets no token: `TaskTokens.NoInitiatorException` in a handler, `HTTP_NO_INITIATOR` on an `HTTP_CALL`
+(final). A refusal by the provider is `HTTP_TOKEN_EXCHANGE` (final; retried when the provider could not be reached).
+
+**Keycloak** (26, the token-exchange feature for external tokens):
+
+1. Start Keycloak with `--features=token-exchange,admin-fine-grained-authz`.
+2. In the realm, add an **OpenID Connect identity provider** `eventconductor`: *Issuer* = the engine's
+   `workflow.security.signing.issuer` (default its `spring.application.name`), *Validate signatures* on, *Use JWKS URL*
+   = `https://<engine>/workflow/.well-known/jwks.json`, *Sync mode* `import` (or link existing users by username).
+3. On that identity provider, *Permissions* → enabled → `token-exchange`: a client policy listing the clients that
+   may exchange (the worker's client in `direct` mode, the engine's in `engine` mode).
+4. On each target client (`orders-api`), *Permissions* → `token-exchange`: the same clients.
+5. Engine: `workflow.security.initiator-tokens.audience=https://<keycloak>/realms/<realm>` (the realm's issuer,
+   which Keycloak expects as the subject token's `aud`).
+
+Okta, Entra ID and Auth0 call it *token exchange* or *on-behalf-of* with their own setup; the request the engine
+and workers send is the standard RFC 8693 form (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
+`subject_token_type=urn:ietf:params:oauth:token-type:jwt`, `audience`, `scope`, client credentials as HTTP Basic).
 
 ## Every inbound command is authenticated, whatever the channel
 

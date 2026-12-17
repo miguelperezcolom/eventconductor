@@ -43,7 +43,25 @@ public record HttpTask(
          */
         io.mateu.workflow.security.Initiator initiator,
         /* The engine's signature over the leased task (TaskAssertion): made at the lease, never stored. */
-        String assertion) {
+        String assertion,
+        /* The engine's initiator token (InitiatorToken), when they are on: made at the lease, never stored. */
+        String initiatorToken) {
+
+    /** The shape before initiator tokens. */
+    public HttpTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                    String topic, List<Variable> variables, Integer attempt, LocalDateTime createdAt,
+                    LocalDateTime leaseUntil, String workerId, String leaseToken, int deliveries, boolean cancelled,
+                    int priority, io.mateu.workflow.security.Initiator initiator, String assertion) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt, leaseUntil,
+                workerId, leaseToken, deliveries, cancelled, priority, initiator, assertion, null);
+    }
+
+    /** This leased task as signed for its worker: the task as the worker receives it carries both. */
+    public HttpTask signedAs(io.mateu.workflow.dtos.events.integration.TaskExecutionRequested signed) {
+        return new HttpTask(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt,
+                leaseUntil, workerId, leaseToken, deliveries, cancelled, priority, initiator, signed.assertion(),
+                signed.initiatorToken());
+    }
 
     /** The shape before task assertions. */
     public HttpTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
@@ -51,7 +69,7 @@ public record HttpTask(
                     LocalDateTime leaseUntil, String workerId, String leaseToken, int deliveries, boolean cancelled,
                     int priority, io.mateu.workflow.security.Initiator initiator) {
         this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt, leaseUntil,
-                workerId, leaseToken, deliveries, cancelled, priority, initiator, null);
+                workerId, leaseToken, deliveries, cancelled, priority, initiator, null, null);
     }
 
     /** As the worker receives it: what the engine signs. */
@@ -63,7 +81,7 @@ public record HttpTask(
     /** This leased task, signed. */
     public HttpTask withAssertion(String assertion) {
         return new HttpTask(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt,
-                leaseUntil, workerId, leaseToken, deliveries, cancelled, priority, initiator, assertion);
+                leaseUntil, workerId, leaseToken, deliveries, cancelled, priority, initiator, assertion, initiatorToken);
     }
 
     /** The shape before initiators: none. */

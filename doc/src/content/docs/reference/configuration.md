@@ -82,6 +82,15 @@ description: Complete reference for all EventConductor configuration properties.
 | `eventconductor.worker.task-assertions.jwks-uri` | url | the remote worker's engine; the engine's own keys when embedded | The engine's keys (`<engine>/workflow/.well-known/jwks.json`) |
 | `eventconductor.worker.task-assertions.issuer` | string | — (any) | The engine name an assertion must carry |
 | `eventconductor.worker.task-assertions.audiences` | csv | — (any) | The topics this worker accepts assertions for |
+| `workflow.security.initiator-tokens.enabled` | boolean | `false` | Send a user initiator's signed statement (`initiatorToken`) with every task, for workers that exchange tokens directly. See [Security defaults](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange) |
+| `workflow.security.initiator-tokens.audience` | string | — | Its `aud`: the identity provider that exchanges it (Keycloak: the realm's issuer URL) |
+| `workflow.security.initiator-tokens.ttl` | duration | `15m` | How long it is valid (HTTP and gRPC tasks get a fresh one at the lease) |
+| `workflow.security.token-exchange.token-uri` | url | — | The engine's own RFC 8693 exchange, for workers in `engine` mode and those embedded in it |
+| `workflow.security.token-exchange.client-id`, `.client-secret` | string | — | The engine's client at the identity provider (the actor) |
+| `workflow.security.token-exchange.allowed-audiences` | csv | — (none) | The audiences the engine may obtain tokens for |
+| `eventconductor.worker.token-exchange.mode` | `none`/`direct`/`engine` | `none` | How `TaskContext.tokenFor` (and `HTTP_CALL` `on-behalf-of`) gets tokens |
+| `eventconductor.worker.token-exchange.token-uri`, `.client-id`, `.client-secret` | | — | `direct`: the identity provider's token endpoint and this worker's client |
+| `eventconductor.worker.token-exchange.engine-url`, `.api-key` | | a remote worker's own | `engine`: where to ask |
 | `workflow.stalled-step-after-ms` / `workflow.stalled-step-scan-interval-ms` | ms | `900000` / `60000` | How long a live ACTION/RULE step with no deadline may wait before `eventconductor.steps.stalled` counts it, and how often that is checked |
 | `workflow.stalled-process-after-ms` / `workflow.stalled-process-scan-interval-ms` | ms | `1800000` / `300000` | How long a RUNNING process with no step left to run may sit before it is logged (WARN, with up to 20 ids) and counted by `eventconductor.processes.stalled`, and how often that is checked |
 | `workflow.analytics.rollup` | boolean | `false` | `jpa` persistence: keep the analytics read model (daily rollup tables) current in the background instead of computing reports from the raw tables. Each finished process and step is counted once, even across retries and restarts |

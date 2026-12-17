@@ -73,6 +73,42 @@ public final class SecurityContextProperties {
         public void setClockSkew(Duration clockSkew) { this.clockSkew = clockSkew; }
     }
 
+    /** {@code workflow.security.initiator-tokens.*}: send a user initiator's signed statement with every task. */
+    @ConfigurationProperties("workflow.security.initiator-tokens")
+    public static class InitiatorTokens {
+        /** Send it (off by default): workers that exchange tokens directly need it. */
+        private boolean enabled;
+        /** Its aud: the identity provider that exchanges it (Keycloak: the realm's issuer URL). */
+        private String audience;
+        private Duration ttl = Duration.ofMinutes(15);
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getAudience() { return audience; }
+        public void setAudience(String audience) { this.audience = audience; }
+        public Duration getTtl() { return ttl; }
+        public void setTtl(Duration ttl) { this.ttl = ttl; }
+    }
+
+    /** {@code workflow.security.token-exchange.*}: the engine's own token exchange, for engine-mediated workers. */
+    @ConfigurationProperties("workflow.security.token-exchange")
+    public static class TokenExchange {
+        private String tokenUri;
+        private String clientId;
+        private String clientSecret;
+        /** The audiences the engine may obtain tokens for; none until listed. */
+        private List<String> allowedAudiences = new ArrayList<>();
+
+        public String getTokenUri() { return tokenUri; }
+        public void setTokenUri(String tokenUri) { this.tokenUri = tokenUri; }
+        public String getClientId() { return clientId; }
+        public void setClientId(String clientId) { this.clientId = clientId; }
+        public String getClientSecret() { return clientSecret; }
+        public void setClientSecret(String clientSecret) { this.clientSecret = clientSecret; }
+        public List<String> getAllowedAudiences() { return allowedAudiences; }
+        public void setAllowedAudiences(List<String> allowedAudiences) { this.allowedAudiences = allowedAudiences; }
+    }
+
     public enum Mode { OFF, WARN, ENFORCE }
 
     public static class Topic {

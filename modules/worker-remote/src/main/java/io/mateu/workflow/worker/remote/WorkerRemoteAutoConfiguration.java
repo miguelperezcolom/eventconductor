@@ -64,7 +64,8 @@ public class WorkerRemoteAutoConfiguration {
     public RemoteWorkerLifecycle remoteWorker(RemoteWorkerProperties properties, RemoteTaskTransport transport,
                                               TaskRegistry registry, WorkerProperties workerProperties,
                                               ObjectProvider<TaskTracing> tracing,
-                                              ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys) {
+                                              ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys,
+                                              ObjectProvider<io.mateu.workflow.worker.api.TaskTokens> tokens) {
         if (registry.isEmpty()) {
             throw new IllegalStateException("eventconductor.worker.remote is configured but the application registers "
                     + "no TaskRegistration beans: the remote worker would have nothing to serve");
@@ -80,6 +81,7 @@ public class WorkerRemoteAutoConfiguration {
                 .tracing(tracing.getIfAvailable(() -> TaskTracing.NOOP))
                 .encryption(workerProperties.workerEncryption(keys.getIfAvailable()))
                 .assertions(workerProperties.taskAssertionVerifier(RemoteWorkers.engineJwks(properties), null))
+                .tokens(tokens.getIfAvailable(() -> workerProperties.taskTokens(properties.getUrl(), properties.getApiKey())))
                 .replySink(sink -> SPRING_TX ? new TransactionAwareReplySink(sink) : sink)
                 .build();
         return new RemoteWorkerLifecycle(worker, properties.isEnabled());
