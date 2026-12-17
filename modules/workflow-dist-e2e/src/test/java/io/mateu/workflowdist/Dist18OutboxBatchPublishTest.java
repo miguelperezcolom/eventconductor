@@ -74,8 +74,12 @@ class Dist18OutboxBatchPublishTest extends AbstractDistTest {
 
     @Test
     void oneThreadPerKeyDrainsTheBatchFasterThanAHandfulOfThreadsDoes() {
+        // Best of two, interleaved: a noisy minute on a shared runner (another job's burst, a GC) lands on one
+        // pass, not on the comparison, and neither mode always pays the cold broker's first round trips.
         var capped = drainMillisWith(4);
         var perKey = drainMillisWith(0);
+        capped = Math.min(capped, drainMillisWith(4));
+        perKey = Math.min(perKey, drainMillisWith(0));
 
         System.out.printf("OUTBOX| %d messages, one key each%n", MESSAGES);
         System.out.printf("OUTBOX| relay-concurrency=4 (as it was):   %5d ms  -> %6.0f msg/s%n",
