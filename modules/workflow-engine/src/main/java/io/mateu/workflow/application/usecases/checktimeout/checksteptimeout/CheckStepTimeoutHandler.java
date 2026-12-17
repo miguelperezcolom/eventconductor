@@ -80,12 +80,9 @@ public class CheckStepTimeoutHandler {
         boolean reviewHoldsRetry = stepExecutionRepository.findByProcessId(stepExecution.getProcessId()).stream()
                 .anyMatch(execution -> execution.getStatus() == StepExecutionStatus.REVIEW_REQUIRED);
         if (!reviewHoldsRetry) autoRetryService.parkForRetryIfAttemptsLeft(stepExecution, !byTimeout);
-        stepExecutionRepository.save(stepExecution);
-
-        workflowMetrics.stepExecutionFinished(stepExecution.getWorkflowDefinitionId(),
-                StepExecutionStatus.TIMEOUT,
-                Duration.between(stepExecution.getStartedAt(), EngineClock.now()));
-
+        // The reason is written before the save: saving the TIMEOUT runs its consequences (the on-timeout
+        // route, compensation, the process's end) synchronously in embedded mode, and whoever sees them must
+        // find why. Under JPA both commit together; in memory and MongoDB the order is what readers see.
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
                 EngineClock.now(),
@@ -97,6 +94,12 @@ public class CheckStepTimeoutHandler {
                         : "Step reached its deadline (" + step.deadline().describe() + ", due " + timeoutAt + ")",
                 "system"
         ));
+        stepExecutionRepository.save(stepExecution);
+
+        workflowMetrics.stepExecutionFinished(stepExecution.getWorkflowDefinitionId(),
+                StepExecutionStatus.TIMEOUT,
+                Duration.between(stepExecution.getStartedAt(), EngineClock.now()));
+
         // Compensation (and the worker's cancellation) is handled centrally by
         // StepExecutionStatusUpdatedEventHandler when it receives the TIMEOUT status change event.
     }
