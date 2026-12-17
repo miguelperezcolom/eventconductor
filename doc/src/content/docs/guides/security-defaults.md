@@ -231,8 +231,16 @@ longest `ttl` has passed. A producer with a `jwks-uri` is re-read when an envelo
 ### Webhooks, CloudEvents and the topics nobody signs
 
 - **Webhooks** keep their HMAC signature (`X-Signature`, below): the sender is the endpoint's secret holder.
-- **CloudEvents** that trigger processes are believed about who sent them only with a signature (`ecauth`
-  attribute) or from a source bound to a trusted producer; until then the event's source is the identity.
+- **CloudEvents** carry who they are for in the CloudEvents *authcontext* extension (`authtype`, `authid`).
+  A `PUBLISH_EVENT` writes the process's initiator there, and signs it (`ecauth`, a producer envelope over the
+  event's id, source, type, subject, authcontext and data) when the sender signs
+  (`workflow.security.signing.enabled`). A process an event trigger starts runs **for** that identity only
+  when the `ecauth` signature verifies against a registered producer (`workflow.security.inbound.producers.*`;
+  a producer trusted to assert users vouches for the user, any other for itself, `producer:<name>`) or the
+  event's source matches `workflow.events.trusted-authcontext-sources` (exact, or a `prefix*`). Otherwise the
+  authcontext is a claim: the process runs as the engine (`system`), as before. A signature that does not
+  verify is logged and believed in nothing. The webhook gateway marks its events `service_account`
+  `webhook:<endpoint>` — trust its sources to have processes run for the webhook sender.
 - **The engine's internal topics** (`outbox`, domain events, task topics, replies between shards when they
   carry no command) are not signed: they are the engine talking to itself. Protect them with broker ACLs
   and mTLS: only the engine's principal writes `outbox`, `upstream*` and the task topics; workers read their

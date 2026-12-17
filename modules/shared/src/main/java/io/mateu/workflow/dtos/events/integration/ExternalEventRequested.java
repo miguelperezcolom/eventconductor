@@ -29,7 +29,29 @@ public record ExternalEventRequested(
         String workflowDefinitionId,
         String stepId,
         String businessKey,
-        String time) implements DomainEvent {
+        String time,
+        /** The CloudEvents authcontext of the event: the authtype of who the process runs for; null for none. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String authType,
+        /** ... and their id (the initiator's subject). */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String authId) implements DomainEvent {
+
+    /** The shape before the authcontext: none. */
+    public ExternalEventRequested(String eventId, String destination, String eventType, String key, String format,
+                                  String data, String processId, String workflowDefinitionId, String stepId,
+                                  String businessKey, String time) {
+        this(eventId, destination, eventType, key, format, data, processId, workflowDefinitionId, stepId, businessKey,
+                time, null, null);
+    }
+
+    /** This event, for {@code initiator} (its authcontext). */
+    public ExternalEventRequested withAuthContext(io.mateu.workflow.security.Initiator initiator) {
+        return new ExternalEventRequested(eventId, destination, eventType, key, format, data, processId,
+                workflowDefinitionId, stepId, businessKey, time,
+                io.mateu.workflow.security.signing.EventAuthContext.typeOf(initiator),
+                initiator == null ? null : initiator.subject());
+    }
 
     /**
      * The event's own key, so a topic partitioned by it keeps one entity's events in order. (It never goes

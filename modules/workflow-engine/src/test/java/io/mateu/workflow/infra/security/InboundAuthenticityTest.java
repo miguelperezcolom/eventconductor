@@ -126,4 +126,15 @@ class InboundAuthenticityTest {
         assertThat(InboundAuthenticity.envelopeOf(Map.of(SignedEnvelope.HEADER, "\"abc.def.ghi\""))).isEqualTo("abc.def.ghi");
         assertThat(InboundAuthenticity.envelopeOf(Map.of())).isNull();
     }
+
+    @Test
+    void onBehalfOfIsATrustedProducersWordOnly() {
+        var ana = new Initiator(Initiator.USER, "ana", null, null, null);
+        var creation = new ProcessCreationRequested("wf", "k", List.of(), null, AuthorizationContext.SYSTEM)
+                .withOnBehalfOf(ana);
+        var service = Initiator.service("producer:crm");
+        assertThat(((ProcessCreationRequested) InboundAuthenticity.as(creation, service, false)).onBehalfOf()).isNull();
+        assertThat(((ProcessCreationRequested) InboundAuthenticity.as(creation, Initiator.SYSTEM, true)).onBehalfOf())
+                .isEqualTo(ana);
+    }
 }

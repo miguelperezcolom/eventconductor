@@ -26,7 +26,26 @@ public record ProcessCreationRequested(String workflowDefinitionId, String busin
                                        String parentStepExecutionId,
                                        AuthorizationContext caller,
                                        @JsonInclude(JsonInclude.Include.NON_NULL)
-                                       TraceContext traceContext) implements DomainEvent {
+                                       TraceContext traceContext,
+                                       /**
+                                        * Only with the engine as the caller (an event trigger): who the process runs
+                                        * for, from a verified event authcontext. Ignored for any other caller, and
+                                        * dropped at inbound authenticity unless a trusted producer sent it.
+                                        */
+                                       @JsonInclude(JsonInclude.Include.NON_NULL)
+                                       io.mateu.workflow.security.Initiator onBehalfOf) implements DomainEvent {
+
+    public ProcessCreationRequested(String workflowDefinitionId, String businessKey, List<Variable> variables,
+                                    String parentStepExecutionId, AuthorizationContext caller,
+                                    TraceContext traceContext) {
+        this(workflowDefinitionId, businessKey, variables, parentStepExecutionId, caller, traceContext, null);
+    }
+
+    /** This request, started by the engine on behalf of {@code initiator}. */
+    public ProcessCreationRequested withOnBehalfOf(io.mateu.workflow.security.Initiator initiator) {
+        return new ProcessCreationRequested(workflowDefinitionId, businessKey, variables, parentStepExecutionId,
+                caller, traceContext, initiator);
+    }
 
     /** The shape before trace propagation: a creation that joins no caller's trace. */
     public ProcessCreationRequested(String workflowDefinitionId, String businessKey, List<Variable> variables,
@@ -49,12 +68,12 @@ public record ProcessCreationRequested(String workflowDefinitionId, String busin
     /** This request, made by {@code caller} (the identity a verified credential established). */
     public ProcessCreationRequested withCaller(AuthorizationContext caller) {
         return new ProcessCreationRequested(workflowDefinitionId, businessKey, variables, parentStepExecutionId,
-                caller, traceContext);
+                caller, traceContext, onBehalfOf);
     }
 
     public ProcessCreationRequested withTraceContext(TraceContext traceContext) {
         return new ProcessCreationRequested(workflowDefinitionId, businessKey, variables, parentStepExecutionId,
-                caller, traceContext);
+                caller, traceContext, onBehalfOf);
     }
 
     @Override

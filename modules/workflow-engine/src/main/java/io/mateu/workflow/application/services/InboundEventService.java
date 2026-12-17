@@ -78,6 +78,20 @@ public class InboundEventService {
     private final ObjectProvider<MeterRegistry> meterRegistry;
     private final ProcessRepository processes;
 
+    /** Who an event is from, when it can be believed (a provider, so hand-built instances work without it). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.out.EventIdentities> eventIdentities;
+
+    private io.mateu.workflow.security.Initiator identityOf(InboundEvent event) {
+        var identities = eventIdentities == null ? null : eventIdentities.getIfAvailable();
+        try {
+            return identities == null ? null : identities.identityOf(event);
+        } catch (RuntimeException e) {
+            log.warn("Could not establish who event {} is from: {}", event.id(), e.getMessage());
+            return null;
+        }
+    }
+
     /** Flow control of trigger starts (startPolicy); a provider, so hand-built instances (tests) work without it. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
@@ -266,8 +280,9 @@ public class InboundEventService {
                 event.id(), event.type(), event.destination(), definition.id(), trigger.id(), businessKey);
         // The engine acting for itself, as for cron: SYSTEM, so flow-authorization requirements do not
         // stop a workflow from starting on the events it declares.
+        // On behalf of whoever the event's verified authcontext names, when it names someone.
         ingressRouter.route(new ProcessCreationRequested(definition.id(), businessKey, toVariables(variables),
-                null, AuthorizationContext.SYSTEM));
+                null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
         var receipt = receipt(receiver, receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.STARTED,
                 definition.id(), trigger.id(), businessKey, null, null, null);
         receipts.save(receipt);
@@ -304,7 +319,7 @@ public class InboundEventService {
                 trigger.id(), policy, false);
         var decision = flow.admit(start, s -> {
             ingressRouter.route(new ProcessCreationRequested(s.workflowId(), s.businessKey(), toVariables(s.variables()),
-                    null, AuthorizationContext.SYSTEM));
+                    null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
             return new io.mateu.workflow.application.flowcontrol.FlowControlService.Started(null, s.businessKey());
         }, io.mateu.workflow.application.flowcontrol.FlowControlService.Mode.DEFAULT);
         var outcome = EventReceipt.Outcome.valueOf(decision.outcome().name());

@@ -92,6 +92,11 @@ public class InboundAuthenticity {
         }
     }
 
+    /** The verifier, for the other checks that believe the same producers (event authcontexts). */
+    public EnvelopeVerifier verifier() {
+        return verifier;
+    }
+
     /** Whether any command topic is checked at all: when not, the consumers skip this entirely. */
     public boolean active() {
         return properties.getMode() != SecurityContextProperties.Mode.OFF
@@ -124,7 +129,7 @@ public class InboundAuthenticity {
             var delivery = deliveries == null || i >= deliveries.size() ? null : deliveries.get(i);
             var result = verifier.verify(envelope, event, delivery);
             if (result.valid()) {
-                admitted.add(as(event, result.identity()));
+                admitted.add(as(event, result.identity(), verifier.trusted(result.producer())));
                 continue;
             }
             if (mode == SecurityContextProperties.Mode.WARN) {
@@ -143,9 +148,11 @@ public class InboundAuthenticity {
     }
 
     /** The event as {@code identity} sent it: a creation request's caller is that identity, whatever it said. */
-    static DomainEvent as(DomainEvent event, Initiator identity) {
+    static DomainEvent as(DomainEvent event, Initiator identity, boolean trusted) {
         if (event instanceof ProcessCreationRequested creation) {
-            return creation.withCaller(identity == null ? null : identity.toCaller());
+            var asIdentity = creation.withCaller(identity == null ? null : identity.toCaller());
+            // Who it is on behalf of is a trusted producer's word (the engine's own trigger starts), nobody else's.
+            return trusted ? asIdentity : asIdentity.withOnBehalfOf(null);
         }
         return event;
     }

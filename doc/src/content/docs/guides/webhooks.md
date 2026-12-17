@@ -81,6 +81,11 @@ The body is the payload as it came, with its `Content-Type`.
 
 ## Starting a workflow on it
 
+Every event the gateway publishes carries the authcontext `authtype: service_account`, `authid: webhook:<endpoint>`
+— the sender whose signature it checked. List the gateway's sources in the engine's
+`workflow.events.trusted-authcontext-sources` (e.g. `github`, or `webhooks/*`) for the processes it starts to run
+for that identity; otherwise they run as `system`.
+
 Nothing new on the engine's side: a trigger on the destination, in the definition or in an [`events.yaml`](/guides/domain-event-triggers/#eventsyaml-triggers-outside-the-definition), or [created from the UI](/guides/domain-event-triggers/#triggers-created-from-the-ui-the-rest-api-and-mcp).
 
 ```yaml
