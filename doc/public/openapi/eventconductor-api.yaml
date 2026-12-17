@@ -2573,6 +2573,11 @@ components:
     ActivatedTask:
       type: object
       properties:
+        assertion:
+          type: string
+          description: "The engine's signature over this task (a compact JWS, verifiable\
+            \ with /workflow/.well-known/jwks.json); absent when task assertions are\
+            \ off"
         attempt:
           type: integer
           format: int32

@@ -41,7 +41,30 @@ public record HttpTask(
          * Who the task's process runs for: not stored in the queue, filled in when the task is leased (see
          * HttpTaskService#claim), so every transport hands it over. Null when the process has none.
          */
-        io.mateu.workflow.security.Initiator initiator) {
+        io.mateu.workflow.security.Initiator initiator,
+        /* The engine's signature over the leased task (TaskAssertion): made at the lease, never stored. */
+        String assertion) {
+
+    /** The shape before task assertions. */
+    public HttpTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                    String topic, List<Variable> variables, Integer attempt, LocalDateTime createdAt,
+                    LocalDateTime leaseUntil, String workerId, String leaseToken, int deliveries, boolean cancelled,
+                    int priority, io.mateu.workflow.security.Initiator initiator) {
+        this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt, leaseUntil,
+                workerId, leaseToken, deliveries, cancelled, priority, initiator, null);
+    }
+
+    /** As the worker receives it: what the engine signs. */
+    public io.mateu.workflow.dtos.events.integration.TaskExecutionRequested toRequested() {
+        return new io.mateu.workflow.dtos.events.integration.TaskExecutionRequested(id, processId, workflowDefinitionId,
+                stepId, taskId, variables, attempt).withInitiator(initiator);
+    }
+
+    /** This leased task, signed. */
+    public HttpTask withAssertion(String assertion) {
+        return new HttpTask(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, createdAt,
+                leaseUntil, workerId, leaseToken, deliveries, cancelled, priority, initiator, assertion);
+    }
 
     /** The shape before initiators: none. */
     public HttpTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,

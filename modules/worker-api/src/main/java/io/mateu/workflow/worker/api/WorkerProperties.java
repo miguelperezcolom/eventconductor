@@ -63,6 +63,64 @@ public class WorkerProperties {
         }
     }
 
+    /** {@code eventconductor.worker.task-assertions.*}: how this worker checks a task is one the engine sent. */
+    private final TaskAssertions taskAssertions = new TaskAssertions();
+
+    public TaskAssertions getTaskAssertions() {
+        return taskAssertions;
+    }
+
+    /**
+     * {@code mode}: {@code off} (default), {@code warn} or {@code enforce}. {@code jwks-uri}: the engine's keys
+     * ({@code <engine>/workflow/.well-known/jwks.json}; a remote worker defaults to its engine's). {@code issuer}:
+     * the engine's name the assertion must carry (any, when unset). {@code audiences}: the topics this worker
+     * serves (any, when unset).
+     */
+    public static class TaskAssertions {
+        private io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode mode =
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.OFF;
+        private String jwksUri;
+        private String issuer;
+        private java.util.List<String> audiences = new java.util.ArrayList<>();
+        private java.time.Duration clockSkew = java.time.Duration.ofSeconds(30);
+
+        public io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode getMode() { return mode; }
+        public void setMode(io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode mode) { this.mode = mode; }
+        public String getJwksUri() { return jwksUri; }
+        public void setJwksUri(String jwksUri) { this.jwksUri = jwksUri; }
+        public String getIssuer() { return issuer; }
+        public void setIssuer(String issuer) { this.issuer = issuer; }
+        public java.util.List<String> getAudiences() { return audiences; }
+        public void setAudiences(java.util.List<String> audiences) { this.audiences = audiences; }
+        public java.time.Duration getClockSkew() { return clockSkew; }
+        public void setClockSkew(java.time.Duration clockSkew) { this.clockSkew = clockSkew; }
+    }
+
+    /**
+     * The verifier these properties describe; null when the mode is off.
+     *
+     * @param defaultJwksUri the engine's JWKS when {@code jwks-uri} is not set (a remote worker knows its engine)
+     * @param localKeys      the engine's keys when it runs in this JVM (embedded); null otherwise
+     */
+    public io.mateu.workflow.security.signing.TaskAssertionVerifier taskAssertionVerifier(String defaultJwksUri,
+            java.util.function.Supplier<com.nimbusds.jose.jwk.JWKSet> localKeys) {
+        if (taskAssertions.getMode() == null
+                || taskAssertions.getMode() == io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.OFF) {
+            return null;
+        }
+        var uri = taskAssertions.getJwksUri() != null && !taskAssertions.getJwksUri().isBlank()
+                ? taskAssertions.getJwksUri() : defaultJwksUri;
+        java.util.function.Supplier<com.nimbusds.jose.jwk.JWKSet> keys = uri != null && !uri.isBlank()
+                ? new io.mateu.workflow.security.signing.RemoteJwks(uri, java.time.Duration.ofMinutes(10)) : localKeys;
+        if (keys == null) {
+            throw new IllegalStateException("eventconductor.worker.task-assertions.mode=" + taskAssertions.getMode()
+                    + " needs the engine's keys: set eventconductor.worker.task-assertions.jwks-uri"
+                    + " (<engine>/workflow/.well-known/jwks.json)");
+        }
+        return new io.mateu.workflow.security.signing.TaskAssertionVerifier(taskAssertions.getMode(), keys,
+                taskAssertions.getIssuer(), taskAssertions.getAudiences(), taskAssertions.getClockSkew(), null);
+    }
+
     /** The worker-side encryption these properties describe, over the application's keys. */
     public WorkerVariableEncryption workerEncryption(io.mateu.workflow.crypto.VariableEncryption keys) {
         if (!encryption.isEnabled() || keys == null || !keys.enabled()) {

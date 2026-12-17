@@ -158,7 +158,7 @@ public class WorkerStreamController {
         task.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
         return new WorkerApiController.ActivatedTask(task.id(), task.processId(), task.workflowDefinitionId(),
                 task.stepId(), task.taskId(), task.topic(), variables, task.attempt(), task.deliveries(),
-                task.leaseToken(), instant(task.leaseUntil()), task.initiator());
+                task.leaseToken(), instant(task.leaseUntil()), task.initiator(), task.assertion());
     }
 
     private static String instant(LocalDateTime utc) {

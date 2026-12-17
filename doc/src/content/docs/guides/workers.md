@@ -579,3 +579,42 @@ List.of(
     new Variable("approvedBy", "manager@example.com")
 )
 ```
+
+## Is this task real?
+
+Every task the engine dispatches carries its **assertion**: a short-lived JWS the engine signs over the task,
+on every transport (embedded, Kafka, HTTP, SSE and gRPC — an HTTP or gRPC task is signed again when it is
+leased). A worker that checks it knows the task is one the engine sent, for it, unchanged, and for whom.
+
+| Claim | Value |
+|---|---|
+| `iss` | the engine (`workflow.security.signing.issuer`, else `spring.application.name`) |
+| `aud` | the task's topic |
+| `sub` | the task execution id |
+| `ec_proc`, `ec_step`, `ec_wf`, `ec_att` | process, step, definition, attempt |
+| `ec_init` | who the process runs for (the initiator), when it has one |
+| `ec_dig` | SHA-256 (base64url) of the canonical JSON of `{id, processId, workflowDefinitionId, stepId, taskId, attempt, variables: [[name, value]…] sorted by name, initiator}`, empty values left out |
+| `iat`, `exp`, `jti` | when, until when (`workflow.security.task-assertions.ttl`, `24h`), a unique id |
+
+The Java SDK checks it before the handler runs, for every transport:
+
+```properties
+eventconductor.worker.task-assertions.mode=enforce   # off (default) | warn | enforce
+eventconductor.worker.task-assertions.jwks-uri=https://engine.example.com/workflow/.well-known/jwks.json
+eventconductor.worker.task-assertions.issuer=eventconductor     # optional: the engine's name
+eventconductor.worker.task-assertions.audiences=payments        # optional: this worker's topics
+```
+
+- `enforce`: a task that is unsigned, signed by another key, expired, for another topic or task, or whose
+  variables or initiator differ from what was signed is **not run**: the step fails with
+  `[non-retryable] TASK_ASSERTION_INVALID: <reason>`, which the engine does not retry.
+- `warn`: it runs, and the worker logs what would have been refused. Turn this on first.
+- A task this worker already finished that arrives again with the same assertion (a replayed record) is
+  not run again, in both modes.
+
+A remote worker defaults `jwks-uri` to its engine's (`eventconductor.worker.remote.url`); a worker embedded
+in the engine verifies with the engine's own keys. Python workers get `Task.assertion` and verify it with
+any JOSE library (PyJWT with `cryptography`, `jwt.PyJWKClient`). Rotating the engine's key is described in
+[Security defaults › Key rotation](/guides/security-defaults/#kafka-producer-signed-messages): the JWKS
+publishes the old and new keys while both may be in flight.
+

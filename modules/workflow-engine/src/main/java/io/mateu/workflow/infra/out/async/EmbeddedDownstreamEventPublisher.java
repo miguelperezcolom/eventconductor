@@ -182,6 +182,19 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         this.initiators = initiators;
     }
 
+    /** Signs every task last, after its initiator is stamped and its variables sealed (see TaskAssertions). */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> taskAssertions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void taskAssertions(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions) {
+        this.taskAssertions = assertions;
+    }
+
+    private DomainEvent asserted(DomainEvent event, String topic) {
+        var found = taskAssertions == null ? null : taskAssertions.getIfAvailable();
+        return found == null ? event : found.sign(event, topic);
+    }
+
     private DomainEvent stamped(DomainEvent event) {
         var found = initiators == null ? null : initiators.getIfAvailable();
         return found == null ? event : found.stamp(event);
@@ -206,7 +219,7 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         // Cancellations (and any future downstream event type) also flow through here;
         // casting blindly would throw ClassCastException on TaskCancellationRequested.
         // Embedded executors run in this JVM, so there is no remote in-flight work to cancel.
-        if (!(event instanceof TaskExecutionRequested request)) {
+        if (!(asserted(event, topic) instanceof TaskExecutionRequested request)) {
             log.debug("Ignoring downstream event {} in embedded mode", event.getClass().getSimpleName());
             return;
         }

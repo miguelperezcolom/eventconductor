@@ -166,6 +166,13 @@ public class HttpTaskService implements AutoCloseable {
         this.initiators = initiators;
     }
 
+    /** Signs a leased task for its worker (TaskAssertions); null: tasks go unsigned. */
+    private java.util.function.Function<HttpTask, String> assertions;
+
+    public void assertions(java.util.function.Function<HttpTask, String> assertions) {
+        this.assertions = assertions;
+    }
+
     /** The lease clock's now (wall clock, UTC in production). */
     public LocalDateTime now() {
         return LocalDateTime.now(clock);
@@ -181,6 +188,9 @@ public class HttpTaskService implements AutoCloseable {
         if (initiators != null && !tasks.isEmpty()) {
             tasks = tasks.stream().map(task -> task.processId() == null ? task
                     : task.withInitiator(initiators.apply(task.processId()))).toList();
+        }
+        if (assertions != null && !tasks.isEmpty()) {
+            tasks = tasks.stream().map(task -> task.withAssertion(assertions.apply(task))).toList();
         }
         for (var task : tasks) {
             metrics.activated(task.topic(), task.deliveries() > 1);

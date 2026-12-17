@@ -132,7 +132,18 @@ public class WorkerApiController {
                                 String topic, Map<String, String> variables, Integer attempt, int delivery,
                                 String leaseToken, String deadline,
                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                io.mateu.workflow.security.Initiator initiator) {
+                                io.mateu.workflow.security.Initiator initiator,
+                                @io.swagger.v3.oas.annotations.media.Schema(description = "The engine's signature over this task (a compact JWS, verifiable with /workflow/.well-known/jwks.json); absent when task assertions are off")
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String assertion) {
+
+        /** The shape before task assertions: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline, io.mateu.workflow.security.Initiator initiator) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, initiator, null);
+        }
 
         /** The shape before initiators: none. */
         public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
@@ -411,7 +422,7 @@ public class WorkerApiController {
         task.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
         return new ActivatedTask(task.id(), task.processId(), task.workflowDefinitionId(), task.stepId(), task.taskId(),
                 task.topic(), variables, task.attempt(), task.deliveries(), task.leaseToken(),
-                instant(task.leaseUntil()), task.initiator());
+                instant(task.leaseUntil()), task.initiator(), task.assertion());
     }
 
     /** The service's clock is UTC: a lease expiry as an ISO-8601 instant. */

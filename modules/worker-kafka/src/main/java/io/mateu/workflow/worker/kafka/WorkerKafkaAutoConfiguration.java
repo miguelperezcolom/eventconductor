@@ -80,7 +80,9 @@ public class WorkerKafkaAutoConfiguration {
         // (and seals its answer); without, its handlers see the ec:enc:v1:… strings.
         return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(),
                 tracing.getIfAvailable(() -> TaskTracing.NOOP),
-                properties.workerEncryption(keys.getIfAvailable()));
+                properties.workerEncryption(keys.getIfAvailable()))
+                // eventconductor.worker.task-assertions.*: refuse (enforce) or flag (warn) a task the engine did not sign.
+                .verifyingAssertions(properties.taskAssertionVerifier(null, null));
     }
 
     /**

@@ -55,8 +55,12 @@ public class WorkerEmbeddedAutoConfiguration {
     @Bean("eventconductorTaskDispatcher")
     @ConditionalOnMissingBean(TaskDispatcher.class)
     public TaskDispatcher taskDispatcher(TaskRegistry registry, TaskReplySink sink,
-                                         Cancellations cancellations, WorkerProperties properties) {
-        return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(), TaskTracing.NOOP);
+                                         Cancellations cancellations, WorkerProperties properties,
+                                         org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.signing.SigningKeys> engineKeys) {
+        // In this JVM the engine's own keys verify its assertions (when task-assertions.mode asks for it).
+        var keys = engineKeys.getIfAvailable();
+        return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(), TaskTracing.NOOP)
+                .verifyingAssertions(properties.taskAssertionVerifier(null, keys == null ? null : keys::publicJwks));
     }
 
     @Bean("eventconductorEmbeddedTaskExecutor")
