@@ -22,6 +22,10 @@
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+        </dependency>
         <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
              (plain Java, Micronaut, Quarkus) does not get it through this module. -->
         <dependency>

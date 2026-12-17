@@ -64,8 +64,23 @@ public record Initiator(String type, String subject, List<String> roles, List<St
         if (caller.subject() == null && caller.roles().isEmpty() && caller.scopes().isEmpty()) {
             return null;
         }
-        return new Initiator(USER, caller.subject(), caller.roles(), caller.scopes(),
+        var type = caller.claims().get(TYPE_CLAIM);
+        return new Initiator(type == null ? USER : type, caller.subject(), caller.roles(), caller.scopes(),
                 allowed(caller.claims(), allowedClaims));
+    }
+
+    /**
+     * The reserved caller claim a verified non-user identity carries its {@link #type} in (see {@link #toCaller}):
+     * a caller only gets it from a credential the engine verified, and it is never an allowed claim of a process.
+     */
+    public static final String TYPE_CLAIM = "ec:type";
+
+    /** This identity as a caller, for a door that takes one (a creation request); the type rides along. */
+    public io.mateu.workflow.security.AuthorizationContext toCaller() {
+        if (isSystem()) return AuthorizationContext.SYSTEM;
+        var withType = new java.util.LinkedHashMap<String, String>(claims);
+        if (!isUser()) withType.put(TYPE_CLAIM, type);
+        return new AuthorizationContext(subject, scopes, roles, withType);
     }
 
     /** A machine identity the engine verified itself — a webhook endpoint, a trusted event source. */
@@ -80,7 +95,7 @@ public record Initiator(String type, String subject, List<String> roles, List<St
         }
         var kept = new LinkedHashMap<String, String>();
         for (var name : allowed) {
-            if (name == null) continue;
+            if (name == null || TYPE_CLAIM.equals(name.trim())) continue;
             var value = claims.get(name.trim());
             if (value != null) kept.put(name.trim(), value);
         }

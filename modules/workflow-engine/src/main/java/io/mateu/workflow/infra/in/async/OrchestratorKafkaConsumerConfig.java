@@ -107,7 +107,8 @@ public class OrchestratorKafkaConsumerConfig {
      */
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeUpstream() {
-        return message -> perProcess(withRecordTraceContexts(message), RecordPositions.of(message), event ->
+        return message -> perProcess(admitted(message, withRecordTraceContexts(message), "upstream"),
+                RecordPositions.of(message), event ->
                 processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "upstream");
     }
 
@@ -121,6 +122,30 @@ public class OrchestratorKafkaConsumerConfig {
      * producer that set the field meant it, while a header may just be whatever span the producer's
      * relay happened to be running in.
      */
+    /** Checks every command's envelope (workflow.security.inbound.*); refused ones are parked, not processed. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.infra.security.InboundAuthenticity inboundAuthenticity;
+
+    /**
+     * The batch's events that pass inbound authenticity, processed as the identity their envelopes establish. A
+     * refused event is parked here and left as a null in its place — the list keeps its record positions — and is
+     * committed with the batch: it is handled.
+     */
+    List<DomainEvent> admitted(Message<List<DomainEvent>> message, List<DomainEvent> events, String topic) {
+        var check = inboundAuthenticity;
+        if (check == null || !check.active()) {
+            return events;
+        }
+        var converted = message.getHeaders().get(KafkaHeaders.BATCH_CONVERTED_HEADERS);
+        var perRecord = converted != null ? converted : message.getHeaders().get(KafkaHeaders.NATIVE_HEADERS);
+        var envelopes = new ArrayList<String>(events.size());
+        for (int i = 0; i < events.size(); i++) {
+            envelopes.add(perRecord instanceof List<?> headers && headers.size() == events.size()
+                    ? io.mateu.workflow.infra.security.InboundAuthenticity.envelopeOf(headers.get(i)) : null);
+        }
+        return check.admit(events, envelopes, RecordPositions.of(message).deliveryIds(), topic);
+    }
+
     public static List<DomainEvent> withRecordTraceContexts(Message<List<DomainEvent>> message) {
         var events = message.getPayload();
         // Mapped per record when the binder has a header mapper (the default); the raw Kafka headers
@@ -169,8 +194,8 @@ public class OrchestratorKafkaConsumerConfig {
      */
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeMessages() {
-        return message -> perProcess(message.getPayload(), RecordPositions.of(message), event ->
-                processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "messages");
+        return message -> perProcess(admitted(message, message.getPayload(), "messages"), RecordPositions.of(message),
+                event -> processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "messages");
     }
 
     /**
@@ -206,6 +231,9 @@ public class OrchestratorKafkaConsumerConfig {
         var byProcess = new LinkedHashMap<String, Group>();
         for (int i = 0; i < events.size(); i++) {
             var event = events.get(i);
+            if (event == null) {
+                continue; // refused by inbound authenticity and parked: handled, its position commits with the batch
+            }
             var key = event.partitionKey() == null
                     // No process: give it a group of its own so it neither drags others down nor
                     // is dragged down by them.
@@ -320,6 +348,17 @@ public class OrchestratorKafkaConsumerConfig {
                     headers.get(KafkaHeaders.RECEIVED_PARTITION) instanceof List<?> p ? p : null,
                     headers.get(KafkaHeaders.OFFSET) instanceof List<?> o ? o : null,
                     message.getPayload().size());
+        }
+
+        /** Each record's topic-partition-offset, in batch order; null when the headers do not line up. */
+        List<String> deliveryIds() {
+            if (topics == null || partitions == null || offsets == null || topics.size() != size
+                    || partitions.size() != size || offsets.size() != size) {
+                return null;
+            }
+            var ids = new ArrayList<String>(size);
+            for (int i = 0; i < size; i++) ids.add(topics.get(i) + "-" + partitions.get(i) + "@" + offsets.get(i));
+            return ids;
         }
 
         BatchListenerFailedException failedAt(int index, RuntimeException cause, String source) {

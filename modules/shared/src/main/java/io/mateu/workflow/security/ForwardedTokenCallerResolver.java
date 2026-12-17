@@ -60,6 +60,11 @@ public class ForwardedTokenCallerResolver implements CallerResolver {
         if (payload == null) {
             return null;
         }
+        return fromPayload(payload);
+    }
+
+    /** The caller a token's claims name (read with this resolver's claim names); null when they name nobody. */
+    public AuthorizationContext fromPayload(JsonNode payload) {
         var subject = firstString(payload, subjectClaims);
         var scopes = collect(payload, scopeClaims);
         var roles = collect(payload, roleClaims);

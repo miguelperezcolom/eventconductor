@@ -56,6 +56,9 @@ public class CallerResolverConfiguration {
         if (ClassUtils.isPresent(SECURITY_CONTEXT_HOLDER, classLoader)) {
             ordered.add(new SpringSecurityCallerResolver());
         }
+        if (ClassUtils.isPresent(REQUEST_CONTEXT_HOLDER, classLoader)) {
+            ordered.add(new VerifiedBearerCallerResolver());
+        }
         if (trustForwardedToken && ClassUtils.isPresent(REQUEST_CONTEXT_HOLDER, classLoader)) {
             ordered.add(new ForwardedTokenCallerResolver(subjectClaims, scopeClaims, roleClaims));
         }

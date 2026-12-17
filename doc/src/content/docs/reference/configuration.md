@@ -58,6 +58,24 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.security.trust-forwarded-token` | boolean | `false` | Read the caller's identity from a bearer token this application did **not** verify. Only behind something that did (a gateway, a mesh) — on its own it believes whatever the caller typed. The application's own Spring Security authentication is always preferred. It also decides who is signed in on the forms task pages (claim, release, complete) |
 | `workflow.security.claims.subject` / `.scopes` / `.roles` | csv | `preferred_username,sub` / `scope,scp` / `realm_access.roles,roles` | The token claims a forwarded token's caller id, scopes and roles are read from (first match wins; dotted names reach into nested objects) |
 | `workflow.security.context.claims` | csv | — (none) | The caller's claims kept on a process's initiator, beyond its subject, roles and scopes, and sent to its workers (`TaskContext.initiator()`). The others are dropped when the caller is identified. Top-level string, number and boolean claims of a token or OIDC login. See [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator) |
+| `workflow.security.jwt.issuer-uri` | url | — | The identity provider whose bearer tokens the engine verifies itself on `/workflow/api/**` and MCP: keys from its OpenID configuration, `iss` must match. An invalid token is 401. See [Security defaults](/guides/security-defaults/#http-the-engine-verifies-the-bearer-token-itself) |
+| `workflow.security.jwt.jwk-set-uri` | url | — | The provider's keys directly, instead of discovering them from `issuer-uri` |
+| `workflow.security.jwt.audiences` | csv | — (any) | The audiences a token must name one of |
+| `workflow.security.jwt.clock-skew` | duration | `60s` | Leeway on `exp` and `nbf` |
+| `workflow.security.signing.enabled` | boolean | `false` | Sign every message this application sends the engine's command topics (`ec-auth` header). See [Security defaults](/guides/security-defaults/#kafka-producer-signed-messages) |
+| `workflow.security.signing.issuer` | string | `spring.application.name` | The producer name this application signs as (its registration on the engine) |
+| `workflow.security.signing.audience` | string | `eventconductor` | The engine's inbound audience |
+| `workflow.security.signing.ttl` | duration | `10m` | How long an envelope is valid: the longest a message may wait in its topic |
+| `workflow.security.signing.keys.<kid>` | PEM | — (a key generated at start) | PKCS#8 private keys (EC P-256 → ES256, RSA → RS256); the first signs, all are published at `/workflow/.well-known/jwks.json`. Every engine pod needs the same keys |
+| `workflow.security.signing.assert-users` | boolean | `false` (the engine: always) | Assert a creation request's caller as the end user (`ec_user`): only for an application that authenticated the caller itself and that the engine trusts to assert users |
+| `workflow.security.inbound.mode` | `off`/`warn`/`enforce` | `off` | The envelope check on every command topic (`upstream`, `upstream-<shard>`, `messages`). `enforce` parks what fails on the dead-letter topic with the reason |
+| `workflow.security.inbound.topics.<topic>.mode` | `off`/`warn`/`enforce` | the global mode | A topic's own mode |
+| `workflow.security.inbound.audience` | string | `eventconductor` | The `aud` an envelope must carry |
+| `workflow.security.inbound.producers.<name>.jwks-uri` | url | — | Where producer `<name>` publishes its keys |
+| `workflow.security.inbound.producers.<name>.public-keys.<kid>` | PEM | — | Or its public keys directly (SubjectPublicKeyInfo) |
+| `workflow.security.inbound.producers.<name>.trusted-to-assert-users` | boolean | `false` | Whether its envelopes may name the end user (`ec_user`); otherwise its messages run as `service` `producer:<name>` and an asserted user is refused |
+| `workflow.security.inbound.user-token-grace` | duration | `15m` | How long past its expiry an end user's token carried in a message is accepted |
+| `workflow.security.inbound.clock-skew` | duration | `30s` | Leeway on an envelope's `exp` |
 | `workflow.stalled-step-after-ms` / `workflow.stalled-step-scan-interval-ms` | ms | `900000` / `60000` | How long a live ACTION/RULE step with no deadline may wait before `eventconductor.steps.stalled` counts it, and how often that is checked |
 | `workflow.stalled-process-after-ms` / `workflow.stalled-process-scan-interval-ms` | ms | `1800000` / `300000` | How long a RUNNING process with no step left to run may sit before it is logged (WARN, with up to 20 ids) and counted by `eventconductor.processes.stalled`, and how often that is checked |
 | `workflow.analytics.rollup` | boolean | `false` | `jpa` persistence: keep the analytics read model (daily rollup tables) current in the background instead of computing reports from the raw tables. Each finished process and step is counted once, even across retries and restarts |
