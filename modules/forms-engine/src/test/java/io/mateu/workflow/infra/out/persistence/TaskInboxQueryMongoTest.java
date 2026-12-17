@@ -71,4 +71,17 @@ class TaskInboxQueryMongoTest extends TaskInboxQueryContract {
             mongo.getDb().drop();
         }
     }
+
+    /** The SQL variant checks a column's width; here, that a form keeps a 2,000-character label through MongoDB. */
+    @Override
+    @org.junit.jupiter.api.Test
+    void aLongFieldLabelIsStoredWhole() {
+        var label = "Do you accept the conditions described above, in full? ".repeat(40).substring(0, 2000);
+        var field = io.mateu.core.infra.JsonSerializer.pojoFromJson(
+                "{\"id\": \"accept\", \"label\": \"" + label + "\"}", io.mateu.workflow.domain.Field.class);
+        var forms = new io.mateu.workflow.infra.out.mongo.MongoFormRepository(mongo);
+        forms.save(new io.mateu.workflow.domain.Form("long-label-form", "Long label", null, java.util.List.of(field)));
+        org.assertj.core.api.Assertions.assertThat(forms.findById("long-label-form").orElseThrow().fields().get(0).label())
+                .isEqualTo(label);
+    }
 }
