@@ -424,4 +424,32 @@ class ImportWorkflowDefinitionsFromDirectoryTest {
         // duplication this whole change is about.
         assertThat(saved()).extracting(WorkflowDefinition::id).containsExactly("sagas.onboarding");
     }
+
+    /**
+     * Flow authorization survives the import, with and without an {@code id} in the file. Every imported file is
+     * rebuilt (as a declaration, and with a path-derived id when it has none), and both rebuilds used to drop
+     * {@code requiredScopes}/{@code requiredRoles}: a restricted definition was imported open.
+     */
+    @Test
+    void requiredScopesAndRolesAreImportedWithAndWithoutAnId(@TempDir Path dir) throws Exception {
+        var body = """
+                name: Payroll
+                version: 1
+                requiredScopes: [payroll:start]
+                requiredRoles: [payroll-admins]
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """;
+        Files.writeString(dir.resolve("with-id.yaml"), "id: payroll\n" + body);
+        Files.writeString(dir.resolve("no-id.yaml"), body);
+
+        useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).hasSize(2).allSatisfy(definition -> {
+            assertThat(definition.requiredScopes()).containsExactly("payroll:start");
+            assertThat(definition.requiredRoles()).containsExactly("payroll-admins");
+        });
+    }
 }

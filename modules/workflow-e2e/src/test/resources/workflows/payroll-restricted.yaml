@@ -1,0 +1,9 @@
+id: payroll-restricted
+name: Payroll run (restricted)
+version: 1
+requiredScopes: [payroll:start]
+requiredRoles: [payroll-admins]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pay-work, type: ACTION, name: Pay, topic: pay, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: pay-work }

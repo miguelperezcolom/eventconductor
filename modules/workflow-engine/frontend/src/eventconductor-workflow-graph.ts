@@ -111,6 +111,9 @@ interface WorkflowStep {
     group?: string;
     /** Compensation steps only: the fallback run when this compensation fails for good. */
     onErrorStepId?: string;
+    /** View only, on a collapsed group's node: its further routes (onTimeout after onError), drawn like its
+     *  on-timeout edge. Never written back. */
+    groupRouteStepIds?: string[];
     /** JOIN only: "AND" (default, wait all) or "XOR" (proceed on any one). */
     joinType?: "AND" | "XOR";
     /** REPLY only: the variables the reply is made of. */
@@ -1663,7 +1666,8 @@ export function foldGroups(steps: WorkflowStep[], groups: StepGroupSpec[] | unde
                 id: groupNodeId(gid), type: "GROUP" as StepType, name: spec.name || gid,
                 description: `${members.length} step${members.length === 1 ? "" : "s"}: ${members.map(m => m.name || m.id).join(", ")}`,
                 preconditions: [],
-                onTimeoutStepId: spec.onError || spec.onTimeout || undefined,
+                onTimeoutStepId: groupRouteTargets(spec)[0],
+                groupRouteStepIds: groupRouteTargets(spec).slice(1),
             };
             folded.set(gid, node);
             out.push(node);
@@ -1693,6 +1697,11 @@ export function groupState(states: (StepState | undefined)[]): StepState | undef
     }
     if (known.every(s => s === "CANCELLED")) return "CANCELLED";
     return "PENDING";
+}
+
+/** Where a group goes when it fails: its onError route, then its onTimeout one (each once). */
+function groupRouteTargets(g: StepGroupSpec): string[] {
+    return [...new Set([g.onError, g.onTimeout].filter((t): t is string => !!t))];
 }
 
 /** `from->to` for every step's on-timeout route, for {@link flowLinksOf}. */
@@ -1725,6 +1734,9 @@ function allPaths(steps: WorkflowStep[]): string[][] {
         if (s.onTimeoutStepId && ids.has(s.onTimeoutStepId)) {
             (outgoing[s.id] ??= []).push(s.onTimeoutStepId);
             hasIncoming.add(s.onTimeoutStepId);
+        }
+        for (const to of s.groupRouteStepIds ?? []) {
+            if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
         }
     }
     const roots = steps.map(s => s.id).filter(id => !hasIncoming.has(id));
@@ -2464,7 +2476,28 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [s.onErrorStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
-        return [...flow, ...rollback, ...timeout, ...fallback];
+        const collapsedRoutes = steps.flatMap(s => (s.groupRouteStepIds ?? [])
+            .filter(to => to !== s.onTimeoutStepId && ids.has(to))
+            .map(to => ({
+                id: `${s.id}~t~${to}`,
+                sources: [s.id],
+                targets: [to],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge)));
+        // An open group's routes leave from its frame, as the collapsed card's leave from the card: without
+        // them ELK sees nothing leading to the route's target and lays it out anywhere.
+        const open = this.openGroupIds(steps);
+        const groupRoutes = (this.wf.groups ?? [])
+            .filter(g => open.has(g.id))
+            .flatMap(g => groupRouteTargets(g)
+                .filter(to => ids.has(to) && steps.find(m => m.id === to)?.group !== g.id)
+                .map(to => ({
+                    id: `${GROUP_FRAME_PREFIX}${g.id}~t~${to}`,
+                    sources: [GROUP_FRAME_PREFIX + g.id],
+                    targets: [to],
+                    layoutOptions: {"elk.layered.priority.direction": "0"},
+                } as ElkExtendedEdge)));
+        return [...flow, ...rollback, ...timeout, ...fallback, ...collapsedRoutes, ...groupRoutes];
     }
 
     /** The open (not collapsed) step groups with at least one member among the steps drawn. */
@@ -3198,14 +3231,9 @@ export class MateuWorkflowElk extends LitElement {
         const out = [];
         for (const g of groups) {
             if (this.collapsedGroups.has(g.id)) continue;
-            const boxes = this.groupMembers(g.id).map(m => this.boxForId(m.id)).filter((b): b is Box => !!b);
-            if (boxes.length === 0) continue;
-            const PADG = GROUP_FRAME_PAD, HEAD = GROUP_FRAME_HEAD;
-            const x1 = Math.min(...boxes.map(b => b.x - b.w / 2)) - PADG;
-            const y1 = Math.min(...boxes.map(b => b.y - b.h / 2)) - PADG - HEAD;
-            const x2 = Math.max(...boxes.map(b => b.x + b.w / 2)) + PADG;
-            // Room under the boxes for an event's caption.
-            const y2 = Math.max(...boxes.map(b => b.y + b.h / 2)) + PADG + 14;
+            const frame = this.groupFrameRect(g.id);
+            if (!frame) continue;
+            const {x1, y1, x2, y2} = frame;
             const routes = [g.onError && `on error → ${g.onError}`, g.onTimeout && `on timeout → ${g.onTimeout}`,
                 g.timeout ? `timeout ${typeof g.timeout === "number" ? formatTimeout(g.timeout) : g.timeout}` : ""].filter(Boolean).join(" · ");
             out.push(svg`
@@ -3221,6 +3249,71 @@ export class MateuWorkflowElk extends LitElement {
                     </g>
                     ${routes ? svg`<text class="group-routes" x="${x2 - 8}" y="${y1 + 15}" text-anchor="end">${routes}</text>` : nothing}
                 </g>`);
+        }
+        return out;
+    }
+
+    /** The rectangle an open group's frame takes round its members, or null when none is drawn. */
+    private groupFrameRect(groupId: string): {x1: number; y1: number; x2: number; y2: number} | null {
+        const boxes = this.groupMembers(groupId).map(m => this.boxForId(m.id)).filter((b): b is Box => !!b);
+        if (boxes.length === 0) return null;
+        const PADG = GROUP_FRAME_PAD, HEAD = GROUP_FRAME_HEAD;
+        return {
+            x1: Math.min(...boxes.map(b => b.x - b.w / 2)) - PADG,
+            y1: Math.min(...boxes.map(b => b.y - b.h / 2)) - PADG - HEAD,
+            x2: Math.max(...boxes.map(b => b.x + b.w / 2)) + PADG,
+            // Room under the boxes for an event's caption.
+            y2: Math.max(...boxes.map(b => b.y + b.h / 2)) + PADG + 14,
+        };
+    }
+
+    /**
+     * An open group's routes (onError, onTimeout) drawn from its frame to their targets, in the on-timeout
+     * edge's style — the same line the collapsed card draws, so opening a group does not lose its way out.
+     * Leaves the frame on the side facing the target and steers round every other node.
+     */
+    private renderGroupRouteEdges() {
+        const groups = this.wf.groups ?? [];
+        if (groups.length === 0) return nothing;
+        const out: unknown[] = [];
+        const mon = this.hasStateOverlay();
+        for (const g of groups) {
+            if (this.collapsedGroups.has(g.id)) continue;
+            const frame = this.groupFrameRect(g.id);
+            if (!frame) continue;
+            const memberIds = new Set(this.groupMembers(g.id).map(m => m.id));
+            const A: Box = {x: (frame.x1 + frame.x2) / 2, y: (frame.y1 + frame.y2) / 2, w: frame.x2 - frame.x1, h: frame.y2 - frame.y1};
+            groupRouteTargets(g).forEach((to, i) => {
+                if (memberIds.has(to)) return;
+                const B = this.boxForId(to);
+                const target = this.viewStep(to);
+                if (!B || !target) return;
+                // The frame is wide: compare against its edges, not its centre, to pick the side facing the target.
+                const sS: Side = B.x - B.w / 2 >= frame.x2 ? "R" : B.x + B.w / 2 <= frame.x1 ? "L" : B.y >= A.y ? "B" : "T";
+                const tS: Side = sS === "R" ? "L" : sS === "L" ? "R" : sS === "B" ? "T" : "B";
+                const f = 0.5 + i * 0.12;
+                const sPt: Pt = sS === "R" ? {x: frame.x2, y: Math.max(frame.y1 + GROUP_FRAME_HEAD + 6, Math.min(frame.y2 - 6, B.y))}
+                    : sS === "L" ? {x: frame.x1, y: Math.max(frame.y1 + GROUP_FRAME_HEAD + 6, Math.min(frame.y2 - 6, B.y))}
+                    : sS === "B" ? {x: Math.max(frame.x1 + 6, Math.min(frame.x2 - 6, B.x)), y: frame.y2}
+                    : {x: Math.max(frame.x1 + 6, Math.min(frame.x2 - 6, B.x)), y: frame.y1};
+                const raw: Pt = tS === "L" ? {x: B.x - B.w / 2, y: B.y - B.h / 2 + B.h * f} : tS === "R" ? {x: B.x + B.w / 2, y: B.y - B.h / 2 + B.h * f}
+                    : tS === "T" ? {x: B.x - B.w / 2 + B.w * f, y: B.y - B.h / 2} : {x: B.x - B.w / 2 + B.w * f, y: B.y + B.h / 2};
+                const tPt = snapToShape(B.x, B.y, target.type, raw, tS);
+                const obstacles: Box[] = [];
+                for (const s of this.viewSteps()) {
+                    if (s.id === to || memberIds.has(s.id)) continue;
+                    const box = this.boxForId(s.id);
+                    if (box) obstacles.push(box);
+                }
+                const pts = routeThrough(sPt, sS, tPt, tS, obstacles);
+                const key = `${GROUP_FRAME_PREFIX}${g.id}~t~${to}`;
+                const monDim = mon && !(this.isVisited(to) && [...memberIds].some(id => this.isVisited(id))) ? "mon-dim" : "";
+                const focusDim = this.focusPaint && !this.focusPaint.nodes.has(to) ? "focus-dim" : "";
+                const kind = to === g.onError ? "on error" : "on timeout";
+                out.push(svg`<path class="timeout-edge group-route-edge ${monDim} ${focusDim}" data-group-route="${g.id}"
+                                   data-edge="${key}" d="${bridgedPath(pts, [])}" marker-end="url(#ec-arrow-timeout)">
+                                 <title>${g.name || g.id}: ${kind} → ${target.name || to}</title></path>`);
+            });
         }
         return out;
     }
@@ -4064,6 +4157,10 @@ export class MateuWorkflowElk extends LitElement {
             if (s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(s.onTimeoutStepId)) {
                 raw.push({from: s.id, to: s.onTimeoutStepId, comp: false, timeout: true});
             }
+            // A collapsed group's other route (onTimeout, when it has onError too): the same kind of line.
+            for (const to of s.groupRouteStepIds ?? []) {
+                if (to !== s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
+            }
         }
         // A loopBack is a back-edge, drawn from the step back to the one the loop returns to — not a
         // precondition, so it is a kind of its own, routed last, with its condition on a chip.
@@ -4799,6 +4896,7 @@ export class MateuWorkflowElk extends LitElement {
                             <g class="scene" transform="translate(${this.panX},${this.panY}) scale(${this.zoomK})">
                                 ${this.renderGroupFrames()}
                                 ${this.renderEdges()}
+                                ${this.renderGroupRouteEdges()}
                                 ${steps.map(s => isGroupNodeId(s.id) ? this.renderGroupNode(s) : this.renderNode(s))}
                                 ${this.renderGuards(steps)}
                                 ${this.renderLinkDraft()}

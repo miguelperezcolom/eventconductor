@@ -791,6 +791,15 @@ public record WorkflowDefinition(
                 sensitiveVariables, updates, startPolicy, businessKeyPolicy, newGroups, namespace);
     }
 
+    /** The same definition with these {@code requiredScopes}/{@code requiredRoles} (null for none). */
+    public WorkflowDefinition withRequirements(List<String> newRequiredScopes, List<String> newRequiredRoles) {
+        return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
+                maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
+                steps, paused, declaredStatus, runtimeStatus, newRequiredScopes, newRequiredRoles, maxSteps,
+                layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
+                sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
+    }
+
     public WorkflowDefinition withNamespace(String newNamespace) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,

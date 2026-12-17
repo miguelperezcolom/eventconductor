@@ -138,6 +138,7 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
                                 .withGroups(def.groups())
                                 .withNamespace(def.namespace())
+                                .withRequirements(def.requiredScopes(), def.requiredRoles())
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }
