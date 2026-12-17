@@ -29,10 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The console on Mateu 3.0.26.** Mateu goes from 3.0.13 to 3.0.26 across the engine, the examples, the testbench and the demos.
+- **The console on Mateu 3.0.27.** Mateu goes from 3.0.13 to 3.0.27 across the engine, the examples, the testbench and the demos.
   - A web component's `attributes` survive a save from the console's forms editor: the framework now rebuilds a map inside a row of the form's fields. The EventConductor-side workaround (`Forms.keepComponentAttributes`) is gone.
   - The fields grid shows those attributes as `value: 4, max: 5` instead of `[object Object]`.
   - 3.0.26 also fixes a 3.0.25 regression that broke the console's home page ("Dialect must not be null" from a JSON-schema validator's internals).
+  - 3.0.27 sends browser security headers by default (a baseline `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`) on the Mateu endpoints, next to the console's own.
 
 - **Console *New* respects namespace isolation.** With `workflow.security.namespaces.enabled=true`, starting a process from the console's *Processes › New* for a definition in a namespace the caller is not granted **created the process** (and then refused to show it): the check the REST and MCP doors make was not made by the console. It is now refused before anything is created, with the missing `namespace:<name>` grant.
 - **The console says "Not allowed" when starting a process or a batch operation is refused.** Starting a process from *New* for a definition the caller may not start (its `requiredRoles`/`requiredScopes`, another namespace), "Retry/Cancel all matching" and *Batch operations › New* showed "Something went wrong" with a reference id. They now show the refusal, naming the missing grant, like the process and workflow views (2.52); a batch filter the service rejects is shown as written. Completing a task whose answers the form refuses shows why instead of an error.
