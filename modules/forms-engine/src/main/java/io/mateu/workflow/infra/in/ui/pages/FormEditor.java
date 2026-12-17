@@ -52,17 +52,30 @@ public class FormEditor implements TriggersSupplier {
     String formId;
 
     @Label("")
+    io.mateu.uidl.data.Notice note;
+
+    @Label("")
     Element editor;
 
     public FormEditor load(String workflowId) {
         this.formId = workflowId;
         var def = repository.findById(workflowId).orElseThrow();
+        // Saved here, kept here — unless the form came from a definitions repository, whose next import puts
+        // the file's version back. Said before anyone edits, rather than discovered after.
+        this.note = io.mateu.uidl.data.Notice.builder()
+                .text("Every change is saved to this engine as you make it. A form imported from git or a directory"
+                        + " is replaced by the next import of its file: to keep a change to one, commit the form"
+                        + " (its JSON or YAML) where its definition lives.")
+                .theme("info")
+                .build();
         // Rendered through mateu's Element/import mechanism: mateu dynamically imports the module the
         // first time the tag is used, and the custom element upgrades in place. `value` carries the
         // form JSON; edits are pushed back through the value-changed event wired below in triggers().
         var attrs = new java.util.HashMap<String, String>();
         attrs.put("import", EDITOR_MODULE);
-        attrs.put("value", toJson(def));
+        // Escaped for the renderer, which interpolates attributes: a `${guest}` in an entry's text is the
+        // definition's own placeholder, to be edited as written, not something to fill in on this page.
+        attrs.put("value", io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(toJson(def)));
         // Bind the component's value-changed event to the save action, so an edit persists. The
         // trigger below (OnCustomEventTrigger) is the subscription; this is the DOM-level wiring.
         this.editor = Element.builder()

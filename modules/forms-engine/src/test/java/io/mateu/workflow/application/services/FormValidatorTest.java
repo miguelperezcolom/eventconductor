@@ -184,4 +184,45 @@ class FormValidatorTest {
         refuses(new Field("x", null, FieldDataType.string, FieldStereotype.regular, false, null));
         refuses(new Field("x", "X", null, FieldStereotype.regular, false, null));
     }
+
+    private static Field component(String id, Boolean answer, FieldDataType type, boolean required) {
+        return new Field(id, "Rating", type, null, required, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", null, null, null, Boolean.TRUE.equals(answer));
+    }
+
+    @Test
+    void badgesCardsAndRowsAreValid() {
+        accepts(element("b", "badge", "VIP", "success", null, null, null),
+                new Field("c", "Booking", null, null, false, "Subtitle", List.of(), null, false,
+                        "card", "**Body**", null, null, null, null, null),
+                field("first").withRow("names"), field("last").withRow("names"),
+                element("img", "image", null, null, null, null, "/maps/${room}.png"));
+    }
+
+    @Test
+    void aBadgeNeedsItsTextACardItsTitleAndARowAPlainName() {
+        refuses(element("b", "badge", null, null, null, null, null));
+        refuses(new Field("c", null, null, null, false, null, List.of(), null, false,
+                "card", "Body", null, null, null, null, null));
+        refuses(field("first").withRow("has space"));
+    }
+
+    @Test
+    void aComponentThatAnswersMayBeRequiredAndTyped() {
+        accepts(component("rating", true, FieldDataType.integer, true));
+        accepts(component("comment", true, null, false));
+    }
+
+    @Test
+    void aComponentThatDoesNotAnswerStillCannotBeRequired() {
+        refuses(component("rating", false, null, true));
+    }
+
+    @Test
+    void onlyAComponentAnswersAndItsIdIsAPlainName() {
+        refuses(new Field("h", null, null, null, false, null, List.of(), null, false,
+                "header", "Title", null, null, null, null, null, null, true));
+        refuses(component("rating-stars", true, FieldDataType.integer, false));
+        refuses(component("rating", true, FieldDataType.file, false));
+    }
 }

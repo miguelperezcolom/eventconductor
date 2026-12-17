@@ -159,7 +159,7 @@ public class TaskInboxController {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
     }
 
-    @ExceptionHandler({IllegalArgumentException.class, FormSubmission.IncompleteSubmissionException.class,
+    @ExceptionHandler({IllegalArgumentException.class, FormSubmission.IncompleteSubmissionException.class, FormSubmission.InvalidSubmissionException.class,
             FormSubmission.OversizedValueException.class})
     ProblemDetail onInvalid(RuntimeException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());

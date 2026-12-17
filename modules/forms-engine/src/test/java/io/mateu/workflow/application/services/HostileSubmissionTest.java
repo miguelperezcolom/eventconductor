@@ -3,6 +3,8 @@ package io.mateu.workflow.application.services;
 import io.mateu.uidl.data.FieldDataType;
 import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException;
+import io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException;
+import io.mateu.workflow.domain.FieldOption;
 import io.mateu.workflow.application.services.FormSubmission.OversizedValueException;
 import io.mateu.workflow.domain.Field;
 import io.mateu.workflow.domain.Form;
@@ -197,5 +199,40 @@ class HostileSubmissionTest {
                 new Value("intro", "overwritten"), new Value("amount", "100"));
 
         assertThat(result).containsExactly(new Value("amount", "100"));
+    }
+
+    private static Field component(String id, boolean answers, FieldDataType type, boolean required, List<FieldOption> options) {
+        return new Field(id, "Rating", type, null, required, null, options, null, false,
+                "component", null, null, null, "star-rating", null, null, null, answers);
+    }
+
+    /** A web component that answers is submitted like an input field: accepted, and required when it says so. */
+    @Test
+    void anAnsweringComponentsValueIsAcceptedAndCanBeRequired() {
+        var form = form(component("rating", true, FieldDataType.integer, true, List.of()));
+        assertThat(accepted(form, new Value("rating", "4"))).containsExactly(new Value("rating", "4"));
+        assertThatThrownBy(() -> accepted(form)).isInstanceOf(IncompleteSubmissionException.class);
+    }
+
+    /** One that does not answer is shown, never asked: its value is dropped like any display element's. */
+    @Test
+    void aComponentThatDoesNotAnswerHasItsValueDropped() {
+        var form = form(component("rating", false, null, false, List.of()), field("comment", false));
+        assertThat(accepted(form, new Value("rating", "4"), new Value("comment", "ok")))
+                .containsExactly(new Value("comment", "ok"));
+    }
+
+    /** What a component reports is held to its declaration: its data type, and one of its options. */
+    @Test
+    void anAnsweringComponentsValueMustMatchItsTypeAndOptions() {
+        assertThatThrownBy(() -> accepted(form(component("rating", true, FieldDataType.integer, false, List.of())),
+                new Value("rating", "five"))).isInstanceOf(InvalidSubmissionException.class);
+        assertThatThrownBy(() -> accepted(form(component("ok", true, FieldDataType.bool, false, List.of())),
+                new Value("ok", "maybe"))).isInstanceOf(InvalidSubmissionException.class);
+        var options = List.of(new FieldOption("low", "Low"), new FieldOption("high", "High"));
+        assertThat(accepted(form(component("level", true, FieldDataType.string, false, options)), new Value("level", "high")))
+                .containsExactly(new Value("level", "high"));
+        assertThatThrownBy(() -> accepted(form(component("level", true, FieldDataType.string, false, options)),
+                new Value("level", "root"))).isInstanceOf(InvalidSubmissionException.class);
     }
 }

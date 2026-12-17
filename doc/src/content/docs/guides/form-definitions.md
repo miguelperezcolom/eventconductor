@@ -84,7 +84,9 @@ fields:
 | `output` | boolean | `false` | Shown, not asked: displays the process variable of the same id, read-only, and is never submitted (see below). Cannot be combined with `required` |
 | `options` | array | — | The choices offered, for the stereotypes that pick from a list (see below) |
 | `optionsSource` | object | — | Where to fetch the choices from instead: a REST endpoint called as the form renders (see below). Mutually exclusive with `options` |
-| `element` | enum | — | Makes the entry a **display element** instead of an input field: `header`, `paragraph`, `markdown`, `quote`, `notice`, `divider`, `image`, `component` (see [Headers, notices and web components](#headers-notices-and-web-components-display-elements)). A display element needs no `label` or `dataType` |
+| `element` | enum | — | Makes the entry a **display element** instead of an input field: `header`, `paragraph`, `markdown`, `quote`, `notice`, `badge`, `card`, `divider`, `image`, `component` (see [Headers, notices and web components](#headers-notices-and-web-components-display-elements)). A display element needs no `label` or `dataType` |
+| `row` | string | — | Entries with the same `row`, one after another, are shown **side by side** (see [Side by side: `row`](#side-by-side-row)). Any entry may have one |
+| `answer` | boolean | `false` | For a `component` only: the web component **answers** like an input field (see [Web components that answer](#web-components-that-answer)) |
 
 Two properties, not one, decide a field: `dataType` is what the value is, `stereotype` is how it is
 asked for. A yes/no answer is `dataType: bool` whether it is drawn as a checkbox or as a toggle.
@@ -244,15 +246,25 @@ be `required` or an `output`. It still needs an `id`, unique within the form.
 | `markdown` | `text` | Markdown, sanitized |
 | `quote` | `text`, `description` (who said it) | A quotation |
 | `notice` | `text`, `theme` (`info` default, `success`, `warning`, `error`) | A callout |
+| `badge` | `text`, `theme` (as a notice's) | A short label, as a pill |
+| `card` | `label` (title), `description` (subtitle), `text` (body, Markdown) | A card |
 | `divider` | — | A horizontal rule |
 | `image` | `src` (relative to this server, or http(s)), `label` (alt text) | A picture |
-| `component` | `tag`, `attributes` | A web component the operator registered (below) |
+| `component` | `tag`, `attributes`, `answer` | A web component the operator registered (below) |
 
 **Process variables in the text.** `${name}` in a `text` (or in a component's attribute value) is
 replaced by the task's process variable of that name, empty when there is none. It is always shown
 **as text**: a variable never becomes markup, a script or an expression, whatever it contains — in a
 `markdown` element its value is escaped, so `<b>` in a guest's name reads as `<b>`. A variable that is
 still encrypted is not shown.
+
+**Process variables in an image's url.** `${name}` in an `image`'s `src` is replaced by the variable
+too, **URL-encoded** (so a `/` or a `?` in it cannot change the path or add a query), and the address
+it makes must then be relative to this server or `https://` — otherwise a warning is shown instead of
+the image. A variable can fill a part of the address, never decide which host the browser loads from
+(the browser would send the person's cookies and IP address there) nor downgrade it to plain http:
+`src: /maps/${room}.png` works, `src: ${pictureUrl}` does not. An address without a variable is used as
+written.
 
 ```yaml
 name: Booking approval
@@ -285,6 +297,38 @@ fields:
     required: true
 ```
 
+### Side by side: `row`
+
+Consecutive entries with the same `row` are laid out **side by side**, sharing the width equally and
+wrapping onto the next line when the screen is too narrow for them; every other entry takes a line of
+its own. Any entry may have one: input fields, outputs and display elements alike. Rows are about what
+is next to what, so they group **consecutive** entries only: an entry with another row (or none) in
+between starts a new one.
+
+```yaml
+name: Guest details
+fields:
+  - id: firstName
+    label: First name
+    dataType: string
+    row: name
+  - id: lastName
+    label: Last name
+    dataType: string
+    row: name
+  - id: vip
+    element: badge
+    text: VIP
+    theme: success
+    row: status
+  - id: stay
+    element: card
+    label: Stay ${bookingId}
+    description: ${checkIn} to ${checkOut}
+    text: "**Room** ${room} · ${guests} guests"
+    row: status
+```
+
 #### Web components and who decides what they load
 
 A `component` element shows a custom element (its `tag` must contain a hyphen) with the `attributes`
@@ -301,6 +345,51 @@ that is not registered (or a framework element, `mateu-*`) shows a warning in it
 schema refuses event-handler attributes (`on…`), `style`, and the attributes that load or run code
 (`import`, `src`, `srcset`, `href`, `srcdoc`, `formaction`, `action`, `is`, `slot`). So whoever may edit
 a form decides what a task page shows, but never what code it runs: that list is the operator's.
+
+#### Web components that answer
+
+A `component` with **`answer: true`** is a question, not a decoration: the custom element produces the
+answer, which is submitted under the entry's `id` and becomes the process variable of that name, like
+an input field's. It may have a `label` and a `description`, be `required`, declare a `dataType`
+(`string` by default; `integer`, `number`, `bool`, `date`, `time` or `dateTime`) and `options`. Its `id`
+must be a plain name (letters, digits and `_`).
+
+```yaml
+name: Stay feedback
+fields:
+  - id: rating
+    element: component
+    tag: star-rating
+    answer: true
+    label: How was the stay?
+    dataType: integer
+    required: true
+    attributes:
+      max: "5"
+  - id: comment
+    label: Anything to add?
+    dataType: string
+    stereotype: textarea
+```
+
+The contract with the element is two things:
+
+- it **receives** the current answer in its `value` attribute (the answer already saved, else the
+  process variable of the same id, else nothing), kept up to date as the answer changes;
+- it **reports** a new answer by dispatching a `value-changed` event whose `detail.value` is the value
+  (`detail` itself may be the value, a string, number or boolean).
+
+```js
+this.dispatchEvent(new CustomEvent("value-changed", { detail: { value: 4 }, bubbles: true, composed: true }));
+```
+
+The element only listens while the person may answer (they hold the open task); otherwise it gets a
+`readonly` attribute. What it reports is **checked on the server** like any submitted value — the
+element is code running in the browser, not a trusted source: a `required` one must have an answer, the
+value must be a valid `dataType` (an `integer` that reads `five` is refused) and, with `options`, one of
+them. The same rules apply when the task is completed over REST. The security model above does not
+change: the tag must be registered by the operator, and the attribute list is filtered the same way.
+On the *Tasks v2* page an answering component is shown read-only; it is answered on the task's own page.
 
 ## Loading form definitions
 
@@ -392,4 +481,6 @@ forms:
 
 ## Visual form editor
 
-The platform UI includes a **visual form editor** for building forms without writing the definition by hand: add and reorder fields, set their data type and stereotype, and — for the stereotypes that pick from a list — edit the value/label pairs of their choices, add display elements (headers, paragraphs, Markdown, quotes, notices, dividers, images, web components) from *Add element*, with a live preview that renders the form as the user will see it. Changes are persisted back as JSON definitions. Access it from the management UI under Form Definitions.
+The platform UI includes a **visual form editor** for building forms without writing the definition by hand: add and reorder fields, set their data type and stereotype, and — for the stereotypes that pick from a list — edit the value/label pairs of their choices, add display elements (headers, paragraphs, Markdown, quotes, notices, badges, cards, dividers, images, web components — including ones that answer) from *Add element*, put entries side by side with *Row*, with a live preview that renders the form as the user will see it. Changes are persisted back as JSON definitions as you make them.
+
+Open it from the management UI under **Form definitions**: a definition's detail has **Visual editor**, and the list has **New in visual editor**, which creates a form (with a heading, so it is valid from the first save) and opens it. A form imported from git or a directory is replaced by the next import of its file — the editor says so above the canvas: to keep a change to one, commit the form where its definition lives.
