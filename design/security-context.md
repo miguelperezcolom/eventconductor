@@ -1,6 +1,6 @@
 # Security context: who a process runs for, and how that reaches workers, HTTP calls and events
 
-Status: accepted (2026-12-17). Delivered in four phases, one pull request each (see the end).
+Status: accepted (2026-12-17). Delivered in four phases, one pull request each.
 
 ## The problem
 
@@ -88,45 +88,107 @@ point every task leaves through (the downstream publishers), from the process, s
 it.
 
 `TaskContext.initiator()` exposes it to handlers in `worker-embedded`, `worker-kafka` and the gRPC/HTTP
-workers, and `RemoteTask` carries it to `worker-remote`. Kafka workers and the embedded worker are inside
-the engine's trust boundary (the topics are trusted transport, as for every other field of the task).
+workers, and `RemoteTask` carries it to `worker-remote`. On its own the initiator
+is only as trustworthy as the transport. Phase 2 makes it verifiable on every transport.
 
 The process detail, REST (`initiator` on the process view) and MCP show it; the processes list filters by
 *started by* (the subject).
 
-### Phase 2: remote HTTP workers get a verifiable assertion
+### The two guarantees to workers
 
-An HTTP worker sits outside the engine's boundary: the task it leases could be read off the queue or
-replayed. With `workflow.security.context.worker-tokens.enabled`, the engine signs a short-lived JWT per
-dispatch: `iss` = the engine, `aud` = the worker's topic, `sub` = the initiator, its roles, scopes and
-allowed claims, `exp` minutes, `jti` = the task execution and attempt. The key is configured
-(`workflow.security.context.signing-key`, a PKCS#8 RSA/EC key) or generated at start (dev only: it changes
-on restart). The public keys are served at `/workflow/.well-known/jwks.json`.
+1. **A worker can verify that a task is legitimate**: the engine issued it, for this process, step and
+   input, recently, once. This holds on every transport, not only remote HTTP. An embedded worker is
+   trusted by construction but gets the same API. Anyone who can write to the tasks topic on Kafka
+   could inject a task. A remote HTTP or gRPC task crosses a network.
+2. **A worker can get a token for the initiator** to call another service from its own code, not only
+   through the built-in `HTTP_CALL`. The token is minted for that audience, short-lived, and never persisted.
 
-`worker-remote` verifies it (signature against the JWKS, `iss`, `aud`, `exp`) and exposes the verified
-identity as `TaskContext.initiator()`; an unverifiable token is refused, not ignored. Off by default.
+### Phase 2: engine-signed task assertions (guarantee 1)
 
-### Phase 3: HTTP_CALL on behalf of the initiator
+With `workflow.security.task-assertions.enabled`, every `TaskExecutionRequested` carries an `assertion`.
+It is a compact JWS the engine signs at dispatch:
 
-A new auth type, `on-behalf-of`, for a connection's auth profile:
+| Claim | Value |
+|---|---|
+| `iss` | the engine's issuer (`workflow.security.task-assertions.issuer`) |
+| `aud` | the task's topic (the worker pool it was dispatched to) |
+| `sub` | the initiator's subject (absent when the process has none) |
+| `ec_init` | the initiator: type, roles, scopes, allowed claims |
+| `ec_task` | task execution id, process id, step id, workflow definition id, task id, attempt |
+| `ec_in` | SHA-256 over the task's variables (canonical: sorted by name), as base64url |
+| `iat`, `exp` | now, now + `ttl` (default 10 minutes) |
+| `jti` | task execution id + attempt: one per dispatch |
+
+Keys:
+
+- **Configured:** `workflow.security.task-assertions.keys`, PKCS#8 PEM, RSA or EC, each with a `kid`.
+  The first key signs. Every listed key is published, so a rotation is: add the new key second, then
+  move it first, then drop the old one once its tasks have expired.
+- **Generated:** an EC P-256 key generated at start when none is configured. This is for development:
+  it changes on restart, and with several engine replicas each replica has its own key.
+
+The public keys are served at `/workflow/.well-known/jwks.json`, without authentication: they are public keys.
+
+The verifier is `TaskAssertionVerifier` in `worker-api`. `worker-kafka`, `worker-remote` and
+`worker-embedded` use it through the shared `TaskDispatcher`. It is configured per worker with
+`workflow.worker.task-assertions.mode`:
+
+- **`off`** (default): the assertion is not checked.
+- **`warn`**: the worker logs a task that fails verification and runs it anyway.
+- **`enforce`**: the worker refuses a task that is unsigned, badly signed, expired, replayed (a `jti` seen
+  before within its lifetime, in an in-memory window), or whose claims do not match it (different ids,
+  attempt or input digest, or an `aud` that is not the topic it arrived on). The handler never runs. The
+  task fails as non-retryable with `TASK_ASSERTION_INVALID: <reason>`, so the operator sees an incident
+  rather than a silent drop.
+
+The worker reads the keys from `workflow.worker.task-assertions.jwks-uri` (cached, and refreshed on an
+unknown `kid`), or from static PEM keys. A verified task's initiator is the one `TaskContext.initiator()`
+returns.
+
+The re-signed copy is made at the single point every task leaves through (the downstream publishers,
+and the lease of an HTTP or gRPC task, so the expiry counts from the hand-over and a redelivery gets a
+fresh one). Sealed sensitive variables are hashed sealed, as the worker receives them.
+
+### Phase 3: a token for the initiator (guarantee 2)
+
+`TaskContext.tokenFor(audience[, scopes])` returns an access token for the initiator, for that audience.
+It uses OAuth 2.0 Token Exchange (RFC 8693):
+
+- `grant_type`: `urn:ietf:params:oauth:grant-type:token-exchange`
+- `subject_token`: the task's engine-signed assertion
+- `subject_token_type`: `urn:ietf:params:oauth:token-type:jwt`
+- `audience`, `scope`: as asked
+- The worker authenticates with its own client credentials (`workflow.worker.token-exchange.client-id`
+  and `client-secret`). The token records that the engine-issued subject is acting through that worker.
+
+The IdP must trust the engine as an issuer of subject tokens: in Keycloak, an identity provider of type
+"JSON Web Key Set" pointing at the engine's JWKS, plus token-exchange permission for the worker's client.
+The guide documents the setup.
+
+The token is cached in memory per (subject, audience, scopes) until shortly before it expires, and is
+never persisted or logged. A task without a `user` initiator is refused with
+`TokenUnavailableException(NO_USER_INITIATOR)`, so code cannot silently fall back to its own identity.
+
+**Engine-mediated mode** (`workflow.worker.token-exchange.mode=engine`) is for setups where only the
+engine is a client of the IdP. The worker calls the engine instead:
+`POST /workflow/api/worker/token-exchange`, with the task's assertion and the audience. The engine checks
+the assertion and performs the exchange with its own credentials. The engine refuses audiences outside
+`workflow.security.token-exchange.allowed-audiences`.
+
+`HTTP_CALL` gets the same exchanger as an auth type for a connection's profile:
 
 ```yaml
 workflow.http.auth.payments-obo:
   type: on-behalf-of
-  token-uri: https://idp.example/oauth2/token
+  token-uri: https://idp.example/realms/acme/protocol/openid-connect/token
   client-id: eventconductor
-  client-secret: ${PAYMENTS_CLIENT_SECRET}
+  client-secret: ${secret:PAYMENTS_CLIENT_SECRET}
   audience: payments-api
   scope: payments.write
 ```
 
-At call time the worker performs an OAuth 2.0 Token Exchange (RFC 8693): `grant_type=…token-exchange`,
-`subject_token` = an assertion of the initiator signed by the engine (phase 2's key; the IdP trusts the
-engine's JWKS) or, where the IdP supports it, the configured subject-token type; the client authenticates
-as the engine (the actor). The result is a token for that audience, for that user, for minutes. It is
-cached per (subject, audience) until it expires and **never persisted**. Bound to hosts like every other
-credential (2.28). A process without a `user` initiator is refused with the non-retryable
-`HTTP_NO_INITIATOR`: a call on behalf of nobody must not silently fall back to the platform's identity.
+The profile is bound to hosts like every other credential (2.28). A process without a `user` initiator
+is refused with the non-retryable `HTTP_NO_INITIATOR`.
 
 ### Phase 4: events
 
@@ -145,9 +207,8 @@ From a trusted source, a trigger starts its process with that identity as initia
 |---|---|---|
 | Caller → engine | the caller's token or login | verified by Spring Security or a gateway (`trust-forwarded-token` only behind one); never stored |
 | Engine → its database | the initiator (identity, roles, scopes, allowed claims) | no secret; still authorization data: allow-list the claims, protect the database |
-| Engine → Kafka/embedded worker | the initiator on the task | trusted transport (broker ACLs), as for the variables |
-| Engine → HTTP worker | the initiator plus a signed, short-lived assertion | signature, audience, expiry; the worker verifies against the JWKS |
-| Worker → downstream service | a token-exchange token for that audience | minted at call time, cached in memory only, bound to hosts |
+| Engine → any worker (embedded, Kafka, HTTP, gRPC) | the task, its initiator and a signed, short-lived assertion over both | signature, audience (topic), expiry, replay window and input digest. With `enforce`, a forged or replayed task is refused before the handler runs |
+| Worker → IdP → downstream service | the assertion as `subject_token`; a token for that audience back | minted at call time, cached in memory only. The IdP decides which audiences each worker may get |
 | Engine → event consumers | `authcontext` | informational for consumers; believed by EventConductor triggers only from trusted sources |
 
 ## Versioning
@@ -164,6 +225,12 @@ From a trusted source, a trigger starts its process with that identity as initia
 - No revocation: the initiator is a snapshot (by design, see above).
 - The claims allow-list is the operator's: a claim listed is stored on every process.
 - Event identities are as trustworthy as the configured sources and the broker ACLs behind them.
-- The engine's signing key is a high-value secret: whoever holds it can impersonate any initiator to
-  HTTP workers and, through token exchange, to downstream services. Keep it in a secret store and rotate
-  it (the JWKS can serve the previous key during a rotation).
+- The engine's signing key is a high-value secret. Whoever holds it can forge tasks and impersonate any
+  initiator to workers and, through token exchange, to downstream services. Keep it in a secret store and
+  rotate it (the JWKS serves the previous key during a rotation).
+- Task verification is per worker and off by default. A worker left on `off` or `warn` still runs an
+  injected task.
+- The replay window is in memory and per worker process. Two replicas of a worker can each accept the
+  same task once, which is the same at-least-once delivery the engine already tolerates.
+- Generated keys are per replica. Several engine replicas need configured keys, or workers will see
+  unknown `kid`s.

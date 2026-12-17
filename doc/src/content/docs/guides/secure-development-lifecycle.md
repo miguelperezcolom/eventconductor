@@ -109,13 +109,16 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 Design: [`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md).
 The engine never stores, queues or forwards a caller's token. It keeps the caller's *identity* (the
 initiator: subject, roles, scopes and the claims `workflow.security.context.claims` allows) and hands
-that to workers, HTTP calls and events. It lands in four steps after 2.52 (initiator and workers, signed
-assertions for HTTP workers, `on-behalf-of`, event `authcontext`); the CHANGELOG says which part a release carries.
+that to workers, HTTP calls and events. Workers get two guarantees: they can verify that a task is legitimate, and they can get a token for the
+initiator. It lands in four steps after 2.52 (initiator and workers; signed
+task assertions every worker can verify; tokens for the initiator from worker code and `HTTP_CALL`; event
+`authcontext`); the CHANGELOG says which part a release carries.
 
 | | Threat | Mitigation | Open |
 |---|---|---|---|
 | I | A user's bearer token leaks from the database, the outbox, Kafka or a worker queue | Tokens are never persisted or queued: only the initiator snapshot is, with claims opt-in one by one | The initiator is authorization data: protect the database like the rest of the state |
-| S | A worker or downstream service is told it works for someone it does not | Kafka and embedded workers read the initiator over trusted transport; HTTP workers verify a short-lived assertion signed by the engine (JWKS at `/workflow/.well-known/jwks.json`) | Whoever holds the engine's signing key can impersonate any initiator: keep it in a secret store and rotate it |
+| S/T | A forged or replayed task reaches a worker (anyone with write access to the tasks topic, or a network attacker) | Every task carries a JWS the engine signs over its ids, initiator, input digest and expiry (JWKS at `/workflow/.well-known/jwks.json`). Workers verify it on every transport. In `enforce` mode they refuse unsigned, expired, replayed or mismatched tasks (`TASK_ASSERTION_INVALID`, non-retryable) | Verification is per worker and off by default. Whoever holds the signing key can forge tasks: keep it in a secret store and rotate it |
+| E | Worker code calls another service with its own broad credentials instead of the user's | `TaskContext.tokenFor(audience)`: an RFC 8693 token exchange with the engine's assertion as subject token, cached in memory only, refused without a user initiator. An engine-mediated mode exists for setups where only the engine is an IdP client | The IdP must trust the engine as an issuer: its token-exchange policy is the real boundary |
 | E | An `HTTP_CALL` runs with the platform's credentials where the user's own authority was meant | `auth: on-behalf-of` exchanges an engine assertion for a token for that audience and user (RFC 8693), cached in memory only, bound to hosts; refused (`HTTP_NO_INITIATOR`) for a process with no user initiator | The IdP's token-exchange policy decides which audiences the engine may obtain |
 | S | A produced event claims an identity it does not have and starts a process as that user | `authcontext` on inbound events is believed only from `workflow.events.trusted-authcontext-sources`; otherwise the process runs as `system` | As trustworthy as those sources and the broker ACLs behind them |
 | R | Nobody can tell who started a process or completed a step | Initiator on the process (REST, MCP, console, "started by" filter); the person who completed a human task on its step; operators in `OperatorAudit` | — |
