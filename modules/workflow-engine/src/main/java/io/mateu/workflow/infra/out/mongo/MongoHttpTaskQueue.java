@@ -39,7 +39,8 @@ public class MongoHttpTaskQueue implements HttpTaskQueue {
 
     private static Document document(HttpTask task) {
         return new Document("_id", task.id())
-                .append(MongoDocuments.JSON, MongoDocuments.toJson(task))
+                // Who the process runs for is not queued, as in the JDBC queue: HttpTaskService fills it in on lease.
+                .append(MongoDocuments.JSON, MongoDocuments.toJson(task.withInitiator(null)))
                 .append("rev", UUID.randomUUID().toString())
                 .append("topic", task.topic())
                 .append("priority", task.priority())
