@@ -44,6 +44,10 @@ final class ProcessListingJpql {
             text.append(" and lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey");
             params.put("businessKey", "%" + businessKey.toLowerCase() + "%");
         }
+        if (filter.normalisedStartedBy() != null) {
+            text.append(" and p.initiatingActor = :startedBy");
+            params.put("startedBy", filter.normalisedStartedBy());
+        }
         if (filter.workflowDefinitionId() != null) {
             text.append(" and p.workflowDefinitionId = :definitionId");
             params.put("definitionId", filter.workflowDefinitionId());

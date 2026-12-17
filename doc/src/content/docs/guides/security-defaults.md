@@ -68,6 +68,44 @@ Set it only behind a gateway that verifies every token. Where nothing does, the 
 typed: on a laptop it lets a script act as "a manager" without a login server (the workshop and the series app
 do exactly that, and say so), and nowhere else.
 
+## Who a process runs for: the initiator
+
+Every process records its **initiator**: the identity of whoever started it, taken from the caller the engine
+identified when the process was created. It is an identity, **never a token**. The engine does not store, queue
+or forward a caller's bearer token anywhere: a token expires long before a process that waits a day, and a
+stored token is a credential anyone who reads the database could replay.
+
+| Field | What it holds |
+|---|---|
+| `type` | `user` (a caller identified at the door), `system` (the engine itself: a cron start) or `service` (a machine identity the engine verified) |
+| `subject` | the caller's id (`workflow.security.claims.subject`); `system` for the engine |
+| `roles`, `scopes` | what the caller held when the process was created |
+| `claims` | only the claims `workflow.security.context.claims` names (default: none) |
+
+- Sub-processes, CONTINUE_AS_NEW runs and test runs inherit their origin's initiator, so a child runs for
+  the same person. A cron start runs as `system`. A caller nobody identified (the laptop's
+  `allow-anonymous`) leaves no initiator.
+- Every task the engine dispatches carries it. A handler reads it as `TaskContext.initiator()` on every
+  transport: embedded, Kafka, HTTP and gRPC workers.
+- REST (`initiator` on `GET /workflow/api/processes/{id}`), MCP (`getProcessDetails`) and the console
+  (*Started by*) show it. The listings filter by it (`startedBy`).
+- The step a person completed records them as its `actor` (`user:<subject>`, a human task). Operators'
+  manual operations stay in the process log (`OperatorAudit`).
+
+Claims are opt-in one by one, for example `workflow.security.context.claims=tenant,department`. Whatever is
+listed is stored on every process and sent to every worker, so leave out anything you would not put in a log
+line. The claims not listed are dropped when the caller is identified, before a creation request reaches a
+topic or the outbox.
+
+The initiator is a snapshot: a role the person loses later does not change processes already running. A step
+that must re-check authority is a human task whose form has `requiredRoles`.
+
+An initiator is only as trustworthy as the channel the process was started from. A REST call the engine
+authenticated is solid. A creation request on a Kafka topic is as good as the broker ACLs on that topic.
+Signed inbound messages, verifiable task assertions for workers and tokens for the initiator are designed in
+[`design/security-context.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/security-context.md)
+and arrive in the next releases.
+
 ## Definitions cannot pick their own secrets
 
 A definition is written by whoever can write a definition; the credentials belong to the operator.

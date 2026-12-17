@@ -36,7 +36,28 @@ public record TaskExecutionRequested(
         String invocationId,
         /** The namespace of the process the task belongs to, or null for none: a human task is listed and seen by it. */
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String namespace) implements DomainEvent {
+        String namespace,
+        /**
+         * Who the process runs for (see {@link io.mateu.workflow.security.Initiator}): stamped on every task the
+         * engine dispatches, from the process. Null, and left off the wire, for a process with none — one created
+         * before initiators were kept, or by a caller nobody identified. An identity, never a token.
+         */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        io.mateu.workflow.security.Initiator initiator) implements DomainEvent {
+
+    /** The shape before initiators: none. */
+    public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
+                                  String stepId, String taskId, List<Variable> variables, Integer attempt,
+                                  Integer priority, String invocationId, String namespace) {
+        this(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables, attempt, priority,
+                invocationId, namespace, null);
+    }
+
+    /** This task, run for {@code initiator}. */
+    public TaskExecutionRequested withInitiator(io.mateu.workflow.security.Initiator initiator) {
+        return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
+                attempt, priority, invocationId, namespace, initiator);
+    }
 
     /** The shape before namespaces: none. */
     public TaskExecutionRequested(String taskExecutionId, String processId, String workflowDefinitionId,
@@ -49,7 +70,7 @@ public record TaskExecutionRequested(
     /** This task in {@code namespace}. */
     public TaskExecutionRequested withNamespace(String namespace) {
         return new TaskExecutionRequested(taskExecutionId, processId, workflowDefinitionId, stepId, taskId, variables,
-                attempt, priority, invocationId, namespace);
+                attempt, priority, invocationId, namespace, initiator);
     }
 
     /** The shape before the attempt was carried: a task with no attempt is answered unchecked. */

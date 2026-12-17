@@ -46,7 +46,8 @@ public class CompleteTaskUseCase {
      * ignores a status update for a step that already reached a terminal state.
      */
     public void handle(CompleteTaskCommand command) {
-        complete(command, formExecutionRepository.findById(command.taskId()).orElseThrow());
+        var task = formExecutionRepository.findById(command.taskId()).orElseThrow();
+        complete(command, task, task.userId());
     }
 
     /**
@@ -63,10 +64,15 @@ public class CompleteTaskUseCase {
                     + " is completed by whoever holds it" + (task.isAssigned() ? " (" + task.userId() + ")" : "; claim it first"),
                     false);
         }
-        complete(command, task);
+        complete(command, task, caller == null || caller.subject() == null ? task.userId() : caller.subject());
     }
 
-    private void complete(CompleteTaskCommand command, FormExecution open) {
+    /** The {@code actor} a completion names on the engine's step: the person who submitted it. */
+    static String actorOf(String subject) {
+        return subject == null || subject.isBlank() ? null : "user:" + subject;
+    }
+
+    private void complete(CompleteTaskCommand command, FormExecution open, String completedBy) {
 
         // A task is completed once. Re-submitting one that is already closed used to overwrite the
         // values it was completed with and send the engine a second reply — harmless to the engine,
@@ -102,7 +108,7 @@ public class CompleteTaskUseCase {
                 execution.stepExecutionId(),
                 TaskStatus.COMPLETED,
                 execution.values().stream().map(v -> new Variable(v.name(), v.value())).toList(),
-                execution.processId()));
+                execution.processId()).withActor(actorOf(completedBy)));
 
         formExecutionRepository.save(execution);
 

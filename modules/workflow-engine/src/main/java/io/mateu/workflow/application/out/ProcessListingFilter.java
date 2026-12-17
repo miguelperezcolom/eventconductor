@@ -53,7 +53,33 @@ public record ProcessListingFilter(
          * over PROCESS starts one per item, business key {@code parent:<step execution>}), which the
          * console lists under their parent rather than beside it. False lists every process.
          */
-        boolean topLevelOnly) {
+        boolean topLevelOnly,
+        /**
+         * Only processes started by this subject (their initiator's, the {@code initiatingActor} column): an exact
+         * match. Sub-processes count as started by whoever started their parent. Null or blank narrows nothing.
+         */
+        String startedBy) {
+
+    /** The shape before the started-by filter: anyone's. */
+    public ProcessListingFilter(String searchText, boolean onlyErrors, String workflowDefinitionId,
+                                Set<ProcessStatus> status, LocalDateTime createdFrom, LocalDateTime createdTo,
+                                String businessKey, Set<String> workflowDefinitionIds,
+                                java.util.List<io.mateu.workflow.search.SearchAttributeFilter> searchAttributes,
+                                boolean topLevelOnly) {
+        this(searchText, onlyErrors, workflowDefinitionId, status, createdFrom, createdTo, businessKey,
+                workflowDefinitionIds, searchAttributes, topLevelOnly, null);
+    }
+
+    /** A copy that lists only the processes {@code subject} started (null: anyone's). */
+    public ProcessListingFilter withStartedBy(String subject) {
+        return new ProcessListingFilter(searchText, onlyErrors, workflowDefinitionId, status, createdFrom, createdTo,
+                businessKey, workflowDefinitionIds, searchAttributes, topLevelOnly, subject);
+    }
+
+    /** Null and blank both mean "anyone's"; normalised here so no store has to decide. */
+    public String normalisedStartedBy() {
+        return startedBy == null || startedBy.isBlank() ? null : startedBy.strip();
+    }
 
     /** The listing with nothing but a text box and the errors toggle — what every caller had. */
     public static ProcessListingFilter of(String searchText, boolean onlyErrors) {
@@ -72,7 +98,7 @@ public record ProcessListingFilter(
     /** A copy that lists only top-level processes ({@code true}) or every process ({@code false}). */
     public ProcessListingFilter withTopLevelOnly(boolean topLevelOnly) {
         return new ProcessListingFilter(searchText, onlyErrors, workflowDefinitionId, status, createdFrom, createdTo,
-                businessKey, workflowDefinitionIds, searchAttributes, topLevelOnly);
+                businessKey, workflowDefinitionIds, searchAttributes, topLevelOnly, startedBy);
     }
 
     /** The shape before search attributes; null narrows nothing. */
@@ -86,7 +112,7 @@ public record ProcessListingFilter(
     /** A copy narrowed by these search-attribute conditions as well (replacing any it had). */
     public ProcessListingFilter withSearchAttributes(java.util.List<io.mateu.workflow.search.SearchAttributeFilter> conditions) {
         return new ProcessListingFilter(searchText, onlyErrors, workflowDefinitionId, status, createdFrom, createdTo,
-                businessKey, workflowDefinitionIds, conditions, topLevelOnly);
+                businessKey, workflowDefinitionIds, conditions, topLevelOnly, startedBy);
     }
 
     /** The shape every caller had before a definition-set (tag) filter existed; null narrows nothing. */
@@ -126,7 +152,7 @@ public record ProcessListingFilter(
     public boolean hasNarrowingBeyondTextAndAttributes() {
         return workflowDefinitionId != null || (status != null && !status.isEmpty())
                 || createdFrom != null || createdTo != null || normalisedBusinessKey() != null
-                || normalisedDefinitionIds() != null;
+                || normalisedDefinitionIds() != null || normalisedStartedBy() != null;
     }
 
     /** Null and empty both mean "no attribute filter"; normalised here so no store has to decide. */

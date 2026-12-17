@@ -74,6 +74,15 @@ public class ProcessDBRepository implements ProcessRepository {
     }
 
     @Override
+    public Optional<io.mateu.workflow.security.Initiator> findInitiator(String processId) {
+        var rows = processEntityRepository.findInitiatorJson(processId);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return Optional.ofNullable(io.mateu.workflow.security.Initiator.fromJson((String) rows.get(0)[1]));
+    }
+
+    @Override
     public ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
         var found = processEntityRepository.findDirectChildren(parentProcessId, stepId, PageRequest.of(page, size));
         return new ChildrenPage(found.getContent().stream().map(this::map).toList(), page, size, found.getTotalElements());
@@ -120,7 +129,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getContinuedAsProcessId(),
                 entity.getBusinessKey() == null && entity.getReleasedBusinessKey() != null,
                 entity.getInitiatingActor(), entity.isTestRun(), entity.getTestRunRequestDigest(),
-                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables()
+                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables(),
+                io.mateu.workflow.security.Initiator.fromJson(entity.getInitiatorJson())
         );
         // Registered, so its step executions and events find the process's policy without loading it again.
         protection().policies().of(process);
@@ -205,7 +215,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 process.getContinuedAsProcessId(),
                 released ? businessKey : null,
                 process.getInitiatingActor(), process.isTestRun(), process.getTestRunRequestDigest(),
-                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables()
+                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables(),
+                io.mateu.workflow.security.Initiator.toJson(process.getInitiator())
         ));
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
@@ -383,7 +394,7 @@ public class ProcessDBRepository implements ProcessRepository {
             io.mateu.workflow.application.out.ProcessListingFilter filter, int page, int size) {
         // The fixed query has a slot per field it was written with; attribute conditions and the
         // top-level toggle are answered by the query built per filter, with the same conditions.
-        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly()) {
+        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly() || filter.normalisedStartedBy() != null) {
             return searchWithAttributes(filter, page, size);
         }
         var searchText = filter.normalisedSearchText();

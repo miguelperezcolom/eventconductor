@@ -59,7 +59,7 @@ public class SimpleProcessCrudAdapter  {
             if (ids != filter.workflowDefinitionIds()) {
                 filter = new io.mateu.workflow.application.out.ProcessListingFilter(filter.searchText(), filter.onlyErrors(),
                         filter.workflowDefinitionId(), filter.status(), filter.createdFrom(), filter.createdTo(),
-                        filter.businessKey(), ids, filter.searchAttributes(), filter.topLevelOnly());
+                        filter.businessKey(), ids, filter.searchAttributes(), filter.topLevelOnly(), filter.startedBy());
             }
         }
         // Where the page comes from — the process index when it is on and can answer, this shard's
@@ -104,7 +104,8 @@ public class SimpleProcessCrudAdapter  {
                     blankToNull(filters.businessKey()),
                     definitionsTagged(blankToNull(filters.tag())),
                     io.mateu.workflow.search.SearchQuery.parse(filters.attributes()),
-                    !Boolean.TRUE.equals(filters.includeChildren()));
+                    !Boolean.TRUE.equals(filters.includeChildren()))
+                    .withStartedBy(blankToNull(filters.startedBy()));
         }
         return new io.mateu.workflow.application.out.ProcessListingFilter(
                 searchText,
@@ -116,7 +117,8 @@ public class SimpleProcessCrudAdapter  {
                 blankToNull(stateString(httpRequest, "businessKey")),
                 definitionsTagged(blankToNull(stateString(httpRequest, "tag"))),
                 io.mateu.workflow.search.SearchQuery.parse(stateString(httpRequest, "attributes")),
-                !stateFlag(httpRequest, "includeChildren"));
+                !stateFlag(httpRequest, "includeChildren"))
+                .withStartedBy(blankToNull(stateString(httpRequest, "startedBy")));
     }
 
     /**

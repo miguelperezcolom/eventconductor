@@ -223,6 +223,27 @@ public class StepExecutionEntity {
     @Column(columnDefinition = "TEXT")
     String itemLabel;
 
+    /** The person who did the step ({@code user:<subject>}, a human task), for audit (V67); null otherwise. */
+    @Column(length = 255)
+    String actor;
+
+    /** Source compatibility for the constructor shape before {@code actor}. */
+    public StepExecutionEntity(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, String stepType, String variables, String status, String workerId, long order,
+            LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount, LocalDateTime deadlineAt,
+            String awaitingMessageName, String awaitingCorrelationKey, String lockName, String lockKey,
+            Integer version, String injectedByStepExecutionId, String invocationId, String agentRequest,
+            String agentHoldReason, Long lastAgentStateSequence, boolean failureNonRetryable,
+            Integer dispatchCount, Integer iteration, Boolean superseded, String loopDecision,
+            String parentExecutionId, Integer itemIndex, String scopeJson, String outputJson, String itemLabel) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, stepType, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName,
+                awaitingCorrelationKey, lockName, lockKey, version, injectedByStepExecutionId, invocationId,
+                agentRequest, agentHoldReason, lastAgentStateSequence, failureNonRetryable, dispatchCount,
+                iteration, superseded, loopDecision, parentExecutionId, itemIndex, scopeJson, outputJson, itemLabel,
+                null);
+    }
+
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
     public StepExecutionEntity(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, String stepType, String variables, String status, String workerId, long order,

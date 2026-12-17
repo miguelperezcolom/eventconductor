@@ -33,7 +33,28 @@ public record TaskStatusChanged(String taskExecutionId, TaskStatus status, List<
                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                                 Long stateSequence,
                                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                                String workerId) implements DomainEvent {
+                                String workerId,
+                                /**
+                                 * Who did the work, when that is a person rather than a worker: {@code user:<subject>}
+                                 * for whoever completed a human task. Recorded on the step for audit. Null, and left
+                                 * off the wire, for every report a worker sends.
+                                 */
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String actor) implements DomainEvent {
+
+    /** The shape before the acting person was named: none. */
+    public TaskStatusChanged(String taskExecutionId, TaskStatus status, List<Variable> variables,
+                             String processId, boolean nonRetryable, Integer attempt, String invocationId,
+                             boolean reviewResolved, Long stateSequence, String workerId) {
+        this(taskExecutionId, status, variables, processId, nonRetryable, attempt, invocationId, reviewResolved,
+                stateSequence, workerId, null);
+    }
+
+    /** This report, naming the person who did the work. */
+    public TaskStatusChanged withActor(String actor) {
+        return new TaskStatusChanged(taskExecutionId, status, variables, processId, nonRetryable, attempt, invocationId,
+                reviewResolved, stateSequence, workerId, actor);
+    }
 
     /** The shape before the worker was named (2.49): no holder recorded. */
     public TaskStatusChanged(String taskExecutionId, TaskStatus status, List<Variable> variables,

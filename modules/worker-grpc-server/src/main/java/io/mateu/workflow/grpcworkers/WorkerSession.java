@@ -459,7 +459,8 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                 .setVariablesJson(json)
                 .setDelivery(task.deliveries())
                 .setLeaseToken(nn(task.leaseToken()))
-                .setDeadline(instant(task.leaseUntil()));
+                .setDeadline(instant(task.leaseUntil()))
+                .setInitiatorJson(nn(io.mateu.workflow.security.Initiator.toJson(task.initiator())));
         if (task.attempt() != null) {
             builder.setAttempt(task.attempt());
         }

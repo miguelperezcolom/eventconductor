@@ -205,6 +205,9 @@ public class ProcessRestController {
             @Parameter(description = "Created at or before: an ISO date-time, or a date (its last moment).") @RequestParam(value = "to", required = false) String to,
             @Parameter(description = "Business key contains this (case-insensitive).") @RequestParam(value = "businessKey", required = false) String businessKey,
             @Parameter(description = "Name or business key contains this (case-insensitive).") @RequestParam(value = "q", required = false) String q,
+            @Parameter(description = "Only processes started by this subject (exact; the initiator's subject). A"
+                    + " sub-process counts as started by whoever started its parent.")
+            @RequestParam(value = "startedBy", required = false) String startedBy,
             @Parameter(description = "Search-attribute conditions joined by AND: customerId = \"C-9\" AND amount > 100"
                     + " (operators =, >, >=, <, <=). ANDed with every attr.<name> parameter.")
             @RequestParam(value = "query", required = false) String query,
@@ -225,9 +228,11 @@ public class ProcessRestController {
         InputLimits.checkIdentifier(namespace, "namespace");
         InputLimits.checkIdentifier(businessKey, "businessKey");
         InputLimits.checkIdentifier(q, "q");
+        InputLimits.checkIdentifier(startedBy, "startedBy");
         var filter = new ProcessListingFilter(blankToNull(q), false, blankToNull(definitionId), statuses(status),
                 moment(from, "from", false), moment(to, "to", true), blankToNull(businessKey),
-                processes.definitionsTagged(blankToNull(tag)), attributeFilters(parameters, query));
+                processes.definitionsTagged(blankToNull(tag)), attributeFilters(parameters, query))
+                .withStartedBy(blankToNull(startedBy));
         return ProcessPage.of(processes.list(filter, page, size, caller(), blankToNull(namespace)));
     }
 

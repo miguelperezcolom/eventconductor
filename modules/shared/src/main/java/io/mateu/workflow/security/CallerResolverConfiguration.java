@@ -39,6 +39,7 @@ public class CallerResolverConfiguration {
      * @param subjectClaims       claims to read the caller's id from, first match wins
      * @param scopeClaims         claims holding granted scopes; delimited string or array
      * @param roleClaims          claims holding granted roles; dotted names reach into nested objects
+     * @param contextClaims       the claims a caller keeps (for the process's initiator); empty by default
      */
     @Bean
     @ConditionalOnMissingBean(CallerResolver.class)
@@ -46,7 +47,8 @@ public class CallerResolverConfiguration {
             @Value("${workflow.security.trust-forwarded-token:false}") boolean trustForwardedToken,
             @Value("${workflow.security.claims.subject:preferred_username,sub}") List<String> subjectClaims,
             @Value("${workflow.security.claims.scopes:scope,scp}") List<String> scopeClaims,
-            @Value("${workflow.security.claims.roles:realm_access.roles,roles}") List<String> roleClaims) {
+            @Value("${workflow.security.claims.roles:realm_access.roles,roles}") List<String> roleClaims,
+            @Value("${workflow.security.context.claims:}") List<String> contextClaims) {
 
         var classLoader = CallerResolverConfiguration.class.getClassLoader();
         var ordered = new ArrayList<CallerResolver>();
@@ -57,6 +59,6 @@ public class CallerResolverConfiguration {
         if (trustForwardedToken && ClassUtils.isPresent(REQUEST_CONTEXT_HOLDER, classLoader)) {
             ordered.add(new ForwardedTokenCallerResolver(subjectClaims, scopeClaims, roleClaims));
         }
-        return new CallerResolvers(ordered);
+        return new CallerResolvers(ordered, contextClaims);
     }
 }

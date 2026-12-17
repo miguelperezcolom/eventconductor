@@ -165,7 +165,7 @@ public class UpdateStepExecutionUseCase {
             }
             command = new UpdateStepExecutionCommand(command.stepId(), usage.variables(), command.log(),
                     command.status(), command.nonRetryable(), command.attempt(), command.invocationId(),
-                    command.reviewResolved(), command.stateSequence(), command.workerId());
+                    command.reviewResolved(), command.stateSequence(), command.workerId(), command.actor());
         }
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED && execution.getInvocationId() == null) return;
         if (execution.getInvocationId() != null && command.stateSequence() != null
@@ -259,7 +259,7 @@ public class UpdateStepExecutionUseCase {
                 command = new UpdateStepExecutionCommand(command.stepId(), command.variables(),
                         "Task reported variables " + names + " while running", command.status(), command.nonRetryable(),
                         command.attempt(), command.invocationId(), command.reviewResolved(), command.stateSequence(),
-                        command.workerId());
+                        command.workerId(), command.actor());
             }
         }
         if (command.status() == StepExecutionStatus.COMPLETED) {
@@ -338,6 +338,7 @@ public class UpdateStepExecutionUseCase {
             // Who holds the task now (an HTTP worker's activation names it; a redelivery replaces it).
             execution.assignWorker(command.workerId());
         }
+        execution.recordActor(command.actor());
         execution.updateStatus(command.status(), nonRetryable);
         // A failure with retries left is parked for its retry here, in the same transaction that
         // records it, so no reader ever sees it as a final ERROR in between (see AutoRetryService).

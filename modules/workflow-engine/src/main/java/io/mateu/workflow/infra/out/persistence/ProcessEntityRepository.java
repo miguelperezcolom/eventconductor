@@ -12,6 +12,10 @@ import java.util.Optional;
 
 public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, String> {
 
+    /** A process's id and initiator JSON alone: empty for an unknown process (see ProcessRepository#findInitiator). */
+    @Query("select p.id, p.initiatorJson from ProcessEntity p where p.id = :id")
+    java.util.List<Object[]> findInitiatorJson(@org.springframework.data.repository.query.Param("id") String id);
+
     @Query(value = """
             select child from ProcessEntity child, StepExecutionEntity parentStep
             where child.parentStepExecutionId = parentStep.id and parentStep.processId = :parentId

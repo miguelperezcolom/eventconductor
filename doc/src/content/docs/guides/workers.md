@@ -75,7 +75,7 @@ public class GreetHandler implements GreetV1Task {
 }
 ```
 
-Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries`. `TaskContext` gives you the ids, `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
+Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries`. `TaskContext` gives you the ids, `initiator()` (who the process runs for: subject, roles, scopes and allowed claims, or null; see [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator)), `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
 
 **Declaring a task obliges you to implement it**: if the handler bean is missing, the application fails to start with a message naming the interface — unless you opt out with `eventconductor.tasks.<id>.enabled=false`.
 

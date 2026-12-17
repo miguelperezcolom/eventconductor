@@ -174,8 +174,22 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         }
     }
 
+    /** Stamps every task with who its process runs for (see ProcessInitiators). Optional: absent, tasks go without. */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void initiators(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators) {
+        this.initiators = initiators;
+    }
+
+    private DomainEvent stamped(DomainEvent event) {
+        var found = initiators == null ? null : initiators.getIfAvailable();
+        return found == null ? event : found.stamp(event);
+    }
+
     @Override
     public void publish(DomainEvent event, String topic) {
+        event = stamped(event);
         // An HTTP worker is out of process: what it leases is sealed. The embedded executor below is this
         // JVM — the engine's own trust boundary — and gets the task in clear.
         if (HttpWorkerRouter.taken(httpWorkers, event, topic, protection::sealEvent)) {

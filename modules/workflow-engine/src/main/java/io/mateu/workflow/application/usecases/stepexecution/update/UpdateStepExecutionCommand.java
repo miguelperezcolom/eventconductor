@@ -25,8 +25,18 @@ public record UpdateStepExecutionCommand(
         String invocationId,
         boolean reviewResolved,
         Long stateSequence,
-        String workerId
+        String workerId,
+        /** The person who did the work ({@code user:<subject>}, a human task), recorded on the step; null otherwise. */
+        String actor
 ) {
+
+    /** The shape before the acting person was named. */
+    public UpdateStepExecutionCommand(String stepId, List<Variable> variables, String log, StepExecutionStatus status,
+                                      boolean nonRetryable, Integer attempt, String invocationId,
+                                      boolean reviewResolved, Long stateSequence, String workerId) {
+        this(stepId, variables, log, status, nonRetryable, attempt, invocationId, reviewResolved, stateSequence,
+                workerId, null);
+    }
 
     /** The shape before the worker was named (2.49). */
     public UpdateStepExecutionCommand(String stepId, List<Variable> variables, String log, StepExecutionStatus status,

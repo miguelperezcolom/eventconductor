@@ -37,7 +37,7 @@ public class TaskStatusChangedEventHandler implements DomainEventHandler<TaskSta
                 (e.variables() == null ? java.util.List.<io.mateu.workflow.dtos.Variable>of() : e.variables()).stream()
                         .map(variable -> new Variable(variable.name(), variable.value())).toList(),
                 runningOn(e), StepExecutionStatus.valueOf(e.status().name()), e.nonRetryable(), e.attempt(), e.invocationId(),
-                e.reviewResolved(), e.stateSequence(), e.workerId()));
+                e.reviewResolved(), e.stateSequence(), e.workerId(), e.actor()));
     }
 
     /** The log line of a RUNNING report that names its worker; nothing for any other (the use case says it). */

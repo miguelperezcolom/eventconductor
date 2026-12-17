@@ -36,8 +36,22 @@ public class KafkaDownstreamEventPublisher implements DownstreamEventPublisher {
         this.httpWorkers = httpWorkers;
     }
 
+    /** Stamps every task with who its process runs for (see ProcessInitiators). Optional: absent, tasks go without. */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void initiators(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators) {
+        this.initiators = initiators;
+    }
+
+    private DomainEvent stamped(DomainEvent event) {
+        var found = initiators == null ? null : initiators.getIfAvailable();
+        return found == null ? event : found.stamp(event);
+    }
+
     @Override
     public void publish(DomainEvent event, String topic) {
+        event = stamped(event);
         // Sealed once: a Kafka worker and an HTTP worker are outside the engine alike.
         event = VariableProtectionSupport.seal(protection, event);
         if (HttpWorkerRouter.taken(httpWorkers, event, topic)) {

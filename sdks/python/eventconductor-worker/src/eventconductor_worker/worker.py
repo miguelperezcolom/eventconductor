@@ -54,6 +54,9 @@ class Task:
     delivery: int
     lease_token: str
     deadline: Optional[str]
+    #: Who the process runs for, as the engine sent it: ``type``, ``subject``, ``roles``, ``scopes`` and the
+    #: allowed ``claims``; None when the process has none. An identity, never a token.
+    initiator: Optional[Dict[str, Any]] = None
     _cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
     _client: Optional[EngineClient] = field(default=None, repr=False)
 
@@ -71,6 +74,7 @@ class Task:
             delivery=int(data.get("delivery") or 1),
             lease_token=data.get("leaseToken") or "",
             deadline=data.get("deadline"),
+            initiator=dict(data["initiator"]) if isinstance(data.get("initiator"), Mapping) else None,
             _client=client,
         )
 

@@ -42,7 +42,10 @@ Answer `200`, possibly with no tasks when the wait ran out:
     "attempt": 1,                      // echo it on every reply
     "delivery": 1,                     // how many times it was handed out; > 1 = redelivered
     "leaseToken": "c0d3…",             // present it on heartbeats
-    "deadline": "2026-10-18T10:01:00Z" // when the lease expires
+    "deadline": "2026-10-18T10:01:00Z", // when the lease expires
+    "initiator": {                     // who the process runs for; absent when it has none
+      "type": "user", "subject": "ana", "roles": ["agent"], "scopes": [], "claims": {"tenant": "acme"}
+    }
 } ] }
 ```
 

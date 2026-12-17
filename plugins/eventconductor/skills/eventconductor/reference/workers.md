@@ -31,6 +31,7 @@ public class SendGreeting implements TaskHandler<SendGreeting.In, SendGreeting.O
             throw new TaskFailure("NO_NAME", "who should I greet?", false);   // business failure, final
         }
         // idempotency key: ctx.taskExecutionId() is stable across redeliveries and retries
+        // who the process runs for: ctx.initiator() (subject, roles, scopes, allowed claims), null when none
         return new Out(java.time.Instant.now().toString());
     }
 }

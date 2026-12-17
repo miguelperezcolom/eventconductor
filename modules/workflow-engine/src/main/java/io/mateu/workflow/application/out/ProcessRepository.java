@@ -79,6 +79,15 @@ public interface ProcessRepository extends CrudStore<Process> {
     }
 
     /** Every run that has had this business key, oldest first (2.33: a key may name a chain of runs). */
+    /**
+     * Who a process runs for: {@code Optional.of} its initiator, {@code Optional.empty()} for a process that has
+     * none, and null for a process this store does not hold. A store with a table answers it without loading the
+     * process (its definition JSON alone is several KB); this default loads it.
+     */
+    default java.util.Optional<io.mateu.workflow.security.Initiator> findInitiator(String processId) {
+        return findById(processId).map(process -> java.util.Optional.ofNullable(process.getInitiator())).orElse(null);
+    }
+
     default List<Process> findAllByBusinessKey(String businessKey) {
         if (businessKey == null) {
             return List.of();
@@ -294,6 +303,8 @@ public interface ProcessRepository extends CrudStore<Process> {
         var attributes = filter.normalisedSearchAttributes();
         return process -> (!filter.onlyErrors() || ProcessStatus.ERROR.equals(process.getStatus()))
                 && (!filter.topLevelOnly() || process.getParentStepExecutionId() == null)
+                && (filter.normalisedStartedBy() == null
+                        || filter.normalisedStartedBy().equals(process.getInitiatingActor()))
                 && (filter.status() == null || filter.status().isEmpty() || filter.status().contains(process.getStatus()))
                 && (filter.workflowDefinitionId() == null
                         || filter.workflowDefinitionId().equals(process.getWorkflowDefinitionId()))

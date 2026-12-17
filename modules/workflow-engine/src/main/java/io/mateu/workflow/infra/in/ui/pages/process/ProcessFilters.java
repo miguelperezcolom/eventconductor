@@ -31,6 +31,7 @@ import java.util.Set;
  * @param createdFrom          inclusive; either end may be left open
  * @param createdTo            inclusive
  * @param attributes           search-attribute conditions, in the query language ({@code SearchQuery})
+ * @param startedBy            the subject that started the process (its initiator's), matched exactly
  */
 public record ProcessFilters(
         @MainFilter @Label("Only errors") Boolean onlyErrors,
@@ -65,6 +66,10 @@ public record ProcessFilters(
         @Help("Conditions on the search attributes the definitions declare, joined by AND: "
                 + "customerId = \"C-9\" AND amount > 100. Operators =, >, >=, <, <=; a keyword matches "
                 + "exactly, a text contains, numbers and dates compare.")
-        String attributes) {
+        String attributes,
+        @Label("Started by")
+        @Help("The subject (user id or login) of whoever started the process — exactly. A child run counts "
+                + "as started by whoever started its parent; cron starts are \"system\".")
+        String startedBy) {
 
 }

@@ -65,7 +65,10 @@ public final class ProcessApi {
             @Schema(description = "CONTINUE_AS_NEW (2.33): the run that continues this one; null otherwise.")
             String continuedAs,
             @Schema(description = "\"continued\" for a COMPLETED run a CONTINUE_AS_NEW handed over to continuedAs; null otherwise.")
-            String outcome) {
+            String outcome,
+            @Schema(description = "Who the process runs for: captured from the caller that started it, inherited by"
+                    + " sub-processes and later runs. An identity, never a token. Null when none was captured.")
+            InitiatorView initiator) {
 
         static ProcessView of(Process process) {
             return new ProcessView(process.getId(), process.getWorkflowDefinitionId(),
@@ -74,7 +77,24 @@ public final class ProcessApi {
                     format(process.getCreated()), format(process.getStarted()), format(process.getFinished()),
                     format(process.getPausedAt()), process.getParentStepExecutionId(), variablesOf(process),
                     searchAttributesOf(process), process.getContinuedFromProcessId(), process.getContinuedAsProcessId(),
-                    process.outcome());
+                    process.outcome(), InitiatorView.of(process.getInitiator()));
+        }
+    }
+
+    @Schema(name = "Initiator", description = "Who a process runs for (see the security-defaults guide).")
+    public record InitiatorView(
+            @Schema(description = "user (a caller identified at the door), system (the engine itself: a cron start) or"
+                    + " service (a machine identity the engine verified: a signed webhook, a trusted event source).")
+            String type,
+            @Schema(description = "The caller's stable id; \"system\" for the system identity.") String subject,
+            @Schema(description = "The roles the caller held when the process was created.") List<String> roles,
+            @Schema(description = "The scopes the caller held when the process was created.") List<String> scopes,
+            @Schema(description = "The caller's claims workflow.security.context.claims allows; empty by default.")
+            Map<String, String> claims) {
+
+        static InitiatorView of(io.mateu.workflow.security.Initiator initiator) {
+            return initiator == null ? null : new InitiatorView(initiator.type(), initiator.subject(),
+                    initiator.roles(), initiator.scopes(), initiator.claims());
         }
     }
 
