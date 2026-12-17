@@ -1,0 +1,184 @@
+---
+title: Secure development lifecycle
+description: "How EventConductor is built with security in mind: requirements, threat model (STRIDE), implementation rules, verification in CI, the release checklist and how vulnerabilities are handled."
+---
+
+This page describes how security is handled in each phase of EventConductor's development: what is
+required of a change, which threats the design accounts for, what CI checks on every pull request, what a
+release must pass, and how a reported vulnerability is handled. It is a working document. A pull request
+that changes a threat or a mitigation updates it in the same pull request.
+
+The operator's side (what the engine refuses by default and the switches that open it) is in
+[Secure by default](/guides/security-defaults/). How to report a vulnerability is in
+[`SECURITY.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/SECURITY.md).
+
+## 1. Requirements
+
+A feature is not finished until it answers these:
+
+- **Who may do this?** Every new endpoint, MCP tool, console page or task action names its caller. It goes
+  through the same gates as its siblings: the engine API access rule (`EngineApiAccess`), the console and MCP
+  rule (`ConsoleAccessInterceptor`), flow authorization (`workflow.security.flow-authorization.enabled`) and
+  namespace isolation (`workflow.security.namespaces.enabled`). An endpoint that skips them is a bug.
+- **What is untrusted?** Definitions, forms, rules, business keys, variables, submitted values, webhook bodies
+  and anything an LLM returns are untrusted input ([`SECURITY.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/SECURITY.md), "What is tested").
+- **Which secrets does it touch?** Secrets belong to the operator: `workflow.http.secrets.*`,
+  `workflow.http.auth.*`, `workflow.llm.connections.*` and stored credentials. A definition never carries a
+  literal credential, and validation refuses one.
+- **Is it closed by default?** Anything that opens access ships with a default of `false` and is listed in
+  the table of laptop switches in [Secure by default](/guides/security-defaults/).
+
+## 2. Design: threat model
+
+The threat model uses STRIDE: **S**poofing, **T**ampering, **R**epudiation, **I**nformation disclosure,
+**D**enial of service, **E**levation of privilege. Each row names the mitigation that exists today. "Open"
+marks a risk that is not mitigated in the engine and is left to the deployment, or is still to be done.
+
+### Trust boundaries
+
+```text
+ callers (apps, gateways, scripts) ──REST /workflow/api──┐
+ people (browser) ──── admin console, forms, task inbox ─┤
+ AI clients ─────────── MCP endpoints ───────────────────┤      ┌──────────────┐
+ third parties ──────── webhooks (git import, gateway) ──┼────▶ │   engine     │──▶ database (state, outbox,
+ workers ── embedded (in process) / Kafka / HTTP+gRPC ───┘      │ orchestrator │    credentials, audit)
+                                                                └──────┬───────┘
+                                       HTTP_CALL / LLM_CALL / AGENT ───┘──▶ external services, LLM providers
+```
+
+### Engine and REST API
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| S | An anonymous caller starts or operates processes | 401 unless `workflow.message-api.api-key`, a Spring Security chain, or `allow-anonymous` (laptop only); embedded mode too since 2.27 | One shared api key has no per-caller identity: use Spring Security or a gateway for that |
+| S | A forged bearer token claims roles | Forwarded tokens are read only with `workflow.security.trust-forwarded-token=true`; an identity the application authenticated wins | The engine never verifies a JWT itself: the gateway must |
+| T | A definition with injected expressions | JEXL under `JexlPermissions.RESTRICTED`, no loops, lambdas or instantiation, length and nesting ceilings (TESTING.md §8) | — |
+| T | SQL injection through keys and variables | Values are bound parameters, adversarial tests (TESTING.md §4, §8) | — |
+| R | An operator denies a manual operation (set variables, complete a step, rerun, retry, migrate) | `OperatorAudit` writes who, when, what changed and the mandatory reason into the process log; reveals of sensitive values are audited | Audit rows live in the same database an admin can edit |
+| I | Sensitive variables leak through storage, Kafka, logs or the UI | `sensitiveVariables` sealed with AES-256-GCM end to end, masked in the console, REST and MCP, scrubbed from logs; reveal needs a role and a reason | Variables not declared sensitive are stored in clear |
+| I | A process or task of another team is visible | Namespace isolation (`namespace:<name>` roles or scopes), flow authorization on start and on tasks | Both are opt-in |
+| D | Oversized or deeply nested bodies exhaust memory | `InputLimits`, `workflow.rest.max-body-bytes`, PROCESS nesting cap | No request rate limiting in the engine: put it at the gateway |
+| E | A definition reaches a secret or host it should not | `${secret:}` only from `workflow.http.secrets`; credentials bound to hosts (2.28); internal addresses refused for absolute URLs (`HTTP_FORBIDDEN_HOST`) | Whoever may deploy definitions may still call any public host without credentials |
+
+### Workers
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| S | A rogue HTTP worker takes tasks | Per-worker keys in `workflow.workers.http.api-keys`, valid for the worker API only, limited to `workflow.workers.http.topics` | A worker key can take any task of its topics |
+| I | Task payloads on the wire | gRPC TLS (`workflow.workers.grpc.tls.*`); HTTP behind TLS at the ingress; sensitive values stay sealed in the queue | Plain gRPC unless TLS is configured |
+| T/S | Forged task results on Kafka | Broker authentication and ACLs (Spring Kafka properties) | The engine trusts its topics: Kafka ACLs are the operator's job |
+| E | Embedded handlers run with the engine's privileges | By design: an embedded worker is application code | — |
+
+### Admin console, forms and task inbox
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| S | Anonymous access to the consoles | 403 without a Spring Security chain or `allow-anonymous`; `workflow.ui.enabled=false` removes them | — |
+| T/I | Clickjacking, MIME sniffing, script injection amplified by missing browser headers | With a Spring Security chain, Spring's default headers (`X-Frame-Options`, `X-Content-Type-Options`, cache control) | The engine sets no `Content-Security-Policy`, `Permissions-Policy` or cross-origin policies of its own, and an app without Spring Security sends none of these headers (found by the ZAP baseline, `.zap/rules.tsv`) |
+| T | Stored XSS through values or form definitions | Values stored as sent and rendered inert; journeys tested in a real Chromium (TESTING.md §8d) | Any new renderer (markdown, HTML, web components) must keep that property, with its own browser test |
+| T | A form submission overwrites variables it should not | Forms accept only declared fields, enforce `required`, and drop `output: true` fields (2.52) | — |
+| E | Someone claims or completes a task of a form they may not see | `requiredScopes`/`requiredRoles` on forms, checked on claim and complete, not only in listings | — |
+
+### MCP
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| S | An anonymous MCP client | Same rule as the consoles; MCP is opt-in (dependency plus a `ToolCallbackProvider`) | — |
+| I | Tools leak data across namespaces or sensitive values | Tools apply namespace visibility and masking | — |
+| E | Prompt injection through process data drives an AI client to call destructive tools | The engine authorizes every tool call as the caller | The client's tool-approval policy decides what runs: keep destructive tools behind approval |
+
+### Connectors, credentials, HTTP, LLM and agents
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| I | Stored credentials read from the database | AES-256-GCM per credential under a data key wrapped by the master key, name bound to the ciphertext, rotation | The master key sits in the engine's configuration: use a secret store |
+| E | SSRF through HTTP_CALL | Internal addresses refused for absolute URLs; `workflow.http.allowed-hosts`; credentials bound to hosts | DNS rebinding after the check is not covered |
+| I | Sensitive variables sent to an LLM | LLM_CALL and AGENT steps that read sensitive variables are refused at load unless `allowSensitiveVariables: true` | — |
+| T | An LLM output steers the flow | Outputs are data: they reach guards only through mappings the definition declares | A definition that routes on raw LLM output trusts that output |
+
+### Webhooks
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| S | Forged git-import webhooks replace definitions | 401 without `*.git-import.webhook-secret`, a Spring Security chain or `allow-anonymous` (2.28); per-provider signature check | — |
+| S | Forged gateway deliveries start processes | HMAC check, required for GitHub and for `generic` endpoints that have a `secret`; `workflow.webhooks.max-body-bytes` | A `generic` endpoint without a `secret` accepts anything |
+| R | A delivery processed twice | Idempotent triggers: the same source and id start at most one process per trigger | — |
+
+### Supply chain
+
+| | Threat | Mitigation | Open |
+|---|---|---|---|
+| T | A compromised dependency | Dependabot version and security updates; dependency review on pull requests; CodeQL; Trivy on images | — |
+| T | A tampered image or jar | Published only by the release workflow, after a Trivy gate; images signed with cosign (keyless), SLSA build provenance for images and jars, CycloneDX SBOMs attached to each release ([Verifying a release](/guides/verifying-releases/)) | Signatures exist from the release after 2.52.0 |
+| T | A compromised GitHub Action | Actions pinned by commit SHA; OpenSSF Scorecard | — |
+
+## 3. Implementation
+
+- Secrets never go into the repository: secret scanning with push protection is on. The one committed
+  keystore (`demo/api-gw`) is a documented throwaway.
+- New configuration that opens access defaults to closed, logs at startup which rule applies, and is added to
+  the table of laptop switches.
+- Everything a definition or a caller sends is validated as written. A misspelled key fails validation
+  instead of being ignored.
+- Sensitive values never reach a log line, an exception message or an MCP answer unmasked.
+- GitHub Actions are pinned by SHA. `pull_request_target` never checks out or runs pull request code.
+
+### Security review checklist
+
+A pull request that touches authentication or authorization, sensitive data or encryption, credentials or
+connectors, webhooks, MCP tools, a renderer of user content, or a workflow under `.github/` ticks the box in
+the pull request template and answers:
+
+1. Which caller reaches the new code, and which gate stops one who should not?
+2. Is it closed by default? Is the switch that opens it in the table of laptop switches?
+3. Does any untrusted value reach an expression, a query, a URL, a file path, a shell or HTML unescaped?
+4. Can a sensitive value or a credential reach a log, an error, a response or an LLM?
+5. Is there a test that fails without the mitigation (an adversarial case in TESTING.md §8 for a new door)?
+6. Did this page's threat model change? If so, it is updated in this pull request.
+
+## 4. Verification
+
+On every pull request:
+
+| Check | What it catches |
+|---|---|
+| Build and test, distributed suite, browser suite | Functional and adversarial tests, including stored-XSS journeys in Chromium (TESTING.md §8) |
+| CodeQL (Java/Kotlin, JavaScript/TypeScript) | Injection, unsafe deserialization, path traversal and similar patterns |
+| Dependency review | New dependencies with a known high or critical vulnerability, or a licence outside the allow-list |
+| Trivy IaC and secret scan | Misconfigured Helm, Kubernetes and Docker files; committed secrets |
+| Helm chart lint | Broken charts |
+
+On a schedule:
+
+| Check | What it catches |
+|---|---|
+| OpenSSF Scorecard (weekly) | Repository hygiene: branch protection, pinned actions, token permissions |
+| OWASP ZAP baseline (weekly) | Missing security headers, cookie flags and information leaks on the running series app (passive; accepted findings with their reasons in `.zap/rules.tsv`) |
+| CodeQL (weekly) | New queries against unchanged code |
+| Dependabot | New advisories against existing dependencies |
+
+## 5. Release
+
+Releases are cut by publishing a `vX.Y.Z` GitHub Release, which runs *Build and publish*. Before publishing it:
+
+- [ ] All required checks on `main` are green, and there are no open CodeQL or Dependabot alerts of high or
+      critical severity without a written decision.
+- [ ] Trivy run locally on the application jars reports no HIGH/CRITICAL findings.
+- [ ] The CHANGELOG states security-relevant changes, and any change to a default is marked as breaking.
+- [ ] This page's threat model matches the release.
+
+The workflow then publishes to Maven Central, scans the Docker images with Trivy before pushing any of them,
+and pushes them. It then attaches the CycloneDX SBOMs to the release, signs the images with cosign and records
+SLSA build provenance for the images and jars. A separate job does the image part, so a failure there can be
+re-run without publishing again. How to check all of it: [Verifying a release](/guides/verifying-releases/).
+After publishing, check that the *supply-chain* job is green and that the SBOMs are attached to the release.
+
+## 6. Response
+
+- Reports arrive through GitHub private vulnerability reporting (see `SECURITY.md`). They are acknowledged
+  within 72 hours.
+- Severity is assessed with CVSS. Target time to a fixed release: **critical 7 days, high 30 days, medium 90
+  days**, low at the next convenient release.
+- The fix is developed in a private advisory fork, released, then the advisory is published with a CVE when
+  one applies, crediting the reporter unless they decline.
+- Every fixed vulnerability adds a regression test and, where it changes, an update to this page.
