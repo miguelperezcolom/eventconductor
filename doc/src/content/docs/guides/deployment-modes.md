@@ -13,7 +13,7 @@ EventConductor supports three deployment modes controlled by two independent pro
 | Property | Values | Default |
 |---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` |
-| `workflow.persistence` | `jpa` \| `memory` | `memory` |
+| `workflow.persistence` | `jpa` \| `memory` \| `mongo` (embedded only) | `memory` |
 
 ## Mode 1 — Fully embedded (`embedded` + `memory`)
 

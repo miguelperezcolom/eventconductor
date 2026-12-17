@@ -20,7 +20,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.deployment.required-roles` | list | — | Roles an authenticated caller (HTTP Basic, OAuth2) must all hold to deploy. With neither roles nor scopes configured, only API keys can deploy |
 | `workflow.deployment.required-scopes` | list | — | Scopes an OAuth2 caller must all hold to deploy, e.g. `eventconductor.deploy` |
 | `workflow.deployment.allow-unidentified` | boolean | `false` | Let a caller with no identity deploy: only for the IDE's local engine on `127.0.0.1` (the dev engine's `local` profile), never one reachable on a network |
-| `workflow.persistence` | `jpa` \| `memory` | `memory` | Workflow state persistence mode |
+| `workflow.persistence` | `jpa` \| `memory` \| `mongo` | `memory` | Workflow state persistence mode (`mongo`: embedded mode only, see *MongoDB*) |
 | `workflow.projection.enabled` | `true` \| `false` | `false` | Turn on the [process-index read model](/guides/process-index/): emit `ProcessStatusChanged` from `ProcessRepository.save` and run the projector that maintains the `process_index` table. Off = no prior-status read, no event, no projector bean; the write path is unchanged |
 | `workflow.projection.mode` | `embedded` \| `remote` | `embedded` | Where the read model is maintained. `embedded`: in-process, in the engine's own database — unchanged. `remote`: the outbox relay diverts `ProcessStatusChanged` to the shared `process-index` topic, the in-process projector is not created, and a [standalone projector](/guides/process-index/#running-a-standalone-projector) maintains one fleet-wide index in a read database |
 | `workflow.projection.datasource.url` / `.username` / `.password` / `.pool-size` | | — / — / — / `4` | The read database, in `remote` mode. Opened **read-only**: there the projector is the index's only writer |
@@ -344,6 +344,7 @@ How the engine keeps two pods off the same process depends on the mode:
 - **`workflow.mode=kafka`** — no per-process lock. Events are keyed by process, so a consumer group hands each process's partition to exactly one orchestrator: a process has a single writer by construction. An optimistic-locking `version` on the `process_entity` and `step_execution_entity` aggregates fences the brief window a Kafka rebalance leaves uncovered (the outgoing pod finishing a record the incoming one now owns) and worker replies that arrive unkeyed — a stale write is rejected instead of overwriting the new owner's work.
 - **`workflow.mode=embedded` + `workflow.persistence=jpa`** — a **row lock**. The action runs in a transaction that opens with `SELECT … FOR UPDATE` on the process row and releases on commit; waiting is bounded by `workflow.process-lock-timeout-seconds` (default `10`). Embedded pods share no partitioning, so this is what keeps two of them off the same process. No separate connection and no watchdog are involved.
 - **`workflow.mode=embedded` + `workflow.persistence=memory`** — an in-JVM lock (single process only).
+- **`workflow.mode=embedded` + `workflow.persistence=mongo`** — an in-JVM lock plus a **lease document** in `ec_process_lock` naming its holder until a deadline (`workflow.mongo.process-lock-lease-seconds`, default `300`), so nodes sharing the database stay off each other's processes; waiting is bounded by `workflow.process-lock-timeout-seconds`. A node that dies holding a process gives it up when the lease runs out.
 
 Separately, the **singleton background jobs** — the timeout/timer scan, cron-scheduled starts, the embedded outbox relay, and the serialization-lock lease reaper (below) — take a short-lived **database advisory lock** so only one pod runs each. The lock dialect is auto-detected from the JDBC connection:
 
@@ -647,6 +648,60 @@ The engine dispatches `run-agent@1` on the `agent-calls` topic; the agent runtim
 `upstream`. HTTP workers with `workflow.workers.http.topics=*` leave `agent-calls` to the runtime. The test kit
 replaces the catalogue with one that accepts every reference, so tests never contact it.
 
+## MongoDB (when `workflow.persistence=mongo`)
+
+The engine's state in MongoDB instead of a relational database, for embedded mode. It keeps memory mode's
+behaviour — the same synchronous progress, the same features, checked by running the whole memory-mode
+end-to-end suite on MongoDB in CI — and makes it durable and shareable by several nodes:
+
+- **Every store is a collection** (`ec_process`, `ec_step_execution`, `ec_log_message`, `ec_outbox`, …): one
+  document per value, the value as JSON plus the fields its queries filter on. Sensitive variables are sealed
+  as in JPA mode (`workflow.encryption.*`).
+- **Events survive a crash.** Every domain event a save raises is written to `ec_outbox` before it is handled
+  and deleted once handled. One whose handling never finished (the JVM died, or it failed retryably) is
+  delivered again by the relay of any node after `workflow.mongo.outbox.inline-grace-ms` (default `60000`),
+  at least once; one that can never be handled is parked as `Error`.
+- **Uniqueness and coordination** come from MongoDB itself: unique indexes for a business key's holder and for
+  idempotency keys; lease documents for the per-process lock, serialization locks, flow-control keys and the
+  cron scan, so one node fires each cron occurrence and remembers it across restarts.
+- **Indexes** are created at startup, idempotently — there are no migrations to run.
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-data-mongodb</artifactId>
+</dependency>
+```
+
+```properties
+workflow.mode=embedded
+workflow.persistence=mongo
+spring.mongodb.uri=mongodb://localhost:27017/workflow
+```
+
+A standalone server is enough: the engine needs no multi-document transactions, hence no replica set (one
+works too).
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.mongo.outbox.inline-grace-ms` | `60000` | How long an event's own delivery owns its outbox row before the relay may deliver it again |
+| `workflow.mongo.outbox.claim-lease-ms` | `60000` | How long the relay owns a row it claimed |
+| `workflow.mongo.process-lock-lease-seconds` | `300` | How long a node's hold on a process lasts if it never lets go (it died); longer than any single step |
+| `workflow.outbox-poll-interval-ms`, `workflow.outbox.batch-size`, `workflow.outbox.relay-enabled` | `500`, `100`, `true` | The relay's pace, as in JPA mode |
+
+What `mongo` does not cover (yet):
+
+- **Embedded mode only.** `workflow.mode=kafka` and sharding need `jpa`.
+- **Definitions and task contracts come from the classpath, git or a directory**, read again at every start,
+  as in memory mode: definitions deployed through the API, their version history and the admin UI's version
+  pages are `jpa` features.
+- **The HTTP workers' task queue** (`workflow.workers.http.*`) is held in the heap, as in memory mode.
+- **The analytics read model** and the process detail page's child tables (steps, logs, resources, errors in
+  their own grids) are `jpa` features; the process listing, incidents, retention purge, batch operations,
+  flow control, rate limits, locks, updates, synchronous invocations, AI usage and the process index work.
+- **Forms, rules and credentials** have persistence properties of their own (`forms.persistence`,
+  `rules.persistence`, …): keep them on `memory` or `jpa`.
+
 ## Kafka (when `workflow.mode=kafka`)
 
 ```properties
@@ -800,6 +855,16 @@ workflow.persistence=memory
 ```
 
 Kafka and JPA autoconfiguration are excluded automatically — no `spring.autoconfigure.exclude` needed.
+
+### Mode: embedded + mongo
+
+```properties
+workflow.mode=embedded
+workflow.persistence=mongo
+spring.mongodb.uri=mongodb://localhost:27017/workflow
+```
+
+Needs `spring-boot-starter-data-mongodb` on the classpath. Kafka and JPA autoconfiguration are excluded automatically. See *MongoDB*.
 
 ### Mode: embedded + jpa (PostgreSQL, MariaDB, Oracle or H2)
 

@@ -44,7 +44,8 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
     @org.springframework.beans.factory.annotation.Value("${" + BACKGROUND_PROPERTY + ":true}")
     boolean background = true;
 
-    private final Map<String, ZonedDateTime> lastFireTimes = new ConcurrentHashMap<>();
+    /** Per schedule, the occurrence fired last; the Mongo scheduler keeps it in the database between scans. */
+    protected final Map<String, ZonedDateTime> lastFireTimes = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         var thread = new Thread(r, "workflow-cron-scheduler");

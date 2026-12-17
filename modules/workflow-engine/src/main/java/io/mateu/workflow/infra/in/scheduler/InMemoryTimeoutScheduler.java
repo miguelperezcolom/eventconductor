@@ -7,7 +7,6 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.util.concurrent.Executors;
@@ -21,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  * {@link TimeoutScheduler}.
  */
 @Service
-@ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
+@io.mateu.workflow.infra.config.ConditionalOnMemoryOrMongo
 @RequiredArgsConstructor
 @Slf4j
 public class InMemoryTimeoutScheduler implements SchedulerPass {
