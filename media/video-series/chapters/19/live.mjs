@@ -30,16 +30,10 @@ export async function run(c) {
     const canvas = await s.box(ed(vs));
     await s.moveTo(action, 0.6);
     await s.drag({ x: canvas.x + canvas.width * 0.55, y: canvas.y + canvas.height * 0.78 }, { dur: 1.0 });
+    await s.settleFrames(12);
+    const close = ed(vs).locator('button.close-btn:visible').first();   // the panel covers the right of the graph
+    if (await close.count()) await s.click(close, { dur: 0.5 });
     await s.settleFrames(6);
-    await ed(vs).locator('input').nth(1).evaluate((e) => e.scrollIntoView({ block: 'center' }));   // the panel keeps its scroll: back to the top
-    await s.settleFrames(4);
-    const name = ed(vs).locator('input').nth(2);
-    await s.click(name, { dur: 0.4 });
-    await vs.page.keyboard.press('Meta+A');
-    await vs.page.keyboard.press('Backspace');
-    await s.settleFrames(4);
-    await s.type('Tell housekeeping');
-    await s.settleFrames(4);
     await s.untilCue(2, -0.3);
     s.cursor = false;
     await s.camera(ed(vs).locator('g.node'), { zmax: 1.6, dur: 0.9 });
