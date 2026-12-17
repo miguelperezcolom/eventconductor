@@ -1,6 +1,6 @@
 ---
 title: Secure development lifecycle
-description: How EventConductor is built with security in mind: requirements, threat model (STRIDE), implementation rules, verification in CI, the release checklist and how vulnerabilities are handled.
+description: "How EventConductor is built with security in mind: requirements, threat model (STRIDE), implementation rules, verification in CI, the release checklist and how vulnerabilities are handled."
 ---
 
 This page describes how security is handled in each phase of EventConductor's development: what is
