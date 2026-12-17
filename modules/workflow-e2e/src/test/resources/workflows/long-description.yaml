@@ -1,0 +1,17 @@
+id: long-description
+name: A definition with a long description
+version: 1
+description: "This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it stops. This definition is described at length, the way a real team documents a process: who owns it, what it promises, which systems it touches and what to do when it sto"
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: s1
+    type: ACTION
+    name: Step 1
+    topic: work
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: End
+    preconditionStepId: s1

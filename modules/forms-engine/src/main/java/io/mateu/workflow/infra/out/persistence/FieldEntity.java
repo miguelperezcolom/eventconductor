@@ -33,6 +33,8 @@ public class FieldEntity {
     @Id
     private String id;
 
+    /** The question a person reads: free text, as long as the form's author wrote it (V13). */
+    @Column(columnDefinition = "TEXT")
     private String label;
 
     private String dataType;

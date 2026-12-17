@@ -105,7 +105,7 @@ public class ProcessEntity {
     private String testRunRequestDigest;
 
     /** Why the engine rolled this process back from outside (its parent cancelled it); null otherwise (V61). */
-    @Column(length = 255)
+    @Column(columnDefinition = "TEXT")
     private String rollbackReason;
 
     /** An inline body's child: the business key its templates read as businessKey (V62). */
