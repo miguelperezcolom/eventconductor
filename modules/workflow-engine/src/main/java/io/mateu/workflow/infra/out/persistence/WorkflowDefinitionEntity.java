@@ -22,6 +22,8 @@ public class WorkflowDefinitionEntity {
 
     int version;
 
+    /** Free text, as long as the author wrote it (V66: it was varchar(255) and a longer one failed the import). */
+    @Column(columnDefinition = "TEXT")
     String description;
 
     @Column(columnDefinition = "TEXT")

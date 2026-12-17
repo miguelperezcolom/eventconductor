@@ -122,6 +122,17 @@ abstract class TaskInboxQueryContract {
         return fromDb;
     }
 
+    /** A field's label is the question a person reads, stored whole (forms V13); H2 alone would not tell. */
+    @Test
+    void aLongFieldLabelIsStoredWhole() {
+        var label = "Do you accept the conditions described above, in full? ".repeat(40).substring(0, 2000);
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("INSERT INTO field_entity (form_id, id, label, required, field_order, output_only) VALUES (?, ?, ?, ?, ?, ?)",
+                "long-label-form", "accept", label, false, 0, false);
+        assertThat(jdbc.queryForObject("SELECT label FROM field_entity WHERE form_id = ? AND id = ?", String.class,
+                "long-label-form", "accept")).isEqualTo(label);
+    }
+
     @Test
     void aCallerSeesTheTasksOfItsNamespacesAndTheOnesWithNoneAndTheFilterNarrowsToOne() {
         save(task("t-billing").priority(20).createdAt(NOW.minusHours(6)).namespace("billing").restricted(false).build());

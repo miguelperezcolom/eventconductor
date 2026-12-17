@@ -39,6 +39,9 @@ class UnboundedColumnsSchemaE2eTest extends AbstractJpaE2eTest {
             "step_entity,                 description",
             "log_message_entity,          message",
             "resource_entity,             url",
+            // Were varchar(255) from mappings with no length: free text (V66).
+            "workflow_definition_entity,  description",
+            "process_entity,              rollback_reason",
             // Already TEXT in the mapping; asserted so they stay TEXT.
             "process_entity,              variables",
             "process_entity,              log",
