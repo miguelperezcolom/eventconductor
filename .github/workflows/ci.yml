@@ -59,19 +59,29 @@ jobs:
         include:
           - database: mariadb
             image: mariadb:11.4
+            port: 3306
             url: jdbc:mariadb://localhost:3306/workflow
             user: root
+            health: healthcheck.sh --connect --innodb_initialized
+          # Each test context gets a user of its own, created by SYS (it also grants EXECUTE on DBMS_LOCK).
+          - database: oracle
+            image: gvenzl/oracle-free:23-slim-faststart
+            port: 1521
+            url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
+            user: sys as sysdba
+            health: healthcheck.sh
     services:
       db:
         image: ${{ matrix.image }}
         env:
           MARIADB_ROOT_PASSWORD: secret
           MARIADB_DATABASE: workflow
+          ORACLE_PASSWORD: secret
         ports:
-          - 3306:3306
+          - ${{ matrix.port }}:${{ matrix.port }}
         options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 5s --health-timeout 5s --health-retries 30
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s --health-timeout 5s --health-retries 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -89,13 +99,13 @@ jobs:
         run: mvn -B -ntp -Djacoco.skip=true install -DskipTests -pl modules/workflow-e2e -am
 
       # Every JPA end-to-end test on the real database: its schema from the engine's own migrations for it,
-      # Hibernate validating (VendorDatabaseInitializer gives each test context a database of its own).
+      # Hibernate validating it except on Oracle (VendorDatabaseInitializer gives each test context a database of its own).
       - name: JPA end-to-end suite
         run: >-
           mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e -Dtest='*JpaE2eTest'
           -Dsurefire.failIfNoSpecifiedTests=false
           -De2e.database=${{ matrix.database }} -De2e.jdbc.url=${{ matrix.url }}
-          -De2e.jdbc.user=${{ matrix.user }} -De2e.jdbc.password=secret
+          '-De2e.jdbc.user=${{ matrix.user }}' -De2e.jdbc.password=secret
 
   vscode-plugin:
     name: VS Code execution and editor tests

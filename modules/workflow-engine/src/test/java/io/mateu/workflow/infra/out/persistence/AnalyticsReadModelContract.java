@@ -135,7 +135,7 @@ abstract class AnalyticsReadModelContract {
     void step(String id, String processId, String definition, String stepId, StepExecutionStatus status,
               long order, LocalDateTime startedAt, LocalDateTime finishedAt) {
         jdbc.update("INSERT INTO step_execution_entity (id, process_id, workflow_definition_id, step_id, "
-                        + "status, _order, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "status, " + orderColumn() + ", started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 id, processId, definition, stepId, status.name(), order, ts(startedAt), ts(finishedAt));
     }
 
@@ -739,5 +739,12 @@ abstract class AnalyticsReadModelContract {
         // What the lookback exists for: the cursor alone never sees it.
         assertThat(reader().aggregateProcesses(null, null).statusCounts())
                 .doesNotContain(new DefinitionStatusCount(ORDER, ProcessStatus.COMPLETED, 2, "order-1"));
+    }
+
+    /** {@code _order} is not a legal bare name on Oracle: there it is the quoted, lower-case "_order" Hibernate writes. */
+    private String orderColumn() {
+        var product = new org.springframework.jdbc.core.JdbcTemplate(dataSource).execute(
+                (org.springframework.jdbc.core.ConnectionCallback<String>) c -> c.getMetaData().getDatabaseProductName());
+        return product != null && product.toLowerCase(java.util.Locale.ROOT).contains("oracle") ? "\"_order\"" : "_order";
     }
 }

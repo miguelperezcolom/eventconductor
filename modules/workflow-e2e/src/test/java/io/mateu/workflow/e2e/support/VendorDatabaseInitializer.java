@@ -57,7 +57,10 @@ public class VendorDatabaseInitializer implements ApplicationContextInitializer<
         }
         properties.put("spring.datasource.hikari.transaction-isolation", "TRANSACTION_READ_COMMITTED");
         properties.put("spring.datasource.hikari.maximum-pool-size", "10");
-        properties.put("spring.jpa.hibernate.ddl-auto", System.getProperty("e2e.ddl-auto", "validate"));
+        // Oracle: the migrations own the schema and Hibernate does not validate it (its TEXT mappings are CLOBs
+        // there), which is how the configuration reference tells Oracle deployments to run.
+        properties.put("spring.jpa.hibernate.ddl-auto",
+                System.getProperty("e2e.ddl-auto", "oracle".equals(vendor) ? "none" : "validate"));
         properties.put("workflow.schema.enabled", "true");
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("e2e-database", properties));
     }

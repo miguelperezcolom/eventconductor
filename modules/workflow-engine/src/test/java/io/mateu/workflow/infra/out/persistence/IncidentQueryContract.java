@@ -113,7 +113,7 @@ abstract class IncidentQueryContract {
     }
 
     private void step(String id, String processId, String definition, String stepId, String status, int minute) {
-        jdbc.update("INSERT INTO step_execution_entity (id, process_id, workflow_definition_id, step_id, status, _order, "
+        jdbc.update("INSERT INTO step_execution_entity (id, process_id, workflow_definition_id, step_id, status, " + orderColumn() + ", "
                         + "finished_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, processId, definition, stepId, status, minute,
                 Timestamp.valueOf(T0.plusMinutes(minute)));
     }
@@ -122,5 +122,12 @@ abstract class IncidentQueryContract {
         jdbc.update("INSERT INTO log_message_entity (id, timestamp, process_id, step_execution_id, message_type, message) "
                         + "VALUES (?, ?, ?, ?, ?, ?)", java.util.UUID.randomUUID().toString(),
                 Timestamp.valueOf(T0.plusMinutes(minute)), processId, stepExecutionId, type, message);
+    }
+
+    /** {@code _order} is not a legal bare name on Oracle: there it is the quoted, lower-case "_order" Hibernate writes. */
+    private String orderColumn() {
+        var product = new org.springframework.jdbc.core.JdbcTemplate(dataSource).execute(
+                (org.springframework.jdbc.core.ConnectionCallback<String>) c -> c.getMetaData().getDatabaseProductName());
+        return product != null && product.toLowerCase(java.util.Locale.ROOT).contains("oracle") ? "\"_order\"" : "_order";
     }
 }

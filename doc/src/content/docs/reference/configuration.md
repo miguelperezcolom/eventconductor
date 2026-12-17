@@ -252,7 +252,7 @@ Every engine ships its schema as Flyway migrations and applies them itself, **fo
 | **PostgreSQL** | `db/migration/<engine>` | contract tests + the whole JPA end-to-end suite | What production runs most; the only one with `LISTEN/NOTIFY` for synchronous invocation across nodes. |
 | **H2** (PostgreSQL mode) | `db/migration/<engine>` | the embedded path and the test suites | Development and demos. |
 | **MariaDB** 10.6+ | `db/vendor/mariadb/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on 11.4 | Needs `READ COMMITTED` — see [below](#mariadb). |
-| **Oracle** | none yet | — | JPA and locking only; the schema comes from `ddl-auto` and the indexes are yours — see [below](#oracle-no-migrations). |
+| **Oracle** 19c+ | `db/vendor/oracle/<engine>` (since 2.53) | contract tests + the whole JPA end-to-end suite, on Oracle Database 23ai Free | Needs the `DBMS_LOCK` grant — see [below](#oracle). |
 | MySQL | refused | — | Its `CREATE INDEX` has no `IF NOT EXISTS`. Use MariaDB, or set `*.schema.enabled=false` and own the schema. |
 
 **PostgreSQL** (default in examples):
@@ -277,11 +277,10 @@ spring.jpa.hibernate.ddl-auto=validate
 **Oracle:**
 
 ```properties
-spring.datasource.url=jdbc:oracle:thin:@localhost:1521:XE
+spring.datasource.url=jdbc:oracle:thin:@//localhost:1521/FREEPDB1
 spring.datasource.username=workflow
 spring.datasource.password=secret
-spring.jpa.database-platform=org.hibernate.dialect.OracleDialect
-spring.jpa.hibernate.ddl-auto=update
+spring.jpa.hibernate.ddl-auto=none
 ```
 
 :::caution[Oracle prerequisite]
@@ -293,7 +292,7 @@ GRANT EXECUTE ON DBMS_LOCK TO <your_schema_user>;
 ```
 :::
 
-**Each engine ships its own migrations and applies them itself** at startup, whenever it has a data source — embedded exactly as in the standalone apps. In production also set `DDL_AUTO=validate`, so the migrations own the schema and Hibernate only checks it.
+**Each engine ships its own migrations and applies them itself** at startup, whenever it has a data source — embedded exactly as in the standalone apps. In production also set `DDL_AUTO=validate` (`none` on Oracle), so the migrations own the schema and Hibernate only checks it.
 
 Do not turn this off. The migrations are the only place the engine's indexes come from: `ddl-auto=update` emits no index DDL at all, so a schema built without them has primary keys and nothing else, and every deadline scan, outbox claim and message correlation becomes a sequential scan. Measured on a cluster where they were missing, PostgreSQL pinned at 750m of CPU and throughput fell to a fraction.
 
@@ -323,29 +322,16 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 - **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL. A database whose default collation is case-insensitive does not affect them.
 - **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone.
 
-### Oracle: no migrations
+### Oracle
 
-The engines' Flyway migrations do not target Oracle yet. On Oracle:
+Since 2.53 the engines carry Oracle migrations too (`db/vendor/oracle/<engine>`), built and tested the same way as MariaDB's. CI runs the contract tests and the whole JPA end-to-end suite on Oracle Database 23ai Free.
 
-1. Set `workflow.schema.enabled=false` (and `forms.schema.enabled=false`, `rules.schema.enabled=false` for those engines).
-2. Let `spring.jpa.hibernate.ddl-auto=update` create the tables. It also creates the indexes the entities declare (the deadline, outbox, correlation, lock and event-trigger lookups).
-3. Create the indexes that exist **only** in the migrations yourself — `ddl-auto` cannot produce them. Without them the process listing, the definition pages and analytics fall back to table scans:
+- **Dependencies.** `org.flywaydb:flyway-database-oracle` next to `flyway-core`, and the driver, `com.oracle.database.jdbc:ojdbc11`. The standalone images ship both.
+- **Grants.** The engine's user needs `CREATE SESSION`, `CREATE TABLE`, a quota on its tablespace and `EXECUTE ON SYS.DBMS_LOCK` (the singleton jobs' locks — see [Distributed locking](#distributed-locking)).
+- **19c and later.** Each statement of the baseline ignores "already exists", so it runs on 19c (which has no `IF NOT EXISTS`) and adopts a schema `ddl-auto` built, the advice before 2.53: turn `workflow.schema.enabled` back on.
+- **Types.** Long text is `CLOB`, booleans `NUMBER(1)`, times `TIMESTAMP(6)`. Three column names are quoted because Oracle reserves them or will not start a name with `_`: `step_execution_entity."_order"`, `form_execution_entity."values"` and `workflow_oauth2_authorization."MODE"`. Mind them in your own SQL against the engine's tables.
+- **`ddl-auto=none`, not `validate`.** The migrations own the schema; Hibernate cannot check it on Oracle, because the entities map long text as `TEXT` and Oracle's is `CLOB` (reads and writes work: only the check does not).
 
-| Index | Table (columns) | Serves |
-|---|---|---|
-| `idx_process_status` | `process_entity (status)` | listing by status |
-| `idx_process_wf_def` | `process_entity (workflow_definition_id)` | processes of a definition |
-| `idx_process_wf_def_version` | `process_entity (workflow_definition_id, workflow_definition_version)` | counts per version |
-| `idx_process_created` | `process_entity (created DESC)` | the process listing's order |
-| `idx_process_status_created` | `process_entity (status, created DESC)` | the listing filtered by status |
-| `idx_step_exec_started_at` | `step_execution_entity (started_at DESC)` | the step listing's order |
-| `idx_step_exec_analytics` | `step_execution_entity (workflow_definition_id, step_id, status, _order)` | step analytics |
-| `idx_cron_schedule_workflow` | `cron_schedule (workflow_id)` | schedules of a definition |
-| `idx_cron_schedule_schedule_id` | `cron_schedule (schedule_id)` | a schedule by id |
-| `idx_process_created_daily_day`, `idx_process_finished_daily_created`, `idx_process_status_daily_created`, `idx_process_duration_daily_created`, `idx_step_status_daily_created`, `idx_step_duration_daily_created` | the analytics rollups (`created_day`) | the analytics report's window (only with `workflow.analytics.rollup=true`) |
-| `idx_process_index_status`, `idx_process_index_def_status`, `idx_process_index_business_key` | `process_index` | the process-index read model (only when it is on) |
-
-The exact statements are in `db/migration/workflow` in the `workflow-engine` jar; drop `NULLS LAST` and `IF NOT EXISTS` where your database does not take them.
 
 Embedding the engine needs `org.flywaydb:flyway-core` on the classpath (plus the driver module, e.g. `flyway-database-postgresql`) — it is an optional dependency, since a run with `workflow.persistence=memory` needs neither. With `persistence=jpa` and no Flyway the engine warns loudly at startup rather than running indexless in silence.
 
@@ -365,7 +351,7 @@ Separately, the **singleton background jobs** — the timeout/timer scan, cron-s
 |---|---|
 | PostgreSQL | `pg_try_advisory_lock(bigint)` / `pg_advisory_unlock(bigint)` |
 | MariaDB / MySQL | `GET_LOCK(name, 0)` / `RELEASE_LOCK(name)` |
-| Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE` (via PL/SQL) |
+| Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE`, handle from `ALLOCATE_UNIQUE_AUTONOMOUS` (via PL/SQL) |
 
 These locks are held only for the length of one scan and are session-scoped, so a crashed pod's locks are released automatically by the database when its JDBC connection closes — no watchdog needed.
 
@@ -815,7 +801,7 @@ workflow.persistence=memory
 
 Kafka and JPA autoconfiguration are excluded automatically — no `spring.autoconfigure.exclude` needed.
 
-### Mode: embedded + jpa (PostgreSQL, MariaDB or H2; Oracle without migrations)
+### Mode: embedded + jpa (PostgreSQL, MariaDB, Oracle or H2)
 
 ```properties
 workflow.mode=embedded
@@ -829,7 +815,7 @@ spring.jpa.hibernate.ddl-auto=update
 
 Kafka autoconfiguration is excluded automatically. Workflow definitions placed in `classpath:/workflows/` are imported into the database at startup.
 
-### Mode: kafka + jpa (full distributed; PostgreSQL or MariaDB, or Oracle without migrations)
+### Mode: kafka + jpa (full distributed; PostgreSQL, MariaDB or Oracle)
 
 ```properties
 workflow.mode=kafka
@@ -979,9 +965,10 @@ DDL_AUTO=validate
 For Oracle (remember the `DBMS_LOCK` grant prerequisite):
 
 ```shell
-DB_URL=jdbc:oracle:thin:@db:1521:XE
+DB_URL=jdbc:oracle:thin:@//db:1521/FREEPDB1
 DB_DRIVER=oracle.jdbc.OracleDriver
 JPA_DIALECT=org.hibernate.dialect.OracleDialect
+DDL_AUTO=none
 ```
 
 ## ia-agent-service configuration

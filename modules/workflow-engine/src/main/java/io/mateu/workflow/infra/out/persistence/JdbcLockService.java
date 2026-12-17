@@ -38,9 +38,8 @@ import java.util.UUID;
  * otherwise) and retries the {@code FOR UPDATE} path once, by which point the winner's row is visible
  * and it enqueues.
  *
- * <p>Portable across the supported databases: no {@code ON CONFLICT} and no {@code SKIP LOCKED}.
- * {@code LIMIT 1} on the waiter query holds on H2, PostgreSQL and MariaDB; Oracle would route it
- * through {@link DbLockDialect} in a later pass (this deployment is PostgreSQL, tested on H2).
+ * <p>Portable across the supported databases: no {@code ON CONFLICT}, no {@code SKIP LOCKED} and no
+ * {@code LIMIT} (the first waiter is one fetched row). Tested on PostgreSQL, MariaDB, Oracle and H2.
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -234,11 +233,16 @@ public class JdbcLockService implements LockService {
 
     /** Hand the (already row-locked) lock to the earliest waiter, or free it if none wait. */
     private Optional<Grant> reassignOrFree(String id, String lockName, String lockKey) {
-        List<String[]> next = jdbcTemplate.query(
-                "SELECT id, process_id, step_execution_id FROM process_lock_waiter "
-                        + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id LIMIT 1",
-                (rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)},
-                lockName, lockKey);
+        // The first waiter by fetching one row, not LIMIT 1: Oracle has no LIMIT.
+        List<String[]> next = jdbcTemplate.query(connection -> {
+                    var statement = connection.prepareStatement("SELECT id, process_id, step_execution_id FROM process_lock_waiter "
+                            + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id");
+                    statement.setString(1, lockName);
+                    statement.setString(2, lockKey);
+                    statement.setMaxRows(1);
+                    return statement;
+                },
+                (rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)});
         if (!next.isEmpty()) {
             String waiterRowId = next.get(0)[0];
             String waiterProcess = next.get(0)[1];
@@ -297,7 +301,7 @@ public class JdbcLockService implements LockService {
     private String lockRowForUpdate(String id) {
         return jdbcTemplate.execute((ConnectionCallback<String>) con -> {
             try (var ps = con.prepareStatement(
-                    "SELECT holder_process_id FROM process_lock WHERE id = ? FOR UPDATE")) {
+                    "SELECT holder_process_id FROM process_lock WHERE id = ? FOR UPDATE" + waitClause(con))) {
                 ps.setQueryTimeout(waitTimeoutSeconds);
                 ps.setString(1, id);
                 try (var rs = ps.executeQuery()) {
@@ -305,6 +309,21 @@ public class JdbcLockService implements LockService {
                 }
             }
         });
+    }
+
+    /** Null until the first lock row is read: whether the database is Oracle. */
+    private volatile Boolean oracle;
+
+    /**
+     * Oracle's own bound on the row-lock wait, {@code WAIT n}. Its driver cancels a timed-out statement with
+     * an out-of-band break, which a proxy or container port forward can drop — the wait would then outlast
+     * the query timeout. The clause makes the database give up itself (ORA-30006/ORA-00054).
+     */
+    private String waitClause(java.sql.Connection con) throws java.sql.SQLException {
+        if (oracle == null) {
+            oracle = con.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("oracle");
+        }
+        return oracle ? " WAIT " + Math.max(1, waitTimeoutSeconds) : "";
     }
 
     private void enqueueIfAbsent(String lockName, String lockKey, String processId, String stepExecutionId) {
