@@ -204,3 +204,31 @@ test('mapping values: structure when it is JSON, text otherwise; outputs are exp
   assert.equal(quoteBareTemplates('{"a": "x}"}'), '{"a": "x}"}');
   assert.deepEqual(MAPPED_STEP_TYPES, ['ACTION', 'USER_TASK', 'RULE', 'PROCESS']);
 });
+
+test('timeout and retries show on the step types they apply to, and elsewhere only when set, said to do nothing', () => {
+  const all = ['START', 'END', 'REPLY', 'CONTINUE_AS_NEW', 'ACTION', 'RULE', 'TRANSFORM', 'USER_TASK', 'LLM_CALL', 'AGENT',
+    'CHOICE', 'FORK', 'JOIN', 'TIMER', 'WAIT_FOR_MESSAGE', 'HTTP_CALL', 'SEND_MESSAGE', 'PUBLISH_EVENT', 'PROCESS',
+    'DYNAMIC', 'LOCK', 'UNLOCK'];
+  const bound = ['ACTION', 'DYNAMIC', 'USER_TASK', 'RULE', 'WAIT_FOR_MESSAGE', 'PROCESS', 'HTTP_CALL', 'LLM_CALL',
+    'PUBLISH_EVENT', 'AGENT'];
+  for (const type of all) {
+    const step = { id: 's', type };
+    const fields = fieldsOf(field => prototype.renderTimeoutAndRetries.call(panel(step).component, step, false, field));
+    if (bound.includes(type)) {
+      assert.deepEqual(Object.keys(fields), ['Timeout (ms)', 'Retries'], `${type} can time out and be retried`);
+    } else {
+      assert.deepEqual(Object.keys(fields), [], `${type} shows neither`);
+    }
+  }
+
+  const choice = { id: 'decide', type: 'CHOICE', retries: 2 };
+  const { changes, component } = panel(choice);
+  const shown = [];
+  const result = prototype.renderTimeoutAndRetries.call(component, choice, false, (label, body) => { shown.push([label, body]); return label; });
+  assert.deepEqual(shown.map(([label]) => label), ['Timeout (ms)', 'Retries'], 'a value written in the YAML is not hidden');
+  assert.ok(JSON.stringify(result.values).includes('have no effect on a '), 'and is said to do nothing');
+  input(shown[1][1]).change('0');
+  assert.deepEqual(changes, [['decide', { retries: 0 }]], 'so it can be cleared');
+  assert.equal(exportsObject.showsTimeoutAndRetries({ type: 'TIMER', timeout: 5000 }), true);
+  assert.equal(exportsObject.showsTimeoutAndRetries({ type: 'TIMER' }), false);
+});
