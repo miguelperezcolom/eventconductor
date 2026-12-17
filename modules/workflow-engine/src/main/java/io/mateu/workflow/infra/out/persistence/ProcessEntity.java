@@ -115,7 +115,7 @@ public class ProcessEntity {
     @Column(length = 1024)
     private String structuredVariables;
 
-    /** Who the process runs for, as JSON (an identity, never a token); null when none was captured (V67). */
+    /** Who the process runs for, as JSON (an identity, never a token); null when none was captured (V68). */
     @Column(columnDefinition = "TEXT")
     private String initiatorJson;
 
