@@ -223,7 +223,7 @@ public class StepExecutionEntity {
     @Column(columnDefinition = "TEXT")
     String itemLabel;
 
-    /** The person who did the step ({@code user:<subject>}, a human task), for audit (V67); null otherwise. */
+    /** The person who did the step ({@code user:<subject>}, a human task), for audit (V68); null otherwise. */
     @Column(length = 255)
     String actor;
 
