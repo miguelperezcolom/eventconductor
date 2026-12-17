@@ -39,7 +39,29 @@ Same shape: `db/vendor/oracle`, each statement wrapped to ignore "already exists
 (`_order`, `mode`, `values`) quoted consistently with what Hibernate emits; empty string = NULL; no `LIMIT`.
 Testcontainers `gvenzl/oracle-free`.
 
-## PR C — MongoDB: sized, not started (a decision for the owner)
+## PR C — MongoDB: option 2, done
+
+The owner asked for MongoDB storage; option 2 below (embedded-only, memory mode's feature set made durable)
+is what shipped, `workflow.persistence=mongo`:
+
+- **Memory mode's semantics, durable.** The Mongo stores (`infra/out/mongo`) mirror the memory ones: the
+  same synchronous dispatch through `DeferredEvents`, so the memory-mode end-to-end suite is their contract —
+  CI runs all of it on MongoDB (`-De2e.persistence=mongo`, job *Embedded suite on MongoDB*), plus store tests
+  in workflow-engine on Testcontainers.
+- **No multi-document transactions** (so no replica set): each event a save raises is inserted into
+  `ec_outbox` before it is handled and deleted after, which makes delivery at-least-once across crashes
+  without a transaction; `MongoOutboxRelay` redelivers rows past their grace period (findAndModify claims).
+- **Identity within a node.** The engine's synchronous dispatch relies on memory mode's shared instances (a
+  handler run inside a save changes the object the saver holds). `MongoIdentityMap` gives every reader the
+  same instance while the document's `rev` is unchanged, weakly held; another node's write is read afresh.
+- **Coordination.** Unique indexes (business-key holder, idempotency keys) and lease documents
+  (`MongoMutex`: per-process lock, serialization locks, flow-control keys, the cron scan with its last fire
+  times persisted).
+- **Left out, documented:** kafka mode and sharding; API-deployed definitions and version history
+  (classpath/git/directory, as memory); the HTTP task queue across restarts; analytics and the admin UI's
+  JPA-only child views; forms/rules/credentials storage (their own persistence properties).
+
+The original sizing, for the record:
 
 A `workflow.persistence=mongo` adapter is not "the ports over another driver". What `jpa` gives today, and what
 a Mongo store would have to give for the same promises:

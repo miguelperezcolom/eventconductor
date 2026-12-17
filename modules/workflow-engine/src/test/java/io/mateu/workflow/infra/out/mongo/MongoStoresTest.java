@@ -1,0 +1,260 @@
+package io.mateu.workflow.infra.out.mongo;
+
+import io.mateu.workflow.application.flowcontrol.FlowControlStore;
+import io.mateu.workflow.application.out.InvocationRepository;
+import io.mateu.workflow.application.out.LockService;
+import io.mateu.workflow.application.out.ProcessUpdateRepository;
+import io.mateu.workflow.application.ratelimit.RateLimitStore;
+import io.mateu.workflow.application.sync.Invocation;
+import io.mateu.workflow.application.updates.ProcessUpdate;
+import io.mateu.workflow.domain.aggregates.AiUsageRecord;
+import io.mateu.workflow.domain.aggregates.CronFileSchedule;
+import io.mateu.workflow.domain.aggregates.CronSchedule;
+import io.mateu.workflow.domain.aggregates.Schedule;
+import io.mateu.workflow.domain.aggregates.SchedulePause;
+import io.mateu.workflow.domain.aggregates.TriggerPause;
+import io.mateu.workflow.domain.batch.BatchOperation;
+import io.mateu.workflow.domain.batch.BatchOperationStatus;
+import io.mateu.workflow.dtos.TraceContext;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.mongodb.core.MongoTemplate;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * The Mongo stores the end-to-end suite drives only indirectly, held here to the rules of their memory
+ * twins: uniqueness, ordering, first-write-wins, cancel-beats-progress, FIFO lock hand-over, rollback.
+ */
+class MongoStoresTest {
+
+    private static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 17, 10, 0);
+
+    @Test
+    void locksAreReentrantQueueFifoAndHandOverOnRelease() {
+        var locks = new MongoLockService(MongoTestDatabase.fresh());
+        locks.init();
+        assertThat(locks.acquire("room", "101", "p1", "s1")).isEqualTo(LockService.Outcome.ACQUIRED);
+        assertThat(locks.acquire("room", "101", "p1", "s1")).isEqualTo(LockService.Outcome.ACQUIRED);
+        assertThat(locks.acquire("room", "101", "p2", "s2")).isEqualTo(LockService.Outcome.ENQUEUED);
+        assertThat(locks.acquire("room", "101", "p2", "s2")).isEqualTo(LockService.Outcome.ENQUEUED);
+        assertThat(locks.acquire("room", "101", "p3", "s3")).isEqualTo(LockService.Outcome.ENQUEUED);
+        assertThat(locks.tryAcquire("room", "101", "p4")).isEqualTo(LockService.Outcome.BUSY);
+        assertThat(locks.holdsOrAwaitsAny(List.of("p3"))).isTrue();
+
+        assertThat(locks.release("room", "101", "p9")).isEmpty();
+        assertThat(locks.release("room", "101", "p1"))
+                .contains(new LockService.Grant("room", "101", "p2", "s2"));
+        assertThat(locks.releaseAll("p2")).containsExactly(new LockService.Grant("room", "101", "p3", "s3"));
+        assertThat(locks.expireLeases(LocalDateTime.now().plusDays(1))).isEmpty();
+        assertThat(locks.holdsOrAwaitsAny(List.of("p3"))).isFalse();
+        assertThat(locks.tryAcquire("room", "101", "p4")).isEqualTo(LockService.Outcome.ACQUIRED);
+    }
+
+    @Test
+    void aMutexKeepsASecondHolderOutUntilTheFirstIsDone() throws Exception {
+        var mongo = MongoTestDatabase.fresh();
+        var first = new MongoMutex(mongo, "m", 60_000);
+        var second = new MongoMutex(mongo, "m", 60_000); // another node
+        var inside = new CountDownLatch(1);
+        var leave = new CountDownLatch(1);
+        var thread = new Thread(() -> first.with("x", () -> {
+            inside.countDown();
+            try {
+                leave.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        }));
+        thread.start();
+        assertThat(inside.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(second.tryWith("x", 100, TimeUnit.MILLISECONDS, () -> "no")).isNull();
+        leave.countDown();
+        thread.join();
+        assertThat(second.tryWith("x", 5, TimeUnit.SECONDS, () -> "yes").value()).isEqualTo("yes");
+        assertThat(first.with("x", () -> first.with("x", () -> "reentrant"))).isEqualTo("reentrant");
+    }
+
+    @Test
+    void theProcessLockRunsTheActionAndRefusesWhileAnotherNodeHoldsIt() {
+        var mongo = MongoTestDatabase.fresh();
+        var lock = new MongoProcessLockService(mongo);
+        lock.lockTimeoutSeconds = 1;
+        lock.init();
+        var ran = new AtomicBoolean();
+        assertThat(lock.runExclusively("p1", () -> ran.set(true))).isTrue();
+        assertThat(ran).isTrue();
+        var other = new MongoProcessLockService(mongo);
+        other.lockTimeoutSeconds = 1;
+        other.init();
+        assertThat(lock.runExclusively("p1", () -> assertThat(other.runExclusively("p1", () -> {
+        })).isFalse())).isTrue();
+    }
+
+    @Test
+    void flowControlRollsBackWhatAFailedActionWrote() {
+        var store = new MongoFlowControlStore(MongoTestDatabase.fresh());
+        store.init();
+        store.withKey("k1", "scope", "fk", tx -> {
+            tx.saveState(tx.state().withWindow(T0, 1));
+            tx.savePending(new FlowControlStore.Pending("a", "k1", FlowControlStore.Kind.THROTTLE, "wf", "{}", T0, T0, 0));
+            return null;
+        });
+        assertThatThrownBy(() -> store.withKey("k1", "scope", "fk", tx -> {
+            tx.saveState(tx.state().withWindow(T0, 5));
+            tx.deletePending("a");
+            tx.savePending(new FlowControlStore.Pending("b", "k1", FlowControlStore.Kind.DEBOUNCE, "wf", "{}", T0, T0, 2));
+            throw new IllegalStateException("boom");
+        })).hasMessage("boom");
+        store.withKey("k1", "scope", "fk", tx -> {
+            assertThat(tx.state().windowCount()).isEqualTo(1);
+            assertThat(tx.queued()).extracting(FlowControlStore.Pending::id).containsExactly("a");
+            assertThat(tx.debounce()).isEmpty();
+            return null;
+        });
+        assertThat(store.dueKeys(T0.plusSeconds(1), 10)).containsExactly("k1");
+        assertThat(store.nextDueAt()).contains(T0);
+        assertThat(store.pending(FlowControlStore.Kind.THROTTLE)).isEqualTo(1);
+    }
+
+    @Test
+    void aRateWindowHandsOutItsPermitsOnlyAndDeferredTasksAreClaimedOnce() {
+        var store = new MongoRateLimitStore(MongoTestDatabase.fresh());
+        var period = Duration.ofMinutes(1);
+        assertThat(store.tryAcquire("t", 2, period, T0)).isTrue();
+        assertThat(store.tryAcquire("t", 2, period, T0.plusSeconds(1))).isTrue();
+        assertThat(store.tryAcquire("t", 2, period, T0.plusSeconds(2))).isFalse();
+        assertThat(store.windowEnd("t", period)).contains(T0.plus(period));
+        assertThat(store.tryAcquire("t", 2, period, T0.plus(period))).isTrue();
+
+        store.defer(new RateLimitStore.Deferred("s1", "p1", "t", 0, T0));
+        store.defer(new RateLimitStore.Deferred("s2", "p2", "t", 5, T0.plusSeconds(1)));
+        store.defer(new RateLimitStore.Deferred("s1", "p1", "t", 9, T0));
+        assertThat(store.hasDeferred("t")).isTrue();
+        assertThat(store.deferredTopics()).containsExactly("t");
+        assertThat(store.deferred("t", 10)).extracting(RateLimitStore.Deferred::stepExecutionId).containsExactly("s2", "s1");
+        assertThat(store.claim("s2")).isTrue();
+        assertThat(store.claim("s2")).isFalse();
+        assertThat(store.deferredCount()).isEqualTo(1);
+    }
+
+    @Test
+    void aCancelWinsOverTheProgressSavedAfterIt() {
+        var store = new MongoBatchOperationRepository(MongoTestDatabase.fresh());
+        var op = batch("b1", BatchOperationStatus.RUNNING, T0);
+        store.create(op);
+        store.create(batch("b0", BatchOperationStatus.CREATED, T0.minusMinutes(1)));
+        assertThat(store.findNextActive()).map(BatchOperation::id).contains("b1");
+        assertThat(store.findRecent(5)).extracting(BatchOperation::id).containsExactly("b1", "b0");
+        assertThat(store.saveProgress(op)).isEqualTo(BatchOperationStatus.RUNNING);
+        assertThat(store.cancel("b1", T0.plusMinutes(1))).isTrue();
+        assertThat(store.cancel("b1", T0.plusMinutes(2))).isFalse();
+        assertThat(store.saveProgress(op)).isEqualTo(BatchOperationStatus.CANCELLED);
+        assertThat(store.findById("b1")).map(BatchOperation::status).contains(BatchOperationStatus.CANCELLED);
+    }
+
+    @Test
+    void anIdempotencyKeyIsTakenOnceAndAFailedCreationGivesItBack() {
+        var mongo = MongoTestDatabase.fresh();
+        var invocations = new MongoInvocationRepository(mongo);
+        var invocation = new Invocation("i1", "wf", "key", "h", "p1", T0, T0, T0.plusHours(1), null);
+        invocations.createWith(invocation, () -> {
+        });
+        assertThatThrownBy(() -> invocations.createWith(
+                new Invocation("i2", "wf", "key", "h", "p2", T0, T0, T0.plusHours(1), null), () -> {
+                }))
+                .isInstanceOf(InvocationRepository.DuplicateInvocationException.class);
+        assertThatThrownBy(() -> invocations.createWith(
+                new Invocation("i3", "wf", "other", "h", "p3", T0, T0, T0.plusHours(1), null), () -> {
+                    throw new IllegalStateException("no");
+                })).hasMessage("no");
+        assertThat(invocations.findByKey("wf", "other")).isEmpty();
+        assertThat(invocations.findByKey("wf", "key")).contains(invocation);
+        assertThat(invocations.findByProcessId("p1")).contains(invocation);
+        assertThat(invocations.findById("i1")).contains(invocation);
+        assertThat(invocations.purgeExpired(T0.plusHours(2))).isEqualTo(1);
+        assertThat(invocations.deleteByProcessIds(List.of("p1"))).isZero();
+
+        var updates = new MongoProcessUpdateRepository(mongo);
+        var update = new ProcessUpdate("u1", "p1", "wf", "add", "k", "h", "{}", ProcessUpdate.Status.values()[0], null, null,
+                "me", false, T0, null, T0.plusHours(1));
+        updates.insert(update);
+        assertThatThrownBy(() -> updates.insert(new ProcessUpdate("u2", "p1", "wf", "add", "k", "h", "{}",
+                ProcessUpdate.Status.values()[0], null, null, "me", false, T0, null, T0.plusHours(1))))
+                .isInstanceOf(ProcessUpdateRepository.DuplicateUpdateException.class);
+        updates.inTransaction(() -> updates.save(update));
+        assertThat(updates.findByKey("p1", "k")).contains(update);
+        assertThat(updates.findByProcessId("p1")).containsExactly(update);
+        assertThat(updates.findById("u1")).contains(update);
+        assertThat(updates.findFinishedAmong(List.of("u1"))).hasSize(update.isFinal() ? 1 : 0);
+        assertThat(updates.expireKeys(T0.plusHours(2))).isEqualTo(1);
+        assertThat(updates.findByKey("p1", "k")).isEmpty();
+        assertThat(updates.deleteByProcessIds(List.of("p1"))).isEqualTo(1);
+    }
+
+    @Test
+    void receiptsPausesSchedulesTracesAndUsageKeepTheirMemoryRules() {
+        MongoTemplate mongo = MongoTestDatabase.fresh();
+        var receipts = new MongoEventReceiptRepository(mongo);
+        assertThat(receipts.recent(5, null)).isEmpty();
+        assertThat(receipts.exists("r1")).isFalse();
+        assertThat(receipts.purgeReceivedBefore(Instant.now())).isZero();
+
+        var pauses = new MongoSchedulePauseRepository(mongo);
+        pauses.save(new SchedulePause("c1", Instant.parse("2026-12-17T10:00:00Z"), "me"));
+        pauses.save(new SchedulePause("c1", Instant.parse("2026-12-17T11:00:00Z"), "you"));
+        assertThat(pauses.findAll().get("c1").pausedBy()).isEqualTo("me");
+        pauses.deleteAll(List.of("c1"));
+        assertThat(pauses.findAll()).isEmpty();
+
+        var triggerPauses = new MongoTriggerPauseRepository(mongo);
+        triggerPauses.save(new TriggerPause("t1", Instant.parse("2026-12-17T10:00:00Z"), "me"));
+        assertThat(triggerPauses.findAll()).containsKey("t1");
+        triggerPauses.delete("t1");
+        assertThat(triggerPauses.findAll()).isEmpty();
+
+        var crons = new MongoCronScheduleRepository(mongo);
+        var fromFile = new CronFileSchedule("git:a", 0, "wf", new CronSchedule("nightly", "0 0 * * *", null, Map.of()));
+        crons.replace("git:a", List.of(fromFile));
+        crons.save(new CronFileSchedule(Schedule.API_SOURCE, 0, "wf", new CronSchedule("api-1", "0 1 * * *", null, Map.of())));
+        crons.save(new CronFileSchedule(Schedule.API_SOURCE, 0, "wf", new CronSchedule("api-1", "0 2 * * *", null, Map.of())));
+        assertThat(crons.findAll()).hasSize(2);
+        assertThatThrownBy(() -> crons.replace(Schedule.API_SOURCE, List.of())).isInstanceOf(IllegalArgumentException.class);
+        crons.deleteApiSchedules(List.of("api-1"));
+        crons.replace("git:a", List.of());
+        assertThat(crons.findAll()).isEmpty();
+
+        var traces = new MongoProcessTraceContextRepository(mongo);
+        traces.save("p1", TraceContext.of("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", null, null));
+        assertThat(traces.findByProcessId("p1")).isPresent();
+        traces.deleteAllByProcessId(List.of("p1"));
+        assertThat(traces.findByProcessId("p1")).isEmpty();
+
+        var usage = new MongoAiUsageRepository(mongo);
+        var record = new AiUsageRecord("u1", "p1", "wf", "s1", "ask", "LLM_CALL", 1, "ok", "anthropic", "m",
+                10L, 5L, 15L, null, new BigDecimal("0.01"), "USD", "table", T0);
+        assertThat(usage.saveIfAbsent(record)).isTrue();
+        assertThat(usage.saveIfAbsent(record)).isFalse();
+        assertThat(usage.findByProcessId("p1")).containsExactly(record);
+        assertThat(usage.summarize("wf", T0.minusDays(1), T0.plusDays(1))).singleElement()
+                .satisfies(row -> assertThat(row.calls()).isEqualTo(1));
+        usage.deleteByProcessIds(List.of("p1"));
+        assertThat(usage.findByProcessId("p1")).isEmpty();
+    }
+
+    private static BatchOperation batch(String id, BatchOperationStatus status, LocalDateTime created) {
+        return new BatchOperation(id, null, null, Map.of(), status, 0, 0, 0, 0, Map.of(), null, List.of(), null,
+                created, null, null, created, null);
+    }
+}

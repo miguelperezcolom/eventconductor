@@ -7,7 +7,6 @@ import io.mateu.workflow.application.services.DefinitionFileFormat;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -27,7 +26,7 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  * Active when workflow.persistence=memory.
  */
 @Service
-@ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
+@io.mateu.workflow.infra.config.ConditionalOnMemoryOrMongo
 @Slf4j
 public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinitionRepository {
 
