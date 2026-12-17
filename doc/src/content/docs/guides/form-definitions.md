@@ -195,7 +195,7 @@ request, or the proxy would be an open relay.
 
 <div style="max-width: 860px; margin: 1.5rem 0;">
   <iframe src="https://www.youtube-nocookie.com/embed/9jiO6m0H_0I" title="EventConductor 2.52 · Forms: output fields and prefilled answers" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
-  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor in N minutes</em> · What's new in 2.52 (2:01) · English, with English subtitles</p>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor in N minutes</em> · What's new in 2.52 (2:01) · English, with English and Spanish subtitles</p>
 </div>
 
 A person deciding something usually needs to see what they are deciding on — the guest, the amount,
