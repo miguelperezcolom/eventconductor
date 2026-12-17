@@ -36,7 +36,7 @@ public class Forms extends AutoCrud<Form> {
 
             @Override
             public String save(Form form) {
-                return formRepository.save(keepComponentAttributes(form, formRepository.findById(form.id()).orElse(null)));
+                return formRepository.save(form);
             }
 
             @Override
@@ -49,33 +49,5 @@ public class Forms extends AutoCrud<Form> {
                 formRepository.deleteAllById(ids);
             }
         };
-    }
-
-    /**
-     * A web component's attributes as they were stored, for every component this save carries none for.
-     *
-     * <p>This generic editor cannot edit a map nested in a row, and the framework rebuilds the saved form
-     * without it: saving a form from here, even unchanged, emptied every component's attributes. They are
-     * edited in the definition (or the form editor), so a save from here keeps them — matched by entry id,
-     * which is unique within a form.
-     */
-    static Form keepComponentAttributes(Form saved, Form stored) {
-        if (saved == null || stored == null || saved.fields() == null || stored.fields() == null) {
-            return saved;
-        }
-        var before = new java.util.HashMap<String, java.util.Map<String, String>>();
-        stored.fields().stream()
-                .filter(f -> f.id() != null && f.attributes() != null && !f.attributes().isEmpty())
-                .forEach(f -> before.put(f.id(), f.attributes()));
-        if (before.isEmpty()) {
-            return saved;
-        }
-        var fields = saved.fields().stream().map(f -> f.display() && (f.attributes() == null || f.attributes().isEmpty())
-                        && before.containsKey(f.id())
-                ? new io.mateu.workflow.domain.Field(f.id(), f.label(), f.dataType(), f.stereotype(), f.required(),
-                        f.description(), f.options(), f.optionsSource(), f.output(), f.element(), f.text(), f.level(),
-                        f.theme(), f.tag(), before.get(f.id()), f.src())
-                : f).toList();
-        return new Form(saved.id(), saved.name(), saved.description(), fields, saved.requiredScopes(), saved.requiredRoles());
     }
 }

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The console on Mateu 3.0.26.** Mateu goes from 3.0.13 to 3.0.26 across the engine, the examples, the testbench and the demos.
+  - A web component's `attributes` survive a save from the console's forms editor: the framework now rebuilds a map inside a row of the form's fields. The EventConductor-side workaround (`Forms.keepComponentAttributes`) is gone.
+  - The fields grid shows those attributes as `value: 4, max: 5` instead of `[object Object]`.
+  - 3.0.26 also fixes a 3.0.25 regression that broke the console's home page ("Dialect must not be null" from a JSON-schema validator's internals).
+
 - **Process index on MariaDB:** the listing's text filter used `||`, which MariaDB reads as OR (it matched nothing), and its page used `NULLS LAST`, which MariaDB does not accept.
 - **A step group undoes its steps newest first even when two finished at the same instant.** The group's recovery ordered its compensations by when each step finished, with no tie-break, so two steps that finished at the same instant (the workflow-test kit's frozen clock, or a coarse clock) were undone in definition order — the earlier step first. They are now tie-broken by definition order, the later step first, as a whole-process rollback already did.
 - **A form imported from a directory without an `id` kept its `requiredScopes` and `requiredRoles`.** The path-derived id was given through the old four-argument constructor, which dropped both, so the form's tasks were open to anyone.
