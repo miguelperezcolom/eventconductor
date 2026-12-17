@@ -10,7 +10,9 @@ import org.yaml.snakeyaml.Yaml
  * How a step is bound to code (guides/workers.md, reference/task-contracts.md "How a worker finds the handler"): a
  * dispatched task resolves by its `task:` reference (`greet@2` exactly, `greet` the highest version) or, with no
  * `task:`, by the step id. What serves it, strongest first: a class implementing the generated `<Id>V<n>Task`
- * interface of a `.ectask` contract; a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)`; and,
+ * interface of a `.ectask` contract; a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)`, or
+ * to a factory of the code's own inside a method declared to return `TaskRegistration` (`task("<id>", …, handler)` in a
+ * `@Bean`); and,
  * weaker, the id as a string literal in a `case` label / Kotlin `when` branch or an `equals` / `==` comparison.
  */
 object ActionImplementations {
@@ -151,6 +153,62 @@ object ActionImplementations {
         return Resolved(label, "${declared.path}:${declared.line}")
     }
 
+    data class FactoryCall(val index: Int, val open: Int, val callee: String)
+
+    /**
+     * The calls, inside a method declared to return `TaskRegistration` (Java `TaskRegistration<…> name(…) {`, Kotlin
+     * `fun name(…): TaskRegistration<…>`), whose first argument is the string literal [id]: a registration built by a
+     * factory of the code's own (`task("encode-key", …)`). `new TaskRegistration(…)` itself is left to the direct match.
+     */
+    fun factoryRegistrations(text: String, id: String): List<FactoryCall> {
+        val bodies = mutableListOf<IntRange>()
+        val java = Regex("""\bTaskRegistration\s*(?:<[^{};]*?>)?\s+[\w$]+\s*\([^)]*\)\s*(?:throws\s[^{;]*)?\{""")
+        for (m in java.findAll(text)) {
+            val start = m.range.last
+            bodies += start until matchingBrace(text, start)
+        }
+        val kotlin = Regex("""\bfun\s+(?:<[^>]*>\s*)?[\w$.]+\s*\([^)]*\)\s*:\s*TaskRegistration\b[^{=\n]*(?:<[^{=]*>)?\s*([{=])""")
+        for (m in kotlin.findAll(text)) {
+            val start = m.range.last
+            if (m.groupValues[1] == "{") bodies += start until matchingBrace(text, start)
+            else {
+                val rest = text.substring(start + 1)
+                val end = Regex("""\n[ \t]*(?:@|fun\b|val\b|var\b|override\b|private\b|internal\b|public\b|\})""").find(rest)?.range?.first
+                bodies += start until (if (end == null) text.length else start + 1 + end)
+            }
+        }
+        val call = Regex("""(?<![\w$.])((?:new\s+)?[A-Za-z_$][\w$.]*)\s*(?:<[^<>()]*>)?\s*\(\s*"${Regex.escape(id)}"\s*[,)]""")
+        val out = mutableListOf<FactoryCall>()
+        for (body in bodies) {
+            val segment = text.substring(body.first, body.last + 1)
+            for (m in call.findAll(segment)) {
+                val callee = m.groupValues[1].replace(Regex("""^new\s+"""), "")
+                if (Regex("""(?:^|\.)TaskRegistration$""").containsMatchIn(callee)) continue
+                val index = body.first + m.range.first
+                out += FactoryCall(index, index + m.value.indexOf('('), callee.substringAfterLast('.'))
+            }
+        }
+        return out.sortedBy { it.index }.distinctBy { it.index }
+    }
+
+    /** The index of the `}` closing the `{` at [open] (strings skipped), or the end of [text]. */
+    private fun matchingBrace(text: String, open: Int): Int {
+        var depth = 0
+        var quote: Char? = null
+        var i = open
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == '\\') { i += 2; continue }
+                if (c == quote) quote = null
+            } else if (c == '"' || c == '\'') quote = c
+            else if (c == '{') depth++
+            else if (c == '}' && --depth == 0) return i
+            i++
+        }
+        return text.length
+    }
+
     /** The code behind one target in the given sources (Java and Kotlin), strongest first. */
     fun find(files: List<Source>, target: Target, index: Map<String, List<Location>> = classIndex(files)): List<Entry> {
         data class Found(val entry: Entry, val rank: Int)
@@ -182,6 +240,17 @@ object ActionImplementations {
                 val resolved = resolveHandler(text, m.range.first, handler, index, files)
                 found += if (resolved != null) Found(Entry(resolved.label, "TaskHandler · $where", resolved.ref ?: at(file.path, line)), 1)
                 else Found(Entry(where, if ("->" in handler) "TaskRegistration (lambda)" else "TaskRegistration", at(file.path, line)), 1)
+            }
+            for (call in factoryRegistrations(text, target.id)) {
+                val args = callArguments(text, call.open)
+                val version = args.getOrNull(1)?.takeIf { Regex("""^\d+$""").matches(it) }?.toInt()
+                if (target.version != null && version != null && version != target.version) continue
+                val handler = (args.lastOrNull() ?: "").trim()
+                val line = lineAt(text, call.index)
+                val where = "$name:$line"
+                val resolved = if (args.size > 1) resolveHandler(text, call.index, handler, index, files) else null
+                found += if (resolved != null) Found(Entry(resolved.label, "TaskHandler · $where", resolved.ref ?: at(file.path, line)), 1)
+                else Found(Entry(where, "TaskRegistration via ${call.callee}()" + (if ("->" in handler) " (lambda)" else ""), at(file.path, line)), 1)
             }
             fun literal(re: Regex, kind: (MatchResult) -> String, rank: Int) {
                 for (m in re.findAll(text)) {
