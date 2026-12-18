@@ -20,8 +20,13 @@ public class DbLockDialectFactory {
 
     @Bean
     public DbLockDialect dbLockDialect() {
+        DbLockDialect dialect;
         try (var con = dataSource.getConnection()) {
-            return forProductName(con.getMetaData().getDatabaseProductName().toLowerCase());
+            dialect = forProductName(con.getMetaData().getDatabaseProductName().toLowerCase());
+            // A privilege the locks need and the user lacks fails the start, with the grant to give, rather than
+            // every lock call afterwards (an engine that accepts processes and runs none).
+            dialect.verify(con);
+            return dialect;
         } catch (SQLException e) {
             // The database may simply not be up yet (the engine boots without it and its
             // pollers reconnect once it appears), so fall back to the JDBC url. The dialect

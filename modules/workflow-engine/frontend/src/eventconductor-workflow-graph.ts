@@ -348,6 +348,25 @@ function describeEscalation(levels: EscalationLevel[]): string {
 const PLAIN_HTTP = "__plain__";
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
 
+/**
+ * The step types `timeout` and `retries` mean something on: those that stay open for a while — a worker
+ * answering, a person, a message, a child process — so they can time out, fail and be tried again
+ * (reference/step-types.md "Common fields"). The others complete the moment they start (START, END, CHOICE,
+ * FORK, TRANSFORM, REPLY, SEND_MESSAGE, UNLOCK, CONTINUE_AS_NEW), wait on something a timeout does not bound
+ * (a JOIN on its branches, a LOCK on its queue) or carry their own moment (a TIMER ignores `timeout`).
+ */
+export const TIME_BOUND_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE",
+    "WAIT_FOR_MESSAGE", "PROCESS", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT", "AGENT"]);
+
+/**
+ * Whether the panel shows a step's Timeout and Retries: on the types they apply to, and on any other step that
+ * already carries one (written in the YAML), so a value that does nothing is shown — and said to do nothing —
+ * rather than hidden.
+ */
+export function showsTimeoutAndRetries(step: {type: StepType; timeout?: number; retries?: number}): boolean {
+    return TIME_BOUND_STEP_TYPES.has(step.type) || (step.timeout ?? 0) > 0 || (step.retries ?? 0) > 0;
+}
+
 const WORKER_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT"]);
 
 /** "a, b , c" → ["a", "b", "c"], or undefined when empty — how list fields are typed in the panel. */
@@ -6349,6 +6368,26 @@ export class MateuWorkflowElk extends LitElement {
                 }}"/>`)}`;
     }
 
+    /**
+     * Timeout and Retries, on the step types they apply to ({@link TIME_BOUND_STEP_TYPES}); on another type only
+     * when the step already carries one, with a note that it has no effect there.
+     */
+    private renderTimeoutAndRetries(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        if (!showsTimeoutAndRetries(step)) return nothing;
+        return html`
+            ${field("Timeout (ms)", html`
+                <input class="inp" type="number" min="0" ?readonly="${ro}"
+                       .value="${String(step.timeout ?? 0)}"
+                       @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {timeout: Number((e.target as HTMLInputElement).value)})}"/>`)}
+            ${field("Retries", html`
+                <input class="inp" type="number" min="0" ?readonly="${ro || step.type === "AGENT"}"
+                       title="${step.type === "AGENT" ? "Agent failures are final. Restart the process explicitly for a new invocation." : ""}"
+                       .value="${String(step.retries ?? 0)}"
+                       @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {retries: Number((e.target as HTMLInputElement).value)})}"/>`)}
+            ${!TIME_BOUND_STEP_TYPES.has(step.type) ? html`<div class="field-problem" data-no-effect="${step.id}">Timeout and retries have no effect on a ${step.type} step.</div>` : nothing}
+        `;
+    }
+
     /** The ACTION's Implementation field: what the host found, Go to each, Create implementation… (see the class comment). */
     private renderImplementationField(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
         const list = this.implementationsOf(step);
@@ -6471,15 +6510,7 @@ export class MateuWorkflowElk extends LitElement {
                          press Delete to remove it. The legacy step-level condition is not edited
                          here — only through the YAML. -->
 
-                    ${field("Timeout (ms)", html`
-                        <input class="inp" type="number" min="0" ?readonly="${ro}"
-                               .value="${String(step.timeout ?? 0)}"
-                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {timeout: Number((e.target as HTMLInputElement).value)})}"/>`)}
-                    ${field("Retries", html`
-                        <input class="inp" type="number" min="0" ?readonly="${ro || step.type === "AGENT"}"
-                               title="${step.type === "AGENT" ? "Agent failures are final. Restart the process explicitly for a new invocation." : ""}"
-                               .value="${String(step.retries ?? 0)}"
-                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {retries: Number((e.target as HTMLInputElement).value)})}"/>`)}
+                    ${this.renderTimeoutAndRetries(step, ro, field)}
                     <!-- Compensation is wired on the graph, not here: alt+drag from a compensable
                          step (ACTION / PROCESS / WAIT_FOR_MESSAGE / DYNAMIC) to the step that undoes
                          it; select the dashed line and press Delete to remove it. -->
