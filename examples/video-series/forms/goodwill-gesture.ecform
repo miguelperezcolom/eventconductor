@@ -1,0 +1,25 @@
+id: goodwill-gesture
+name: Goodwill gesture
+description: A manager approves (or not) what the hotel offers a guest who complained.
+fields:
+  - id: guest
+    label: Guest
+    dataType: string
+    output: true
+  - id: complaint
+    label: Complaint
+    dataType: string
+    output: true
+  - id: gesture
+    label: Gesture
+    dataType: string
+    required: true
+  - id: amount
+    label: Worth (EUR)
+    dataType: number
+    required: true
+  - id: approved
+    label: Approve the gesture
+    dataType: bool
+    stereotype: checkbox
+    required: true
