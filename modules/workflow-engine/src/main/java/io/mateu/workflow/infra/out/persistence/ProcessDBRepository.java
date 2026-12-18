@@ -158,6 +158,13 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getRepliedAt());
     }
 
+    /**
+     * The row and the outbox rows of its events commit together: in one transaction of its own, or the
+     * caller's when there is one. Saved one after the other with nothing around them (a start through the
+     * API), a database that went away in between left the row without its events. For a new process that
+     * meant PENDING forever, with nothing to drive it. Found by the pre-2.53 chaos campaign.
+     */
+    @org.springframework.transaction.annotation.Transactional
     @Override
     public String save(Process process) {
         // The failure contract of synchronous invocation: a process that reaches an end without

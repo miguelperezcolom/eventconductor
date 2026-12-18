@@ -93,32 +93,7 @@ public class CreateProcessUseCase {
     @org.springframework.beans.factory.annotation.Value("${workflow.security.flow-authorization.enabled:false}")
     boolean flowAuthorizationEnabled;
 
-    /**
-     * One transaction for the whole creation, when the store has one. The process row, its steps and the
-     * outbox row of its ProcessCreated event are written together or not at all. The upstream-event path ran
-     * inside its consumer's transaction already; a start through the API did not, so each save committed by
-     * itself. A database that went away after the process row and before the outbox row left the process
-     * PENDING forever, with every step CREATED and nothing to drive it. Found by the pre-2.53 chaos campaign.
-     * Joins the caller's transaction when there is one; runs as before on a store with no transaction manager
-     * (memory).
-     */
-    private org.springframework.transaction.support.TransactionTemplate transactions;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void transactions(ObjectProvider<org.springframework.transaction.PlatformTransactionManager> transactionManager) {
-        var manager = transactionManager.getIfUnique();
-        this.transactions = manager == null ? null : new org.springframework.transaction.support.TransactionTemplate(manager);
-    }
-
     public void handle(CreateProcessCommand command) {
-        if (transactions == null) {
-            handleIn(command);
-        } else {
-            transactions.executeWithoutResult(status -> handleIn(command));
-        }
-    }
-
-    private void handleIn(CreateProcessCommand command) {
         if (isAPROCESSStepsChild(command) && command.continuedFromProcessId() == null) {
             var child = childToStart(command);
             if (child != null) {
