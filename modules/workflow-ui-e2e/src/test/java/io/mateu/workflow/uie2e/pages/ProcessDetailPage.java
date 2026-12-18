@@ -182,6 +182,37 @@ public class ProcessDetailPage {
     }
 
     /**
+     * The guard chips drawn over the name an event or a gateway writes under itself, as
+     * "edge ↔ step" entries: a chip there hides which step its way leaves from. Same viewport
+     * coordinates and tolerance as {@link #guardChipsCoveringNodes()}.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> guardChipsCoveringNames() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const hits = [];
+                    if (!el.shadowRoot) return hits;
+                    const captions = [...el.shadowRoot.querySelectorAll('.node[data-node] .node-caption')];
+                    el.shadowRoot.querySelectorAll('.guard .guard-chip:not(.guard-full) rect')
+                        .forEach(chipRect => {
+                            const chip = chipRect.getBoundingClientRect();
+                            const guard = chipRect.closest('.guard');
+                            captions.forEach(caption => {
+                                const box = caption.getBoundingClientRect();
+                                const overlap = chip.left < box.right - 2 && chip.right > box.left + 2
+                                    && chip.top < box.bottom - 2 && chip.bottom > box.top + 2;
+                                if (overlap) {
+                                    hits.push(guard.getAttribute('data-edge') + ' ↔ '
+                                        + caption.closest('.node').getAttribute('data-node'));
+                                }
+                            });
+                        });
+                    return hits;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /**
      * What the diagram draws for loops and multi-instance, as "kind:stepId[:text]" entries — the
      * stacked cards of a forEach, the chips under a forEach or a repeat, the back-edge of a loopBack
      * and its chip, and the iterations/runs badge a running process shows.

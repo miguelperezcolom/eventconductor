@@ -5468,6 +5468,13 @@ export class MateuWorkflowElk extends LitElement {
             if (!pos) continue;
             const {w, h} = this.sizeOfStep(step);
             taken.push({x: pos.x, y: pos.y, w, h});
+            // An event or a gateway writes its name under it: a chip there hides the name of the very
+            // step (a CHOICE, most often) its edge leaves from.
+            if (isEventType(step.type) || isGatewayType(step.type)) {
+                const chars = Math.min(step.name?.length ?? 0, NODE_LABEL_CHARS);
+                const cw = Math.max(w, chars * 6.6);
+                taken.push({x: pos.x + w / 2 - cw / 2, y: pos.y + h + 3, w: cw, h: 16});
+            }
         }
         const chips: {key: string; chip: unknown}[] = [];
         for (const step of steps) {
