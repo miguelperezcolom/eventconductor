@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor a fondo · 11",
+  "title": "WAIT_FOR_MESSAGE: **esperar al mundo**",
+  "sub": "paleta · Waiting & time · correlación · fecha límite",
+  "yaml.n1": "el **nombre** y la **clave**: aquí, el número de vuelo",
+  "yaml.n2": "una **fecha límite** a partir de los datos del proceso",
+  "yaml.n3": "alcanzada: la **ruta de timeout** · no se cancela nada",
+  "close.line": "Correlaciona por lo que sabe quien envía. **Dale a cada espera una salida.**",
+  "close.next": "Próximos · TRANSFORM, RULE",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Referencia · Tipos de paso · WAIT_FOR_MESSAGE",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**WAIT_FOR_MESSAGE**",
+  "thumb.sub": "Esperar al mundo, por nombre y clave"
+}
