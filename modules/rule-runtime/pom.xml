@@ -53,6 +53,14 @@
             <artifactId>shared</artifactId>
             <version>1.0-SNAPSHOT</version>
         </dependency>
+        <!-- Optional: with the worker SDK on the classpath (an embedded app on worker-embedded), the
+             runtime serves RULE steps as an ordinary task registration — see RuleTaskRegistrationAutoConfiguration. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-api</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <optional>true</optional>
+        </dependency>
 
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>

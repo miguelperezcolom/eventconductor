@@ -90,26 +90,16 @@ steps:
 The engine dispatches a `TaskExecutionRequested` with `taskId=evaluate-rule` and a `ruleId` variable. The rule's outputs come back as process variables via `TaskStatusChanged`.
 
 - **Kafka mode:** any app embedding rule-runtime acts as the rules worker — the `consumeWorkerEventForRuleRuntime` consumer (bound to `downstream`) evaluates and replies on `upstream`. `rule-standalone-app` does this out of the box.
-- **Embedded mode:** route the task in your `EmbeddedTaskExecutor`:
+- **Embedded mode:** add rule-runtime and a rule source — any `rules.source`, the rule-engine catalog in the same JVM, or a `RuleSource` bean of your own — and that is all. With the worker SDK on the classpath (worker-embedded brings it), rule-runtime registers `evaluate-rule` as an ordinary task registration, so the embedded worker runs RULE steps next to your own `TaskHandler`s. A rule that cannot be evaluated (no `ruleId`, an unknown rule, a failing expression) fails the step without retries, as in Kafka mode.
 
-```java
-@Bean
-public EmbeddedTaskExecutor taskExecutor(EvaluateRuleUseCase evaluateRule,
-                                         FactCoercer coercer,
-                                         UpdateStepExecutionUseCase update) {
-    return request -> {
-        if ("evaluate-rule".equals(request.taskId())) {
-            var ruleId = request.variables().stream()
-                    .filter(v -> "ruleId".equals(v.name())).findFirst().orElseThrow().value();
-            var result = evaluateRule.handle(
-                    new EvaluateRuleCommand(ruleId, coercer.toFacts(request.variables())));
-            // report result.outputs() back via UpdateStepExecutionUseCase …
-        }
-    };
-}
+```properties
+# an embedded app with worker-embedded and rule-runtime; rules from classpath:/rules/
+rules.source=classpath
 ```
 
-See `testbench/rules-embedded-mvc` for the complete embedded example, and `testbench/rules-remote-client` for a runtime-only app fetching rules over gRPC.
+Do not define an `EmbeddedTaskExecutor` bean for this: it replaces worker-embedded's dispatcher, and every other handler would stop being called. To answer `evaluate-rule` yourself, register a `TaskRegistration` for it (any version from 1 wins over rule-runtime's own, which is version 0), or turn rule-runtime's off with `rules.embedded-worker.enabled=false`.
+
+An app with the engine but no worker SDK at all (no worker-embedded, so no dispatcher to replace) routes the task in an `EmbeddedTaskExecutor` of its own: `testbench/rules-embedded-mvc` is that variant. See `testbench/rules-remote-client` for a runtime-only app fetching rules over gRPC.
 
 ## Property reference
 
@@ -119,6 +109,7 @@ See `testbench/rules-embedded-mvc` for the complete embedded example, and `testb
 | `rules.source` | `local` | Runtime source: `local`, `classpath`, `rest`, `grpc`. |
 | `rules.catalog.url` | — | Catalog base URL for `rest`. |
 | `rules.catalog.grpc-target` | — | Catalog `host:port` for `grpc`. |
+| `rules.embedded-worker.enabled` | `true` | Embedded mode: serve RULE steps (`evaluate-rule`) on the embedded worker. |
 | `rules.cache.ttl` | `PT5M` | Remote-source cache TTL; `PT0S` never expires. |
 | `rules.kafka-refresh` | `false` | Update the cache from `RulePublished`/`RuleDeleted` events. |
 | `rules.grpc.enabled` | `false` | Start the catalog's gRPC server (rule-engine). Plaintext and unauthenticated: only behind mTLS and a network policy. (`RULES_GRPC_ENABLED`, also `false` in the standalone app since 2.28.0.) |

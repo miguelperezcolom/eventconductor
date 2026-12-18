@@ -1,0 +1,11 @@
+{
+  "id": "upgrade",
+  "name": "Offers an upgrade the rule decides",
+  "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "decide", "type": "RULE", "name": "Who gets an upgrade", "ruleId": "upgrade-offer", "preconditionStepId": "start" },
+    { "id": "offer", "type": "ACTION", "name": "Offer it", "preconditionStepId": "decide" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "offer" }
+  ]
+}

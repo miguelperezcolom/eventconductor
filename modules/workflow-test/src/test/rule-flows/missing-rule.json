@@ -1,0 +1,10 @@
+{
+  "id": "missing-rule",
+  "name": "Names a rule nobody wrote",
+  "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "decide", "type": "RULE", "name": "Ask a rule that is not there", "ruleId": "no-such-rule", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "decide" }
+  ]
+}
