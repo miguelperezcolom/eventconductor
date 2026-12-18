@@ -1,0 +1,31 @@
+# Deep dive 12 — TRANSFORM: shape data without a worker. The TRANSFORM writes the variables the welcome needs
+# (a greeting, the arrival time in the hotel's zone, the perks of the guest's tier, the extras' total), all or
+# nothing, and drops the raw list of extras, which nothing later reads. Then a worker sends the message.
+id: welcome-message
+name: Welcome message
+steps:
+  - id: start
+    type: START
+    name: Arriving tomorrow
+
+  - id: write-welcome
+    type: TRANSFORM
+    name: Write the welcome
+    preconditionStepId: start
+    set:
+      roomNumber: "${room}"
+      greeting: "Welcome, ${split(guest, ' ')[0]}. Room ${room} is ready for you."
+      arrivesAt: "${formatDate(arrival, 'EEE d MMM, HH:mm', 'Europe/Madrid')}"
+      perks: "${tier == 'gold' ? ['late checkout', 'spa', 'welcome drink'] : ['welcome drink']}"
+      extrasTotal: "${sum(extras, e -> e.price * e.nights)}"
+    unset: [extras]
+
+  - id: send-welcome
+    type: ACTION
+    name: Send the welcome
+    preconditionStepId: write-welcome
+
+  - id: welcomed
+    type: END
+    name: Guest welcomed
+    preconditionStepId: send-welcome
