@@ -60,7 +60,7 @@ public final class EventFailures {
                     || cause instanceof RejectedExecutionException) {
                 return true;
             }
-            if (cause instanceof SQLException sql && isConnectionFailure(sql)) {
+            if (cause instanceof SQLException sql && (isConnectionFailure(sql) || rolledBackByTheDatabase(sql))) {
                 return true;
             }
         }
@@ -96,6 +96,34 @@ public final class EventFailures {
         return state.startsWith("08")
                 || state.startsWith("53")
                 || state.equals("57P01") || state.equals("57P02") || state.equals("57P03");
+    }
+
+    /**
+     * Whether the database rolled the transaction back itself (a deadlock victim, a serialization failure), here or
+     * in any exception chained to this one with {@link SQLException#setNextException}.
+     *
+     * <p>The chained part is what matters. On MariaDB, a JDBC batch went on past a deadlock: InnoDB had rolled the
+     * transaction back, the next statement ran in a fresh one and failed on what the rolled-back statements would
+     * have changed first. The pre-2.53 chaos campaign hit this with a CONTINUE_AS_NEW: the old run's release of its
+     * business key was rolled back, and the new run's insert of that key failed. Spring translated the batch by its
+     * last error, "Duplicate entry", into a {@code DataIntegrityViolationException}, and the event was parked as
+     * defective. The process then stayed RUNNING for good. The deadlock was in the chain all along.
+     *
+     * <p>SQLState {@code 40001} (serialization failure; MySQL/MariaDB report deadlocks with it) and {@code 40P01}
+     * (PostgreSQL's deadlock), and the MySQL/MariaDB error codes 1213 (deadlock) and 1205 (lock wait timeout) for
+     * drivers that set no state. Oracle's ORA-00060 arrives as {@code 61000} with error code 60.
+     */
+    static boolean rolledBackByTheDatabase(SQLException sql) {
+        var depth = 0;
+        for (var e = sql; e != null && depth++ < MAX_CAUSE_DEPTH; e = e.getNextException()) {
+            var state = e.getSQLState();
+            if ("40001".equals(state) || "40P01".equals(state)
+                    || e.getErrorCode() == 1213 || e.getErrorCode() == 1205
+                    || ("61000".equals(state) && e.getErrorCode() == 60)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private EventFailures() {
