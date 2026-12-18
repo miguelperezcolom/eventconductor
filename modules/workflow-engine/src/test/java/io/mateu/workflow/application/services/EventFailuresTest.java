@@ -152,4 +152,30 @@ class EventFailuresTest {
         // Only that exact stand-in: another stateless SQLException is not taken for an outage.
         assertThat(EventFailures.isRetryable(new java.sql.SQLException("Column 'x' not found"))).isFalse();
     }
+
+    @Test
+    void aBrokerThatWouldNotTakeAnEventIsRetriedNotParked() {
+        // Found by the chaos campaign's soak: a cancel published TaskCancellationRequested downstream while
+        // the brokers were away, the binding could not be created, and the command was dead-lettered.
+        var noBinding = new org.springframework.messaging.MessageDeliveryException(
+                "Dispatcher has no subscribers for channel 'application.downstream'.");
+        assertThat(EventFailures.isRetryable(new RuntimeException("handler failed", noBinding))).isTrue();
+        assertThat(EventFailures.isRetryable(
+                new io.mateu.workflow.application.out.BrokerUnavailableException("refused"))).isTrue();
+        assertThat(EventFailures.isRetryable(new RuntimeException(
+                new org.apache.kafka.common.errors.TimeoutException("Timed out waiting for a node assignment")))).isTrue();
+    }
+
+    @Test
+    void aBrokerFailureDoesNotUnparkADefectiveEvent() {
+        var poison = new UnknownStepExecutionException("se-1");
+        poison.initCause(new io.mateu.workflow.application.out.BrokerUnavailableException("refused"));
+        assertThat(EventFailures.isRetryable(poison)).isFalse();
+    }
+
+    @Test
+    void aMessageThatCannotBeConvertedIsStillParked() {
+        assertThat(EventFailures.isRetryable(
+                new org.springframework.messaging.converter.MessageConversionException("unreadable payload"))).isFalse();
+    }
 }

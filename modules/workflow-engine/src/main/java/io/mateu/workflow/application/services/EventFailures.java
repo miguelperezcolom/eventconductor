@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.application.out.BrokerUnavailableException;
 import io.mateu.workflow.application.out.ConcurrentProcessAccessException;
 import io.mateu.workflow.application.out.PoisonEventException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -57,7 +58,14 @@ public final class EventFailures {
                     // A full embedded worker pool. Nothing is wrong with the message: there is
                     // no room for it this instant, and the outbox is the one place that can hold
                     // it until there is. Parking it would dead-letter a queue being busy.
-                    || cause instanceof RejectedExecutionException) {
+                    || cause instanceof RejectedExecutionException
+                    // The broker would not take what the handler publishes: a refused send, a binding
+                    // that could not be created while the brokers were away ("Dispatcher has no
+                    // subscribers"), a Kafka client error Kafka itself calls retriable. The command is
+                    // fine; parking it dead-lettered operators' cancels during a broker outage.
+                    || cause instanceof BrokerUnavailableException
+                    || cause instanceof org.springframework.messaging.MessageDeliveryException
+                    || isKafkaRetriable(cause)) {
                 return true;
             }
             if (cause instanceof SQLException sql && (isConnectionFailure(sql) || rolledBackByTheDatabase(sql))) {
@@ -135,5 +143,18 @@ public final class EventFailures {
     }
 
     private EventFailures() {
+    }
+
+    /**
+     * Kafka's own retriable errors (a timeout waiting for a node, no leader for a partition, ...), named by
+     * class so this stays free of a compile-time dependency on the Kafka client.
+     */
+    private static boolean isKafkaRetriable(Throwable cause) {
+        for (Class<?> type = cause.getClass(); type != null; type = type.getSuperclass()) {
+            if ("org.apache.kafka.common.errors.RetriableException".equals(type.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 }
