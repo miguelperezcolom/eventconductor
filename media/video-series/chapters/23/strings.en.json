@@ -1,0 +1,19 @@
+{
+  "eyebrow": "EventConductor deep dive · 6",
+  "title": "USER_TASK: **a person decides**",
+  "sub": "palette · People & AI · assignment · escalation · Complete step",
+  "yaml.n1": "`formId` — the form is **a file of its own** (chapter 16)",
+  "yaml.n2": "**who** it is for, rendered when the task is created · `priority` from a template",
+  "yaml.n3": "nobody acts → **reassign** to the duty managers",
+  "yaml.n4": "`escalateTo` — the task closes, the process **goes on there** · `false` guard: only the escalation reaches it",
+  "yaml.n5": "`timeout` — still **the hard limit**",
+  "token.mia": "signed in as mia, front-desk manager, with a test token · trust-forwarded-token: laptop only",
+  "token.dan": "signed in as dan, duty manager, with a test token · laptop only",
+  "close.line": "Someone to answer it, a deadline, **and a way on when nobody does.**",
+  "close.next": "Next deep dives · Incidents, Workers",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guide · Human tasks: assignment and escalation",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**USER_TASK**",
+  "thumb.sub": "A person decides: assignment, escalation, Complete step"
+}
