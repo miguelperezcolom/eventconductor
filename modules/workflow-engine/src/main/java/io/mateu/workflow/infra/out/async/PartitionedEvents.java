@@ -115,7 +115,7 @@ final class PartitionedEvents {
      * deliberately not caught anywhere near here: the callers' existing failure paths — leave the
      * outbox row Pending, do not commit the offset — are already the correct response.
      */
-    static final class EventPublicationRefusedException extends RuntimeException {
+    static final class EventPublicationRefusedException extends io.mateu.workflow.application.out.BrokerUnavailableException {
         EventPublicationRefusedException(String binding, DomainEvent event) {
             super("The broker did not accept " + event.getClass().getSimpleName()
                     + " on binding '" + binding + "'; it will be retried");
