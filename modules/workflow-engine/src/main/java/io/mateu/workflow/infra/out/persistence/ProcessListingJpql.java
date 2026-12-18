@@ -74,4 +74,24 @@ final class ProcessListingJpql {
         params.putAll(attributes.named());
         return new Where(text.toString(), params);
     }
+
+    /**
+     * The {@code order by} for a sort the listing was asked for: written from the column enum only,
+     * never from what the caller sent. Values that are missing go last both ways, and the id breaks
+     * ties so pages neither repeat nor skip a row.
+     */
+    static String orderBy(io.mateu.workflow.application.out.ProcessListingSort sort) {
+        if (sort == null) {
+            return " order by p.created desc nulls last, p.id";
+        }
+        var expression = switch (sort.column()) {
+            case NAME -> "lower(p.name)";
+            case BUSINESS_KEY -> "lower(coalesce(p.businessKey, p.releasedBusinessKey))";
+            case STATUS -> "p.status";
+            case CREATED -> "p.created";
+            case STARTED -> "p.started";
+            case FINISHED -> "p.finished";
+        };
+        return " order by " + expression + (sort.ascending() ? " asc" : " desc") + " nulls last, p.id";
+    }
 }

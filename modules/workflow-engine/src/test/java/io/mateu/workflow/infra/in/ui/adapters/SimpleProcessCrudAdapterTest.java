@@ -119,6 +119,42 @@ class SimpleProcessCrudAdapterTest {
         assertThat(all.content()).extracting(r -> ((ProcessRow) r).id()).containsExactly("child", "parent");
     }
 
+    /** Clicking a column header sorts the listing: it used to flip the arrow and nothing else. */
+    @Test
+    void aColumnHeaderSortsTheListingBothWaysAcrossPages() {
+        when(repository.searchSummaries(any(), anyInt(), anyInt())).thenCallRealMethod();
+        when(repository.searchSummaries(any(), anyInt(), anyInt(), any())).thenCallRealMethod();
+        var processes = List.of(
+                process("p-a", "Minibar restock", "BK-3", LocalDateTime.of(2026, 1, 1, 0, 2)),
+                process("p-b", "airport transfer", "BK-1", LocalDateTime.of(2026, 1, 1, 0, 0)),
+                process("p-c", "Refund approval", "BK-2", LocalDateTime.of(2026, 1, 1, 0, 1)),
+                process("p-d", null, "BK-4", LocalDateTime.of(2026, 1, 1, 0, 3)));
+        when(repository.findAll()).thenReturn(processes);
+        var adapter = new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null, null);
+
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("name", io.mateu.uidl.data.Direction.ascending), 0, 10))
+                .containsExactly("p-b", "p-a", "p-c", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("name", io.mateu.uidl.data.Direction.descending), 0, 10))
+                .containsExactly("p-c", "p-a", "p-b", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("created", io.mateu.uidl.data.Direction.ascending), 1, 2))
+                .containsExactly("p-a", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("businessKey", io.mateu.uidl.data.Direction.descending), 0, 2))
+                .containsExactly("p-d", "p-a");
+        // A field that is not a sortable column is ignored: newest first, as before.
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("id); drop table x", io.mateu.uidl.data.Direction.ascending), 0, 10))
+                .containsExactly("p-d", "p-a", "p-c", "p-b");
+    }
+
+    private static Process process(String id, String name, String businessKey, LocalDateTime created) {
+        return Process.builder().id(id).name(name).businessKey(businessKey).status(ProcessStatus.COMPLETED)
+                .workflowDefinitionId("d").created(created).build();
+    }
+
+    private static List<String> ids(SimpleProcessCrudAdapter adapter, io.mateu.uidl.data.Sort sort, int page, int size) {
+        return adapter.search(null, null, new Pageable(page, size, List.of(sort)), null).page().content().stream()
+                .map(r -> ((ProcessRow) r).id()).toList();
+    }
+
     private io.mateu.uidl.data.Page<?> page(int processes, int pageNumber, int size) {
         return adapter(processes)
                 .search(null, null, new Pageable(pageNumber, size, List.of()), null)

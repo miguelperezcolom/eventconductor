@@ -67,7 +67,7 @@ public class SimpleProcessCrudAdapter  {
         // Filtering, ordering and paging all happen in the store: doing them here meant loading every
         // process, and with it every process's workflow definition JSON, to paint ten rows.
         var found = listing().search(filter, pageable == null ? 0 : pageable.page(),
-                pageable == null ? 0 : pageable.size());
+                pageable == null ? 0 : pageable.size(), sortOf(pageable));
         List<ProcessRow> page = found.content().stream().map(mapSummaryToRow(dtf)).toList();
         // The page number and size reported back are the ones the store served, not the ones that
         // were asked for. A request past the last page is answered with the last real one, and a
@@ -75,6 +75,27 @@ public class SimpleProcessCrudAdapter  {
         // other end divides by, and a 0 there read as "Page 3423 of Infinity".
         return new ListingData<>(new Page<>(
                 searchText, found.pageSize(), found.pageNumber(), found.totalElements(), page));
+    }
+
+    /**
+     * The column header the grid was sorted by, as the listing's sort: the first sortable column asked
+     * for; null — newest first — when none was. Clicking a header used to flip the arrow and nothing else.
+     */
+    static io.mateu.workflow.application.out.ProcessListingSort sortOf(Pageable pageable) {
+        if (pageable == null || pageable.sort() == null) {
+            return null;
+        }
+        for (var s : pageable.sort()) {
+            if (s == null) {
+                continue;
+            }
+            var sort = io.mateu.workflow.application.out.ProcessListingSort.of(s.field(),
+                    s.direction() != io.mateu.uidl.data.Direction.descending);
+            if (sort != null) {
+                return sort;
+            }
+        }
+        return null;
     }
 
     /** The shared listing, over this adapter's stores. */

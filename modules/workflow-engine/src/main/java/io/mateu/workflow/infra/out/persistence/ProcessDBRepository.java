@@ -433,17 +433,31 @@ public class ProcessDBRepository implements ProcessRepository {
         return new ProcessSummaryPage(content, total, served.number(), served.size());
     }
 
-    /** The listing narrowed by search attributes: the same conditions, built per filter (see ProcessListingJpql). */
+    /** A sorted listing: the per-filter query, ordered by the whitelisted column (see ProcessListingJpql#orderBy). */
+    @Override
+    public ProcessSummaryPage searchSummaries(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                              int page, int size,
+                                              io.mateu.workflow.application.out.ProcessListingSort sort) {
+        return sort == null ? searchSummaries(filter, page, size) : searchWithAttributes(filter, page, size, sort);
+    }
+
     private ProcessSummaryPage searchWithAttributes(io.mateu.workflow.application.out.ProcessListingFilter filter,
                                                     int page, int size) {
+        return searchWithAttributes(filter, page, size, null);
+    }
+
+    /** The listing narrowed by search attributes: the same conditions, built per filter (see ProcessListingJpql). */
+    private ProcessSummaryPage searchWithAttributes(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                                    int page, int size,
+                                                    io.mateu.workflow.application.out.ProcessListingSort sort) {
         var where = ProcessListingJpql.of(filter);
         var count = entityManager.createQuery("select count(p) from ProcessEntity p" + where.text(), Long.class);
         where.params().forEach(count::setParameter);
         long total = count.getSingleResult();
         var served = ServedPage.of(page, size, total);
         var select = entityManager.createQuery("select p.id, p.name, p.status, p.completionPercentage, p.created,"
-                + " p.started, p.finished, p.businessKey, p.workflowDefinitionId from ProcessEntity p"
-                + where.text() + " order by p.created desc nulls last", Object[].class);
+                + " p.started, p.finished, coalesce(p.businessKey, p.releasedBusinessKey), p.workflowDefinitionId from ProcessEntity p"
+                + where.text() + ProcessListingJpql.orderBy(sort), Object[].class);
         where.params().forEach(select::setParameter);
         select.setFirstResult((int) served.offset());
         select.setMaxResults(served.size());
