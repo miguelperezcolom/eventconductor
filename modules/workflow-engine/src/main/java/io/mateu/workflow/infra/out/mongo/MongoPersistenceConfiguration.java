@@ -26,8 +26,35 @@ public class MongoPersistenceConfiguration {
             throw new IllegalStateException("workflow.persistence=mongo runs in workflow.mode=embedded only, not '"
                     + mode + "': the distributed mode needs workflow.persistence=jpa");
         }
+        durable(mongo);
         createIndexes(mongo);
-        log.info("Workflow persistence: MongoDB database '{}'", mongo.getDb().getName());
+        log.info("Workflow persistence: MongoDB database '{}' (write concern {})", mongo.getDb().getName(),
+                mongo.getDb().getWriteConcern());
+    }
+
+    /** What the engine writes with when the connection string does not say: a majority, journaled. */
+    static final com.mongodb.WriteConcern DURABLE = com.mongodb.WriteConcern.MAJORITY.withJournal(true);
+
+    /**
+     * The engine answers a start (201), a completion, a message only once it is written, so the write must survive
+     * the database crashing right after. The driver's default ({@code w:1}, no journal) acknowledges a write held in
+     * memory: a standalone mongod killed within its journal interval (100 ms) loses it, and a replica set's primary
+     * can lose it in a failover. The pre-2.53 chaos campaign lost an acknowledged process that way. Unless the
+     * connection string sets a write concern of its own ({@code w=}, {@code journal=}), the engine's writes are
+     * {@code w:majority, j:true}.
+     */
+    static void durable(MongoTemplate mongo) {
+        var configured = mongo.getDb().getWriteConcern();
+        if (com.mongodb.WriteConcern.ACKNOWLEDGED.equals(configured)) {
+            // On the database factory, so the stores that write through the collections directly get it as well
+            // as the template's own operations.
+            if (mongo.getMongoDatabaseFactory() instanceof org.springframework.data.mongodb.core.MongoDatabaseFactorySupport<?> factory) {
+                factory.setWriteConcern(DURABLE);
+            }
+            mongo.setWriteConcern(DURABLE);
+        } else {
+            log.info("Workflow persistence: MongoDB write concern {} as the connection string sets it", configured);
+        }
     }
 
     static void createIndexes(MongoTemplate mongo) {

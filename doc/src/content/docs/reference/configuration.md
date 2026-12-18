@@ -703,6 +703,10 @@ end-to-end suite on MongoDB in CI — and makes it durable and shareable by seve
   idempotency keys; lease documents for the per-process lock, serialization locks, flow-control keys and the
   cron scan, so one node fires each cron occurrence and remembers it across restarts.
 - **Indexes** are created at startup, idempotently — there are no migrations to run.
+- **Acknowledged means durable.** The engine answers a start, a completion or a message once it is written, so
+  it writes with `w: majority, j: true` (since 2.53) unless the connection string sets a write concern of its
+  own (`?w=…&journal=…`). The driver's default (`w: 1`, no journal) acknowledges a write that is only in memory:
+  a mongod killed within its journal interval, or a primary lost in a failover, takes it with it.
 
 ```xml
 <dependency>
