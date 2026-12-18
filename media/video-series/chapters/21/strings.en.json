@@ -1,0 +1,16 @@
+{
+  "eyebrow": "EventConductor deep dive · 4",
+  "title": "START and END: **one way in, the right way out**",
+  "sub": "palette · Flow · how a process starts · several ends · compensate",
+  "yaml.n1": "`START`: **one per workflow**, nothing before it",
+  "yaml.n2": "`compensate: true`: **undo on purpose**, newest first",
+  "yaml.n3": "the process ends **`COMPENSATED`**, not failed",
+  "yaml.n4": "the other `END` simply **completes** it",
+  "close.line": "One way in. **Say where it ends, and how.**",
+  "close.next": "Next deep dives · FORK and JOIN, USER_TASK, Incidents",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · START, END",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**START** and **END**",
+  "thumb.sub": "One way in, the right way out"
+}

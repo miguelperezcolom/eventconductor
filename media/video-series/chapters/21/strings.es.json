@@ -1,0 +1,16 @@
+{
+  "eyebrow": "EventConductor a fondo · 4",
+  "title": "START y END: **una entrada, la salida correcta**",
+  "sub": "paleta · Flow · cómo empieza un proceso · varios finales · compensate",
+  "yaml.n1": "`START`: **uno por workflow**, nada antes",
+  "yaml.n2": "`compensate: true`: **deshacer a propósito**, lo más reciente primero",
+  "yaml.n3": "el proceso acaba **`COMPENSATED`**, no fallido",
+  "yaml.n4": "el otro `END` simplemente lo **completa**",
+  "close.line": "Una entrada. **Di dónde acaba, y cómo.**",
+  "close.next": "Próximos a fondo · FORK y JOIN, USER_TASK, Incidencias",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Referencia · Tipos de paso · START, END",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**START** y **END**",
+  "thumb.sub": "Una entrada, la salida correcta"
+}

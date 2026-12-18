@@ -1,0 +1,59 @@
+# Deep dive 4 — START and END. One way in (START), two ways out: an END that keeps what was done, and an END that
+# rolls it back on purpose (compensate: true). The rollback is the guest's own decision: the new dates are held and
+# the difference charged, the guest is asked, and only a guest who answers "keep" gets the original stay back.
+id: date-change
+name: Change the dates of a stay
+steps:
+  - id: start
+    type: START
+    name: Date change asked
+
+  - id: hold-new-dates
+    type: ACTION
+    name: Hold the new dates
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: release-new-dates
+
+  - id: charge-difference
+    type: ACTION
+    name: Charge the difference
+    preconditionStepId: hold-new-dates
+    compensable: true
+    compensationStepId: refund-difference
+
+  - id: ask-guest
+    type: WAIT_FOR_MESSAGE
+    name: Ask the guest to confirm
+    preconditionStepId: charge-difference
+    messageName: guest-answered
+    correlationExpression: businessKey
+
+  - id: answer
+    type: CHOICE
+    name: The guest's answer
+    preconditionStepId: ask-guest
+
+  - id: kept-original
+    type: END
+    name: Original dates kept
+    compensate: true                         # the guest said keep: undo what was done, newest first
+    preconditions:
+      - stepId: answer
+        expression: "answer == 'keep'"
+
+  - id: dates-changed
+    type: END
+    name: New dates confirmed
+    preconditions:
+      - stepId: answer                       # no guard: the default way
+
+  # --- Compensations -------------------------------------------------------------------------------
+
+  - id: release-new-dates
+    type: ACTION
+    name: Release the new dates
+
+  - id: refund-difference
+    type: ACTION
+    name: Refund the difference
