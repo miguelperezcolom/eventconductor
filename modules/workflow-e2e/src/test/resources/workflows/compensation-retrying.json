@@ -1,0 +1,50 @@
+{
+  "id": "compensation-retrying",
+  "name": "Saga whose compensation retries",
+  "version": 1,
+  "steps": [
+    {
+      "id": "start",
+      "type": "START",
+      "name": "Start"
+    },
+    {
+      "id": "charge",
+      "type": "ACTION",
+      "name": "Charge card",
+      "topic": "work",
+      "compensable": true,
+      "compensationStepId": "refund",
+      "preconditionStepId": "start"
+    },
+    {
+      "id": "ship",
+      "type": "ACTION",
+      "name": "Ship order",
+      "topic": "work",
+      "retries": 0,
+      "compensable": true,
+      "compensationStepId": "unship",
+      "preconditionStepId": "charge"
+    },
+    {
+      "id": "refund",
+      "type": "ACTION",
+      "name": "Refund",
+      "topic": "work",
+      "retries": 2
+    },
+    {
+      "id": "unship",
+      "type": "ACTION",
+      "name": "Unship",
+      "topic": "work"
+    },
+    {
+      "id": "end",
+      "type": "END",
+      "name": "End",
+      "preconditionStepId": "ship"
+    }
+  ]
+}

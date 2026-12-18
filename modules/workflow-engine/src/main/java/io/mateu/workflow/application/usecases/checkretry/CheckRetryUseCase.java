@@ -6,6 +6,11 @@ import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessCommand;
 import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessUseCase;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
+import io.mateu.workflow.domain.aggregates.Step;
+import io.mateu.workflow.domain.aggregates.StepExecution;
+import io.mateu.workflow.domain.aggregates.StepType;
+import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -43,9 +48,34 @@ public class CheckRetryUseCase {
         }
         due.forEach(stepExecution -> {
             stepExecution.releaseForRetry();
+            if (startedByTheEngine(stepExecution)) {
+                // A compensation or a group's fallback has no way in of its own: the rollback started
+                // it, and while the process is failed the step-over below starts nothing. Leaving it
+                // to the step-over left it CREATED forever, its saga never finished. Start it again
+                // here, the way the rollback started it the first time.
+                processRepository.findById(command.processId()).ifPresent(stepExecution::start);
+            }
             stepExecutionRepository.save(stepExecution);
         });
         stepOverProcessUseCase.handle(new StepOverProcessCommand(command.processId()));
+    }
+
+    /**
+     * Whether only the engine starts this step: no link leads to it and it is not an entry point
+     * (a compensation, a group's fallback). A forEach iteration is driven by its container, as ever.
+     */
+    static boolean startedByTheEngine(StepExecution stepExecution) {
+        if (stepExecution.isIteration()) {
+            return false;
+        }
+        Step step;
+        try {
+            step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return step != null && step.resolvedPreconditions().isEmpty()
+                && !StepType.START.equals(step.type()) && !StepType.WAIT_FOR_MESSAGE.equals(step.type());
     }
 
     private boolean isPaused(String processId) {
