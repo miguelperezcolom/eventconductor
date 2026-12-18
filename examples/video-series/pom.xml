@@ -64,6 +64,12 @@
             <artifactId>webhook-gateway</artifactId>
             <version>${eventconductor.version}</version>
         </dependency>
+        <!-- RULE steps (deep dive 13): the embeddable rule runtime, rules read from classpath:/rules -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>rule-runtime</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
         <!-- LLM_CALL provider (worker-llm needs one on the classpath; no LLM_CALL here, the workshop has them) -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

@@ -1,0 +1,384 @@
+{
+ "chapter": 30,
+ "badge": "13",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "rule-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/rule-definitions/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "RULE: business rules out of code",
+  "es": "RULE: las reglas de negocio, fuera del código"
+ },
+ "hook": {
+  "en": "Who is offered an upgrade is a business decision. It changes with the season and with how full the hotel is, and it should not have to wait for a release.",
+  "es": "A quién se le ofrece una mejora de habitación es una decisión de negocio. Cambia con la temporada y con lo lleno que esté el hotel, y no debería tener que esperar a una nueva versión."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 13: the RULE step. In the VS Code graph editor's palette (Work) and its panel, the one field of its own (the rule id); in the YAML, a step that names its rule and a CHOICE that reads the rule's outputs as process variables; the rule itself as a decision table in its own file (inputs, outputs, rows, the FIRST hit policy, the most specific row on top and a catch-all row last, because a guest no row matches gets no outputs); where it runs (the task evaluate-rule: the rule runtime answers it in Kafka mode, an embedded app hands it to the rule runtime); and how a RULE differs from a CHOICE, a TRANSFORM and an ACTION. Real runs on the series app (examples/video-series, room-upgrade.ec.yaml, rules/room-upgrade.yaml).",
+  "es": "EventConductor a fondo, 13: el paso RULE. En la paleta del editor del grafo de VS Code (Work) y su panel, el único campo propio (el id de la regla); en el YAML, un paso que nombra su regla y un CHOICE que lee las salidas de la regla como variables del proceso; la regla, como tabla de decisión en su propio fichero (entradas, salidas, filas, la política FIRST, la fila más específica arriba y una fila para el resto al final, porque un huésped que no encaja en ninguna fila no recibe salidas); dónde se ejecuta (la tarea evaluate-rule: en modo Kafka la responde el runtime de reglas, una app embebida se la pasa al runtime de reglas); y en qué se diferencia un RULE de un CHOICE, un TRANSFORM y un ACTION. Ejecuciones reales en la app de la serie (examples/video-series, room-upgrade.ec.yaml, rules/room-upgrade.yaml)."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "The step names its rule",
+   "es": "El paso nombra su regla"
+  },
+  {
+   "at": "rule",
+   "en": "A decision table",
+   "es": "Una tabla de decisión"
+  },
+  {
+   "at": "where",
+   "en": "Where it runs",
+   "es": "Dónde se ejecuta"
+  },
+  {
+   "at": "runs",
+   "en": "Three guests",
+   "es": "Tres huéspedes"
+  },
+  {
+   "at": "kin",
+   "en": "Not to be confused with",
+   "es": "No confundir con"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Who is offered an upgrade is a business decision. It changes with the season, and it should not wait for a release.",
+     "Keeping that decision out of code is what a RULE is for."
+    ],
+    "es": [
+     "A quién se le ofrece una mejora es una decisión de negocio. Cambia con la temporada, y no debería esperar a una nueva versión.",
+     "Sacar esa decisión del código es para lo que sirve un RULE."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, RULE is in the palette's Work section, beside ACTION and TRANSFORM.",
+     "Here it decides the upgrade, and a CHOICE acts on the answer: offer it, or keep the room as booked.",
+     "Its panel has one field of its own: the rule's id. The rule itself is not in the workflow."
+    ],
+    "es": [
+     "En el editor del grafo, RULE está en la sección Work de la paleta, junto a ACTION y TRANSFORM.",
+     "Aquí decide la mejora, y un CHOICE actúa según la respuesta: ofrecerla, o dejar la habitación como se reservó.",
+     "Su panel tiene un solo campo propio: el id de la regla. La regla en sí no está en el workflow."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/room-upgrade.ec.yaml",
+    "from": "- id: check-upgrade$",
+    "to": "expression: \"upgradeTo != 'none'\""
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: RULE",
+       "ruleId: room-upgrade"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "expression: \"upgradeTo != 'none'\""
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the step names its rule by id, and nothing else: no condition, no numbers.",
+     "The rule's outputs come back as process variables, so any later step can read them. Here, the CHOICE guard reads upgrade to."
+    ],
+    "es": [
+     "En el fichero, el paso nombra su regla por el id, y nada más: ni condiciones ni números.",
+     "Las salidas de la regla vuelven como variables del proceso, así que cualquier paso posterior puede leerlas. Aquí, la guarda del CHOICE lee upgrade to."
+    ]
+   }
+  },
+  {
+   "id": "rule",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/rules/room-upgrade.yaml",
+    "from": "^id: room-upgrade$",
+    "to": "then: \\[\"'none'\""
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: decision-table",
+       "inputs: \\[tier, nights, occupancy\\]",
+       "outputs: \\[upgradeTo, price\\]"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "hitPolicy: FIRST",
+       "when: \\[gold",
+       "then: \\[\"'suite'\""
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "when: \\[silver",
+       "then: \\[\"'sea view'\""
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "when: \\[\"\\*\"",
+       "then: \\[\"'none'\""
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "rule.n1"
+     },
+     {
+      "at": "c1",
+      "key": "rule.n2"
+     },
+     {
+      "at": "c2",
+      "key": "rule.n3"
+     },
+     {
+      "at": "c3",
+      "key": "rule.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The rule is a file of its own, a decision table: three inputs, two outputs, and one row per case.",
+     "With the FIRST hit policy, the first row that matches wins, so the most specific case goes on top: a gold guest gets a suite, free, while the hotel is under ninety percent full.",
+     "A silver guest staying three nights or more is offered a sea view for a fee, if the hotel is under eighty.",
+     "And always a last row for everyone else. Without it, a guest no row matches gets no outputs at all, and the next step reads a variable that is not there."
+    ],
+    "es": [
+     "La regla es un fichero propio, una tabla de decisión: tres entradas, dos salidas y una fila por caso.",
+     "Con la política FIRST gana la primera fila que encaja, así que el caso más específico va arriba: un huésped gold recibe una suite, gratis, mientras el hotel esté por debajo del noventa por ciento.",
+     "A un huésped silver que se queda tres noches o más se le ofrecen vistas al mar, pagando, si el hotel está por debajo del ochenta.",
+     "Y siempre una última fila para el resto. Sin ella, un huésped que no encaja en ninguna fila no recibe ninguna salida, y el paso siguiente lee una variable que no existe."
+    ]
+   }
+  },
+  {
+   "id": "where",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/java/com/example/series/workers/RuleHandlers.java",
+    "from": "TaskHandler<Map<String, Object>, Map<String, Object>> handler",
+    "to": "return new TaskRegistration<>\\(\"evaluate-rule\""
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1240,
+     "h": 960
+    },
+    "fontSize": 18,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "return new TaskRegistration<>\\(\"evaluate-rule\""
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "rules\\.evaluate\\(ruleId, facts\\)"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "run.n1"
+     },
+     {
+      "at": "c1",
+      "key": "run.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Where does it run? The engine sends a RULE out as a task, evaluate rule. In Kafka mode, the rule runtime answers it on its own.",
+     "In an embedded app like this one, a few lines hand it to the rule runtime, which here reads its rules from the classpath. A catalog can serve them instead."
+    ],
+    "es": [
+     "¿Dónde se ejecuta? El motor envía un RULE como una tarea, evaluate rule. En modo Kafka, la responde el runtime de reglas por sí solo.",
+     "En una app embebida como esta, unas pocas líneas se la pasan al runtime de reglas, que aquí lee las reglas del classpath. También puede servirlas un catálogo."
+    ]
+   }
+  },
+  {
+   "id": "runs",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "alba",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "tom",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "lena",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Alba Ruiz, a gold guest, checks in on a quiet day: the first row matches. A suite, free.",
+     "Tom Weber, silver, staying four nights: a sea view, for twenty-five euros a night. He is offered it, and he decides.",
+     "Lena Fischer is gold too, but the hotel is ninety-four percent full. Only the last row matches: no upgrade, and her room stays as booked."
+    ],
+    "es": [
+     "Alba Ruiz, huésped gold, llega un día tranquilo: encaja la primera fila. Una suite, gratis.",
+     "Tom Weber, silver, cuatro noches: vistas al mar, por veinticinco euros la noche. Se le ofrece, y él decide.",
+     "Lena Fischer también es gold, pero el hotel está al noventa y cuatro por ciento. Solo encaja la última fila: sin mejora, y su habitación queda como la reservó."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": {
+    "head": "kin.head",
+    "items": "kin.items",
+    "cols": 2,
+    "cardH": 300
+   },
+   "narration": {
+    "en": [
+     "A RULE decides values from a table the business owns. With a rule catalog behind it, a changed rule reaches the running engine without a release.",
+     "A CHOICE only picks the way out, and its guards can read what a RULE wrote.",
+     "A TRANSFORM shapes data with templates. That was the last deep dive.",
+     "And when the decision needs the outside world, or code with its own tests, it is an ACTION."
+    ],
+    "es": [
+     "Un RULE decide valores con una tabla que es del negocio. Con un catálogo de reglas detrás, una regla cambiada llega al motor en marcha sin publicar versión.",
+     "Un CHOICE solo elige la salida, y sus guardas pueden leer lo que escribió un RULE.",
+     "Un TRANSFORM da forma a los datos con plantillas. Fue el a fondo anterior.",
+     "Y cuando la decisión necesita el mundo exterior, o código con sus propias pruebas, es un ACTION."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Keep the decision where the business can read and change it, and let the workflow just ask. The rule definitions guide is linked below."
+    ],
+    "es": [
+     "Deja la decisión donde el negocio pueda leerla y cambiarla, y que el workflow solo pregunte. La guía de definiciones de reglas está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the upgrade offer is sent by a local stand-in worker",
+  "es": "la oferta de mejora la envía un worker sustituto local"
+ }
+}

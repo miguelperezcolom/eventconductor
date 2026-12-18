@@ -1,0 +1,39 @@
+# Deep dive 13 — RULE: business rules out of code. Who is offered an upgrade lives in a decision table
+# (rules/room-upgrade.yaml), not in the definition or a worker; the step names it by ruleId and the rule's
+# outputs come back as process variables. The guest is offered the upgrade and decides; nothing is changed
+# behind their back.
+id: room-upgrade
+name: Room upgrade offer
+steps:
+  - id: start
+    type: START
+    name: Guest checked in
+
+  - id: check-upgrade
+    type: RULE
+    name: Upgrade eligibility
+    ruleId: room-upgrade
+    preconditionStepId: start
+
+  - id: upgrade-or-not
+    type: CHOICE
+    name: Any upgrade?
+    preconditionStepId: check-upgrade
+
+  - id: offer-upgrade
+    type: ACTION
+    name: Offer the upgrade
+    preconditions:
+      - stepId: upgrade-or-not
+        expression: "upgradeTo != 'none'"
+
+  - id: offered
+    type: END
+    name: Upgrade offered
+    preconditionStepId: offer-upgrade
+
+  - id: as-booked
+    type: END
+    name: Room as booked
+    preconditions:
+      - stepId: upgrade-or-not             # no guard: the default way
