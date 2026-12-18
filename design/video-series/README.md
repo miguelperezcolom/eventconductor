@@ -331,3 +331,6 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 24 Incidents | https://youtu.be/ALT07Mw9DuU |
 | 25 Workers I | https://youtu.be/CYCEKhOBE7c |
 | 26 Workers II | https://youtu.be/zqTyLljHum4 |
+| 27 TIMER | https://youtu.be/vXOIBCqW-9Y |
+| 28 WAIT_FOR_MESSAGE | https://youtu.be/43b1ktNTIF8 |
+| 29 TRANSFORM | https://youtu.be/yfM10E916E4 |

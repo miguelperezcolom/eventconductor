@@ -8,6 +8,11 @@ Integration flows are half data shaping: total an order, keep the VIP lines, gro
 - the **`TRANSFORM` step** computes process variables from the process's state;
 - the **function library** — `map`, `filter`, `sum`, `groupBy`, `formatDate` and the rest — is available in every [payload template](/guides/payload-templates/) and every guard, not only in `TRANSFORM`.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/yfM10E916E4" title="EventConductor deep dive · TRANSFORM: shape data without a worker" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 12 (1:54) · English, with English and Spanish subtitles</p>
+</div>
+
 ## The TRANSFORM step
 
 ```yaml
