@@ -25,4 +25,14 @@ final class CancelledTasksCancellations implements Cancellations {
     public boolean isCancelled(String taskExecutionId) {
         return cancelledTasks.isCancelled(taskExecutionId);
     }
+
+    @Override
+    public boolean claim(String taskExecutionId, Integer attempt) {
+        return cancelledTasks.claim(taskExecutionId, attempt);
+    }
+
+    @Override
+    public boolean isCancelled(String taskExecutionId, Integer attempt) {
+        return cancelledTasks.isCancelled(taskExecutionId, attempt);
+    }
 }

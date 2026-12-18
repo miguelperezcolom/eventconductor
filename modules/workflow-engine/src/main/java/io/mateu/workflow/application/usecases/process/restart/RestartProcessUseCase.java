@@ -107,7 +107,7 @@ public class RestartProcessUseCase {
                 // that does not honour cancellation can still answer, the reset below also moves
                 // the step to a new dispatch, so that late answer is dropped rather than taken for
                 // the re-run's result.
-                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
+                downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
             }
             if (io.mateu.workflow.domain.services.StepExecutions.isCurrent(stepExecution)) {

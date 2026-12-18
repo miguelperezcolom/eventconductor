@@ -266,9 +266,9 @@ class StepExecutionStatusUpdatedEventHandlerTest {
 
         handler.handle(new StepExecutionStatusChanged("comp-se", TaskStatus.COMPLETED, List.of()));
 
-        verify(downstreamEventPublisher).publish(eq(new TaskCancellationRequested("se-sibling")), any());
+        verify(downstreamEventPublisher).publish(org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-sibling".equals(c.taskId())), any());
         // The one that was never dispatched has no worker to tell — only the row is cancelled.
-        verify(downstreamEventPublisher, never()).publish(eq(new TaskCancellationRequested("se-later")), any());
+        verify(downstreamEventPublisher, never()).publish(org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-later".equals(c.taskId())), any());
         assertThat(running.getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
         assertThat(neverDispatched.getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
     }
@@ -389,7 +389,7 @@ class StepExecutionStatusUpdatedEventHandlerTest {
 
         handler.handle(new StepExecutionStatusChanged("se-1", TaskStatus.TIMEOUT, List.of()));
 
-        verify(downstreamEventPublisher).publish(eq(new TaskCancellationRequested("se-1")), any());
+        verify(downstreamEventPublisher).publish(org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-1".equals(c.taskId())), any());
         verify(workflowMetrics, never()).retryPerformed(any(), any());
     }
 }

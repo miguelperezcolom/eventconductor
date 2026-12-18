@@ -61,4 +61,22 @@ class StepExecutionDispatchCountTest {
         stepExecution.releaseForRetry();
         assertThat(stepExecution.getDispatchCount()).isGreaterThan(second);
     }
+
+    @Test
+    void theCancellationNamesTheAttemptItStopsSoTheRetryIsNotCancelledByIt() {
+        var stepExecution = action();
+        stepExecution.start(process);
+        var dispatched = attemptOnTheTask(stepExecution);
+
+        stepExecution.updateStatus(StepExecutionStatus.TIMEOUT);
+        var cancellation = stepExecution.cancellation();
+        assertThat(cancellation.taskId()).isEqualTo(stepExecution.getId());
+        assertThat(cancellation.attempt()).isEqualTo(dispatched);
+
+        stepExecution.scheduleRetry(Duration.ZERO);
+        stepExecution.releaseForRetry();
+        stepExecution.popEvents();
+        stepExecution.start(process);
+        assertThat(attemptOnTheTask(stepExecution)).isGreaterThan(cancellation.attempt());
+    }
 }

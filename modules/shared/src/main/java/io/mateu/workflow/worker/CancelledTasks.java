@@ -7,7 +7,6 @@ import reactor.core.publisher.Sinks;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * The other half of {@link WorkerReply}: what a worker does when the engine tells it to stop.
@@ -43,31 +42,49 @@ public final class CancelledTasks {
     /** How many not-yet-matched cancellations to keep. Oldest is dropped first. */
     static final int REMEMBERED = 10_000;
 
-    private final Set<String> cancelled = Collections.synchronizedSet(
-            Collections.newSetFromMap(new LinkedHashMap<>(64, 0.75f, false) {
+    /** A cancellation that applies to every attempt (one from an engine that sends none). */
+    private static final int EVERY_ATTEMPT = Integer.MAX_VALUE;
+
+    /**
+     * Task execution id → the highest attempt cancelled. A retry dispatches the same step execution
+     * again, so the id alone cannot tell the attempt that timed out from the retry that followed it:
+     * remembered by id, the cancellation of the first swallowed the second, and the retry was never
+     * started. The step then waited out its timeout again, which spent another retry.
+     */
+    private final Map<String, Integer> cancelled = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, false) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
                     return size() > REMEMBERED;
                 }
-            }));
+            });
 
-    private final Sinks.Many<String> live = Sinks.many().multicast().directBestEffort();
+    private record Signal(String taskExecutionId, int upToAttempt) {
+    }
+
+    private final Sinks.Many<Signal> live = Sinks.many().multicast().directBestEffort();
 
     /** Records a cancellation received from the engine. */
     public void accept(TaskCancellationRequested event) {
-        cancel(event.taskId());
+        cancel(event.taskId(), event.attempt());
     }
 
     /**
-     * Records a cancellation by task execution id. The id is the engine's step execution id: it
+     * Records a cancellation of every attempt of a task execution. The id is the engine's step execution id: it
      * travels as {@code taskId} on the cancellation and as {@code taskExecutionId} on the task,
      * which are the same value under two names.
      */
     public void cancel(String taskExecutionId) {
-        cancelled.add(taskExecutionId);
+        cancel(taskExecutionId, null);
+    }
+
+    /** Records a cancellation of attempts up to {@code attempt} of a task execution ({@code null}: all of them). */
+    public void cancel(String taskExecutionId, Integer attempt) {
+        int upTo = attempt == null ? EVERY_ATTEMPT : attempt;
+        cancelled.merge(taskExecutionId, upTo, Math::max);
         // Best effort by design: with no worker currently on this task there is nobody to wake,
-        // and the set above is what makes the cancellation survive until the task shows up.
-        live.tryEmitNext(taskExecutionId);
+        // and the map above is what makes the cancellation survive until the task shows up.
+        live.tryEmitNext(new Signal(taskExecutionId, upTo));
     }
 
     /**
@@ -75,7 +92,16 @@ public final class CancelledTasks {
      * before starting a task and again before reporting it done.
      */
     public boolean claim(String taskExecutionId) {
-        return cancelled.remove(taskExecutionId);
+        return claim(taskExecutionId, null);
+    }
+
+    /**
+     * Whether this attempt of the task was cancelled, consuming the record. A cancellation of an earlier
+     * attempt is consumed too, and does not cancel this one: it was meant for a dispatch that is over.
+     */
+    public boolean claim(String taskExecutionId, Integer attempt) {
+        var upTo = cancelled.remove(taskExecutionId);
+        return upTo != null && covers(upTo, attempt);
     }
 
     /**
@@ -85,7 +111,13 @@ public final class CancelledTasks {
      * a single cancellation still fires exactly once.
      */
     public boolean isCancelled(String taskExecutionId) {
-        return cancelled.contains(taskExecutionId);
+        return isCancelled(taskExecutionId, null);
+    }
+
+    /** {@link #isCancelled(String)} for one attempt of the task. */
+    public boolean isCancelled(String taskExecutionId, Integer attempt) {
+        var upTo = cancelled.get(taskExecutionId);
+        return upTo != null && covers(upTo, attempt);
     }
 
     /**
@@ -93,6 +125,18 @@ public final class CancelledTasks {
      * usable as the "other" of a {@code takeUntilOther}: it only ever cuts work short on purpose.
      */
     public Mono<String> when(String taskExecutionId) {
-        return live.asFlux().filter(taskExecutionId::equals).next();
+        return when(taskExecutionId, null);
+    }
+
+    /** {@link #when(String)} for one attempt of the task: a cancellation of an earlier one does not cut it short. */
+    public Mono<String> when(String taskExecutionId, Integer attempt) {
+        return live.asFlux()
+                .filter(signal -> signal.taskExecutionId().equals(taskExecutionId) && covers(signal.upToAttempt(), attempt))
+                .map(Signal::taskExecutionId)
+                .next();
+    }
+
+    private static boolean covers(int upToAttempt, Integer attempt) {
+        return attempt == null || attempt <= upToAttempt;
     }
 }

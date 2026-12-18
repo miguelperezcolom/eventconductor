@@ -204,7 +204,7 @@ public class StepOverProcessUseCase {
                 var before = statusBefore.get(stepExecution.getId());
                 if (StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())
                         && before != null && before.isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
+                    downstreamEventPublisher.publish(stepExecution.cancellation(),
                             stepExecution.topic());
                 }
             });

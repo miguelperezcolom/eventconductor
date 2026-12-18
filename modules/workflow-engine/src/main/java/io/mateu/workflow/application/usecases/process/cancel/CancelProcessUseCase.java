@@ -136,7 +136,7 @@ public class CancelProcessUseCase {
             if (!StepExecutionStatus.ERROR.equals(stepExecution.getStatus()) && !StepExecutionStatus.COMPLETED.equals(stepExecution.getStatus())
                     && !StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())) {
                 if (stepExecution.getStatus().isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
+                    downstreamEventPublisher.publish(stepExecution.cancellation(),
                             stepExecution.topic());
                 }
                 stepExecution.updateStatus(StepExecutionStatus.CANCELLED);

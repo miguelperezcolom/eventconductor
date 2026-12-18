@@ -154,7 +154,7 @@ class ManualOperationUseCasesTest {
         assertThat(lines).singleElement().asString().contains("completed step b (was ERROR)", "running again");
 
         completeStep().handle(new CompleteStepManuallyCommand("p", "se-a", List.of(), "stuck", "bob"));
-        verify(downstream).publish(eq(new TaskCancellationRequested("se-a")), isNull());
+        verify(downstream).publish(org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-a".equals(c.taskId())), isNull());
         assertThat(running.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
     }
 
@@ -251,7 +251,7 @@ class ManualOperationUseCasesTest {
         assertThat(lines.getLast()).contains("NOT carried out", "has not run yet");
 
         retryFrom().handle(new RetryFromStepCommand("p", "a", "r", "carol"));
-        verify(downstream).publish(eq(new TaskCancellationRequested("se-a")), isNull());
+        verify(downstream).publish(org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-a".equals(c.taskId())), isNull());
         var saved = ArgumentCaptor.forClass(Process.class);
         verify(processes).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(ProcessStatus.PAUSED);

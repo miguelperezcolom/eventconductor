@@ -78,7 +78,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
             processRepository.save(process.withStatus(ProcessStatus.PAUSED).withPausedAt(io.mateu.workflow.time.EngineClock.now()));
             if (stepExecution.getAgentHoldReason() != null)
-                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.id(), stepExecution.getInvocationId()),
+                downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
             return;
         }
@@ -102,7 +102,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             // the step has moved on: the cancellation is keyed by the step execution, so on a stale
             // event it would reach the retry's worker, not the one that timed out.
             if (TaskStatus.TIMEOUT.equals(e.status()) && (stillFailed || awaitingRetry)) {
-                downstreamEventPublisher.publish(new TaskCancellationRequested(e.stepExecutionId(), stepExecution.getInvocationId()),
+                downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
             }
             if (awaitingRetry) {
@@ -185,15 +185,14 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (!plan.toCancel().isEmpty()) {
                 for (var execution : plan.toCancel()) {
                     if (execution.getStatus().isInFlightAtAWorker()) {
-                        downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                        downstreamEventPublisher.publish(execution.cancellation(),
                                 execution.topic());
                     }
                     if (execution.isContainer()) {
                         for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
                             if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
                                 if (iteration.getStatus().isInFlightAtAWorker()) {
-                                    downstreamEventPublisher.publish(new TaskCancellationRequested(iteration.getId(),
-                                            iteration.getInvocationId()), iteration.topic());
+                                    downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
                                 }
                                 cancelChildProcessService.rollBackChildrenOf(iteration,
                                         "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
@@ -263,15 +262,14 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (!plan.toCancel().isEmpty()) {
                 for (var execution : plan.toCancel()) {
                     if (execution.getStatus().isInFlightAtAWorker()) {
-                        downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                        downstreamEventPublisher.publish(execution.cancellation(),
                                 execution.topic());
                     }
                     if (execution.isContainer()) {
                         for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
                             if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
                                 if (iteration.getStatus().isInFlightAtAWorker()) {
-                                    downstreamEventPublisher.publish(new TaskCancellationRequested(iteration.getId(),
-                                            iteration.getInvocationId()), iteration.topic());
+                                    downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
                                 }
                                 iteration.cancelQuietly();
                                 stepExecutionRepository.save(iteration);
@@ -626,7 +624,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         for (var execution : executions) {
             if (CANCELLABLE_AT_THE_END.contains(execution.getStatus())) {
                 if (execution.getStatus().isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                    downstreamEventPublisher.publish(execution.cancellation(),
                             execution.topic());
                 }
                 execution.updateStatus(StepExecutionStatus.CANCELLED);
