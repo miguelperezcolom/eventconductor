@@ -140,4 +140,16 @@ class EventFailuresTest {
         assertThat(EventFailures.isRetryable(new org.springframework.dao.DataIntegrityViolationException("dup", duplicate)))
                 .isFalse();
     }
+
+    @Test
+    void aRollbackOnAConnectionThePoolAlreadyEvictedIsRetried() {
+        // What a killed database produced: Hikari's closed-connection stand-in throws "Connection is closed" with no
+        // SQLState, under Hibernate's "Unable to rollback against JDBC Connection", under Spring's JpaSystemException.
+        var closed = new java.sql.SQLException("Connection is closed");
+        var failure = new org.springframework.orm.jpa.JpaSystemException(
+                new RuntimeException("Unable to rollback against JDBC Connection", closed));
+        assertThat(EventFailures.isRetryable(failure)).isTrue();
+        // Only that exact stand-in: another stateless SQLException is not taken for an outage.
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("Column 'x' not found"))).isFalse();
+    }
 }
