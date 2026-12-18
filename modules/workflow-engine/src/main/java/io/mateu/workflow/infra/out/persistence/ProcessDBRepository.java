@@ -158,8 +158,36 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getRepliedAt());
     }
 
+    /**
+     * The row and the outbox rows of its events commit together: in one transaction of its own, or the
+     * caller's when there is one. Saved one after the other with nothing around them (a start through the
+     * API), a database that went away in between left the row without its events. For a new process that
+     * meant PENDING forever, with nothing to drive it. Found by the pre-2.53 chaos campaign.
+     *
+     * <p>Programmatic, not {@code @Transactional}: a proxy of this class breaks the admin UI, which handles
+     * the repository by its fields. Not final, and so not one of the fields the UI treats as injected: an
+     * instance the UI rebuilt has none, and saves as it always did.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient org.springframework.transaction.support.TransactionTemplate rowWithItsEvents;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void rowWithItsEvents(org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.PlatformTransactionManager> manager) {
+        var unique = manager.getIfUnique();
+        this.rowWithItsEvents = unique == null ? null : new org.springframework.transaction.support.TransactionTemplate(unique);
+    }
+
     @Override
     public String save(Process process) {
+        var transactions = rowWithItsEvents;
+        if (transactions == null
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return saveRowAndEvents(process);
+        }
+        return transactions.execute(status -> saveRowAndEvents(process));
+    }
+
+    private String saveRowAndEvents(Process process) {
         // The failure contract of synchronous invocation: a process that reaches an end without
         // having replied gets the engine's answer recorded now, in this save — so it commits with
         // the transition that decided it, whichever use case made that transition.
