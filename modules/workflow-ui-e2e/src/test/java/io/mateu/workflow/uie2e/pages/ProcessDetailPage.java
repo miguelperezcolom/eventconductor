@@ -182,6 +182,25 @@ public class ProcessDetailPage {
     }
 
     /**
+     * What the diagram draws between steps, as "kind:edgeKey" entries — {@code edge}, {@code timeout-edge},
+     * {@code comp-edge}, {@code loop-edge} for the lines, {@code guard} for the chips on them.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> drawnEdges() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const out = [];
+                    if (!el.shadowRoot) return out;
+                    el.shadowRoot.querySelectorAll('path.edge[data-edge], path.timeout-edge[data-edge], path.comp-edge[data-edge], path.loop-edge[data-edge]')
+                        .forEach(p => out.push(p.getAttribute('class').split(' ')[0] + ':' + p.getAttribute('data-edge')));
+                    el.shadowRoot.querySelectorAll('.guard[data-edge]')
+                        .forEach(g => out.push('guard:' + g.getAttribute('data-edge')));
+                    return out;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /**
      * What the diagram draws for loops and multi-instance, as "kind:stepId[:text]" entries — the
      * stacked cards of a forEach, the chips under a forEach or a repeat, the back-edge of a loopBack
      * and its chip, and the iterations/runs badge a running process shows.
