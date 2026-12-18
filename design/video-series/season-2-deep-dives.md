@@ -3,7 +3,7 @@
 One short video per element of the graph editor's palette, plus one on what every working step reads and
 writes. Owner's request, 2026-12-17. Same pipeline and rules as season 1 (`media/video-series`, see
 [README.md](README.md)): English only for now, Kokoro `af_heart`, real product only — the palette and its
-properties panel filmed in real Visual Studio Code with the EventConductor extension from the Marketplace,
+properties panel filmed in real Visual Studio Code with the EventConductor extension (this checkout's build packaged as a VSIX and installed into its own extensions folder, passed as `VSCODE_EXT_DIR`, so graph fixes are filmed before the plugins release; `VSCODE_EXT=dev` would put "[Extension Development Host]" in the title bar),
 the run filmed in the console of the series app (`examples/video-series`), real terminal output.
 
 ## Format
@@ -40,27 +40,33 @@ step's own fields (retries, timeout, deadline, compensation).
 
 | # | Ch. | Episode | Example (series app) | Batch |
 |---|---|---|---|---|
-| 1 | 18 | **Inputs and outputs** — what a step reads, what it writes (`input` / `output`) | `take-deposit`: the worker gets amount, currency, reference — not the card | 1 |
-| 2 | 19 | **ACTION** — handing work to a worker; retries and backoff | `room-key`: the key encoder is busy twice, the third try works | 1 |
-| 3 | 20 | **CHOICE** — one way out, the most specific guard first, the default | `late-checkout`: gold → free, short → paid, else keep the luggage | 1 |
-| 4 | 21 | **START and END** — triggers, several ends, an END that compensates | booking created by event / API | 2 |
-| 5 | 22 | **FORK and JOIN** — in parallel, AND vs XOR joins | prepare the room: clean + minibar + welcome pack | 2 |
-| 6 | 23 | **USER_TASK** — a person decides; candidate groups, forms | refund approval (links ch. 16) | 2 |
-| 7 | 24 | **TIMER** — wait for a moment or a duration; deadlines | balance reminder before arrival | 3 |
-| 8 | 25 | **WAIT_FOR_MESSAGE** — wait for the world; correlation | the guest's flight lands | 3 |
-| 9 | 26 | **TRANSFORM** — shape data without a worker | build the welcome message | 3 |
-| 10 | 27 | **RULE** — business rules out of code | room-upgrade eligibility | 4 |
-| 11 | 28 | **HTTP_CALL** — call an API: connections, credentials, mapping | the hotel API | 4 |
-| 12 | 29 | **PUBLISH_EVENT and SEND_MESSAGE** — tell the world | booking confirmed event | 4 |
-| 13 | 30 | **REPLY** — answer a synchronous caller | room quote | 5 |
-| 14 | 31 | **PROCESS** — a child process, forEach over rooms | group arrival | 5 |
-| 15 | 32 | **LLM_CALL and AGENT** — AI in a step, with a typed answer | special request | 5 |
-| 16 | 33 | **DYNAMIC** — steps generated at run time | per-room preparation | 6 |
-| 17 | 34 | **LOCK and UNLOCK** — one at a time | the last room of a type | 6 |
-| 18 | 35 | **CONTINUE_AS_NEW** — long-lived processes that stay small | loyalty statement | 6 |
-| 19 | 36 | **Relations** — sequence, compensation, on timeout, loop back | reserve a stay | 7 |
+| 1 | 18 | **Inputs and outputs**: what a step reads, what it writes (`input` / `output`) | `take-deposit`: the worker gets amount, currency, reference, not the card | 1 |
+| 2 | 19 | **ACTION**: handing work to a worker; retries and backoff | `room-key`: the key encoder is busy twice, the third try works | 1 |
+| 3 | 20 | **CHOICE**: one way out, the most specific guard first, the default | `late-checkout`: gold → free, short → paid, else keep the luggage | 1 |
+| 4 | 21 | **START and END**: triggers, several ends, an END that compensates | booking created by event / API | 2 |
+| 5 | 22 | **FORK and JOIN**: in parallel, AND vs XOR joins | prepare the room: clean + minibar + welcome pack | 2 |
+| 6 | 23 | **USER_TASK**, the thorough one: forms, assignment and candidate groups, escalation, timeout, completing from the forms console and over the API, the operator's Complete step | refund approval (links ch. 16) | 2 |
+| 7 | 24 | **Incidents**: how they open and group, the Incidents page and detail, child-process reasons, retry from failure / retry from step / complete with a reason (audit), Retry all as a batch (progress, skip reasons), resolve or ignore, the `eventconductor.incidents.open` gauge in Prometheus/Grafana, REST/MCP | a failing worker in the series app (goes further than ch. 11) | 3 |
+| 8 | 25 | **Workers I, writing one**: TaskHandler + TaskRegistration in a worker-api module, TaskFailure retryable or not, idempotency | the series app's handlers | 3 |
+| 9 | 26 | **Workers II, connecting one**: embedded, Kafka, remote over HTTP long-poll, gRPC, SSE, Python (sdks/), the orchestrator's built-in workers; when to pick each; signed task assertions and on-behalf-of tokens in brief | the same handler on each transport | 3 |
+| 10 | 27 | **TIMER**: wait for a moment or a duration; deadlines | balance reminder before arrival | 4 |
+| 11 | 28 | **WAIT_FOR_MESSAGE**: wait for the world; correlation | the guest's flight lands | 4 |
+| 12 | 29 | **TRANSFORM**: shape data without a worker | build the welcome message | 4 |
+| 13 | 30 | **RULE**: business rules out of code | room-upgrade eligibility | 5 |
+| 14 | 31 | **HTTP_CALL**: call an API: connections, credentials, mapping | the hotel API | 5 |
+| 15 | 32 | **PUBLISH_EVENT and SEND_MESSAGE**: tell the world | booking confirmed event | 5 |
+| 16 | 33 | **REPLY**: answer a synchronous caller | room quote | 6 |
+| 17 | 34 | **PROCESS**: a child process, forEach over rooms | group arrival | 6 |
+| 18 | 35 | **LLM_CALL and AGENT**: AI in a step, with a typed answer | special request | 6 |
+| 19 | 36 | **DYNAMIC**: steps generated at run time | per-room preparation | 7 |
+| 20 | 37 | **LOCK and UNLOCK**: one at a time | the last room of a type | 7 |
+| 21 | 38 | **CONTINUE_AS_NEW**: long-lived processes that stay small | loyalty statement | 7 |
+| 22 | 39 | **Relations**: sequence, compensation, on timeout, loop back | reserve a stay | 8 |
+| 23 | 40 | **How EventConductor is tested**: the chaos campaign (DBs × modes × transports, seeded faults, invariants, soak), `scripts/chaos/run.sh`, the CI tiers, a pointer to ch. 12 for testing your own workflows. Recorded **last**, only after 2.53 is released and #867 is merged with the campaign clean | the campaign itself | 8 |
 
-Batches of three; each batch reviewed by the owner before the next is recorded. Order may change if an
+Incidents, workers and testing were added by the owner on 2026-12-18. Incidents is brought forward to batch 3.
+
+Batches of three. The owner approved the style on 2026-12-18, so each batch is now published without waiting for a review. Order may change if an
 element changes in a release (re-record against the release it ships in: `recordedOn`).
 
 ## Batch 1 — added to the series app

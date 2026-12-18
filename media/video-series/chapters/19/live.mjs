@@ -34,6 +34,12 @@ export async function run(c) {
     const close = ed(vs).locator('button.close-btn:visible').first();   // the panel covers the right of the graph
     if (await close.count()) await s.click(close, { dur: 0.5 });
     await s.settleFrames(6);
+    // …and wired in: Shift-drag from the step before it draws the link, so no step is left floating.
+    await s.moveTo(vnode(vs, 'Send the key'), 0.6);
+    await s.drag(vnode(vs, 'New Action'), { dur: 0.9, shift: true });
+    await s.settleFrames(8);
+    if (await close.count()) await s.click(close, { dur: 0.4 });
+    await s.settleFrames(4);
     await s.untilCue(2, -0.3);
     s.cursor = false;
     await s.camera(ed(vs).locator('g.node'), { zmax: 1.6, dur: 0.9 });

@@ -26,7 +26,8 @@ export async function run(c) {
     await s.settleFrames(8);
     s.cursor = false;
     await s.moveTo({ x: 60, y: s.vh - 60 }, 0.3);
-    await s.camera(inp, { zmax: 2.2, dur: 0.9, pad: 230 });
+    // The panel's Input and Output tables, whole: nothing of the graph half-cut at the edge.
+    await s.camera([ed(vs).locator('[data-io="input"]').first(), ed(vs).getByText('Only these are written', { exact: false }).first()], { zmax: 2.0, dur: 0.9, pad: 50 });
   });
 
   c.term('dep-1', `scripts/start.sh take-deposit DEP-1 ${ALBA} | jq '{businessKey, status}'`, SA);

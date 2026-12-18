@@ -5,6 +5,11 @@ description: Say exactly what a worker, a form, a rule or a child process receiv
 
 By default a step that does work sees the whole process and writes back everything it returns: an `ACTION`'s worker receives every process variable, a `USER_TASK`'s form every variable, a `PROCESS` child is started with all of its parent's, and whatever comes back is written onto the process. That is simple, and it is also how a card number ends up in a worker that only needed an amount, how a worker's scratch values overwrite a variable of the same name, and how a child becomes coupled to every name its parent happens to use.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/EwAWPZkSWCc" title="EventConductor deep dive · Inputs and outputs: what a step reads, what it writes" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 1 (1:34) · English, with English and Spanish subtitles</p>
+</div>
+
 `input` and `output` let a step say it exactly — the same idea as Camunda's input/output mappings, in EventConductor's own [template language](/guides/payload-templates/):
 
 ```yaml
