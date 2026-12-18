@@ -104,6 +104,30 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
     }
 
     /**
+     * A card shows up to 22 characters of a name, but characters are not widths: a 21- or 22-character
+     * name in a wide face ran under the type glyph in the card's top-right corner. The title stops short
+     * of the corner, ending in "…" when it has to; a name that fits is shown as it is.
+     */
+    @Test
+    void noCardTitleRunsUnderTheCornerGlyph() {
+        var id = startProcess("ui-long-names", "graph-long-names");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> detail.cardTitles().size() >= 3);
+
+        assertThat(detail.titlesRunningIntoTheCorner())
+                .as("a title must not run under the glyph or badges in its card's corner")
+                .isEmpty();
+        assertThat(detail.cardTitles())
+                .as("a name that fits is shown whole")
+                .containsEntry("greet", "Greet")
+                .as("one that does not ends in an ellipsis")
+                .hasEntrySatisfying("warm", title -> assertThat(title).endsWith("…"));
+    }
+
+    /**
      * And the shortening cannot be the end of it: a condition nobody can read in full is a
      * condition nobody can check. The whole expression is one hover away, and this asserts it is
      * really there — the same text, not the truncation drawn twice.
