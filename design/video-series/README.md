@@ -311,9 +311,17 @@ Spanish masters and further languages: after the Mateu video work (owner decisio
 |---|---|
 | 15 Step groups | https://youtu.be/NQPm-XgdSrI |
 | 16 Forms: output fields and prefilled answers | https://youtu.be/9jiO6m0H_0I |
-| 17 Namespaces | https://youtu.be/olaXi5imsJ0 |
+| 17 Namespaces | https://youtu.be/qZEa0LqWFDg (re-recorded 2026-12-18; first cut olaXi5imsJ0, now private) |
 
 ## Season 2 · EventConductor deep dives (from 2026-12-17)
 
 One video per palette element, plus step inputs and outputs: plan, episode order and batches in
 [season-2-deep-dives.md](season-2-deep-dives.md). Chapters 18 onwards in `media/video-series/chapters`.
+
+Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlist?list=PLP8gq0-zi_eE:
+
+| Chapter | Video |
+|---|---|
+| 18 Inputs and outputs | https://youtu.be/EwAWPZkSWCc |
+| 19 ACTION | https://youtu.be/3pDUzpZ4FXw |
+| 20 CHOICE | https://youtu.be/1El8zBo29HI |

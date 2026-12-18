@@ -130,6 +130,11 @@ Dispatches a task to a worker microservice (or embedded bean). The workflow paus
 The worker receives every process variable and everything it returns is written back — unless the step maps them with
 [`input` / `output`](/guides/step-inputs-and-outputs/).
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/3pDUzpZ4FXw" title="EventConductor deep dive · ACTION: the step that hands work to a worker" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 2 (1:28) · English, with English and Spanish subtitles</p>
+</div>
+
 ```json
 {
   "id": "process-payment",
@@ -650,6 +655,11 @@ An **exclusive split**: the branch counterpart of the `XOR` join. Where a `FORK`
 eligible successor, a `CHOICE` takes exactly **one** — the first whose guard holds. No worker is
 involved; like `FORK` and `JOIN` it completes instantly when it starts, and the decision is made
 from the guards on its outgoing links.
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/1El8zBo29HI" title="EventConductor deep dive · CHOICE: one way out" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 3 (1:29) · English, with English and Spanish subtitles</p>
+</div>
 
 The branches are evaluated **from the longest guard expression to the shortest** — most specific
 first, down to the most general — and the **first** one that holds is taken; the rest are
