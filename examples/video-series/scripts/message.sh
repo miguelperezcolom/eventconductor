@@ -6,5 +6,5 @@
 set -euo pipefail
 curl -s -X POST "${ENGINE:-http://localhost:8096}/workflow/api/messages" \
   -H 'Content-Type: application/json' \
-  -d "{\"messageName\": \"$1\", \"correlationKey\": \"$2\", \"variables\": ${3:-{\}}}"
+  -d "{\"messageName\": \"$1\", \"correlationKey\": \"$2\", \"variables\": ${3:-"{}"}}"
 echo
