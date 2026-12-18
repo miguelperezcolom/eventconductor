@@ -863,6 +863,44 @@ const EXPORT_PAINT_PROPS = [
 
 /** A node shows this many characters of its name; the hover card has the rest. */
 const NODE_LABEL_CHARS = 22;
+/** Where a task card's title starts… */
+const TITLE_X = 14;
+/** …and how far it keeps from the first thing in the card's top-right corner (the type glyph, the code badge). */
+const TITLE_GAP = 6;
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const measuredWidths = new Map<string, number>();
+
+/** How wide {@code text} draws in {@code font}; an estimate where there is no canvas to ask. */
+function textWidth(text: string, font: string): number {
+    const key = font + "\u0000" + text;
+    const known = measuredWidths.get(key);
+    if (known !== undefined) return known;
+    if (measureCtx === undefined) {
+        try { measureCtx = document.createElement("canvas").getContext("2d"); } catch { measureCtx = null; }
+    }
+    let width = text.length * 7.6;
+    if (measureCtx) {
+        measureCtx.font = font;
+        width = measureCtx.measureText(text).width;
+    }
+    if (measuredWidths.size > 5000) measuredWidths.clear();
+    measuredWidths.set(key, width);
+    return width;
+}
+
+/**
+ * A name as it fits in {@code maxWidth}: at most {@link NODE_LABEL_CHARS} characters, and fewer —
+ * ending in "…" — when those would draw wider than the room. Counting characters alone let a
+ * 21- or 22-character name in a wide face run under the glyph and badges in the card's corner.
+ */
+export function fitTitle(name: string, maxWidth: number, measure: (text: string) => number): string {
+    const cut = (n: number) => n >= name.length ? name : name.slice(0, n - 1).trimEnd() + "…";
+    let keep = Math.min(name.length, NODE_LABEL_CHARS);
+    let label = cut(keep);
+    while (keep > 2 && measure(label) > maxWidth) label = cut(--keep);
+    return label;
+}
 /** …and this many of the caption above a task card. */
 const NODE_BADGE_CHARS = 26;
 
@@ -2012,6 +2050,20 @@ export class MateuWorkflowElk extends LitElement {
     @property({type: Object}) implementations: Record<string, ImplementationEntry[]> | null = null;
 
     /** The implementations of a step, or null when the feature is off (or the view is read-only, or not an ACTION). */
+    private titleFont?: string;
+
+    /**
+     * A task card's title as it fits between its left edge and the first thing in its top-right corner: the
+     * type glyph, and left of it the code badge when the host shows implementations.
+     */
+    private cardTitle(step: WorkflowStep, w: number, withCodeBadge: boolean): string {
+        // No getComputedStyle where the graph is rendered outside a browser (the IDE plugins' tests run it under Node).
+        this.titleFont ??= `600 13px ${(typeof getComputedStyle === "function" && getComputedStyle(this).fontFamily) || "sans-serif"}`;
+        const font = this.titleFont;
+        const right = (withCodeBadge ? w - 46 : w - 23) - TITLE_GAP;
+        return fitTitle(step.name, right - TITLE_X, text => textWidth(text, font));
+    }
+
     private implementationsOf(step: WorkflowStep): ImplementationEntry[] | null {
         if (!this.implementations || typeof this.implementations !== "object" || this.readOnly || step.type !== "ACTION") return null;
         const list = this.implementations[step.id];
@@ -3737,7 +3789,6 @@ export class MateuWorkflowElk extends LitElement {
     /** The expanded frame of a forEach: title, then one card per iteration on a fan in and out. */
     private renderExpandedShape(step: WorkflowStep, shown: {items: IterationItem[]; hidden: number},
                                 w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
-        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
         const badge = badgeOf(step);
         const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
         const cw = w - 2 * EXP_SIDE;
@@ -3779,7 +3830,7 @@ export class MateuWorkflowElk extends LitElement {
             <g class="node-symbol" transform="translate(${w - 23}, 9)"
                fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-title" x="${TITLE_X}" y="20">${this.cardTitle(step, w, false)}</text>
             <text class="node-id" x="14" y="34">${step.id} · double-click to collapse</text>
             ${cards}
             ${more}`;
@@ -3793,7 +3844,6 @@ export class MateuWorkflowElk extends LitElement {
      */
     private renderLanesShape(step: WorkflowStep, view: {lanes: BodyLane[]; hidden: number; body: BodyLayout},
                              w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
-        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
         const badge = badgeOf(step);
         const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
         const lw = w - 2 * EXP_SIDE;
@@ -3867,7 +3917,7 @@ export class MateuWorkflowElk extends LitElement {
             <g class="node-symbol" transform="translate(${w - 23}, 9)"
                fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-title" x="${TITLE_X}" y="20">${this.cardTitle(step, w, false)}</text>
             <text class="node-id" x="14" y="34">${step.id}${step.forEach ? " · ×" + (this.overlayData[step.id]?.iterations?.total ?? "N") : ""} · double-click to collapse</text>
             ${lanes}
             ${more}`;
@@ -5680,6 +5730,7 @@ export class MateuWorkflowElk extends LitElement {
                 : this.renderLanesShape(step, view, w, h, st);
         } else {
             // BPMN task: rounded card with a corner glyph, an uppercase caption, title + id.
+            const title = this.cardTitle(step, w, this.implementationsOf(step) != null);
             const badge = badgeOf(step);
             const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
             // forEach: two cards peeking out behind this one — BPMN's multi-instance, read at a glance.
@@ -5695,7 +5746,7 @@ export class MateuWorkflowElk extends LitElement {
                 <g class="node-symbol" transform="translate(${w - 23}, 9)"
                    fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                    stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-                <text class="node-title" x="14" y="${h / 2 - 2}">${label}</text>
+                <text class="node-title" x="${TITLE_X}" y="${h / 2 - 2}">${title}</text>
                 <text class="node-id" x="14" y="${h / 2 + 14}">${step.id}</text>
                 ${step.forEach ? this.renderMiBadge(describeForEach(step.forEach), w, h, "mi-foreach") : nothing}
                 ${step.repeat ? this.renderMiBadge(describeRepeat(step.repeat), w, h, "mi-repeat") : nothing}
