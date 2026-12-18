@@ -1763,12 +1763,23 @@ public record WorkflowDefinition(
         return started;
     }
 
-    /** Each step with an on-timeout branch, to that branch's step id. */
-    private java.util.Map<String, String> timeoutRoutes() {
-        var routes = new java.util.HashMap<String, String>();
+    /**
+     * Each step with an on-timeout branch, to that branch's step ids: its {@code onTimeoutStepId}, and a
+     * USER_TASK's {@code escalateTo}, which routes the step there exactly the same way.
+     */
+    private java.util.Map<String, java.util.Set<String>> timeoutRoutes() {
+        var routes = new java.util.HashMap<String, java.util.Set<String>>();
         for (var step : steps) {
-            if (step.id() != null && step.onTimeoutStepId() != null && !step.onTimeoutStepId().isBlank()) {
-                routes.put(step.id(), step.onTimeoutStepId());
+            if (step.id() == null) continue;
+            if (step.onTimeoutStepId() != null && !step.onTimeoutStepId().isBlank()) {
+                routes.computeIfAbsent(step.id(), k -> new java.util.HashSet<>()).add(step.onTimeoutStepId());
+            }
+            if (step.escalation() != null) {
+                for (var level : step.escalation()) {
+                    if (level != null && level.escalateTo() != null && !level.escalateTo().isBlank()) {
+                        routes.computeIfAbsent(step.id(), k -> new java.util.HashSet<>()).add(level.escalateTo());
+                    }
+                }
             }
         }
         return routes;
@@ -1778,7 +1789,7 @@ public record WorkflowDefinition(
      * Non-fatal style guidance toward the FORK/JOIN gateway model: a normal step should have a
      * single incoming and a single outgoing flow, using FORK to split and JOIN to merge. These are
      * WARNINGS, not errors — edges into a compensation step, and the edge from a step to its own
-     * {@code onTimeoutStepId} branch, are excluded from the counts (a
+     * {@code onTimeoutStepId} (or {@code escalateTo}) branch, are excluded from the counts (a
      * compensation needs no incoming edge at all now, but definitions written before that anchored
      * it to some step with a permanently false guard, and that anchor was never real flow) — and
      * conditional splits (several guarded successors) stay allowed. Returns one message per node
@@ -1795,7 +1806,7 @@ public record WorkflowDefinition(
         for (var step : steps) {
             for (var pre : step.preconditionIds()) {
                 if (compensationTargets.contains(step.id())) continue; // anchor edge — not real flow
-                if (step.id() != null && step.id().equals(timeoutRoutes.get(pre))) continue; // timeout route
+                if (step.id() != null && timeoutRoutes.getOrDefault(pre, java.util.Set.of()).contains(step.id())) continue; // timeout route
                 realOut.merge(pre, 1, Integer::sum);
             }
         }

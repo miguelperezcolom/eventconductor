@@ -1753,9 +1753,20 @@ function groupRouteTargets(g: StepGroupSpec): string[] {
 }
 
 /** `from->to` for every step's on-timeout route, for {@link flowLinksOf}. */
+/**
+ * Where a step goes when it runs out of time: its `onTimeoutStepId`, and a USER_TASK's `escalateTo`, which
+ * routes the step there exactly the same way — so both are drawn as its on-timeout edge.
+ */
+function timeoutTargets(s: WorkflowStep): string[] {
+    const t: string[] = [];
+    if (s.onTimeoutStepId) t.push(s.onTimeoutStepId);
+    for (const level of s.escalation ?? []) if (level?.escalateTo && !t.includes(level.escalateTo)) t.push(level.escalateTo);
+    return t;
+}
+
 function timeoutRoutes(steps: WorkflowStep[]): Set<string> {
     const t = new Set<string>();
-    for (const s of steps) if (s.onTimeoutStepId) t.add(`${s.id}->${s.onTimeoutStepId}`);
+    for (const s of steps) for (const to of timeoutTargets(s)) t.add(`${s.id}->${to}`);
     return t;
 }
 
@@ -1782,9 +1793,10 @@ function allPaths(steps: WorkflowStep[]): string[][] {
             if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
         }
         // On-timeout edge — the timeout case: a task step can route to its on-timeout step.
-        if (s.onTimeoutStepId && ids.has(s.onTimeoutStepId)) {
-            (outgoing[s.id] ??= []).push(s.onTimeoutStepId);
-            hasIncoming.add(s.onTimeoutStepId);
+        for (const to of timeoutTargets(s)) {
+            if (!ids.has(to)) continue;
+            (outgoing[s.id] ??= []).push(to);
+            hasIncoming.add(to);
         }
         for (const to of s.groupRouteStepIds ?? []) {
             if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
@@ -2522,14 +2534,14 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [to],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge))));
-        const timeout = steps
-            .filter(s => s.onTimeoutStepId && ids.has(s.onTimeoutStepId) && s.onTimeoutStepId !== s.id)
-            .map(s => ({
-                id: `${s.id}~t~${s.onTimeoutStepId}`,
+        const timeout = steps.flatMap(s => timeoutTargets(s)
+            .filter(to => ids.has(to) && to !== s.id)
+            .map(to => ({
+                id: `${s.id}~t~${to}`,
                 sources: [s.id],
-                targets: [s.onTimeoutStepId!],
+                targets: [to],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
-            } as ElkExtendedEdge));
+            } as ElkExtendedEdge)));
         const fallback = steps
             .filter(s => s.onErrorStepId && ids.has(s.onErrorStepId) && s.onErrorStepId !== s.id)
             .map(s => ({
@@ -2539,7 +2551,7 @@ export class MateuWorkflowElk extends LitElement {
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
         const collapsedRoutes = steps.flatMap(s => (s.groupRouteStepIds ?? [])
-            .filter(to => to !== s.onTimeoutStepId && ids.has(to))
+            .filter(to => !timeoutTargets(s).includes(to) && ids.has(to))
             .map(to => ({
                 id: `${s.id}~t~${to}`,
                 sources: [s.id],
@@ -4220,12 +4232,12 @@ export class MateuWorkflowElk extends LitElement {
             }
         }
         for (const s of steps) {
-            if (s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(s.onTimeoutStepId)) {
-                raw.push({from: s.id, to: s.onTimeoutStepId, comp: false, timeout: true});
+            for (const to of timeoutTargets(s)) {
+                if (this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
             }
             // A collapsed group's other route (onTimeout, when it has onError too): the same kind of line.
             for (const to of s.groupRouteStepIds ?? []) {
-                if (to !== s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
+                if (!timeoutTargets(s).includes(to) && this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
             }
         }
         // A loopBack is a back-edge, drawn from the step back to the one the loop returns to — not a
@@ -4605,7 +4617,7 @@ export class MateuWorkflowElk extends LitElement {
         for (let i = 1; i < path.length; i++) {
             const s = byId.get(path[i - 1]);
             if (s && s.compensable && s.compensationStepId === path[i]) errorNodes.add(path[i - 1]);
-            if (s && s.onTimeoutStepId === path[i]) timeoutNodes.add(path[i - 1]);
+            if (s && timeoutTargets(s).includes(path[i])) timeoutNodes.add(path[i - 1]);
         }
 
         // Fire attempt `n` (1-based) of a node's ping, choosing its colour. A retrying step's failed
@@ -4662,7 +4674,8 @@ export class MateuWorkflowElk extends LitElement {
         for (let i = 1; i < path.length; i++) {
             activeEdges.add(`${path[i - 1]}->${path[i]}`);
             // Light the on-timeout edge (its own key) when this hop is the on-timeout branch.
-            if (byId.get(path[i - 1])?.onTimeoutStepId === path[i]) activeEdges.add(`${path[i - 1]}~t~${path[i]}`);
+            const hop = byId.get(path[i - 1]);
+            if (hop && timeoutTargets(hop).includes(path[i])) activeEdges.add(`${path[i - 1]}~t~${path[i]}`);
         }
         // While the token synchronises at an AND-join, light up ALL its incoming branches (and keep
         // their source nodes lit) — a visual "waiting for every branch to complete".

@@ -413,6 +413,52 @@ class WorkflowDefinitionInvariantsTest {
     }
 
     @Test
+    void anEscalateToRouteIsNotASecondFlow() throws Exception {
+        // A USER_TASK's escalateTo routes the step like onTimeoutStepId, anchored with a false guard as the
+        // guide says: not a second flow out of the task, so no FORK warning.
+        var yaml = """
+                id: escalation
+                name: Escalation
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                  - id: approve
+                    type: USER_TASK
+                    name: Approve
+                    formId: approval
+                    preconditionStepId: start
+                    escalation:
+                      - after: PT1H
+                        action: reassign
+                        to:
+                          candidateGroups: [duty-managers]
+                      - after: PT8H
+                        escalateTo: gm-review
+                  - id: gm-review
+                    type: USER_TASK
+                    name: GM review
+                    formId: approval
+                    preconditions:
+                      - stepId: approve
+                        expression: "false"
+                  - id: decided
+                    type: JOIN
+                    name: Decided
+                    joinType: XOR
+                    preconditionStepIds: [approve, gm-review]
+                  - id: end
+                    type: END
+                    name: End
+                    preconditionStepId: decided
+                """;
+        var definition = new com.fasterxml.jackson.dataformat.yaml.YAMLMapper()
+                .readValue(yaml, WorkflowDefinition.class);
+        assertThatNoException().isThrownBy(definition::checkInvariants);
+        assertThat(definition.topologyWarnings()).isEmpty();
+    }
+
+    @Test
     void stillWarnsAboutASecondFlowThatIsNotTheTimeoutRoute() {
         // The timeout route is excluded, and only it: a third successor is a real second flow.
         var wait = io.mateu.core.infra.JsonSerializer.pojoFromJson("""
