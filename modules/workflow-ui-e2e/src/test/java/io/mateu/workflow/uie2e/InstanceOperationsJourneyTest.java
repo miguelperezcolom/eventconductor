@@ -62,6 +62,9 @@ class InstanceOperationsJourneyTest extends AbstractUiE2eTest {
         detail.openTab("Operations");
         assertThat(page.getByText(java.util.regex.Pattern.compile("\\[set-variables\\] by .*removed note")).first())
                 .isVisible();
+        // The reason has a cell of its own: a long line no longer hides it past the column's edge.
+        assertThat(page.getByText("The note no longer applies",
+                new com.microsoft.playwright.Page.GetByTextOptions().setExact(true)).first()).isVisible();
     }
 
     @Test

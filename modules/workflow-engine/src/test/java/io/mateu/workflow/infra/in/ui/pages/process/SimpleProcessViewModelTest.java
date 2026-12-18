@@ -701,7 +701,7 @@ class SimpleProcessViewModelTest {
         var before = view.toolbarSignature();
         assertThat(before).doesNotContain("operations");
 
-        view.operations = List.of(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.Message(
+        view.operations = List.of(io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine.of(
                 "p-1", "l-1", java.time.LocalDateTime.now(), "Step approve completed by hand by ops: ok"));
         view.toolbar = view.toolbarSignature();
 
