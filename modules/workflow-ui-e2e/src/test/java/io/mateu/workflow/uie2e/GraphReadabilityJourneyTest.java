@@ -1,5 +1,6 @@
 package io.mateu.workflow.uie2e;
 
+import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.uie2e.support.AbstractUiE2eTest;
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +58,28 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
 
         assertThat(detail.guardChipsCoveringNodes())
                 .as("a condition must not cover the step it is a condition for")
+                .isEmpty();
+    }
+
+    /**
+     * A CHOICE writes its name under its diamond, and its guarded ways leave right there. A chip
+     * placed on the first stretch of such a way covered the name of the decision it belongs to.
+     */
+    @Test
+    void noGuardChipIsDrawnOnTopOfAStepsName() {
+        var id = startProcess("ui-choice-guards", "graph-choice-guards",
+                new Variable("tier", "silver"), new Variable("hours", "2"));
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.stepOrderNumbers().isEmpty());
+
+        assertThat(detail.guardChipsCoveringNames())
+                .as("a condition must not cover the name of the step its way leaves from")
+                .isEmpty();
+        assertThat(detail.guardChipsCoveringNodes())
+                .as("nor the steps themselves")
                 .isEmpty();
     }
 
