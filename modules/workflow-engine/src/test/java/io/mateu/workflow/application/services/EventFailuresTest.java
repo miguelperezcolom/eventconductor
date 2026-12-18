@@ -113,4 +113,31 @@ class EventFailuresTest {
 
         assertThat(EventFailures.isRetryable(a)).isFalse();
     }
+
+    @Test
+    void aBatchThatWentOnPastADeadlockIsRetriedNotParked() {
+        // MariaDB: the deadlock rolled the transaction back, the batch went on, and its last statement failed on a
+        // unique key the rolled-back ones would have released. Translated by that last error, it looks defective.
+        var duplicate = new java.sql.BatchUpdateException("Duplicate entry 'k' for key 'process_entity_business_key_key'",
+                "23000", 1062, new int[0]);
+        duplicate.setNextException(new java.sql.SQLTransactionRollbackException(
+                "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213));
+        var translated = new org.springframework.dao.DataIntegrityViolationException("could not execute batch",
+                new RuntimeException("constraint", duplicate));
+        assertThat(EventFailures.isRetryable(translated)).isTrue();
+    }
+
+    @Test
+    void aDeadlockIsRetriedOnEveryDatabase() {
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("deadlock detected", "40P01"))).isTrue();
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("Lock wait timeout exceeded", "HY000", 1205))).isTrue();
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("ORA-00060: deadlock detected", "61000", 60))).isTrue();
+    }
+
+    @Test
+    void aPlainDuplicateKeyIsStillParked() {
+        var duplicate = new java.sql.BatchUpdateException("Duplicate entry", "23000", 1062, new int[0]);
+        assertThat(EventFailures.isRetryable(new org.springframework.dao.DataIntegrityViolationException("dup", duplicate)))
+                .isFalse();
+    }
 }
