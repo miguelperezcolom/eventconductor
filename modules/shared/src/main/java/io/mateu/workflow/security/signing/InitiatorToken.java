@@ -20,9 +20,16 @@ import java.util.UUID;
 public final class InitiatorToken {
 
     public static final String TYPE = "JWT";
+    /**
+     * The {@code typ} claim (in the payload, not the header): what kind of token this is to the identity provider.
+     * Keycloak's external token exchange refuses a subject token without one ("token type not supported") and
+     * accepts {@code ID} or {@code Bearer}. {@code ID}, because the token states who the user is, as an ID token
+     * does; it grants nothing by itself. Other providers ignore the claim.
+     */
+    public static final String TYP_CLAIM_VALUE = "ID";
     /** The registered claims an allowed claim may never overwrite. */
     static final java.util.Set<String> RESERVED = java.util.Set.of("iss", "sub", "aud", "exp", "nbf", "iat", "jti",
-            "ec_type", "ec_task", "ec_proc", "roles", "scope");
+            "typ", "ec_type", "ec_task", "ec_proc", "roles", "scope");
 
     private InitiatorToken() {
     }
@@ -38,6 +45,7 @@ public final class InitiatorToken {
                 .issueTime(Date.from(now))
                 .expirationTime(Date.from(now.plus(ttl)))
                 .jwtID(UUID.randomUUID().toString())
+                .claim("typ", TYP_CLAIM_VALUE)
                 .claim("ec_type", initiator.type())
                 .claim("ec_task", taskId)
                 .claim("ec_proc", processId);

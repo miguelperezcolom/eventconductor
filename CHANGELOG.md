@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Token exchange against Keycloak was refused for every user.** Keycloak's external token exchange refuses a subject token without a `typ` claim in its payload (`400 invalid_token: token type not supported`), and the engine's initiator token had none. So every `HTTP_CALL` `on-behalf-of` and every `ctx.tokenFor` failed with `HTTP_TOKEN_EXCHANGE`. It now carries `typ: ID`; other providers ignore it. The *Security defaults* Keycloak steps are corrected as well: `admin-fine-grained-authz:v1` (a plain `admin-fine-grained-authz` answers 501 on 26), the realm's *Require SSL* over plain HTTP, enabling permissions before creating the policy, and the `User already exists` refusal for users who already exist in the realm, with its two remedies. Found by the pre-2.53 chaos campaign against a Keycloak 26.4 container.
+
 - **A collapsed step group draws its members' compensations.** Folding a group into one card hid the rollback lines of its members, so their compensation steps floated unconnected beside it. Those lines now leave from the card, and the layout places the compensations next to it. The IDE plugins get this with the bundle.
 - **The console on Mateu 3.0.27.** Mateu goes from 3.0.13 to 3.0.27 across the engine, the examples, the testbench and the demos.
   - A web component's `attributes` survive a save from the console's forms editor: the framework now rebuilds a map inside a row of the form's fields. The EventConductor-side workaround (`Forms.keepComponentAttributes`) is gone.

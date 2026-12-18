@@ -127,17 +127,39 @@ audience and scopes, until 30 seconds before they expire. A process with no user
 `service`) gets no token: `TaskTokens.NoInitiatorException` in a handler, `HTTP_NO_INITIATOR` on an `HTTP_CALL`
 (final). A refusal by the provider is `HTTP_TOKEN_EXCHANGE` (final; retried when the provider could not be reached).
 
-**Keycloak** (26, the token-exchange feature for external tokens):
+**Keycloak** (26, the token-exchange feature for external tokens; this setup is exercised against Keycloak 26.4 by
+the chaos campaign's secure cells):
 
-1. Start Keycloak with `--features=token-exchange,admin-fine-grained-authz`.
-2. In the realm, add an **OpenID Connect identity provider** `eventconductor`: *Issuer* = the engine's
+1. Start Keycloak with `--features=token-exchange,admin-fine-grained-authz:v1`. The `:v1` matters: in 26 a plain
+   `admin-fine-grained-authz` is version 2, and the per-provider and per-client *Permissions* tabs used below
+   (`…/management/permissions`) answer 501.
+2. Keycloak fetches the engine's JWKS and checks the token's issuer itself. Over plain HTTP (a local setup) the realm
+   needs *Require SSL* = `none`, or Keycloak refuses the provider's URLs.
+3. In the realm, add an **OpenID Connect identity provider** `eventconductor`: *Issuer* = the engine's
    `workflow.security.signing.issuer` (default its `spring.application.name`), *Validate signatures* on, *Use JWKS URL*
-   = `https://<engine>/workflow/.well-known/jwks.json`, *Sync mode* `import` (or link existing users by username).
-3. On that identity provider, *Permissions* → enabled → `token-exchange`: a client policy listing the clients that
-   may exchange (the worker's client in `direct` mode, the engine's in `engine` mode).
-4. On each target client (`orders-api`), *Permissions* → `token-exchange`: the same clients.
-5. Engine: `workflow.security.initiator-tokens.audience=https://<keycloak>/realms/<realm>` (the realm's issuer,
-   which Keycloak expects as the subject token's `aud`).
+   = `https://<engine>/workflow/.well-known/jwks.json`, *Sync mode* `import`. The JWKS is public, on the embedded
+   engine and on the standalone orchestrator alike.
+4. On that identity provider, *Permissions* → enabled → `token-exchange`: a client policy listing the clients that
+   may exchange (the worker's client in `direct` mode, the engine's in `engine` mode). Enable the permissions
+   *before* you create the policy: enabling them is what creates `realm-management`'s authorization settings, where
+   the policy goes.
+5. On each target client (`orders-api`), *Permissions* → `token-exchange`: the same clients.
+6. Engine: `workflow.security.initiator-tokens.audience=https://<keycloak>/realms/<realm>` (the realm's issuer,
+   which Keycloak expects as the subject token's `aud`). No `subject_issuer` is needed: Keycloak finds the provider
+   by the token's `iss`.
+7. **Users who already exist in the realm.** On an exchange, Keycloak imports the provider's user (`sub`) as a
+   brokered user. If a realm user already has that username, the exchange is refused with `User already exists`.
+   Keycloak does not run the first-login flow during a token exchange, so nothing links them automatically. This is
+   the usual case when the same Keycloak also issues the users' tokens to the engine. Either link each such user to
+   the provider ahead of time, with the engine's initiator subject as the provider's user id:
+   `POST /admin/realms/<realm>/users/<id>/federated-identity/eventconductor` with
+   `{"identityProvider": "eventconductor", "userId": "<subject>", "userName": "<subject>"}`. The subject is
+   `preferred_username` by default; see `workflow.security.claims.subject`. Or add a *Username Template Importer*
+   mapper to the provider, so its users are separate shadow users. The target service then sees the shadow user,
+   not the realm user.
+
+The initiator token carries a `typ` claim of `ID` in its payload. Keycloak refuses a subject token without one
+(`token type not supported`); other providers ignore it.
 
 Okta, Entra ID and Auth0 call it *token exchange* or *on-behalf-of* with their own setup; the request the engine
 and workers send is the standard RFC 8693 form (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,

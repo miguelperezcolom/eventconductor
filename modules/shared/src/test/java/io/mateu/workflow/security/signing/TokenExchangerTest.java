@@ -86,6 +86,8 @@ class TokenExchangerTest {
         assertThat(claims.getAudience()).containsExactly("https://idp/realms/acme");
         assertThat(claims.getStringClaim("tenant")).isEqualTo("acme");
         assertThat(claims.getExpirationTime()).isNotNull();
+        // Keycloak refuses a subject token without a typ claim ("token type not supported"): ID or Bearer.
+        assertThat(claims.getStringClaim("typ")).isEqualTo("ID");
 
         // Another audience, another exchange.
         exchanger.exchange(subject, "ana", "mail-api", List.of());
@@ -112,9 +114,10 @@ class TokenExchangerTest {
         var keys = SigningKeys.generated();
         assertThat(InitiatorToken.sign(keys, "e", "a", Initiator.SYSTEM, "t", "p", Duration.ofMinutes(1))).isNull();
         assertThat(InitiatorToken.sign(keys, "e", "a", Initiator.service("producer:billing"), "t", "p", Duration.ofMinutes(1))).isNull();
-        var sneaky = new Initiator("user", "ana", List.of(), List.of(), Map.of("sub", "ceo", "iss", "https://idp"));
+        var sneaky = new Initiator("user", "ana", List.of(), List.of(), Map.of("sub", "ceo", "iss", "https://idp", "typ", "Bearer"));
         var claims = SignedJWT.parse(InitiatorToken.sign(keys, "e", "a", sneaky, "t", "p", Duration.ofMinutes(1))).getJWTClaimsSet();
         assertThat(claims.getSubject()).isEqualTo("ana");
         assertThat(claims.getIssuer()).isEqualTo("e");
+        assertThat(claims.getStringClaim("typ")).isEqualTo("ID");
     }
 }
