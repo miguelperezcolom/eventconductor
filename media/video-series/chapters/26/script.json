@@ -1,0 +1,450 @@
+{
+ "chapter": 26,
+ "badge": "09",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "workers-connecting-one",
+ "app": "examples/video-series",
+ "port": 8096,
+ "apps": [
+  {
+   "name": "doors",
+   "app": "examples/video-series",
+   "port": 18227,
+   "appArgs": "--spring.profiles.active=remote-doors"
+  }
+ ],
+ "before": "cd examples/video-series/door-worker && mvn -q -B package -DskipTests",
+ "prompt": "~/video-series $",
+ "docs": "guides/workers/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "Workers II: connecting one",
+  "es": "Workers II: conectar uno"
+ },
+ "hook": {
+  "en": "A guest's door card has to be activated, and the lock system sits on the hotel's own network, out of the engine's reach. The same handler, connected to the engine another way.",
+  "es": "Hay que activar la tarjeta de la puerta de un huésped, y el sistema de cerraduras está en la red del propio hotel, fuera del alcance del motor. El mismo handler, conectado al motor de otra forma."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 9: connecting a worker. One handler (worker-api only) run two ways for real on the series app (examples/video-series, door-card.ec.yaml): embedded in the engine's JVM (worker-embedded), then as a separate process with worker-remote that long-polls the engine over HTTP, once the engine serves the topic over HTTP (workflow.workers.http.*) — the task waits in the engine's queue until the worker comes. Then when to pick each: embedded, Kafka (worker-kafka), remote over HTTP long-poll, the same remote worker over SSE or gRPC, Python workers (sdks/python) and the built-in workers for HTTP_CALL, LLM_CALL and PUBLISH_EVENT. And, in brief: signed task assertions a worker can enforce, and tokens on behalf of the user by token exchange.",
+  "es": "EventConductor a fondo, 9: conectar un worker. Un handler (solo worker-api) ejecutado de dos formas, de verdad, en la app de la serie (examples/video-series, door-card.ec.yaml): embebido en la JVM del motor (worker-embedded), y luego como un proceso aparte con worker-remote que consulta al motor por HTTP con long-polling, cuando el motor sirve el topic por HTTP (workflow.workers.http.*): la tarea espera en la cola del motor hasta que llega el worker. Después, cuándo elegir cada uno: embebido, Kafka (worker-kafka), remoto por HTTP con long-polling, el mismo worker remoto por SSE o gRPC, workers en Python (sdks/python) y los workers integrados para HTTP_CALL, LLM_CALL y PUBLISH_EVENT. Y, en breve: las aserciones firmadas de cada tarea, que un worker puede exigir, y tokens en nombre del usuario por intercambio de tokens."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "embedded",
+   "en": "Embedded",
+   "es": "Embebido"
+  },
+  {
+   "at": "switch",
+   "en": "Serve the topic over HTTP",
+   "es": "Servir el topic por HTTP"
+  },
+  {
+   "at": "remote",
+   "en": "A worker of its own",
+   "es": "Un worker propio"
+  },
+  {
+   "at": "transports",
+   "en": "Which one, when",
+   "es": "Cuál, y cuándo"
+  },
+  {
+   "at": "security",
+   "en": "Signed tasks, the user's tokens",
+   "es": "Tareas firmadas, tokens del usuario"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1",
+    "size": 96
+   },
+   "narration": {
+    "en": [
+     "A guest's door card has to be activated, by a lock system on the hotel's own network, out of the engine's reach.",
+     "Today: one handler, and the ways to connect it."
+    ],
+    "es": [
+     "Hay que activar la tarjeta de la puerta de un huésped, con un sistema de cerraduras en la red del propio hotel, fuera del alcance del motor.",
+     "Hoy: un handler, y las formas de conectarlo."
+    ]
+   }
+  },
+  {
+   "id": "handler",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/door-tasks/src/main/java/com/example/doors/DoorTasks.java",
+    "from": "^@Configuration",
+    "to": "^}$"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 170,
+     "w": 1180,
+     "h": 740
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "\"activate-door-card\", 1, \"doors\""
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "return new DoorCard"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "handler.n1"
+     },
+     {
+      "at": "c1",
+      "key": "handler.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Here is the handler: worker-api code, as in part one, for the steps on topic doors.",
+     "It answers with the name of the process it runs in, so we can see where that was."
+    ],
+    "es": [
+     "Este es el handler: código de worker-api, como en la primera parte, para los pasos del topic doors.",
+     "Responde con el nombre del proceso en el que corre, para que veamos dónde fue."
+    ]
+   }
+  },
+  {
+   "id": "embedded",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 130,
+     "w": 1740,
+     "h": 820
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "door-1",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "steps-1",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "vars-1",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 0.8,
+   "narration": {
+    "en": [
+     "First, embedded: in the series app, the handler runs inside the engine's own JVM.",
+     "Ines Duarte checks in to room two fourteen.",
+     "Her card is activated, and she gets a text.",
+     "Programmed by video-series: the engine's own process."
+    ],
+    "es": [
+     "Primero, embebido: en la app de la serie, el handler corre dentro de la propia JVM del motor.",
+     "Inés Duarte llega a la habitación doscientos catorce.",
+     "Su tarjeta se activa, y recibe un mensaje.",
+     "Programada por video-series: el propio proceso del motor."
+    ]
+   }
+  },
+  {
+   "id": "switch",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/application-remote-doors.properties",
+    "from": "^# Profile",
+    "to": "api-keys"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 300,
+     "w": 1180,
+     "h": 380
+    },
+    "fontSize": 24,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "workflow.workers.http.enabled",
+       "workflow.workers.http.topics=doors"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "api-keys.door-worker"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "switch.n1"
+     },
+     {
+      "at": "c1",
+      "key": "switch.n2"
+     },
+     {
+      "at": "c2",
+      "key": "switch.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Now the locks. On the engine, two lines serve topic doors over HTTP: its tasks wait in a queue for a worker.",
+     "A third gives that worker a key, for the worker API and nothing else.",
+     "Every other topic stays where it was."
+    ],
+    "es": [
+     "Ahora las cerraduras. En el motor, dos líneas sirven el topic doors por HTTP: sus tareas esperan en una cola a un worker.",
+     "Una tercera le da a ese worker una clave, para la API de workers y nada más.",
+     "Todos los demás topics siguen donde estaban."
+    ]
+   }
+  },
+  {
+   "id": "worker",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/door-worker/src/main/resources/application.properties",
+    "from": "^spring.application.name",
+    "to": "task-assertions.mode"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 230,
+     "w": 1180,
+     "h": 560
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "spring.application.name=door-worker"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "eventconductor.worker.remote.url",
+       "eventconductor.worker.remote.api-key"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "task-assertions.mode=enforce"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "worker.n1"
+     },
+     {
+      "at": "c1",
+      "key": "worker.n2"
+     },
+     {
+      "at": "c2",
+      "key": "worker.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The door worker is a small app: the same handler, with worker-remote instead of worker-embedded.",
+     "It needs the engine's URL and its key, and only calls out: the engine never needs a way in.",
+     "In enforce mode, it runs only tasks the engine signed."
+    ],
+    "es": [
+     "El worker de puertas es una pequeña app: el mismo handler, con worker-remote en lugar de worker-embedded.",
+     "Necesita la URL del motor y su clave, y solo llama hacia fuera: el motor nunca necesita una entrada.",
+     "En modo enforce, solo ejecuta tareas que el motor firmó."
+    ]
+   }
+  },
+  {
+   "id": "remote",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 130,
+     "w": 1740,
+     "h": 820
+    },
+    "title": "examples/video-series · the engine with the remote-doors profile",
+    "items": [
+     {
+      "id": "door-2",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "steps-2a",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "worker-run",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "steps-2b",
+      "at": "c3",
+      "prompt": "$"
+     },
+     {
+      "id": "vars-2",
+      "at": "c4",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 0.8,
+   "narration": {
+    "en": [
+     "The same app, with the remote-doors profile. Marco Bellini checks in to room three oh eight.",
+     "His card waits: the task is queued, the step stays pending, and nothing fails.",
+     "The door worker starts, takes the task and activates the card.",
+     "The step completes, and he gets his text.",
+     "Programmed by door-worker: the same handler, in another process."
+    ],
+    "es": [
+     "La misma app, con el perfil remote-doors. Marco Bellini llega a la habitación trescientos ocho.",
+     "Su tarjeta espera: la tarea está en cola, el paso sigue pendiente, y nada falla.",
+     "El worker de puertas arranca, toma la tarea y activa la tarjeta.",
+     "El paso termina, y él recibe su mensaje.",
+     "Programada por door-worker: el mismo handler, en otro proceso."
+    ]
+   }
+  },
+  {
+   "id": "transports",
+   "view": "cards",
+   "spec": {
+    "head": "transports.head",
+    "items": "transports.items",
+    "cols": 2,
+    "cardH": 180
+   },
+   "narration": {
+    "en": [
+     "Which one? Embedded, when the work can live with the engine.",
+     "Kafka, when you already run a broker.",
+     "Remote over HTTP, when all you have is a URL. Add instances to scale.",
+     "The same remote worker can take its tasks on an SSE stream, or over gRPC.",
+     "Python workers use the same HTTP API, with no JVM.",
+     "And HTTP calls, model calls and published events need no worker of yours: they are built in."
+    ],
+    "es": [
+     "¿Cuál? Embebido, cuando el trabajo puede vivir con el motor.",
+     "Kafka, cuando ya tienes un broker.",
+     "Remoto por HTTP, cuando solo tienes una URL. Para escalar, añade instancias.",
+     "El mismo worker remoto puede recibir sus tareas por un stream SSE, o por gRPC.",
+     "Los workers en Python usan la misma API HTTP, sin JVM.",
+     "Y las llamadas HTTP, a modelos y los eventos publicados no necesitan un worker tuyo: vienen integrados."
+    ]
+   }
+  },
+  {
+   "id": "security",
+   "view": "cards",
+   "spec": {
+    "head": "security.head",
+    "items": "security.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "Every task is signed: for its topic, its task, its variables and its user. Enforce mode refuses anything else.",
+     "And to call another service as that user, token for gets a token by token exchange."
+    ],
+    "es": [
+     "Cada tarea va firmada: para su topic, su tarea, sus variables y su usuario. El modo enforce rechaza todo lo demás.",
+     "Y para llamar a otro servicio como ese usuario, token for consigue un token por intercambio de tokens."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "The handler never changed: the host picked the transport.",
+     "Workers, part two: the workers guide is linked below."
+    ],
+    "es": [
+     "El handler no cambió: el anfitrión eligió el transporte.",
+     "Workers, segunda parte: la guía de workers está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the door-card handler stands in for the hotel's lock system; the second engine is the same series app started with the remote-doors profile",
+  "es": "el handler de tarjetas hace de sistema de cerraduras del hotel; el segundo motor es la misma app de la serie arrancada con el perfil remote-doors"
+ }
+}
