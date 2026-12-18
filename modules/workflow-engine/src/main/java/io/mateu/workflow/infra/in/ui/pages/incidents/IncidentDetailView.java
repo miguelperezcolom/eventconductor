@@ -30,6 +30,9 @@ import java.util.Map;
 @ReadOnly
 public class IncidentDetailView {
 
+    /** What the page says once none of the incident's processes is failed any more. */
+    static final String RESOLVED = "This incident is resolved: none of its processes is failed any more.";
+
     /** How many of the group's processes the page lists. */
     static final int LISTED = 200;
 
@@ -72,7 +75,16 @@ public class IncidentDetailView {
         this.key = key;
         var group = incidentService.incident(key);
         if (group == null) {
-            this.errorFamily = "This incident is resolved: none of its processes is failed any more.";
+            // Resolved: every field the page lays out still gets a value. The members element left
+            // null here had the whole page fail to render ("Something went wrong") instead of saying
+            // the incident is over, which is what anyone opening it after a Retry all wants to read.
+            this.workflow = "";
+            this.step = "";
+            this.errorFamily = RESOLVED;
+            this.latestError = "";
+            this.firstSeen = "";
+            this.lastSeen = "";
+            this.members = html("<p>" + RESOLVED + "</p><p><a href=\"../incidents\">Back to Incidents</a></p>");
             return this;
         }
         this.workflow = group.workflowDefinitionId();
@@ -96,14 +108,18 @@ public class IncidentDetailView {
                     .append(ScheduleFormats.escape(member.error())).append("</td></tr>");
         }
         html.append("</tbody></table>");
-        this.members = Element.builder()
+        this.members = html(html.toString());
+        return this;
+    }
+
+    private static Element html(String content) {
+        return Element.builder()
                 .attributes(Map.of())
                 .on(Map.of())
                 .name("div")
                 .html(true)
-                .content(html.toString())
+                .content(content)
                 .build();
-        return this;
     }
 
     /** Retries every failed step of the incident — asks for the reason first. */
@@ -117,6 +133,6 @@ public class IncidentDetailView {
 
     @Override
     public String toString() {
-        return step != null ? "Incident " + workflow + " / " + step : "Incident";
+        return step != null && !step.isEmpty() ? "Incident " + workflow + " / " + step : "Incident (resolved)";
     }
 }
