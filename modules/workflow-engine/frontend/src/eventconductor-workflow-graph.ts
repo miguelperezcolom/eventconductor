@@ -2057,7 +2057,8 @@ export class MateuWorkflowElk extends LitElement {
      * type glyph, and left of it the code badge when the host shows implementations.
      */
     private cardTitle(step: WorkflowStep, w: number, withCodeBadge: boolean): string {
-        this.titleFont ??= `600 13px ${getComputedStyle(this).fontFamily || "sans-serif"}`;
+        // No getComputedStyle where the graph is rendered outside a browser (the IDE plugins' tests run it under Node).
+        this.titleFont ??= `600 13px ${(typeof getComputedStyle === "function" && getComputedStyle(this).fontFamily) || "sans-serif"}`;
         const font = this.titleFont;
         const right = (withCodeBadge ? w - 46 : w - 23) - TITLE_GAP;
         return fitTitle(step.name, right - TITLE_X, text => textWidth(text, font));
