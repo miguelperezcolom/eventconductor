@@ -90,6 +90,14 @@ public final class EventFailures {
             return true;
         }
         var state = sql.getSQLState();
+        if (state == null && "Connection is closed".equals(sql.getMessage())) {
+            // HikariCP's stand-in for a connection it has already evicted (ProxyConnection.ClosedConnection) throws
+            // exactly this, with no SQLState. Hikari evicts a connection after a fatal error, so the rollback that
+            // follows lands on the stand-in, and Hibernate reports "Unable to rollback against JDBC Connection".
+            // The pre-2.53 chaos campaign saw events parked this way while the database was killed, on PostgreSQL
+            // and on Oracle: a message and a step's status, dead-lettered by an outage.
+            return true;
+        }
         if (state == null || state.length() < 2) {
             return false;
         }
