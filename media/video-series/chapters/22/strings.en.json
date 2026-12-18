@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor deep dive · 5",
+  "title": "FORK and JOIN: **at the same time**",
+  "sub": "palette · Decisions & branches · AND · XOR",
+  "yaml.n1": "a `FORK` makes the fan-out **explicit**",
+  "yaml.n2": "every step that names it **starts at once**",
+  "yaml.n3": "`AND` waits for **all** · `XOR` goes on at the **first**",
+  "close.line": "Fan out what is independent. **Join what must all be done.**",
+  "close.next": "Next deep dives · USER_TASK, Incidents, Workers",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · FORK, JOIN",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**FORK** and **JOIN**",
+  "thumb.sub": "In parallel, then wait for all"
+}
