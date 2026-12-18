@@ -1,0 +1,20 @@
+{
+  "eyebrow": "EventConductor a fondo · 8",
+  "title": "Workers I: **escribir uno**",
+  "sub": "TaskHandler · TaskRegistration · TaskFailure · idempotencia",
+  "module.n1": "un módulo de tareas solo necesita **`worker-api`**: ni motor, ni transporte",
+  "shape.n1": "entrada: las variables del proceso **con los mismos nombres**",
+  "shape.n2": "salida: **se mezcla en el proceso** al terminar",
+  "shape.n3": "`TaskRegistration`: **el id del paso** · versión · topic · tipos · handler",
+  "handler.n1": "`taskExecutionId()`: el mismo en **cada intento** del paso",
+  "handler.n2": "una excepción es un **fallo pasajero**: se reintenta, con una pausa creciente",
+  "handler.n3": "sin reintentos: paso y proceso en **ERROR**, un incidente",
+  "handler.n4": "`TaskFailure(…, false)` es una **respuesta de negocio**: falla en el acto",
+  "close.line": "Devuelve para terminar. **Lanza para reintentar. Pon clave a los efectos.**",
+  "close.next": "Próximo a fondo · Workers II: conectarlo",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Workers",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**Workers I**",
+  "thumb.sub": "Escribir uno: reintentos e idempotencia"
+}
