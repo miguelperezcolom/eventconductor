@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor a fondo · 5",
+  "title": "FORK y JOIN: **a la vez**",
+  "sub": "paleta · Decisions & branches · AND · XOR",
+  "yaml.n1": "un `FORK` hace **explícito** el reparto",
+  "yaml.n2": "cada paso que lo nombra **empieza a la vez**",
+  "yaml.n3": "`AND` espera a **todas** · `XOR` sigue con la **primera**",
+  "close.line": "Reparte lo independiente. **Junta lo que tiene que estar hecho.**",
+  "close.next": "Próximos · USER_TASK, incidencias, workers",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Referencia · Tipos de paso · FORK, JOIN",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**FORK** y **JOIN**",
+  "thumb.sub": "En paralelo, y esperar a todas"
+}

@@ -1,0 +1,309 @@
+{
+ "chapter": 21,
+ "badge": "04",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "start-and-end",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "reference/step-types/#start",
+ "code": "examples/video-series",
+ "title": {
+  "en": "START and END: one way in, the right way out",
+  "es": "START y END: una entrada, la salida correcta"
+ },
+ "hook": {
+  "en": "A guest asks to change the dates of a stay, then decides to keep the original ones. One START, two ENDs, and an END that undoes the change on purpose.",
+  "es": "Un huésped pide cambiar las fechas de su estancia y luego decide quedarse con las originales. Un START, dos END, y un END que deshace el cambio a propósito."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 4: the START and END steps. In the VS Code graph editor's palette (Flow), the one START of a workflow and the ways a process reaches it (REST, a script, MCP, a domain event through a trigger), several ENDs, and an END with compensate: true that rolls the process back on a business decision and ends it COMPENSATED. Real runs on the series app (examples/video-series, date-change.ec.yaml).",
+  "es": "EventConductor a fondo, 4: los pasos START y END."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "An END that undoes",
+   "es": "Un END que deshace"
+  },
+  {
+   "at": "trigger",
+   "en": "How a process starts",
+   "es": "Cómo empieza un proceso"
+  },
+  {
+   "at": "runs",
+   "en": "Two guests, two ends",
+   "es": "Dos huéspedes, dos finales"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Every process has one way in. Where it comes out, and how, is up to you.",
+     "START and END look like the simplest steps in the palette. The END decides how a process is remembered."
+    ],
+    "es": [
+     "Todo proceso tiene una sola entrada. Por dónde sale, y cómo, lo decides tú.",
+     "START y END parecen los pasos más simples de la paleta. El END decide cómo se recuerda un proceso."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, both are in the palette's Flow section, beside REPLY and CONTINUE AS NEW.",
+     "A workflow has at most one START, and nothing comes before it: it completes the moment the process is created.",
+     "Here, a guest asks to change the dates of a stay. The new dates are held, the difference is charged, and the guest is asked to confirm.",
+     "There are two ENDs. One keeps the new dates. The other is reached only when the guest says keep, and its panel has Compensate, roll back, ticked."
+    ],
+    "es": [
+     "En el editor del grafo, los dos están en la sección Flow de la paleta, junto a REPLY y CONTINUE AS NEW.",
+     "Un workflow tiene como mucho un START, y nada va antes que él: se completa en cuanto se crea el proceso.",
+     "Aquí, un huésped pide cambiar las fechas de su estancia. Se reservan las fechas nuevas, se cobra la diferencia y se le pide que confirme.",
+     "Hay dos END. Uno se queda con las fechas nuevas. Al otro solo se llega cuando el huésped dice que se queda con las suyas, y en su panel está marcado Compensate, roll back."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/date-change.ec.yaml",
+    "from": "- id: start$",
+    "to": "# no guard: the default way"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 19,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: START"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "compensate: true"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "compensationStepId:"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "id: dates-changed"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the START is a step with no precondition.",
+     "An END with compensate true is a business decision to undo, where nothing failed. Whatever is still waiting is cancelled.",
+     "Every compensable step that completed is compensated, newest first: the difference is refunded, then the new dates are released. The process ends COMPENSATED, which is not counted as a failure.",
+     "The other END has no guard: it is the CHOICE's default, and it simply completes the process."
+    ],
+    "es": [
+     "En el fichero, el START es un paso sin precondición.",
+     "Un END con compensate a true es una decisión de negocio de deshacer, sin que nada haya fallado. Lo que aún esté esperando se cancela.",
+     "Cada paso compensable que se completó se compensa, lo más reciente primero: se devuelve la diferencia y luego se liberan las fechas nuevas. El proceso acaba COMPENSATED, que no cuenta como un fallo.",
+     "El otro END no tiene guarda: es la opción por defecto del CHOICE, y simplemente completa el proceso."
+    ]
+   }
+  },
+  {
+   "id": "trigger",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "webhook",
+      "at": 0.5,
+      "prompt": "$"
+     },
+     {
+      "id": "onboarded",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "narration": {
+    "en": [
+     "A START is reached however the process is created: over the REST API, from a script, an MCP tool, or a domain event.",
+     "Here the channel manager sends a signed webhook with a new booking.",
+     "A trigger turns it into booking onboarding, which starts at its START, runs, and completes."
+    ],
+    "es": [
+     "Al START se llega se cree como se cree el proceso: por la API REST, desde un script, una herramienta MCP o un evento de dominio.",
+     "Aquí el channel manager manda un webhook firmado con una reserva nueva.",
+     "Un trigger lo convierte en booking onboarding, que empieza en su START, se ejecuta y se completa."
+    ]
+   }
+  },
+  {
+   "id": "runs",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "alba",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "alba-yes",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "bruno",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "bruno-keep",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Alba Ruiz asks to move her stay. Her process holds the new dates, charges the difference, and waits for her answer.",
+     "She accepts: her process ends at the first END, completed.",
+     "Bruno Costa asks too, and the same steps run.",
+     "He decides to keep his original dates. His process ends at the other END, and is compensated."
+    ],
+    "es": [
+     "Alba Ruiz pide mover su estancia. Su proceso reserva las fechas nuevas, cobra la diferencia y espera su respuesta.",
+     "Acepta: su proceso acaba en el primer END, completado.",
+     "Bruno Costa también lo pide, y se ejecutan los mismos pasos.",
+     "Decide quedarse con sus fechas originales. Su proceso acaba en el otro END, y queda compensado."
+    ]
+   }
+  },
+  {
+   "id": "diagram",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console, Bruno's END carries the compensation marker, and the two compensations ran after it: first the refund, then the release."
+    ],
+    "es": [
+     "En la consola, el END de Bruno lleva la marca de compensación, y las dos compensaciones se ejecutaron después: primero la devolución, luego la liberación."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Without an END, a process still completes when nothing is left to run. Declare one anyway: it says where the flow is meant to stop.",
+     "START and END: the step types reference is linked below."
+    ],
+    "es": [
+     "Sin un END, un proceso se completa igualmente cuando no queda nada por ejecutar. Decláralo de todos modos: dice dónde debe parar el flujo.",
+     "START y END: la referencia de tipos de paso está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the hotel's answers come from local stand-in workers",
+  "es": "las respuestas del hotel vienen de workers sustitutos locales"
+ }
+}

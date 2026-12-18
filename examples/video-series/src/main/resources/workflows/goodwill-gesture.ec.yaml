@@ -1,0 +1,54 @@
+# Deep dive 6 — USER_TASK: a person decides. A guest complained; a goodwill gesture is offered to the front-desk
+# managers, the most urgent first. Nobody takes it within ten minutes: it is reassigned to the duty managers.
+# Still open two hours later: the general manager decides instead.
+id: goodwill-gesture
+name: Goodwill gesture
+steps:
+  - id: start
+    type: START
+    name: Complaint logged
+
+  - id: approve
+    type: USER_TASK
+    name: Approve the gesture
+    preconditionStepId: start
+    formId: goodwill-gesture              # forms/goodwill-gesture.ecform
+    timeout: P1D                          # the hard limit
+    assignment:
+      candidateGroups: [front-desk-managers]
+      priority: "${amount > 100 ? 80 : 40}"
+      dueDate: PT4H
+    escalation:
+      - after: PT10M                      # nobody took it: the duty managers
+        action: reassign
+        to:
+          candidateGroups: [duty-managers]
+      - after: PT2H                       # still open: the general manager decides
+        escalateTo: gm-review
+
+  - id: gm-review
+    type: USER_TASK
+    name: General manager decides
+    formId: goodwill-gesture
+    preconditions:
+      - stepId: approve
+        expression: "false"               # reached only through approve's escalateTo
+    assignment:
+      assignee: gm
+      priority: 100
+
+  - id: decided
+    type: JOIN
+    name: Decided
+    joinType: XOR
+    preconditionStepIds: [approve, gm-review]
+
+  - id: tell-guest
+    type: ACTION
+    name: Tell the guest
+    preconditionStepId: decided
+
+  - id: done
+    type: END
+    name: Guest told
+    preconditionStepId: tell-guest

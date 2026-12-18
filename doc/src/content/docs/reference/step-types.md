@@ -114,6 +114,11 @@ when the process is created, which makes all its successors eligible. A `START` 
 one is rejected at load); for several branches that run concurrently from creation, give the START
 several successors or follow it with a `FORK`.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/2BchkfsrWaA" title="EventConductor deep dive · START and END: one way in, the right way out" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 4 (2:12) · English, with English and Spanish subtitles</p>
+</div>
+
 ```json
 {
   "id": "start",
@@ -193,6 +198,11 @@ that shard's workers at the same name.
 ## USER_TASK
 
 Pauses the workflow until a human submits a form. Creates a `FormExecution` instance in the forms engine.
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/ja8zPV4ClNM" title="EventConductor deep dive · USER_TASK: a person decides" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 6 (2:47) · English, with English and Spanish subtitles</p>
+</div>
 
 ```json
 {
@@ -547,6 +557,11 @@ works unchanged inside an inline body:
 Fans a flow out into parallel branches. No worker is involved: the step completes instantly
 when it starts, which makes **all** its successors eligible at once — every step whose
 precondition is the FORK starts concurrently.
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/w5-oMawH_9U" title="EventConductor deep dive · FORK and JOIN: at the same time" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 5 (1:44) · English, with English and Spanish subtitles</p>
+</div>
 
 `FORK` is readability sugar: the fan-out actually comes from several steps declaring the same
 precondition (which works with any step type as the predecessor). Use a `FORK` node when you
