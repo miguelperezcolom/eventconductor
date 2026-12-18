@@ -1,0 +1,247 @@
+{
+ "chapter": 24,
+ "badge": "07",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "incidents",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/operating-running-processes/#incidents",
+ "code": "examples/video-series",
+ "title": {
+  "en": "Incidents: when a run needs you",
+  "es": "Incidencias: cuando una ejecución te necesita"
+ },
+ "hook": {
+  "en": "Overnight, the payment provider went down and four bookings could not be guaranteed. Nobody cancels a guest's booking for that: someone finds the runs, sees why, and puts them right.",
+  "es": "Por la noche se cayó el proveedor de pagos y cuatro reservas no se pudieron garantizar. Nadie cancela la reserva de un huésped por eso: alguien encuentra las ejecuciones, ve por qué fallaron y las arregla."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 7: incidents. How a failed step becomes an incident and how the Incidents page groups them (workflow, step, error family); the incident detail; a child run's reason on its parent's Errors tab; Retry from failure, Retry from step and Complete step, with a reason kept in the Operations tab; Retry all as a RETRY batch operation, with its progress, counters and skip reasons; the eventconductor.incidents.open gauge; the REST endpoints and MCP tools. Real runs on the series app (examples/video-series, card-guarantee.ec.yaml and group-guarantee.ec.yaml).",
+  "es": "EventConductor a fondo, 7: incidencias."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "incidents",
+   "en": "How incidents group",
+   "es": "Cómo se agrupan"
+  },
+  {
+   "at": "child",
+   "en": "A child run's reason",
+   "es": "El motivo de una ejecución hija"
+  },
+  {
+   "at": "byhand",
+   "en": "One run at a time",
+   "es": "Una ejecución cada vez"
+  },
+  {
+   "at": "watch",
+   "en": "Audit, gauge, REST and MCP",
+   "es": "Auditoría, métrica, REST y MCP"
+  },
+  {
+   "at": "batch",
+   "en": "Retry all",
+   "es": "Reintentar todo"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Overnight, the payment provider went down, and four bookings could not be guaranteed.",
+     "Nobody cancels a guest's booking for that. Someone finds the runs, sees why, and puts them right."
+    ],
+    "es": [
+     "Por la noche se cayó el proveedor de pagos, y cuatro reservas no se pudieron garantizar.",
+     "Nadie cancela la reserva de un huésped por eso. Alguien encuentra las ejecuciones, ve por qué fallaron y las arregla."
+    ]
+   }
+  },
+  {
+   "id": "incidents",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "A step that runs out of retries stops its process in error. That is an incident.",
+     "The Incidents page groups them by workflow, step and error family: the error message, with the numbers and ids taken out.",
+     "Four bookings, one outage: one incident. The same step with a declined card is another one, and so is the tour group whose run it was."
+    ],
+    "es": [
+     "Un paso que agota sus reintentos deja su proceso parado en error. Eso es una incidencia.",
+     "La página Incidents las agrupa por workflow, paso y familia de error: el mensaje de error, sin los números ni los identificadores.",
+     "Cuatro reservas, una caída: una incidencia. El mismo paso con una tarjeta rechazada es otra, y también el del grupo de la agencia que lanzó esa ejecución."
+    ]
+   }
+  },
+  {
+   "id": "detail",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Open one: the family, the latest error, how many failed, and since when.",
+     "And every process it stopped, each one a link."
+    ],
+    "es": [
+     "Abre una: la familia, el último error, cuántos fallaron y desde cuándo.",
+     "Y cada proceso que ha parado, cada uno con su enlace."
+    ]
+   }
+  },
+  {
+   "id": "child",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "The tour group's own step failed only because the run it started failed.",
+     "Its Errors tab brings up the child's reason, against the step that started it: the card was declined, and no retry will fix that."
+    ],
+    "es": [
+     "El paso del grupo falló solo porque falló la ejecución que lanzó.",
+     "Su pestaña Errors trae el motivo de la hija, junto al paso que la lanzó: la tarjeta fue rechazada, y eso no lo arregla ningún reintento."
+    ]
+   }
+  },
+  {
+   "id": "byhand",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "One run at a time, you choose. Retry from failure runs the failed steps again. Retry from step goes back to an earlier step, and runs again from there.",
+     "Complete step skips it: the tour operator has guaranteed the group by phone.",
+     "Retry from step and Complete step ask for a reason, and the Operations tab records the operation, and who did it."
+    ],
+    "es": [
+     "Una ejecución cada vez, tú eliges. Retry from failure vuelve a correr los pasos que fallaron. Retry from step vuelve a un paso anterior y corre otra vez desde ahí.",
+     "Complete step se lo salta: la agencia ha garantizado el grupo por teléfono.",
+     "Retry from step y Complete step piden un motivo, y la pestaña Operations registra la operación, y quién la hizo."
+    ]
+   }
+  },
+  {
+   "id": "watch",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "audit",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "gauge",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "api",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The REST API returns the whole line, reason included.",
+     {
+      "text": "Nobody has to watch the Incidents page at night. The engine publishes eventconductor.incidents.open: the processes stopped on an incident, per workflow. Alert when it is above zero.",
+      "say": "Nobody has to watch the Incidents page at night. The engine publishes event conductor dot incidents dot open: the processes stopped on an incident, per workflow. Alert when it is above zero."
+     },
+     "The incidents themselves are in the REST API too, with their processes and a retry, and as MCP tools, for an agent."
+    ],
+    "es": [
+     "La API REST devuelve la línea entera, con el motivo.",
+     {
+      "text": "Nadie tiene que vigilar la página Incidents por la noche. El motor publica eventconductor.incidents.open: los procesos parados en una incidencia, por workflow. Pon una alerta cuando pase de cero.",
+      "say": "Nadie tiene que vigilar la página Incidents por la noche. El motor publica event conductor punto incidents punto open: los procesos parados en una incidencia, por workflow. Pon una alerta cuando pase de cero."
+     },
+     "Las incidencias también están en la API REST, con sus procesos y un reintento, y como herramientas MCP, para un agente."
+    ]
+   }
+  },
+  {
+   "id": "batch",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the morning, the provider is back.",
+     "Retry all, with a reason: one retry batch over the whole incident. It answers at once, and works in the background.",
+     "Its page shows the progress, what succeeded, what failed, and what it skipped, and why.",
+     "Four bookings guaranteed, and nothing is left on the Incidents page."
+    ],
+    "es": [
+     "Por la mañana, el proveedor vuelve.",
+     "Retry all, con un motivo: un lote de reintentos sobre toda la incidencia. Contesta enseguida, y trabaja en segundo plano.",
+     "Su página muestra el progreso, lo que salió bien, lo que falló, y lo que se saltó, y por qué.",
+     "Cuatro reservas garantizadas, y no queda nada en la página Incidents."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "There is no ignore button. An incident closes by itself when none of its processes is failed any more: retried, completed by hand, or cancelled, like the declined card's run.",
+     "Incidents: the operating guide is linked below."
+    ],
+    "es": [
+     "No hay botón de ignorar. Una incidencia se cierra sola cuando ninguno de sus procesos sigue fallido: reintentado, completado a mano, o cancelado, como la ejecución de la tarjeta rechazada.",
+     "Incidencias: la guía de operación está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the payment provider is a local stand-in",
+  "es": "el proveedor de pagos es un sustituto local"
+ }
+}

@@ -1,0 +1,27 @@
+# Deep dive 9 — Workers II, connecting one. The guest's door card is activated by the door-card handler
+# (door-tasks/DoorTasks.java), wherever it is hosted: in this app's JVM by default; in door-worker/, a separate
+# process polling this engine over HTTP, when the remote-doors profile serves topic "doors" over HTTP.
+id: door-card
+name: Activate a door card
+steps:
+  - id: start
+    type: START
+    name: Guest checked in
+
+  - id: activate-door-card
+    type: ACTION
+    name: Activate door card
+    topic: doors                   # the topic decides who serves it: worker-embedded, or a worker over HTTP
+    preconditionStepId: start
+    retries: 3
+
+  - id: text-the-guest
+    type: ACTION
+    name: Text the guest
+    preconditionStepId: activate-door-card
+    retries: 3
+
+  - id: card-ready
+    type: END
+    name: Card ready
+    preconditionStepId: text-the-guest

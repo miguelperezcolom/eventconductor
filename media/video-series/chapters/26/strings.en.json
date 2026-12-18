@@ -1,0 +1,74 @@
+{
+  "eyebrow": "EventConductor deep dive · 9",
+  "title": "Workers II: **connecting one**",
+  "sub": "embedded · Kafka · HTTP · SSE · gRPC · Python · built-in",
+  "handler.n1": "plain **`worker-api`**: nothing here says how the task arrives",
+  "handler.n2": "`programmedBy`: **the process** that ran it",
+  "switch.n1": "topic `doors`: **queued for workers over HTTP**",
+  "switch.n2": "a worker key: **the worker API only**",
+  "switch.n3": "every other topic: **unchanged**",
+  "worker.n1": "pom: **`worker-remote`** + the same source folder, `../door-tasks`",
+  "worker.n2": "the engine's URL and key: **outbound only**",
+  "worker.n3": "`enforce`: only tasks **the engine signed**",
+  "transports.head": "Where the handler runs",
+  "transports.items": [
+    [
+      "embedded",
+      "worker-embedded",
+      "in the engine's JVM · nothing to deploy · scales with the engine",
+      "c0"
+    ],
+    [
+      "Kafka",
+      "worker-kafka",
+      "a separate service · both sides on a shared broker · scales with the topic's partitions",
+      "c1"
+    ],
+    [
+      "HTTP long-poll",
+      "worker-remote",
+      "a URL and a key · the worker calls out, behind NAT · add instances",
+      "c2"
+    ],
+    [
+      "SSE · gRPC",
+      "delivery=sse | grpc",
+      "the same remote worker: tasks pushed on a stream, or one gRPC stream",
+      "c3"
+    ],
+    [
+      "Python",
+      "sdks/python",
+      "the HTTP worker API · standard library only, no JVM",
+      "c4"
+    ],
+    [
+      "built-in",
+      "HTTP · LLM · events",
+      "no worker of yours: in the app embedded, in the orchestrator on Kafka",
+      "c5"
+    ]
+  ],
+  "security.head": "In brief: is this task real, and as whom",
+  "security.items": [
+    [
+      "signed tasks",
+      "task assertion",
+      "a JWS per task · `aud` the topic · `sub` the task · a digest of its variables and initiator · `eventconductor.worker.task-assertions.mode=enforce` refuses the rest",
+      "c0"
+    ],
+    [
+      "as the user",
+      "RFC 8693",
+      "`ctx.tokenFor(\"orders-api\")` · a token for that audience, on behalf of the process's user · `token-exchange.mode=direct` or `engine`",
+      "c1"
+    ]
+  ],
+  "close.line": "One handler. **The host picks the transport.**",
+  "close.next": "Next deep dives · TIMER, WAIT_FOR_MESSAGE, TRANSFORM",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Workers",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**Workers II**",
+  "thumb.sub": "Connecting one: embedded, HTTP, Kafka, gRPC"
+}
