@@ -328,3 +328,6 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 21 START and END | https://youtu.be/2BchkfsrWaA |
 | 22 FORK and JOIN | https://youtu.be/w5-oMawH_9U |
 | 23 USER_TASK | https://youtu.be/ja8zPV4ClNM |
+| 24 Incidents | https://youtu.be/ALT07Mw9DuU |
+| 25 Workers I | https://youtu.be/CYCEKhOBE7c |
+| 26 Workers II | https://youtu.be/zqTyLljHum4 |
