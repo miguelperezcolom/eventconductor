@@ -1292,6 +1292,14 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * the backoff deadline; {@link #start(Process)} arms a new one. Does NOT emit a domain event —
      * the caller drives the next step-over.
      */
+    /**
+     * The cancellation of this step's current dispatch. It names the attempt, so a worker that receives it
+     * after the step was retried does not drop the retry (see {@code CancelledTasks}).
+     */
+    public io.mateu.workflow.dtos.events.integration.TaskCancellationRequested cancellation() {
+        return new io.mateu.workflow.dtos.events.integration.TaskCancellationRequested(id, invocationId, dispatchCount);
+    }
+
     public void releaseForRetry() {
         this.dispatchCount++;
         this.status = StepExecutionStatus.CREATED;

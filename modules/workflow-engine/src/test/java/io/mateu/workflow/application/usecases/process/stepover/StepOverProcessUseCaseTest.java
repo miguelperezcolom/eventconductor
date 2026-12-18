@@ -193,10 +193,10 @@ class StepOverProcessUseCaseTest {
         useCase.handle(new StepOverProcessCommand("p-1"));
 
         verify(downstreamEventPublisher).publish(
-                eq(new io.mateu.workflow.dtos.events.integration.TaskCancellationRequested("se-run")), any());
+                org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-run".equals(c.taskId())), any());
         // The one that never left the engine has no worker to tell.
         verify(downstreamEventPublisher, never()).publish(
-                eq(new io.mateu.workflow.dtos.events.integration.TaskCancellationRequested("se-wait")), any());
+                org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "se-wait".equals(c.taskId())), any());
     }
 
     @Test

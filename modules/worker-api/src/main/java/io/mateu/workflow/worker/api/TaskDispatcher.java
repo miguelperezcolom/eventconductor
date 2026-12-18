@@ -175,7 +175,7 @@ public final class TaskDispatcher {
             return;
         }
 
-        if (cancellations.claim(task.taskExecutionId())) {
+        if (cancellations.claim(task.taskExecutionId(), task.attempt())) {
             log.info("Task {} was cancelled before it started.", task.taskExecutionId());
             return;
         }
@@ -217,7 +217,7 @@ public final class TaskDispatcher {
             return;
         }
 
-        if (cancellations.claim(task.taskExecutionId())) {
+        if (cancellations.claim(task.taskExecutionId(), task.attempt())) {
             log.info("Task {} was cancelled while it ran — not reporting it done.", task.taskExecutionId());
             return;
         }
@@ -285,7 +285,7 @@ public final class TaskDispatcher {
         }
 
         public boolean isCancelled() {
-            return cancellations.isCancelled(task.taskExecutionId());
+            return cancellations.isCancelled(task.taskExecutionId(), task.attempt());
         }
 
         public void observe(String what, Object value) {

@@ -158,7 +158,7 @@ public class RollBackProcessUseCase {
 
     private void cancel(StepExecution execution, String reason, boolean quietly) {
         if (execution.getStatus().isInFlightAtAWorker()) {
-            downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+            downstreamEventPublisher.publish(execution.cancellation(),
                     execution.topic());
         }
         execution.logInfo("Step " + execution.getStepId() + " cancelled: its process is rolled back (" + reason + ").");
