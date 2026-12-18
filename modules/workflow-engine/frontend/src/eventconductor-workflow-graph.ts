@@ -114,6 +114,9 @@ interface WorkflowStep {
     /** View only, on a collapsed group's node: its further routes (onTimeout after onError), drawn like its
      *  on-timeout edge. Never written back. */
     groupRouteStepIds?: string[];
+    /** View only, on a collapsed group's node: the compensations of its members that are drawn outside
+     *  it, so their rollback lines leave from the card instead of vanishing with the hidden members. */
+    groupCompensationStepIds?: string[];
     /** JOIN only: "AND" (default, wait all) or "XOR" (proceed on any one). */
     joinType?: "AND" | "XOR";
     /** REPLY only: the variables the reply is made of. */
@@ -1710,6 +1713,9 @@ export function foldGroups(steps: WorkflowStep[], groups: StepGroupSpec[] | unde
                 preconditions: [],
                 onTimeoutStepId: groupRouteTargets(spec)[0],
                 groupRouteStepIds: groupRouteTargets(spec).slice(1),
+                groupCompensationStepIds: [...new Set(members
+                    .filter(m => m.compensable && m.compensationStepId && !memberOf.has(m.compensationStepId))
+                    .map(m => m.compensationStepId!))],
             };
             folded.set(gid, node);
             out.push(node);
@@ -1771,6 +1777,9 @@ function allPaths(steps: WorkflowStep[]): string[][] {
         if (s.compensable && s.compensationStepId && ids.has(s.compensationStepId)) {
             (outgoing[s.id] ??= []).push(s.compensationStepId);
             hasIncoming.add(s.compensationStepId);
+        }
+        for (const to of s.groupCompensationStepIds ?? []) {
+            if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
         }
         // On-timeout edge — the timeout case: a task step can route to its on-timeout step.
         if (s.onTimeoutStepId && ids.has(s.onTimeoutStepId)) {
@@ -2504,6 +2513,15 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [s.compensationStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
+        // A collapsed group's members' compensations: laid out from the card, as their lines are drawn.
+        rollback.push(...steps.flatMap(s => (s.groupCompensationStepIds ?? [])
+            .filter(to => ids.has(to))
+            .map(to => ({
+                id: `${s.id}~>${to}`,
+                sources: [s.id],
+                targets: [to],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge))));
         const timeout = steps
             .filter(s => s.onTimeoutStepId && ids.has(s.onTimeoutStepId) && s.onTimeoutStepId !== s.id)
             .map(s => ({
@@ -4189,6 +4207,10 @@ export class MateuWorkflowElk extends LitElement {
         for (const s of steps) {
             if (s.compensable && s.compensationStepId && this.boxForId(s.id) && this.boxForId(s.compensationStepId)) {
                 raw.push({from: s.id, to: s.compensationStepId, comp: true, timeout: false});
+            }
+            // A collapsed group's members' compensations: their rollback lines leave from the card.
+            for (const to of s.groupCompensationStepIds ?? []) {
+                if (this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: true, timeout: false});
             }
         }
         // A compensation's fallback (onErrorStepId): drawn as a rollback line too — it runs in its place.
