@@ -15,8 +15,8 @@ import java.util.Map;
 
 /**
  * Computes what a TRANSFORM step writes: each {@code set} entry rendered as a structured template against
- * the process ({@link TemplateContext}, the same context a REPLY or an HTTP body gets), and the
- * {@code unset} names.
+ * the process ({@link TemplateContext}, the same context a REPLY or an HTTP body gets, with JSON-object and
+ * array variables read as structure, as a step's {@code input} mapping reads them), and the {@code unset} names.
  *
  * <p>All or nothing: every value is rendered before anything is written, so a step that fails leaves the
  * process as it was. A value that renders to null fails the step too — in a TRANSFORM that is almost
@@ -40,7 +40,9 @@ public final class TransformResolver {
     public static Result resolve(Step step, Process process, String stepExecutionId) {
         var written = new ArrayList<Variable>();
         if (step.set() instanceof Map<?, ?> set && !set.isEmpty()) {
-            var context = TemplateContext.of(process, step, stepExecutionId);
+            // Read like an input mapping: a variable whose text is a JSON object or array is that structure,
+            // so ${booking.guest} reads a field off a booking (see StepIoMapping#structured).
+            var context = StepIoMapping.structured(TemplateContext.of(process, step, stepExecutionId), process, null);
             for (var entry : set.entrySet()) {
                 var name = String.valueOf(entry.getKey());
                 Object value;
