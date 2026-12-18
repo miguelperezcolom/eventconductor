@@ -1,0 +1,13 @@
+# Three worker steps: a and c on the default topic (Kafka test worker in distributed cells, HTTP worker in
+# embedded ones), b always over HTTP (any of the remote transports), e on topic ework (the in-process Java
+# handler in embedded cells, the Java remote workers in distributed ones). TEST_CONFIG decides what each does (failuresBeforeSuccess for retries).
+id: c-linear
+name: Chaos - linear with retries
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: a, type: ACTION, name: A, retries: 3, preconditionStepId: start, timeout: 300000 }
+  - { id: b, type: ACTION, name: B, topic: hwork, retries: 3, preconditionStepId: a }
+  - { id: c, type: ACTION, name: C, retries: 3, preconditionStepId: b, timeout: 300000 }
+  - { id: e, type: ACTION, name: E, topic: ework, retries: 3, preconditionStepId: c }
+  - { id: end, type: END, name: End, preconditionStepId: e }

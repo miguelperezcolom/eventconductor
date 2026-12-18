@@ -1,0 +1,20 @@
+id: c-updates
+name: Chaos - updates
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: reserve, type: ACTION, name: Reserve, retries: 2, preconditionStepId: start, compensable: true, compensationStepId: release, timeout: 300000 }
+  - { id: awaitShipping, type: WAIT_FOR_MESSAGE, name: Await shipping, messageName: ship-order, correlationExpression: businessKey, preconditionStepId: reserve }
+  - { id: ship, type: ACTION, name: Ship, topic: hwork, retries: 2, preconditionStepId: awaitShipping }
+  - { id: release, type: ACTION, name: Release, retries: 1, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: ship }
+updates:
+  - name: changeAddress
+    accepts: { type: object, required: [address], properties: { address: { type: string, minLength: 3 } } }
+    acceptedWhile: [awaitShipping]
+    set: { address: "payload.address" }
+    reply: "{'address': address}"
+  - name: approveShipping
+    completes: awaitShipping
+    set: { approvedBy: "payload.by" }
+    reply: "{'approvedBy': approvedBy}"

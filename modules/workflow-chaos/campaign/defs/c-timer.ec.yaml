@@ -1,0 +1,8 @@
+id: c-timer
+name: Chaos - timer
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait, type: TIMER, name: Wait, duration: PT3S, preconditionStepId: start }
+  - { id: after, type: ACTION, name: After the wait, retries: 2, preconditionStepId: wait, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: after }

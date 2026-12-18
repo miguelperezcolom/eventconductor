@@ -1,0 +1,11 @@
+# Fails (TEST_CONFIG says so, no retries): ERROR. The driver fixes TEST_CONFIG and retries it (one by one, or
+# with batch operations SET_VARIABLES + RETRY): COMPLETED.
+id: c-fixable
+name: Chaos - fix and retry
+version: 1
+namespace: chaos-ops
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: validate, type: ACTION, name: Validate, topic: hwork, retries: 0, preconditionStepId: start }
+  - { id: book, type: ACTION, name: Book, retries: 1, preconditionStepId: validate, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: book }

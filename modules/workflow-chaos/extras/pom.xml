@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Not part of the reactor: fetches the jars the chaos campaign adds to the standalone orchestrator image
+     at run time through LOADER_PATH (the image is a PropertiesLauncher jar), the documented way for the
+     Oracle driver and the way MongoDB persistence is added to an app that does not ship it.
+     mvn -f modules/workflow-chaos/extras/pom.xml package  ->  target/libs/{mongo,oracle} -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/>
+    </parent>
+    <groupId>io.mateu.workflow</groupId>
+    <artifactId>workflow-chaos-extras</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <dependencies>
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc11</artifactId>
+        </dependency>
+        <!-- The gRPC worker door, added to the standalone orchestrator through LOADER_PATH (its image lacks it). -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-grpc-server</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <exclusions>
+                <exclusion><groupId>io.mateu.workflow</groupId><artifactId>workflow-engine</artifactId></exclusion>
+                <exclusion><groupId>org.springframework.boot</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.springframework</groupId><artifactId>*</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+    </dependencies>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>oracle</id>
+                        <phase>package</phase>
+                        <goals><goal>copy-dependencies</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/libs/oracle</outputDirectory>
+                            <includeArtifactIds>ojdbc11</includeArtifactIds>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>grpc</id>
+                        <phase>package</phase>
+                        <goals><goal>copy-dependencies</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/libs/grpc</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                            <excludeArtifactIds>ojdbc11</excludeArtifactIds>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

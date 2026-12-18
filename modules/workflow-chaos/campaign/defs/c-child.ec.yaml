@@ -1,0 +1,7 @@
+id: c-child
+name: Chaos - child
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: work, type: ACTION, name: Child work, retries: 2, preconditionStepId: start, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: work }
