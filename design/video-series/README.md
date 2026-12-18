@@ -325,3 +325,6 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 18 Inputs and outputs | https://youtu.be/EwAWPZkSWCc |
 | 19 ACTION | https://youtu.be/3pDUzpZ4FXw |
 | 20 CHOICE | https://youtu.be/1El8zBo29HI |
+| 21 START and END | https://youtu.be/2BchkfsrWaA |
+| 22 FORK and JOIN | https://youtu.be/w5-oMawH_9U |
+| 23 USER_TASK | https://youtu.be/ja8zPV4ClNM |
