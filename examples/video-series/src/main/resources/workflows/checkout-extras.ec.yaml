@@ -1,0 +1,27 @@
+# Deep dive 8 — Workers I, writing one. At checkout the extras (minibar, room service) are charged to the card on
+# file, then the receipt is e-mailed. The worker (workers/checkout/CheckoutTasks) keys the charge by the step
+# execution's id, so a retry after a lost answer finds the first charge instead of making a second. A declined card
+# is a business answer: the step fails at once, and the front desk asks the guest for another card.
+id: checkout-extras
+name: Charge the extras at checkout
+steps:
+  - id: start
+    type: START
+    name: Guest checks out
+
+  - id: charge-extras
+    type: ACTION
+    name: Charge the extras
+    preconditionStepId: start
+    retries: 3                     # a passing failure (the gateway did not answer) is retried, with a growing pause
+
+  - id: email-receipt
+    type: ACTION
+    name: Email the receipt
+    preconditionStepId: charge-extras
+    retries: 3
+
+  - id: settled
+    type: END
+    name: Settled
+    preconditionStepId: email-receipt

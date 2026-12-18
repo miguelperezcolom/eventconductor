@@ -1,0 +1,20 @@
+{
+  "eyebrow": "EventConductor deep dive · 8",
+  "title": "Workers I: **writing one**",
+  "sub": "TaskHandler · TaskRegistration · TaskFailure · idempotency",
+  "module.n1": "a task module needs **`worker-api`** only: no engine, no transport",
+  "shape.n1": "input: the process variables **of the same names**",
+  "shape.n2": "output: **merged into the process** on completion",
+  "shape.n3": "`TaskRegistration`: **the step's id** · version · topic · types · handler",
+  "handler.n1": "`taskExecutionId()`: the same on **every try** of the step",
+  "handler.n2": "an exception is a **passing failure**: retried, with a growing pause",
+  "handler.n3": "retries spent: step and process in **ERROR**, an incident",
+  "handler.n4": "`TaskFailure(…, false)` is a **business answer**: fails at once",
+  "close.line": "Return to complete. **Throw to retry. Key the side effects.**",
+  "close.next": "Next deep dive · Workers II: connecting one",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Workers",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**Workers I**",
+  "thumb.sub": "Writing one: retries and idempotency"
+}
