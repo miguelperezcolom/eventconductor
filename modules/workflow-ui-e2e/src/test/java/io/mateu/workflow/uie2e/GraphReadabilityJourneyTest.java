@@ -84,6 +84,26 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
     }
 
     /**
+     * A USER_TASK's last escalation can route the process on ({@code escalateTo}), exactly as an
+     * {@code onTimeoutStepId} does — and is drawn the same way: an on-timeout line, not a second
+     * flow with a "false" chip on it.
+     */
+    @Test
+    void anEscalateToRouteIsDrawnAsTheTasksOnTimeoutEdge() {
+        var id = startProcess("ui-escalation", "graph-escalation");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.drawnEdges().isEmpty());
+
+        assertThat(detail.drawnEdges())
+                .as("the escalation route is the task's on-timeout edge")
+                .contains("timeout-edge:approve~t~gm-review")
+                .doesNotContain("edge:approve->gm-review", "guard:approve->gm-review");
+    }
+
+    /**
      * And the shortening cannot be the end of it: a condition nobody can read in full is a
      * condition nobody can check. The whole expression is one hover away, and this asserts it is
      * really there — the same text, not the truncation drawn twice.
