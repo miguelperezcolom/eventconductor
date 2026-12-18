@@ -228,7 +228,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      */
     @Tab("Operations")
     @Label("")
-    List<Message> operations;
+    List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine> operations;
 
     /**
      * The updates the process received (see {@code updates} in its definition) — oldest first, with who
@@ -346,7 +346,8 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .filter(io.mateu.workflow.application.usecases.process.operate.OperatorAudit::isOperatorLine)
                 .sorted(Comparator.comparing(LogMessage::getTimestamp).reversed())
                 .limit(50)
-                .map(msg -> new Message(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
+                .map(msg -> io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine.of(
+                        id, msg.id(), msg.getTimestamp(), msg.getMessage()))
                 .toList();
         this.errors = errorRows(id, logs, stepExecutions);
         this.resources = resourceRepository.findByProcessId(id).stream()
