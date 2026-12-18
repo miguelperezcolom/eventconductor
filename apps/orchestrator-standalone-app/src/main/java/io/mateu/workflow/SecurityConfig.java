@@ -156,6 +156,10 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                // The engine's public signing keys. Workers verify task assertions against them, and an identity
+                // provider verifies the engine's subject tokens for token exchange. Neither has credentials for
+                // this chain; behind it, every assertion was "unreadable" and every exchange refused.
+                .requestMatchers(HttpMethod.GET, "/workflow/.well-known/jwks.json").permitAll()
                 // The deployment API decides itself (API key, deploy role, or 404 when disabled).
                 .requestMatchers(HttpMethod.PUT, "/workflow/api/definitions/*").permitAll()
                 .requestMatchers(HttpMethod.DELETE, "/workflow/api/definitions/*").permitAll()
