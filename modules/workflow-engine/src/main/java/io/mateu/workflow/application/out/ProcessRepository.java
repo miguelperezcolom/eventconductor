@@ -275,6 +275,27 @@ public interface ProcessRepository extends CrudStore<Process> {
     }
 
     /**
+     * One page of the process listing in the order asked for; null keeps the default, newest first.
+     * This default is the in-memory one; the JPA store orders in the query.
+     */
+    default ProcessSummaryPage searchSummaries(ProcessListingFilter filter, int page, int size, ProcessListingSort sort) {
+        if (sort == null) {
+            return searchSummaries(filter, page, size);
+        }
+        var matching = findAll().stream()
+                .filter(listingPredicate(filter))
+                .sorted(sort.comparator())
+                .toList();
+        var served = ServedPage.of(page, size, matching.size());
+        var content = matching.stream()
+                .skip(served.offset())
+                .limit(served.size())
+                .map(ProcessSummary::from)
+                .toList();
+        return new ProcessSummaryPage(content, matching.size(), served.number(), served.size());
+    }
+
+    /**
      * The ids of the processes the filter matches that sort after {@code afterId}, in id order, at most
      * {@code limit} — how a batch operation walks a filter: by key, not by page number, so processes
      * leaving the filter as the batch acts on them (cancelled, retried) do not shift the pages under it,
