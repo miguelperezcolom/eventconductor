@@ -28,6 +28,26 @@ public class OracleDbLockDialect implements DbLockDialect {
         }
     }
 
+    /** A lock id no engine lock uses: taken and released once at startup to prove DBMS_LOCK is usable. */
+    static final long VERIFY_LOCK_ID = -0x45435645524946L;
+
+    @Override
+    public void verify(Connection con) throws SQLException {
+        try {
+            if (tryLock(con, VERIFY_LOCK_ID)) {
+                unlock(con, VERIFY_LOCK_ID);
+            }
+        } catch (SQLException e) {
+            if (String.valueOf(e.getMessage()).contains("DBMS_LOCK")) {
+                var user = con.getMetaData().getUserName();
+                throw new IllegalStateException("EventConductor on Oracle needs EXECUTE on SYS.DBMS_LOCK for its locks"
+                        + " (the outbox relay, the schedulers, the HTTP task queue): without it no process would ever"
+                        + " run. A DBA grants it once: GRANT EXECUTE ON SYS.DBMS_LOCK TO " + user + ";", e);
+            }
+            throw e;
+        }
+    }
+
     @Override
     public void unlock(Connection con, long lockId) throws SQLException {
         try (CallableStatement cs = con.prepareCall(

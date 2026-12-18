@@ -6,6 +6,15 @@ import java.sql.SQLException;
 public interface DbLockDialect {
     /** Returns true if the lock was acquired, false if already held by another session. */
     boolean tryLock(Connection con, long lockId) throws SQLException;
+
+    /**
+     * Checks at startup that the locks can be taken at all with this connection's privileges, and throws an
+     * {@link IllegalStateException} that says what is missing otherwise. Without it, a missing privilege showed only
+     * as every scheduler and the outbox relay failing on each pass: an engine that accepts processes and never runs
+     * one. Nothing to check by default.
+     */
+    default void verify(Connection con) throws SQLException {
+    }
     void unlock(Connection con, long lockId) throws SQLException;
 
     /**

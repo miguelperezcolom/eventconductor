@@ -17,6 +17,23 @@ class OracleDbLockDialectOracleTest extends DbLockDialectContract {
         return new OracleDbLockDialect();
     }
 
+    /**
+     * Without the DBMS_LOCK grant every lock call fails, so the outbox relay and every scheduler fail on each pass:
+     * the engine took processes (201) and never ran one (the pre-2.53 chaos campaign's Oracle cell). It must refuse
+     * to start instead, and say which grant is missing.
+     */
+    @org.junit.jupiter.api.Test
+    void withoutTheDbmsLockGrantTheCheckFailsAndNamesTheGrant() throws Exception {
+        try (var ds = OracleTestDatabase.freshDatabase(false); var con = ds.getConnection()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new OracleDbLockDialect().verify(con))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("GRANT EXECUTE ON SYS.DBMS_LOCK TO " + ds.getUsername());
+        }
+        try (var ds = OracleTestDatabase.freshDatabase(true); var con = ds.getConnection()) {
+            new OracleDbLockDialect().verify(con);
+        }
+    }
+
     /** Oracle has no session-wide row-lock timeout; a claim that blocked would hang the test, not fail it. */
     @Override
     void lockTimeout(Statement statement, int seconds) {
