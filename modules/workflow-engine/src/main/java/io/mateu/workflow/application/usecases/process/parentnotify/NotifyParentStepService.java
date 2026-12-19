@@ -21,6 +21,17 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  * Completes (or errors) the parent PROCESS step execution when a child process reaches a
  * terminal status. Must be called from every seam where a process is saved with a terminal
  * status (step-over, step-execution-driven updates, cancellation).
+ *
+ * <p>Two things are not an answer the parent step takes:
+ *
+ * <ul>
+ *   <li>A child that failed and is <b>rolling back</b> (ERROR, its compensations running) has not ended:
+ *       the parent hears when its rollback does — COMPENSATED or COMPENSATION_FAILED. Told at ERROR, a
+ *       step with retries would start the next child while this one was still undoing its work.</li>
+ *   <li>A child the step has <b>since replaced</b> — it ran its child again, as {@code parent:<id>#2} —
+ *       is history to its parent. Retried or restarted by an operator, it runs on its own; only the
+ *       step's latest child answers for the step.</li>
+ * </ul>
  */
 @Service
 @RequiredArgsConstructor
@@ -28,6 +39,7 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 public class NotifyParentStepService {
 
     final StepExecutionRepository stepExecutionRepository;
+    final io.mateu.workflow.application.out.ProcessRepository processRepository;
     // ObjectProvider (not direct injection): UpdateStepExecutionUseCase sits on the same
     // step-update pipeline as the use cases that call this service, so a direct constructor
     // dependency could close an injection cycle.
@@ -51,7 +63,14 @@ public class NotifyParentStepService {
         boolean completedForACancelledRun = ProcessStatus.COMPLETED.equals(process.getStatus())
                 && StepExecutionStatus.CANCELLED.equals(parentStepExecution.getStatus())
                 && !parentStepExecution.isContainer();
-        if (!StepExecutionStatus.PENDING.equals(parentStepExecution.getStatus()) && !completedForACancelledRun) {
+        // A step that timed out with retries left is waiting out its backoff with the child still
+        // running: the retry re-attaches to that child, so the child completing meanwhile is the
+        // outcome the step was waiting for. Dropped, the retry would find no live child and start a
+        // second one — and the first one's work would be done and lost.
+        boolean completedDuringTheBackoff = ProcessStatus.COMPLETED.equals(process.getStatus())
+                && StepExecutionStatus.AWAITING_RETRY.equals(parentStepExecution.getStatus());
+        if (!StepExecutionStatus.PENDING.equals(parentStepExecution.getStatus()) && !completedForACancelledRun
+                && !completedDuringTheBackoff) {
             // Idempotency: the parent step already left its wait (earlier notification,
             // timeout, cancellation, …) — a late or redelivered notification must not
             // resurrect it.
@@ -62,6 +81,19 @@ public class NotifyParentStepService {
             // reported. The step update decides (UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun):
             // it keeps the run as a completed one for the saga to compensate when its step declares a
             // compensation and the parent is rolling back, and drops it otherwise, as before.
+            return;
+        }
+        if (ProcessStatus.ERROR.equals(process.getStatus())
+                && io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(process,
+                        stepExecutionRepository.findByProcess(process))) {
+            // Not ended yet: the end of its rollback is what the parent is told (see the class comment).
+            return;
+        }
+        var replacedBy = ChildProcesses.laterChildOf(processRepository, process);
+        if (replacedBy != null) {
+            log.warn("Child process {} ended {} but its parent step {} has since started child {}: only the"
+                            + " latest child answers for the step — ignoring",
+                    process.getId(), process.getStatus(), process.getParentStepExecutionId(), replacedBy.getId());
             return;
         }
         var step = pojoFromJson(parentStepExecution.getStepJson(), Step.class);
@@ -83,9 +115,8 @@ public class NotifyParentStepService {
                 || ProcessStatus.CANCELLED.equals(process.getStatus())
                 // A child that rolled back (COMPENSATED) or could not finish rolling back
                 // (COMPENSATION_FAILED) still failed from the parent's point of view: fail the
-                // parent PROCESS step. In practice the child already errored (and notified) before
-                // compensating, so this is usually a no-op guarded by the parent's terminal-status
-                // idempotency above.
+                // parent PROCESS step. This is where the parent hears of a child whose saga rolled
+                // back — it was not told while the child was ERROR and compensating.
                 || ProcessStatus.COMPENSATED.equals(process.getStatus())
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
             updateStepExecutionUseCase.getObject().handle(new UpdateStepExecutionCommand(

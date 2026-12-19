@@ -459,7 +459,12 @@ Semantics:
 - When the child process reaches `COMPLETED`, the parent step completes and only the child
   variables named in `outputVariables` are copied into the parent process.
 - When the child ends `ERROR` or `CANCELLED`, the parent step transitions to `ERROR` and the
-  normal retry/compensation pipeline engages.
+  normal retry/compensation pipeline engages. A child that failed with something to compensate has
+  not ended while its saga rolls back: the parent step is told when the rollback ends
+  (`COMPENSATED` or `COMPENSATION_FAILED`), so a retry never starts the next child beside one that
+  is still undoing its work.
+- A child that cannot be started — its workflow definition is `DISABLED` or `ARCHIVED`, or (for a
+  step injected at run time) does not exist — fails the step at once, without retries.
 - `timeout` bounds the wait: a parent step whose child has not finished within `timeout` goes
   through the usual `TIMEOUT` → retry/`ERROR` pipeline.
 - **Retries run the child again.** With `retries` set, a step whose child ended `ERROR` or
@@ -467,7 +472,11 @@ Semantics:
   `parent:<stepExecutionId>#2`, then `#3`, and so on. The failed child keeps its own key, status
   and history. The same goes for an operator retry of the step, or a restart of the parent process.
   A retry after a `timeout` is different: the child is still running, so the retried step
-  **re-attaches** to it and does not start a second one.
+  **re-attaches** to it and does not start a second one — and if the child completes while the step
+  is waiting out its retry backoff, that completes the step.
+- **Only the latest child answers for the step.** Once the step has started another child, an
+  earlier one is history: it cannot be retried or restarted (`409`), and nothing it reports later
+  reaches the parent.
 
 Cancellation propagates from parent to child: when the parent `PROCESS` step ends `CANCELLED`,
 `ERROR` or `TIMEOUT` (retries exhausted), a still-running child process is stopped too — and

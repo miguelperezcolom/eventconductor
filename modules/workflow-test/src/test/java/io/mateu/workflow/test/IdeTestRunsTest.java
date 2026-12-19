@@ -155,8 +155,11 @@ class IdeTestRunsTest {
     }
 
     @Test void aMissingChildAndAnUnavailableWorkerSurfaceTheirNormalFailuresAndWaits(WorkflowTestRuntime runtime) {
-        assertThatThrownBy(() -> start(runtime,child("ide-missing-child","not-deployed"),List.of()))
-            .isInstanceOf(UnknownWorkflowDefinitionException.class).hasMessageContaining("not-deployed");
+        // the PROCESS step fails, for good, rather than wait for a child that cannot exist
+        var missing = start(runtime,child("ide-missing-child","not-deployed"),List.of());
+        assertThat(missing.status()).isEqualTo(ProcessStatus.ERROR);
+        assertThat(missing.stepExecutions("child-work")).singleElement()
+            .satisfies(s -> assertThat(s.getStatus()).isEqualTo(StepExecutionStatus.ERROR));
         var waiting = start(runtime,child("ide-unavailable-worker",null),List.of());
         assertThat(waiting.status()).isEqualTo(ProcessStatus.RUNNING);
         assertThat(waiting.stepExecutions("child-work").getFirst().getStatus()).isEqualTo(StepExecutionStatus.PENDING);
