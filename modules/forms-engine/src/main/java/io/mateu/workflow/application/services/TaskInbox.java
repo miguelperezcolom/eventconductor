@@ -40,11 +40,22 @@ public class TaskInbox {
      */
     public FormExecution get(String taskId, TaskCaller caller) {
         var task = formExecutionRepository.findById(taskId).orElseThrow(() -> new TaskNotFoundException(taskId));
-        var permitted = permittedFormIds();
-        if (!TaskVisibility.canSee(task, caller) || (permitted != null && !permitted.contains(task.formId()))) {
+        if (!sees(task, caller)) {
             throw new TaskNotFoundException(taskId);
         }
         return task;
+    }
+
+    /**
+     * Whether the caller may see the task — by what it names and by what its form requires. The rule of
+     * {@link #get} and of the listings, for whoever already holds the task (a page, a tool).
+     */
+    public boolean sees(FormExecution task, TaskCaller caller) {
+        if (task == null || caller == null || !TaskVisibility.canSee(task, caller)) {
+            return false;
+        }
+        var permitted = permittedFormIds();
+        return permitted == null || permitted.contains(task.formId());
     }
 
     /** The forms the caller may work on, or null when flow authorization is off (no restriction). */
