@@ -162,7 +162,7 @@ public final class Templates {
             var trimmed = text.strip();
             if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
                 try {
-                    return JSON.readValue(trimmed, Object.class);
+                    return io.mateu.workflow.json.WholeJson.read(trimmed);
                 } catch (Exception notJson) {
                     return text;
                 }

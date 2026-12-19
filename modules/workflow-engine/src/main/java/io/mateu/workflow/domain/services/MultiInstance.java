@@ -1,11 +1,14 @@
 package io.mateu.workflow.domain.services;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import io.mateu.workflow.domain.aggregates.ForEach;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.Variable;
+import io.mateu.workflow.json.WholeJson;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -30,6 +33,8 @@ public final class MultiInstance {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
+    private static final ObjectReader LIST = JSON.readerFor(new TypeReference<List<Object>>() {
+    }).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     /** Thrown when {@code items} cannot be turned into a list; the container fails with the message. */
     public static final class ItemsException extends RuntimeException {
@@ -67,8 +72,8 @@ public final class MultiInstance {
         }
         if (value instanceof String text && text.trim().startsWith("[")) {
             try {
-                return JSON.readValue(text, new TypeReference<List<Object>>() {
-                });
+                // The whole string, not just how it starts: "[1,2] and more" is not a list of two.
+                return LIST.readValue(text);
             } catch (Exception e) {
                 throw new ItemsException("forEach items '" + forEach.items() + "' gave a string that is not a JSON array.");
             }
@@ -103,7 +108,10 @@ public final class MultiInstance {
         }
     }
 
-    /** A variable value read as structure when it is a JSON object or array, as itself otherwise. */
+    /**
+     * A variable value read as structure when it is a JSON object or array, as itself otherwise. "Is" means
+     * all of it: text that merely starts with one ({@code [4711] Login fails}, {@code [ ] buy milk}) is text.
+     */
     public static Object structured(String value) {
         if (value == null) {
             return null;
@@ -111,7 +119,7 @@ public final class MultiInstance {
         var trimmed = value.trim();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return WholeJson.read(trimmed);
             } catch (Exception e) {
                 return value;
             }
