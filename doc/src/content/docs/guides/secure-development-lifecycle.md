@@ -105,6 +105,7 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | S | Forged git-import webhooks replace definitions | 401 without `*.git-import.webhook-secret`, a Spring Security chain or `allow-anonymous` (2.28); per-provider signature check | — |
 | S | Forged gateway deliveries start processes | HMAC check, required for GitHub and for `generic` endpoints that have a `secret`; `workflow.webhooks.max-body-bytes` | A `generic` endpoint without a `secret` accepts anything |
 | R | A delivery processed twice | Idempotent triggers: the same source and id start at most one process per trigger | — |
+| S | A captured signed delivery replayed under another id, subject or event name | The id of a signed delivery is the digest of what was signed, so a replay is the same event; `subject-pointer` takes the subject from the body; `timestamp-header` signs the time of sending and refuses a stale delivery (generic) | GitHub signs neither a time nor `X-GitHub-Event`: a capture is new again once its receipt is purged (`workflow.events.receipts.retention`), and can be relabelled as another event once per trigger. A generic endpoint without `timestamp-header` has the first limit too |
 
 ### Security context (who a process runs for)
 

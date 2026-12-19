@@ -24,6 +24,34 @@ public final class Signatures {
     }
 
     /**
+     * The lower-case hex SHA-256 of {@code parts} one after another: the identity of a delivery taken from what
+     * its signature covers, so the same signed bytes are the same event whatever the headers around them say.
+     */
+    public static String sha256Hex(byte[]... parts) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            for (var part : parts) {
+                if (part != null) {
+                    digest.update(part);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /** What a sender signs when the endpoint asks for a timestamp: {@code <timestamp>.<body>}, as Stripe and Slack do. */
+    public static byte[] timestamped(String timestamp, byte[] body) {
+        var prefix = (timestamp + ".").getBytes(StandardCharsets.UTF_8);
+        var content = body == null ? new byte[0] : body;
+        var signed = new byte[prefix.length + content.length];
+        System.arraycopy(prefix, 0, signed, 0, prefix.length);
+        System.arraycopy(content, 0, signed, prefix.length, content.length);
+        return signed;
+    }
+
+    /**
      * Whether {@code presented} (hex, an optional {@code sha256=} prefix) is the HMAC-SHA256 of
      * {@code body} under {@code secret}. Null or blank never matches.
      */

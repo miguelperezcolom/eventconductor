@@ -582,8 +582,11 @@ Read by the `webhook-gateway` module (`webhook-gateway-standalone-app`, or any a
 | `workflow.webhooks.endpoints.<name>.signature-header` | `X-Signature-256` | Generic: the header carrying the signature (hex HMAC-SHA256 of the body, `sha256=` prefix tolerated). |
 | `workflow.webhooks.endpoints.<name>.type-header` | `CE-Type` | Generic: the header carrying the CloudEvents type; absent or empty, `type`. |
 | `workflow.webhooks.endpoints.<name>.type` | — | Generic: the type when no header carries one. |
-| `workflow.webhooks.endpoints.<name>.id-header` | `CE-Id` | Generic: the header carrying the event id; absent, a random UUID (every delivery is a new event). |
-| `workflow.webhooks.endpoints.<name>.subject-header` | `CE-Subject` | Generic: the header carrying the subject (also the record key); optional. |
+| `workflow.webhooks.endpoints.<name>.id-header` | `CE-Id` | Generic: the header carrying the event id. Without a `secret` it is the event's id (absent, a random UUID: every delivery is a new event). With a `secret` the id is the SHA-256 of what was signed and this header is only kept as the extension `deliveryid`. |
+| `workflow.webhooks.endpoints.<name>.subject-header` | `CE-Subject` | Generic: the header carrying the subject (also the record key); optional, unsigned. Ignored when `subject-pointer` is set. |
+| `workflow.webhooks.endpoints.<name>.subject-pointer` | — | Generic: a JSON Pointer into the body (`/order/id`) the subject is read from instead of a header; a body without a value there is refused with `400`. |
+| `workflow.webhooks.endpoints.<name>.timestamp-header` | — | Generic, with a `secret`: the header carrying the time of sending in Unix seconds. When set it is required, the signature is the HMAC-SHA256 of `<timestamp>.<body>`, and a delivery outside `timestamp-tolerance` is refused with `401`. See [What the signature covers](/guides/webhooks/#what-the-signature-covers). |
+| `workflow.webhooks.endpoints.<name>.timestamp-tolerance` | `PT5M` | Generic: how far a timestamped delivery's time may be from the gateway's clock, either way. |
 
 The gateway reads the destinations' topics from the same `workflow.events.destinations.<name>.topic` keys as the engine, so one set of environment variables names the topics for every component.
 

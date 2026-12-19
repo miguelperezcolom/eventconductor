@@ -56,10 +56,10 @@ class WebhookControllerMvcTest {
                         .header("X-Hub-Signature-256", "sha256=" + Signatures.hmacSha256Hex(SECRET, PUSH)))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.destination").value("github-events"))
-                .andExpect(jsonPath("$.id").value("d-1"))
+                .andExpect(jsonPath("$.id").value(Signatures.sha256Hex(PUSH)))
                 .andExpect(jsonPath("$.type").value("com.github.push"));
 
-        assertThat(published).containsExactly("github-events com.github.push d-1");
+        assertThat(published).containsExactly("github-events com.github.push " + Signatures.sha256Hex(PUSH));
         assertThat(counted).containsExactly("github:published");
     }
 

@@ -110,10 +110,28 @@ public class WebhookGatewayProperties {
         private String typeHeader = "CE-Type";
         /** Generic: the type when no header carries one. */
         private String type;
-        /** Generic: the header carrying the event id; absent, a random UUID (so every delivery is a new event). */
+        /**
+         * Generic, without a {@link #secret}: the header carrying the event id; absent, a random UUID (so every
+         * delivery is a new event). With a secret the id is a digest of what was signed and this header is only
+         * kept as the {@code deliveryid} extension: a header is not signed, so it cannot say which event this is.
+         */
         private String idHeader = "CE-Id";
-        /** Generic: the header carrying the subject (also the record key); optional. */
+        /** Generic: the header carrying the subject (also the record key); optional. Not signed: see {@link #subjectPointer}. */
         private String subjectHeader = "CE-Subject";
+        /**
+         * Generic: a JSON Pointer ({@code /order/id}) to the subject inside the body. When set, the subject — and
+         * the record key — comes from the signed body and {@link #subjectHeader} is ignored; a body without it is
+         * refused.
+         */
+        private String subjectPointer;
+        /**
+         * Generic, with a {@link #secret}: the header carrying the time the sender signed at, in Unix seconds
+         * (e.g. {@code X-Signature-Timestamp}). When set, the header is required, the signature is the HMAC of
+         * {@code <timestamp>.<body>}, and a delivery further than {@link #timestampTolerance} from now is refused.
+         */
+        private String timestampHeader;
+        /** How far from now a signed timestamp may be. */
+        private java.time.Duration timestampTolerance = java.time.Duration.ofMinutes(5);
     }
 
     /** The endpoint of that name, or null. */
