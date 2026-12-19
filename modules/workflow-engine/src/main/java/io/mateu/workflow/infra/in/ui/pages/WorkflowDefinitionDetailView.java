@@ -208,6 +208,9 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
         this.concurrency = def.limitConcurrentExecutions()
                 ? "limited to " + def.maxConcurrentExecutions()
                         + (def.enqueueOnLimit() ? " (enqueue on limit)" : " (reject on limit)")
+                        // Declared, stored and shown — and not applied: nothing counts running processes at a
+                        // start. Saying so here keeps an operator from reading a cap that is not there.
+                        + " — not enforced yet"
                 : "unlimited";
         this.cron = def.cronExpression() == null || def.cronExpression().isBlank()
                 ? "—" : def.cronExpression();

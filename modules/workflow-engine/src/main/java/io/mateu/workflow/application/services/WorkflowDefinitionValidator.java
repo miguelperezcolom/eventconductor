@@ -164,6 +164,13 @@ public class WorkflowDefinitionValidator {
         definition.checkInvariants();
         requireKeysFor(definition, encryption);
         requirePublishedAgents(definition, agentCatalogue);
+        // Declared, stored and shown, but nothing applies it: say so rather than let a cap be assumed.
+        if (definition.limitConcurrentExecutions()) {
+            log.warn("Workflow definition '{}' sets limitConcurrentExecutions (maxConcurrentExecutions {}, enqueueOnLimit"
+                            + " {}), which the engine does not enforce yet: every start runs. Use startPolicy"
+                            + " (singleton, throttle) to limit starts.",
+                    definition.id(), definition.maxConcurrentExecutions(), definition.enqueueOnLimit());
+        }
         // Non-fatal guidance toward the FORK/JOIN gateway model (compensation-aware).
         definition.topologyWarnings().forEach(w ->
                 log.warn("Workflow definition '{}': {}", definition.name(), w));

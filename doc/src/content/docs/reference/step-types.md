@@ -28,6 +28,10 @@ declares one, holds:
 }
 ```
 
+A step needs **all** of its links, with two exceptions that take the **first** one satisfied: a
+[`JOIN`](#join) declared `XOR`, and an [`END`](#end) — an `END` with several incoming links is
+reached by the first branch that gets there and cancels the others, it does not wait for them.
+
 The condition belongs to the link, so it says when *arriving by that route* counts. A link whose
 condition is false is **not satisfied**, and by default a step that waits for all of its links
 waits — it is not skipped and the process does not finish around it. Conditions are re-evaluated
@@ -78,7 +82,9 @@ what a step-level expression has always done — a step it holds back is **skipp
 can finish around it (see
 [Conditional skipping](/guides/retries-timeouts-compensation/#conditional-skipping)). Both
 spellings still work and a definition may use either or both; prefer the link, which can say
-something different of each route and, with `onFalse`, say what a false condition means. A step
+something different of each route and, with `onFalse`, say what a false condition means. On a link
+that has a condition of its own the two are ANDed and the link's `onFalse` decides what the pair
+means when false: `DISCARD` skips the step, and a link written without one still waits. A step
 with no links at all — an entry point — has nothing to fold into, and there the expression stays
 its own gate.
 
@@ -92,8 +98,9 @@ Because eligibility is driven only by preconditions, **a step with no preconditi
 run** — having nothing to wait for is not permission to start. The exceptions are the ways into
 a flow, [`START`](#start) and a [`WAIT_FOR_MESSAGE`](#wait_for_message) that begins one, and
 steps something else starts: a step named as another's `compensationStepId` is run by the
-rollback pipeline and needs no precondition of its own. A step with no preconditions that is
-none of those is rejected at load, because nothing would ever start it.
+rollback pipeline, and one named as another's `onTimeoutStepId` (or a `USER_TASK`'s `escalateTo`)
+runs when that step times out — neither needs a precondition of its own. A step with no
+preconditions that is none of those is rejected at load, because nothing would ever start it.
 
 **Migrating an existing definition**: add one `START` step and point your old first steps at
 it —
@@ -758,6 +765,8 @@ Marks the workflow as complete. The process transitions to `COMPLETED`.
 ```
 
 An `END` step is recommended, but not enforced: the engine also completes a process **implicitly** when no runnable steps remain — no step is active, and every remaining step is blocked by a precondition that does not hold. On completion (explicit or implicit), any step still waiting is transitioned to `CANCELLED`. Declaring an explicit `END` makes the intended terminal point visible and lets you end the process early while other steps are still eligible.
+
+An `END` is not a join. With several incoming links (`preconditionStepIds`, `preconditions`) it takes the **first** one satisfied, as an `XOR` [`JOIN`](#join) does, and what the other branches still had waiting or in flight is cancelled. To end only once every branch has finished, merge them in an `AND` `JOIN` and put the `END` after it.
 
 A step the `END` cancelled while its work was under way may still complete — the worker had already
 booked. That work is always compensated when its step declares a compensation (see

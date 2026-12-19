@@ -273,8 +273,8 @@ matches the API you are calling — they are not interchangeable.
 | `disabled` | boolean | Runtime flag (not in the definition file): while true, accepts no new instances |
 | `archived` | boolean | Runtime flag (not in the definition file): set by the git-import prune to hide a removed definition |
 | `cronExpression` | String | Optional Spring cron expression for scheduled starts |
-| `limitConcurrentExecutions` | boolean | Whether to cap concurrent processes |
-| `maxConcurrentExecutions` | int | The cap, when limited |
-| `enqueueOnLimit` | boolean | Queue starts that exceed the cap instead of rejecting them |
+| `limitConcurrentExecutions` | boolean | Whether to cap concurrent processes. **Not enforced yet**: stored and shown, but every start runs — use `startPolicy` to limit starts |
+| `maxConcurrentExecutions` | int | The cap, when limited. **Not enforced yet** |
+| `enqueueOnLimit` | boolean | Queue starts that exceed the cap instead of rejecting them. **Not enforced yet** |
 | `defaultMaxStepExecutions` | int | Default per-step execution cap (0 = unbounded) |
 | `steps` | List\<Step\> | Step definitions |
