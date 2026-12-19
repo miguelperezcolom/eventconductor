@@ -109,6 +109,27 @@ class PreconditionGuardE2eTest extends AbstractE2eTest {
         assertThat(process("guard-4").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
     }
 
+    /**
+     * E2E-GUARD-07 — a guard is evaluated on the thread that starts the process, so what it may cost is
+     * bounded. This one is well-formed, short and loop-free, and imports cleanly; it is also 9^8 lambda
+     * calls, which kept {@code start} busy for twenty seconds (and nine times that per extra level). It now
+     * spends its work budget in a fraction of a second and fails as any guard that cannot be evaluated
+     * does: closed, the step held, the caller back.
+     */
+    @Test
+    void aGuardThatWouldSpinTheStartingThreadIsStoppedAndHoldsItsStep() {
+        worker.on("guarded", TestWorker.succeed());
+
+        long started = System.nanoTime();
+        createProcess("link-guard-runaway", "guard-7");
+        long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(elapsedMillis).as("the guard was stopped, not run to the end").isLessThan(10_000);
+        assertThat(step("guard-7", "guarded").getStatus()).isEqualTo(StepExecutionStatus.CREATED);
+        assertThat(worker.invocationsOf("guarded")).isZero();
+        assertThat(process("guard-7").getStatus()).isEqualTo(ProcessStatus.RUNNING);
+    }
+
     private void theCancellationRuns() {
         worker.on("validate", TestWorker.succeed());
         worker.on("penalty", TestWorker.succeed());

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.analysis.TemplateSyntax;
 import io.mateu.workflow.expression.ExpressionGuard;
 import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
-import org.apache.commons.jexl3.JexlBuilder;
 import org.apache.commons.jexl3.JexlEngine;
 import org.apache.commons.jexl3.JexlFeatures;
 import org.apache.commons.jexl3.MapContext;
@@ -40,13 +39,10 @@ public final class Templates {
             .loops(false).lambda(true).newInstance(false).script(false)
             .annotation(false).pragma(false).sideEffectGlobal(false).sideEffect(false);
 
-    private static final JexlEngine JEXL = new JexlBuilder()
-            .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
+    private static final JexlEngine JEXL = io.mateu.workflow.expression.ExpressionSandbox
+            .builder(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
             .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(FEATURES)
-            .cache(512)
-            .strict(false)
             .create();
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -178,7 +174,8 @@ public final class Templates {
             if (context != null) {
                 context.forEach(jexlContext::set);
             }
-            return ExpressionGuard.failClosed("template", () -> JEXL.createExpression(expression).evaluate(jexlContext));
+            return ExpressionGuard.failClosed("template", () ->
+                    io.mateu.workflow.expression.ExpressionBudget.weighed(JEXL.createExpression(expression).evaluate(jexlContext)));
         } catch (RuntimeException e) {
             throw new TemplateException("${" + expression + "} could not be evaluated: " + reason(e), e);
         }
@@ -209,7 +206,9 @@ public final class Templates {
      */
     private static String reason(Throwable error) {
         for (var cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof IllegalArgumentException && !(cause instanceof org.apache.commons.jexl3.JexlException)) {
+            if ((cause instanceof IllegalArgumentException || cause instanceof ExpressionGuard.ExpressionRejectedException
+                    || cause instanceof LinearTimeRegexArithmetic.UnsupportedRegexException)
+                    && !(cause instanceof org.apache.commons.jexl3.JexlException)) {
                 return firstLine(cause.getMessage());
             }
             if (cause.getCause() == cause) {

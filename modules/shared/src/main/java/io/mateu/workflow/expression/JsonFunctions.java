@@ -26,6 +26,7 @@ public final class JsonFunctions {
 
     public Object parse(String text) {
         if (text == null) return null;
+        ExpressionBudget.text(text.length());
         try {
             return JSON.readValue(text, Object.class);
         } catch (Exception error) {

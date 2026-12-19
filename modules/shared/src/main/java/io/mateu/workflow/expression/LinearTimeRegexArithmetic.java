@@ -80,6 +80,22 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
     }
 
     /**
+     * {@code +}, with the text it makes charged to the evaluation's {@link ExpressionBudget}. Concatenation is
+     * the one operator that allocates in proportion to its operands, and inside a lambda it does so once per
+     * item: {@code map(1..1000000, x -> big + x)} is a million copies of a variable. A list or a map on either
+     * side is written out by {@code toString}, so it is weighed first — a list of a million references to one
+     * string is small until then.
+     */
+    @Override
+    public Object add(Object left, Object right) {
+        if (left instanceof CharSequence || right instanceof CharSequence) {
+            ExpressionBudget.weighed(left);
+            ExpressionBudget.weighed(right);
+        }
+        return ExpressionBudget.produced(super.add(left, right));
+    }
+
+    /**
      * The operator behind {@code =~} and {@code !~}.
      *
      * <p>JEXL calls this with the operands swapped from how they are written: {@code left =~ right}
@@ -105,7 +121,10 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
 
     private Boolean matches(String pattern, Object value) {
         try {
-            return Pattern.compile(pattern).matcher(value.toString()).matches();
+            var text = value.toString();
+            // Linear in the text, but still work: inside a lambda it is done once per item.
+            ExpressionBudget.text(text.length());
+            return Pattern.compile(pattern).matcher(text).matches();
         } catch (PatternSyntaxException e) {
             throw new UnsupportedRegexException(pattern, e);
         }

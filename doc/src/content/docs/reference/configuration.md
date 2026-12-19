@@ -434,6 +434,18 @@ how the purge job runs. A definition's own `retention` wins over these; see
 | `workflow.processes.purge.batch-size` | `100` | Process trees read per query. Each tree is deleted in its own transaction. |
 | `workflow.processes.purge.max-per-pass` | `10000` | Processes one pass may delete — a backlog (retention just switched on over years of history) is worked off over several passes. |
 
+### Expression limits (JVM system properties)
+
+What every expression in a definition, a trigger or a rule must clear, and what one evaluation of it may cost ([what one expression may cost](/guides/transforming-data/#what-one-expression-may-cost)). These are JVM system properties (`-Deventconductor.expression.max-steps=…`), read once at startup, in the engine and in anything else that evaluates expressions (the rule engine, a worker running `worker-http`, the test kit). The defaults are far above what a business expression needs; raise one for the installation that proves otherwise.
+
+| System property | Default | What it bounds |
+|---|---|---|
+| `eventconductor.expression.max-length` | `4096` | Characters of one expression's source. Longer is refused before it is parsed. |
+| `eventconductor.expression.max-nesting` | `64` | Bracket nesting of one expression. |
+| `eventconductor.expression.max-steps` | `1000000` | Items read by library functions plus lambda calls, per evaluation. |
+| `eventconductor.expression.max-text` | `16777216` | Characters of text one evaluation may produce. |
+| `eventconductor.expression.max-millis` | `2000` | CPU time of one evaluation, in milliseconds. |
+
 ### Batch operations (`workflow.batch-operations.*`)
 
 The runner that walks [batch operations](/guides/searching-and-bulk-operations/#batch-operations). One node at a
