@@ -2,7 +2,7 @@
   "name": "eventconductor-vscode",
   "displayName": "EventConductor",
   "description": "Edit workflows and forms visually; run and debug workflows locally like a main (step breakpoints on the graph); execute drafts on a test engine and follow processes, child workflows, variables and logs.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "miguelperezcolom",
   "license": "MIT",
   "icon": "media/icon.png",
