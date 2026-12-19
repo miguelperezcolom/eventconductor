@@ -267,7 +267,7 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
         if (service == null) {
             return List.of();
         }
-        return service.list(definitionId, null).stream().map(ScheduleRow::of).toList();
+        return service.list(definitionId, null, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).stream().map(ScheduleRow::of).toList();
     }
 
     /** Every event trigger of the definition {@code definitionId}, in declaration order. */
@@ -276,7 +276,7 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
         if (service == null) {
             return List.of();
         }
-        return service.list(definitionId, null).stream()
+        return service.list(definitionId, null, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).stream()
                 .map(io.mateu.workflow.infra.in.ui.pages.events.TriggerRow::of).toList();
     }
 

@@ -140,9 +140,9 @@ class SyncInvocationControllerMvcTest {
 
     @Test
     void readsById_andByKey_andSays404WhenUnknown() throws Exception {
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
-        when(service.find("nope")).thenReturn(Optional.empty());
-        when(service.findByKey("wd", "k")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("nope"), any())).thenReturn(Optional.empty());
+        when(service.findByKey(eq("wd"), eq("k"), any())).thenReturn(Optional.of(INVOCATION));
         when(service.view(INVOCATION)).thenReturn(new SyncInvocationService.View(INVOCATION,
                 ProcessReply.replied("r", "{}"), ProcessStatus.COMPLETED));
         when(service.await(eq(INVOCATION), any())).thenReturn(CompletableFuture.completedFuture(
@@ -182,7 +182,7 @@ class SyncInvocationControllerMvcTest {
 
     @Test
     void aStreamWhoseDeadlinePassesEndsWithATimeoutEvent() throws Exception {
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
         when(service.tick(eq(INVOCATION), any())).thenReturn(new SyncInvocationService.Tick(List.of(),
                 new SyncInvocationService.View(INVOCATION, null, ProcessStatus.RUNNING), false));
         var result = mvc.perform(get("/workflow/api/invocations/inv-1").accept("text/event-stream")
@@ -231,7 +231,7 @@ class SyncInvocationControllerMvcTest {
         assertThat(refused.getContentAsString()).contains("\"reason\":\"OVERLOADED\"");
 
         // A read that does not wait takes no slot.
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
         var read = mvc.perform(get("/workflow/api/invocations/inv-1")).andReturn();
         read.getAsyncResult(5_000);
         assertThat(mvc.perform(asyncDispatch(read)).andReturn().getResponse().getStatus()).isEqualTo(200);
@@ -340,8 +340,8 @@ class SyncInvocationControllerMvcTest {
 
     @Test
     void anUnknownInvocationOrKeyIs404_alsoAsAStream() throws Exception {
-        when(service.find("nope")).thenReturn(Optional.empty());
-        when(service.findByKey("wd", "nope")).thenReturn(Optional.empty());
+        when(service.find(eq("nope"), any())).thenReturn(Optional.empty());
+        when(service.findByKey(eq("wd"), eq("nope"), any())).thenReturn(Optional.empty());
 
         assertThat(mvc.perform(get("/workflow/api/invocations/nope").accept("text/event-stream"))
                 .andReturn().getResponse().getStatus()).isEqualTo(404);
@@ -352,7 +352,7 @@ class SyncInvocationControllerMvcTest {
     @Test
     void theApiKeyGuardsTheReadsAndTheStreamsToo() throws Exception {
         apiProperties.setApiKey("secret");
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
 
         assertThat(mvc.perform(get("/workflow/api/invocations/inv-1").header("X-Api-Key", "wrong"))
                 .andReturn().getResponse().getStatus()).isEqualTo(401);
@@ -370,7 +370,7 @@ class SyncInvocationControllerMvcTest {
     /** follow=true: the reply is sent once and the stream stays open until the process finishes. */
     @Test
     void aFollowedStreamSendsTheReplyOnceAndEndsWhenTheProcessFinishes() throws Exception {
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
         var ticks = new java.util.concurrent.atomic.AtomicInteger();
         var replied = new SyncInvocationService.View(INVOCATION, ProcessReply.replied("r", "{\"ok\":1}"), ProcessStatus.RUNNING);
         when(service.tick(eq(INVOCATION), any())).thenAnswer(i ->
@@ -394,7 +394,7 @@ class SyncInvocationControllerMvcTest {
     @Test
     void aStreamWhoseLookFailsIsEndedAndGivesItsSlotBack() throws Exception {
         withRoomFor(1, null);
-        when(service.find("inv-1")).thenReturn(Optional.of(INVOCATION));
+        when(service.find(eq("inv-1"), any())).thenReturn(Optional.of(INVOCATION));
         when(service.tick(eq(INVOCATION), any())).thenThrow(new IllegalStateException("definition gone"))
                 .thenThrow(new RuntimeException("db down"));
 
@@ -427,5 +427,33 @@ class SyncInvocationControllerMvcTest {
         assertThat(third.getResponse().getStatus()).isNotEqualTo(429);
         third.getAsyncResult(2_000);
         assertThat(third.getResponse().getContentAsString()).contains("event:reply");
+    }
+
+    /** An invocation carries its reply: reading one is asked of the service for the caller, and a refusal is 403. */
+    @Test
+    void readingAnInvocationIsAskedForTheCallerAndARefusalIs403() throws Exception {
+        var eve = new io.mateu.workflow.security.AuthorizationContext("eve", List.of(), List.of());
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("caller", (CallerResolver) () -> eve);
+        var judged = new SyncInvocationController(service, waiters, apiProperties,
+                beans.getBeanProvider(CallerResolver.class), WorkflowMetrics.NOOP);
+        judged.init();
+        try {
+            var judgedMvc = MockMvcBuilders.standaloneSetup(judged).build();
+            var denied = FlowAuthorizationDeniedException.of("read invocation 'inv-1'", "eve", List.of(),
+                    List.of("namespace:billing"));
+            when(service.find("inv-1", eve)).thenThrow(denied);
+            when(service.findByKey("wd", "k", eve)).thenThrow(denied);
+
+            assertThat(judgedMvc.perform(get("/workflow/api/invocations/inv-1")).andReturn().getResponse().getStatus())
+                    .isEqualTo(403);
+            assertThat(judgedMvc.perform(get("/workflow/api/invocations/inv-1").accept("text/event-stream")).andReturn().getResponse()
+                    .getStatus()).isEqualTo(403);
+            assertThat(judgedMvc.perform(get("/workflow/api/definitions/wd/invocations").param("idempotencyKey", "k"))
+                    .andReturn().getResponse().getStatus()).isEqualTo(403);
+            org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).view(any());
+        } finally {
+            judged.shutdown();
+        }
     }
 }

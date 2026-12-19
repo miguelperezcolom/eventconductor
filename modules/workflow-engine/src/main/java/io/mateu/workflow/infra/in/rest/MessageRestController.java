@@ -88,7 +88,8 @@ public class MessageRestController {
         refuseIfOversized(request, variables);
         log.info("REST message '{}' received with correlation key '{}'", request.messageName(), request.correlationKey());
         try {
-            messageDispatcher.dispatch(new MessageReceived(request.messageName(), request.correlationKey(), variables));
+            messageDispatcher.dispatch(new MessageReceived(request.messageName(), request.correlationKey(), variables)
+                    .withSender(sender()));
         } catch (ResponseStatusException e) {
             // Something deeper already decided what to answer. Leave it alone.
             throw e;
@@ -151,6 +152,25 @@ public class MessageRestController {
                 .findFirst()
                 .orElse("the request body is not valid");
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, reason);
+    }
+
+    /** Namespace isolation, and who is calling — both optional: without them nobody is judged, as before. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.NamespaceAccess namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callerResolver;
+
+    /**
+     * Who the message is sent as, for correlation to judge under namespace isolation: the resolved caller, or —
+     * for a request that came in on the api key alone — a sender granted no namespace. Null with isolation off.
+     */
+    private io.mateu.workflow.security.AuthorizationContext sender() {
+        if (namespaces == null) {
+            return null;
+        }
+        var resolver = callerResolver == null ? null : callerResolver.getIfAvailable();
+        return namespaces.senderOf(resolver == null ? null : resolver.current());
     }
 
     private void verifyApiKey(String received) {

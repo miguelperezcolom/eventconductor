@@ -192,6 +192,14 @@ public class ScheduleService {
      * cron, source or variables contain {@code searchText}.
      */
     public List<ScheduleView> list(String workflowId, String searchText) {
+        return list(workflowId, searchText, null);
+    }
+
+    /**
+     * {@link #list(String, String)} as {@code caller} may see it: only the schedules of the workflows they may
+     * start (namespace isolation and flow authorization — {@link ProcessAccess}).
+     */
+    public List<ScheduleView> list(String workflowId, String searchText, AuthorizationContext caller) {
         var definitions = definitionsById();
         var catalog = catalog(definitions);
         var pauses = schedulePauseRepository.findAll();
@@ -202,14 +210,25 @@ public class ScheduleService {
                 .filter(s -> workflowId == null || workflowId.isBlank() || workflowId.equals(s.workflowId()))
                 .map(s -> view(s, catalog, definitions, pauses.get(s.id()), now))
                 .filter(v -> needle == null || searchable(v).contains(needle))
+                .filter(v -> access().permits(v.workflowId(), caller))
                 .toList();
     }
 
-    /** One schedule by id. */
+    /** One schedule by id, for an unidentified caller. */
     public ScheduleView get(String id) {
+        return get(id, null);
+    }
+
+    /**
+     * One schedule by id.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not start its workflow
+     */
+    public ScheduleView get(String id, AuthorizationContext caller) {
         var definitions = definitionsById();
         var catalog = catalog(definitions);
         var schedule = owner(catalog, id);
+        operate(schedule, caller, "read schedule '" + id + "'");
         return view(schedule, catalog, definitions, schedulePauseRepository.findAll().get(schedule.id()), clock.get());
     }
 
@@ -254,7 +273,7 @@ public class ScheduleService {
         authorize(definitions.get(draft.workflowId().trim()), caller, "schedule '" + id + "'");
         cronScheduleRepository.save(new CronFileSchedule(Schedule.API_SOURCE, 0, draft.workflowId().trim(), schedule));
         log.info("Schedule '{}' created for workflow '{}' ({})", id, draft.workflowId(), schedule.cron());
-        return get(id);
+        return get(id, caller);
     }
 
     /** Changes a schedule, for an unidentified caller. See {@link #update(String, ScheduleDraft, AuthorizationContext)}. */
@@ -276,12 +295,18 @@ public class ScheduleService {
         authorize(definitions.get(draft.workflowId().trim()), caller, "schedule '" + id + "'");
         cronScheduleRepository.save(new CronFileSchedule(Schedule.API_SOURCE, 0, draft.workflowId().trim(), updated));
         log.info("Schedule '{}' updated: workflow '{}' ({})", id, draft.workflowId(), updated.cron());
-        return get(id);
+        return get(id, caller);
     }
 
-    /** Deletes a schedule created here, and its pause. */
+    /** Deletes a schedule created here, and its pause, for an unidentified caller. */
     public void delete(String id) {
+        delete(id, null);
+    }
+
+    /** Deletes a schedule created here, and its pause. The caller must be allowed to start its workflow. */
+    public void delete(String id, AuthorizationContext caller) {
         var schedule = editableOwner(catalog(definitionsById()), id);
+        operate(schedule, caller, "delete schedule '" + id + "'");
         cronScheduleRepository.deleteApiSchedules(List.of(schedule.id()));
         schedulePauseRepository.deleteAll(List.of(schedule.id()));
         log.info("Schedule '{}' deleted", id);
@@ -291,10 +316,16 @@ public class ScheduleService {
 
     /** Pauses a schedule: it does not fire until resumed. Already paused is fine. */
     public ScheduleView pause(String id, String by) {
+        return pause(id, by, null);
+    }
+
+    /** {@link #pause(String, String)}; the caller must be allowed to start the schedule's workflow. */
+    public ScheduleView pause(String id, String by, AuthorizationContext caller) {
         var schedule = owner(catalog(definitionsById()), id);
+        operate(schedule, caller, "pause schedule '" + id + "'");
         schedulePauseRepository.save(new SchedulePause(schedule.id(), clock.get(), by));
         log.info("Schedule '{}' paused{}", id, by == null ? "" : " by " + by);
-        return get(id);
+        return get(id, caller);
     }
 
     /**
@@ -302,10 +333,16 @@ public class ScheduleService {
      * fires again from its next occurrence.
      */
     public ScheduleView resume(String id) {
+        return resume(id, null);
+    }
+
+    /** {@link #resume(String)}; the caller must be allowed to start the schedule's workflow. */
+    public ScheduleView resume(String id, AuthorizationContext caller) {
         var schedule = owner(catalog(definitionsById()), id);
+        operate(schedule, caller, "resume schedule '" + id + "'");
         schedulePauseRepository.deleteAll(List.of(schedule.id()));
         log.info("Schedule '{}' resumed", id);
-        return get(id);
+        return get(id, caller);
     }
 
     /**
@@ -347,7 +384,13 @@ public class ScheduleService {
      * same id, so the same pause and the same business keys — and the copy kept here is deleted.
      */
     public String exportYaml(String id) {
+        return exportYaml(id, null);
+    }
+
+    /** {@link #exportYaml(String)}; the caller must be allowed to start the schedule's workflow. */
+    public String exportYaml(String id, AuthorizationContext caller) {
         var schedule = owner(catalog(definitionsById()), id);
+        operate(schedule, caller, "read schedule '" + id + "'");
         var cron = schedule.schedule();
         var yaml = new StringBuilder()
                 .append("# cron.yaml next to the workflow definitions. Once imported, this entry owns schedule '")
@@ -369,10 +412,20 @@ public class ScheduleService {
     // ── Internals ────────────────────────────────────────────────────────────────────────────────
 
     private void authorize(WorkflowDefinition definition, AuthorizationContext caller, String context) {
-        if (flowAuthorizationEnabled && definition != null) {
-            io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase
-                    .refuseIfCallerMayNotStart(definition, caller, context);
-        }
+        access().authorizeStart(definition, caller, context);
+    }
+
+    /** Reading or operating a schedule is for whoever may start its workflow: it shows and starts its processes. */
+    private void operate(Schedule schedule, AuthorizationContext caller, String what) {
+        access().authorize(schedule.workflowId(), caller, what);
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings, with no namespaces. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProcessAccess access;
+
+    private ProcessAccess access() {
+        return access != null ? access : ProcessAccess.of(workflowDefinitionRepository, flowAuthorizationEnabled);
     }
 
     private Map<String, WorkflowDefinition> definitionsById() {

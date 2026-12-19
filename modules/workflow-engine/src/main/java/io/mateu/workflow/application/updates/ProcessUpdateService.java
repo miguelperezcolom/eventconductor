@@ -22,8 +22,6 @@ import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.events.integration.ProcessUpdateRequested;
 import io.mateu.workflow.input.InputLimits;
 import io.mateu.workflow.security.AuthorizationContext;
-import io.mateu.workflow.security.FlowAuthorizationDeniedException;
-import io.mateu.workflow.security.FlowAuthorizationService;
 import io.mateu.workflow.time.EngineClock;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -273,6 +271,8 @@ public class ProcessUpdateService {
         var handler = definition.update(request.updateName())
                 .orElseThrow(() -> new ProcessUpdateRejectedException(ProcessUpdateRejectedException.Reason.NO_SUCH_UPDATE,
                         "Workflow '" + definition.id() + "' declares no update '" + request.updateName() + "'."));
+        // Judged before the key is resolved: whether a process holds it is not for a caller who may not start one.
+        authorize(definition, definition.id(), request.caller(), "start '" + definition.id() + "' with an update");
         for (int attempt = 0; ; attempt++) {
             var resolution = policy.getIfAvailable(() -> new DefaultUpdateWithStartPolicy(processRepository))
                     .resolve(definition, request.businessKey());
@@ -445,20 +445,22 @@ public class ProcessUpdateService {
                         : "No process with business key '" + businessKey + "'."));
     }
 
-    /** The definition's flow-authorization gate, as for reading or commanding one of its processes. */
+    /**
+     * The gate of reading or commanding one of a definition's processes: its namespace and its flow
+     * authorization ({@link io.mateu.workflow.application.services.ProcessAccess}), the requirements read from
+     * {@code snapshot} — the definition the process runs — when there is one.
+     */
     private void authorize(WorkflowDefinition snapshot, String definitionId, AuthorizationContext caller, String what) {
-        if (!flowAuthorizationEnabled || definitionId == null) {
-            return;
-        }
-        var definition = snapshot != null ? snapshot : workflowDefinitionRepository.findById(definitionId).orElse(null);
-        if (definition == null) {
-            return;
-        }
-        var decision = FlowAuthorizationService.authorize(caller, definition.requiredScopes(), definition.requiredRoles());
-        if (!decision.allowed()) {
-            throw FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-        }
+        access().authorize(definitionId, snapshot, caller, what);
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings, with no namespaces. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.ProcessAccess access;
+
+    private io.mateu.workflow.application.services.ProcessAccess access() {
+        return access != null ? access
+                : io.mateu.workflow.application.services.ProcessAccess.of(workflowDefinitionRepository, flowAuthorizationEnabled);
     }
 
     private static void checkIdentifiers(String updateName, String idempotencyKey, String payload) {

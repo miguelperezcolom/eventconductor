@@ -95,7 +95,7 @@ public class EventRestController {
                                        @RequestParam(value = "flowKey", required = false) String flowKey,
                                        @RequestParam(value = "limit", required = false, defaultValue = "100") int limit) {
         verifyApiKey(apiKey);
-        return eventTriggerService.received(limit, workflowId, flowKey);
+        return eventTriggerService.received(limit, workflowId, flowKey, callerContext());
     }
 
     @GetMapping("/triggers")
@@ -103,14 +103,14 @@ public class EventRestController {
                                       @RequestParam(value = "workflowId", required = false) String workflowId,
                                       @RequestParam(value = "q", required = false) String searchText) {
         verifyApiKey(apiKey);
-        return eventTriggerService.list(workflowId, searchText);
+        return eventTriggerService.list(workflowId, searchText, callerContext());
     }
 
     @GetMapping("/triggers/{workflowId}/{triggerId}")
     public TriggerView trigger(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                @PathVariable("workflowId") String workflowId, @PathVariable("triggerId") String triggerId) {
         verifyApiKey(apiKey);
-        return eventTriggerService.get(workflowId, triggerId);
+        return eventTriggerService.get(workflowId, triggerId, callerContext());
     }
 
     /** The body of a create or an edit. {@code id} and {@code workflowId} are only read on create. */
@@ -152,7 +152,7 @@ public class EventRestController {
             @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @PathVariable("workflowId") String workflowId, @PathVariable("triggerId") String triggerId) {
         verifyApiKey(apiKey);
-        eventTriggerService.delete(workflowId, triggerId);
+        eventTriggerService.delete(workflowId, triggerId, callerContext());
         return org.springframework.http.ResponseEntity.noContent().build();
     }
 
@@ -163,21 +163,21 @@ public class EventRestController {
         verifyApiKey(apiKey);
         return org.springframework.http.ResponseEntity.ok()
                 .contentType(new org.springframework.http.MediaType("application", "yaml", java.nio.charset.StandardCharsets.UTF_8))
-                .body(eventTriggerService.exportYaml(workflowId, triggerId));
+                .body(eventTriggerService.exportYaml(workflowId, triggerId, callerContext()));
     }
 
     @PostMapping("/triggers/{workflowId}/{triggerId}/pause")
     public TriggerView pause(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                              @PathVariable("workflowId") String workflowId, @PathVariable("triggerId") String triggerId) {
         verifyApiKey(apiKey);
-        return eventTriggerService.pause(workflowId, triggerId, caller());
+        return eventTriggerService.pause(workflowId, triggerId, caller(), callerContext());
     }
 
     @PostMapping("/triggers/{workflowId}/{triggerId}/resume")
     public TriggerView resume(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                               @PathVariable("workflowId") String workflowId, @PathVariable("triggerId") String triggerId) {
         verifyApiKey(apiKey);
-        return eventTriggerService.resume(workflowId, triggerId);
+        return eventTriggerService.resume(workflowId, triggerId, callerContext());
     }
 
     @ExceptionHandler(NoSuchElementException.class)
@@ -212,7 +212,7 @@ public class EventRestController {
         return problem;
     }
 
-    /** The caller as resolved at this request, for the flow-authorization check. */
+    /** The caller as resolved at this request: every call here is judged for them (namespace, flow authorization). */
     private io.mateu.workflow.security.AuthorizationContext callerContext() {
         var resolver = callerResolver.getIfAvailable();
         return resolver == null ? null : resolver.current();

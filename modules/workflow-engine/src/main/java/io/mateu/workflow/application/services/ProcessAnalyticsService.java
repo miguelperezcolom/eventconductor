@@ -129,6 +129,14 @@ public class ProcessAnalyticsService {
         }
     }
 
+    /** Who may read what; absent in hand-built instances (tests): everyone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProcessAccess access;
+
+    private ProcessAccess access() {
+        return access != null ? access : ProcessAccess.open();
+    }
+
     private Snapshot snapshot(TimeWindow window) {
         return new Snapshot(
                 processRepository.aggregateProcesses(window.from(), window.to()),
@@ -137,19 +145,38 @@ public class ProcessAnalyticsService {
 
     /** Analytics for every known workflow definition (including ones with no instances in the window). */
     public List<DefinitionAnalytics> analyzeAll(TimeWindow window) {
+        return analyzeAll(window, null);
+    }
+
+    /**
+     * {@link #analyzeAll(TimeWindow)} as {@code caller} may see it: only the definitions whose processes they
+     * may read (namespace isolation and flow authorization — {@link ProcessAccess}).
+     */
+    public List<DefinitionAnalytics> analyzeAll(TimeWindow window, io.mateu.workflow.security.AuthorizationContext caller) {
         var snapshot = snapshot(window);
         var definitionIds = new LinkedHashSet<String>();
         workflowDefinitionRepository.findAll().forEach(def -> definitionIds.add(def.id()));
         definitionIds.addAll(snapshot.definitionIds());
         return definitionIds.stream()
+                .filter(definitionId -> access().permits(definitionId, caller))
                 .map(definitionId -> analyzeDefinition(definitionId, snapshot))
                 .toList();
     }
 
     /** Analytics for one definition, resolved by id or (case-insensitive) name. */
     public Optional<DefinitionAnalytics> analyze(String definitionIdOrName, TimeWindow window) {
+        return analyze(definitionIdOrName, window, null);
+    }
+
+    /**
+     * {@link #analyze(String, TimeWindow)} for {@code caller}: empty — as for a definition that does not exist —
+     * when they may not read its processes.
+     */
+    public Optional<DefinitionAnalytics> analyze(String definitionIdOrName, TimeWindow window,
+                                                 io.mateu.workflow.security.AuthorizationContext caller) {
         var snapshot = snapshot(window);
         return resolveDefinitionId(definitionIdOrName, snapshot)
+                .filter(definitionId -> access().permits(definitionId, caller))
                 .map(definitionId -> analyzeDefinition(definitionId, snapshot));
     }
 

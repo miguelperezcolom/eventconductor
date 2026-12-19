@@ -65,7 +65,7 @@ public class BatchOperations extends Crud<Object, BatchOperationForm, BatchOpera
         var filters = searchRequest.filters() instanceof BatchOperationFilters f ? f : null;
         var needle = searchRequest.searchText() == null || searchRequest.searchText().isBlank()
                 ? null : searchRequest.searchText().toLowerCase(Locale.ROOT);
-        var all = batches.list().stream()
+        var all = batches.list(io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).stream()
                 .filter(op -> filters == null || filters.type() == null || filters.type() == op.type())
                 .filter(op -> filters == null || filters.status() == null || filters.status() == op.status())
                 .filter(op -> needle == null || (op.id() + " " + op.filter().describe() + " " + op.createdBy())

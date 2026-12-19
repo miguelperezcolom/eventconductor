@@ -111,12 +111,28 @@ public class IncidentService {
      * The incidents, grouped; every definition's when {@code workflowDefinitionId} is null.
      */
     public Incidents incidents(String workflowDefinitionId) {
+        return incidents(workflowDefinitionId, null);
+    }
+
+    /** The rule every door asks; open in an instance built by hand without the process operations (tests). */
+    private ProcessAccess access() {
+        var access = processOperations == null ? null : processOperations.access();
+        return access == null ? ProcessAccess.open() : access;
+    }
+
+    /**
+     * {@link #incidents(String)} as {@code caller} may see them: only the failures of the definitions whose
+     * processes they may read — an incident shows a process's error text, ids and business keys, so it is
+     * gated like the process ({@link ProcessAccess}: namespace isolation and flow authorization).
+     */
+    public Incidents incidents(String workflowDefinitionId, AuthorizationContext caller) {
         InputLimits.checkIdentifier(workflowDefinitionId, "workflowDefinitionId");
         var rows = incidentRepository.findFailedSteps(blankToNull(workflowDefinitionId), scanLimit + 1);
         var truncated = rows.size() > scanLimit;
         if (truncated) {
             rows = rows.subList(0, scanLimit);
         }
+        rows = access().visible(rows, FailedStep::workflowDefinitionId, caller);
         var byKey = new LinkedHashMap<String, List<FailedStep>>();
         for (var row : rows) {
             byKey.computeIfAbsent(keyOf(row), k -> new ArrayList<>()).add(row);
@@ -132,15 +148,30 @@ public class IncidentService {
 
     /** One incident, or null when there is no such group (any more). */
     public IncidentGroup incident(String key) {
-        var members = members(key, scanLimit);
+        return incident(key, null);
+    }
+
+    /** One incident as {@code caller} may see it, or null when there is none they may. */
+    public IncidentGroup incident(String key, AuthorizationContext caller) {
+        var members = members(key, scanLimit, caller);
         return members.isEmpty() ? null : group(key, members);
     }
 
-    /** The failed steps of one incident, most recent first, at most {@code limit}. */
+    /** The failed steps of one incident, most recent first, at most {@code limit}, for an unidentified caller. */
     public List<FailedStep> members(String key, int limit) {
+        return members(key, limit, null);
+    }
+
+    /**
+     * The failed steps of one incident {@code caller} may read, most recent first, at most {@code limit}: none
+     * for an incident of a definition they may not — exactly as for an incident that does not exist.
+     */
+    public List<FailedStep> members(String key, int limit, AuthorizationContext caller) {
         InputLimits.checkIdentifier(key, "incident key");
-        return incidentRepository.findFailedSteps(null, scanLimit).stream()
+        var members = incidentRepository.findFailedSteps(null, scanLimit).stream()
                 .filter(row -> keyOf(row).equals(key))
+                .toList();
+        return access().visible(members, FailedStep::workflowDefinitionId, caller).stream()
                 .limit(Math.max(0, limit))
                 .toList();
     }
@@ -160,7 +191,8 @@ public class IncidentService {
             throw new IllegalArgumentException("A reason is required for a manual operation.");
         }
         InputLimits.checkText(reason, "an operation's reason");
-        var group = incident(key);
+        // Looked up as the engine, then judged: a caller who may not operate on it is told so (403), as for a process.
+        var group = incident(key, AuthorizationContext.SYSTEM);
         if (group == null) {
             throw new IncidentNotFoundException(key);
         }
@@ -172,7 +204,7 @@ public class IncidentService {
                 java.util.Map.of(io.mateu.workflow.domain.batch.BatchOperationType.REASON, reason.strip()), caller);
         log.info("Incident {} ({} / {} / {}): {} failed step(s) to retry, batch operation {}", key,
                 group.workflowDefinitionId(), group.stepId(), group.errorFamily(), group.failedSteps(), batch.id());
-        return new RetryOutcome(key, group.failedSteps(), true, incidents(null).truncated(), batch.id());
+        return new RetryOutcome(key, group.failedSteps(), true, incidents(null, AuthorizationContext.SYSTEM).truncated(), batch.id());
     }
 
     /**

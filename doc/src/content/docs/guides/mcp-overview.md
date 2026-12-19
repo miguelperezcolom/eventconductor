@@ -22,7 +22,7 @@ ia-agent-service  (port 8095)
 
 ## Available MCP tools
 
-The process tools have REST twins on the same application services — start, read, list, cancel, pause, resume, retry, restart and retry-step under [`/workflow/api/processes`](/reference/processes-rest-api/) — so an operation behaves the same whichever door it comes through: the same status rules, the same idempotency on the business key, and (with `workflow.security.flow-authorization.enabled`) the same definition requirements. The REST API answers synchronously what a tool reports in prose: `404` for an unknown process, `409` for a status that does not allow the command.
+The process tools have REST twins on the same application services — start, read, list, cancel, pause, resume, retry, restart and retry-step under [`/workflow/api/processes`](/reference/processes-rest-api/) — so an operation behaves the same whichever door it comes through: the same status rules, the same idempotency on the business key, and (with `workflow.security.flow-authorization.enabled` and `workflow.security.namespaces.enabled`) the same definition requirements and namespace isolation, for the caller of the MCP session: a tool neither reads nor commands a process that caller could not over REST. The REST API answers synchronously what a tool reports in prose: `404` for an unknown process, `409` for a status that does not allow the command, `403` for a caller who may not — a tool answers *Refused: …* for a command, and *Process not found* when reading a process of a namespace the caller is not granted.
 
 ### Workflow engine (`orchestrator`, port 8105)
 
