@@ -52,8 +52,7 @@ seconds (`PT30S`, `PT1M`, `P1D`).
 | a trigger — in the definition's `triggers`, in an [`events.yaml`](/guides/domain-event-triggers/#eventsyaml-triggers-outside-the-definition), or one created from the UI, REST or MCP | the starts of that trigger; its keys are counted apart (scope `trigger:<workflow>/<trigger>`) |
 | the definition (`startPolicy` at the top level) | `POST /workflow/api/processes`, [synchronous invocation](/guides/synchronous-invocation/), and the triggers that declare no policy of their own (scope `start:<workflow>`) |
 
-Not under flow control: cron schedules (they have deterministic per-occurrence keys and
-`maxConcurrentExecutions`), child processes of a `PROCESS` step (they belong to their parent), a raw
+Not under flow control: cron schedules (they have deterministic per-occurrence keys), child processes of a `PROCESS` step (they belong to their parent), a raw
 `ProcessCreationRequested` on the upstream topic, and the console's **New process** form (an operator's
 deliberate start).
 

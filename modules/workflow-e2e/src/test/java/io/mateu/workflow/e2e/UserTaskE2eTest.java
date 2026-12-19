@@ -26,7 +26,8 @@ class UserTaskE2eTest extends AbstractE2eTest {
 
     @Test
     void userTaskWithoutFormIdFailsVisibly() {
-        // "broken" has no formId → StepExecution.start must fail through the normal
+        // "broken" has an empty formId — a missing one is refused when the definition loads, in every
+        // persistence mode, an empty one is not → StepExecution.start must fail through the normal
         // pipeline (emitting a status change), so the process ends ERROR, never frozen.
         createProcess("usertask-noform", "ut-2");
 

@@ -85,6 +85,22 @@ class RulesEcruleExtensionTest {
         assertThat(result.imported()).containsExactly("Discount [discount]");
     }
 
+    /** An id belongs to one file: two declaring it used to be saved one over the other, in no fixed order. */
+    @Test
+    void twoFilesDeclaringOneIdAreAnErrorNamingBothAndNeitherIsImported(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("discount.ecrule"), A_RULE.formatted("discount", "Discount"));
+        Files.writeString(dir.resolve("discount-copy.yaml"), A_RULE.formatted("discount", "Discount again"));
+        Files.writeString(dir.resolve("surcharge.yaml"), A_RULE.formatted("surcharge", "Surcharge"));
+
+        var result = directoryImport.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).hasSize(2)
+                .anySatisfy(e -> assertThat(e).startsWith("File discount.ecrule:").contains("the id 'discount'")
+                        .contains("discount-copy.yaml"))
+                .anySatisfy(e -> assertThat(e).startsWith("File discount-copy.yaml:").contains("discount.ecrule"));
+        assertThat(result.imported()).containsExactly("Surcharge [surcharge]");
+    }
+
     @Test
     void theThreeGenericExtensionsStillWork(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("a.yaml"), A_RULE.formatted("a", "A"));

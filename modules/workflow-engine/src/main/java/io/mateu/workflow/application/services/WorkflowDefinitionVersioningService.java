@@ -54,7 +54,8 @@ public class WorkflowDefinitionVersioningService {
                 // A head recorded before the hash was normalized (see contentHash) is matched by the
                 // hash of the definition as given, so upgrading does not mint a version of unchanged
                 // content either.
-                || legacyContentHash(definition).equals(latest.get().getContentHash()))) {
+                || legacyContentHash(definition).equals(latest.get().getContentHash())
+                || recordedBeforeAccessWasHashed(definition, latest.get()))) {
             return latest.get().getVersion();
         }
         int next = latest.map(v -> v.getVersion() + 1).orElse(1);
@@ -95,10 +96,39 @@ public class WorkflowDefinitionVersioningService {
 
     /** The hash as it was computed before the steps were normalized: the steps as given. */
     String legacyContentHash(WorkflowDefinition d) {
-        return contentHash(d, false);
+        return contentHash(d, false, true);
+    }
+
+    /**
+     * Whether {@code latest} is this very content, recorded before {@code requiredScopes}, {@code requiredRoles}
+     * and {@code maxSteps} were part of the hash: its hash is the one this definition had then, and its
+     * snapshot — which always carried the three — says the same as the definition does now. So upgrading does
+     * not mint a version of every restricted definition, while changing a requirement still does.
+     */
+    private boolean recordedBeforeAccessWasHashed(WorkflowDefinition definition, WorkflowDefinitionVersionEntity latest) {
+        var recorded = latest.getContentHash();
+        if (!contentHash(definition, true, false).equals(recorded) && !contentHash(definition, false, false).equals(recorded)) {
+            return false;
+        }
+        try {
+            var snapshot = io.mateu.core.infra.JsonSerializer.pojoFromJson(latest.getSnapshotJson(), WorkflowDefinition.class);
+            return sorted(snapshot.requiredScopes()).equals(sorted(definition.requiredScopes()))
+                    && sorted(snapshot.requiredRoles()).equals(sorted(definition.requiredRoles()))
+                    && snapshot.maxSteps() == definition.maxSteps();
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    private static java.util.List<String> sorted(java.util.List<String> grants) {
+        return grants == null ? java.util.List.of() : grants.stream().sorted().toList();
     }
 
     private String contentHash(WorkflowDefinition d, boolean normalizeSteps) {
+        return contentHash(d, normalizeSteps, true);
+    }
+
+    private String contentHash(WorkflowDefinition d, boolean normalizeSteps, boolean withAccess) {
         var canonical = new LinkedHashMap<String, Object>();
         canonical.put("name", d.name());
         canonical.put("description", d.description());
@@ -163,6 +193,22 @@ public class WorkflowDefinitionVersioningService {
         // Who sees its processes and tasks, so part of the version; only written when present, as above.
         if (d.namespace() != null) {
             canonical.put("namespace", d.namespace());
+        }
+        // Who may start a process of it, and how many step executions one may hold: a version is what a
+        // running process is held to and what an operator reads as "vN", so a definition that only tightened
+        // (or opened) its requirements must not keep the version of the one before. Sorted — a caller needs
+        // all of them, in no order — and only written when present, so a definition without them hashes as
+        // before; one recorded with them before they were hashed is matched by recordedBeforeAccessWasHashed.
+        if (withAccess) {
+            if (!sorted(d.requiredScopes()).isEmpty()) {
+                canonical.put("requiredScopes", sorted(d.requiredScopes()));
+            }
+            if (!sorted(d.requiredRoles()).isEmpty()) {
+                canonical.put("requiredRoles", sorted(d.requiredRoles()));
+            }
+            if (d.maxSteps() != 0) {
+                canonical.put("maxSteps", d.maxSteps());
+            }
         }
         canonical.put("defaultMaxStepExecutions", d.defaultMaxStepExecutions());
         canonical.put("steps", d.steps().stream()

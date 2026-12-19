@@ -43,7 +43,7 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
     void restoreKept() {
         for (var document : mongo.findAll(Document.class, COLLECTION)) {
             try {
-                restore(JsonSerializer.pojoFromJson(document.getString(MongoDocuments.JSON), WorkflowDefinition.class));
+                restore(fromDocument(document));
             } catch (Exception e) {
                 log.error("Could not read the kept workflow definition {}", document.get("_id"), e);
             }
@@ -53,9 +53,29 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
     @Override
     public String save(WorkflowDefinition def) {
         var id = super.save(def);
-        mongo.save(new Document("_id", def.id()).append(MongoDocuments.JSON, JsonSerializer.toJson(def))
-                .append("version", def.version()), COLLECTION);
+        // What the store holds — validated, its steps stamped — is what is kept, not what was handed in.
+        mongo.save(toDocument(findById(id).orElse(def)), COLLECTION);
         return id;
+    }
+
+    static final String RUNTIME_STATUS = "runtimeStatus";
+
+    /**
+     * The definition as its document. The runtime status — what an operator decided: disabled, archived — is
+     * engine state the definition's JSON leaves out on purpose (it has no business in a definition file), so
+     * it is kept beside it; without it a disabled or archived definition came back active after a restart.
+     */
+    static Document toDocument(WorkflowDefinition def) {
+        return new Document("_id", def.id()).append(MongoDocuments.JSON, JsonSerializer.toJson(def))
+                .append("version", def.version())
+                .append(RUNTIME_STATUS, def.runtimeStatus().name());
+    }
+
+    /** The definition a document holds; one written before the runtime status was kept reads as active. */
+    static WorkflowDefinition fromDocument(Document document) {
+        var def = JsonSerializer.pojoFromJson(document.getString(MongoDocuments.JSON), WorkflowDefinition.class);
+        return def.withRuntimeStatus(io.mateu.workflow.domain.aggregates.WorkflowStatus.of(
+                document.getString(RUNTIME_STATUS), false, false));
     }
 
     @Override
