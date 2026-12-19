@@ -84,14 +84,14 @@ public class ProcessUpstreamEventUseCase {
     }
 
     /** How much of an event one log line says: enough to tell which it is, whatever it carries. */
-    static final int LOGGED_EVENT_LENGTH = 4_000;
+    public static final int LOGGED_EVENT_LENGTH = 4_000;
 
     /**
      * The event as logged. It is logged before its size is judged — the line is how an operator finds what
      * was then refused — so what it carries is not yet known to be small: a megabyte variable was a megabyte
      * log line, once per delivery of a message that is redelivered.
      */
-    static String abbreviated(Object described) {
+    public static String abbreviated(Object described) {
         var text = String.valueOf(described);
         return text.length() <= LOGGED_EVENT_LENGTH ? text
                 : text.substring(0, LOGGED_EVENT_LENGTH) + "… (" + text.length() + " characters)";
