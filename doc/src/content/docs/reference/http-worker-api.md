@@ -244,5 +244,9 @@ Errors are RFC 9457 problem details with a `reason`:
 - **No lost replies.** A reply the engine cannot take right now answers `503` and the task stays queued.
   A reply it will never take is not answered `503`: see `422` and `400` above.
 - **No late replies.** A reply for an abandoned attempt never reaches the process.
+- **No lost tasks.** A task stays queued until it is answered, cancelled, or its step no longer waits for
+  it — never for its age alone: a step may wait as long as it takes for a worker, and a worker may hold a
+  task, heartbeating, as long as it needs. A cancellation takes the dispatch it names (or an earlier one),
+  so one that arrives after the step was retried leaves the retry queued.
 - **No duplicate leases.** Concurrent activations — on any number of nodes — never get the same
   task while its lease runs (`SELECT … FOR UPDATE SKIP LOCKED` on the shared queue).

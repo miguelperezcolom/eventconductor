@@ -56,18 +56,39 @@ public interface HttpTaskQueue {
     boolean remove(String id, Integer attempt);
 
     /**
-     * The engine cancelled the task: a task nobody holds is removed, a held one is flagged so the
-     * worker learns it on its next heartbeat.
+     * The engine cancelled a dispatch of the task: a task nobody holds is removed, a held one is flagged
+     * so the worker learns it on its next heartbeat.
+     *
+     * <p>A cancellation names the dispatch it cancels, and reaches the queue at least once and in no
+     * particular order: one that arrives after the step was dispatched again must not take the newer
+     * dispatch with it. So only a queued dispatch that is {@code attempt} or an earlier one is cancelled.
+     *
+     * @param attempt the dispatch that was cancelled; null (a cancellation that does not say) cancels
+     *                whatever is queued
+     * @return {@link CancelOutcome#ABSENT} too when what is queued is a later dispatch
      */
-    CancelOutcome cancel(String id, LocalDateTime now);
+    CancelOutcome cancel(String id, Integer attempt, LocalDateTime now);
+
+    /** {@link #cancel(String, Integer, LocalDateTime)} of whatever dispatch is queued. */
+    default CancelOutcome cancel(String id, LocalDateTime now) {
+        return cancel(id, null, now);
+    }
 
     /**
-     * Removes cancelled tasks whose lease has expired (their worker never came back to hear it) and
-     * tasks queued before {@code orphansBefore}.
+     * Removes cancelled tasks whose lease has expired (their worker never came back to hear it).
+     * Nothing else: a task is never removed for its age alone — see {@link #queuedBefore}.
      *
      * @return how many rows were removed
      */
-    int purge(LocalDateTime now, LocalDateTime orphansBefore);
+    int purge(LocalDateTime now);
+
+    /**
+     * Up to {@code max} tasks queued before {@code before}, leased or not, in id order, starting after
+     * {@code afterId} (null: from the first). What the maintenance pass walks to find orphans — tasks
+     * whose step moved on without a cancellation — which it then {@link #remove removes} one by one,
+     * once it has checked the step.
+     */
+    List<HttpTask> queuedBefore(LocalDateTime before, String afterId, int max);
 
     /** How many tasks are available and how many leased, at {@code now}. */
     Counts counts(LocalDateTime now);

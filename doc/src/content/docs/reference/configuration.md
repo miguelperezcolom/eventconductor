@@ -510,7 +510,7 @@ Serve the tasks of some topics to workers in any language that long-poll `/workf
 | `workflow.workers.http.sse.max-streams` | `100` | Streams open per node; past it, 429. A stream waiting for tasks also takes one of `max-waiting`. |
 | `workflow.workers.http.sse.max-duration` | `PT30M` | Then the engine ends the stream and the worker reconnects (rebalancing across nodes). `0`: never. |
 | `workflow.workers.http.sse.verify-interval` | `PT1S` | How often a full stream checks its tasks against the queue, for answers on other nodes and expired leases (answers on its own node free the slot at once). |
-| `workflow.workers.http.orphan-retention` | `P7D` | A queued task older than this, in engine (business) time, is purged (its step moved on without a cancellation). Leases are wall-clock time: skipping time in a test does not expire them. |
+| `workflow.workers.http.orphan-retention` | `P7D` | A task that has been in the queue longer than this, in engine (business) time, is checked by the maintenance pass and purged **if it is an orphan**: its step execution has finished, or is gone with its process, and no cancellation reached the queue. A task whose step still waits for it is never purged for its age — not one nobody has served yet, nor one a worker holds and keeps alive with heartbeats. Leases are wall-clock time: skipping time in a test does not expire them. |
 
 With `workflow.persistence=jpa` the queue is the `http_task` table (migration `V50`), shared by every node; in memory mode it is in the heap.
 

@@ -84,8 +84,9 @@ public class HttpWorkersProperties {
     private Duration maintenanceInterval = Duration.ofSeconds(30);
 
     /**
-     * How long a queued task may sit before it is considered orphaned (its step moved on without a
-     * cancellation) and purged. Leased tasks are purged too: no worker holds one this long.
+     * How long a task may sit in the queue before the maintenance pass checks whether it is an orphan —
+     * its step finished, or went with its process, without a cancellation reaching the queue — and
+     * purges it if so. A task whose step still waits for it is never purged, however old, leased or not.
      */
     private Duration orphanRetention = Duration.ofDays(7);
 

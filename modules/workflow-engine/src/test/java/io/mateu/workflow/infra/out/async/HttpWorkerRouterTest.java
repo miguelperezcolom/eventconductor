@@ -54,6 +54,21 @@ class HttpWorkerRouterTest {
     }
 
     @Test
+    void aCancellationOfAnEarlierDispatchDoesNotDropTheRetryThatIsQueued() {
+        var router = new HttpWorkerRouter(new HttpTaskRouting(List.of("payments")), inbox);
+        // The step timed out and was retried: its second dispatch is queued ...
+        router.route(new TaskExecutionRequested("a", "p", "wd", "s", "", List.of(), 2), "payments");
+
+        // ... when the cancellation of the first one arrives (late, or delivered again).
+        assertThat(router.route(new TaskCancellationRequested("a", null, 1), "payments")).isTrue();
+        assertThat(queue.find("a").orElseThrow().attempt()).isEqualTo(2);
+
+        // The cancellation of that dispatch does take it.
+        assertThat(router.route(new TaskCancellationRequested("a", null, 2), "payments")).isTrue();
+        assertThat(queue.find("a")).isEmpty();
+    }
+
+    @Test
     void withoutARouterEverythingPassesThrough() {
         assertThat(HttpWorkerRouter.taken(null, task("a"), "payments")).isFalse();
         var none = new StaticListableBeanFactory().getBeanProvider(HttpWorkerRouter.class);

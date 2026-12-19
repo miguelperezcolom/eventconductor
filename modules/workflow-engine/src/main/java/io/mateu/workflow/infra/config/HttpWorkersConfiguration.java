@@ -86,10 +86,16 @@ public class HttpWorkersConfiguration {
     @Bean(initMethod = "start", destroyMethod = "stop")
     HttpTaskMaintenance httpTaskMaintenance(HttpTaskQueue queue, HttpTaskService service, HttpTaskSignal signal,
                                             HttpWorkerMetrics metrics, HttpWorkersProperties properties,
-                                            org.springframework.core.env.Environment environment) {
+                                            org.springframework.core.env.Environment environment,
+                                            ObjectProvider<io.mateu.workflow.application.out.StepExecutionRepository> stepExecutions) {
+        // An old task is an orphan only if its step no longer waits for it: finished, or gone with its
+        // process. Without the step executions to ask, no task is removed for its age.
+        var steps = stepExecutions.getIfAvailable();
+        java.util.function.Predicate<io.mateu.workflow.application.httpworkers.HttpTask> orphan = steps == null ? null
+                : task -> steps.findById(task.id()).map(step -> step.getStatus().isTerminal()).orElse(true);
         return new HttpTaskMaintenance(queue, service, signal, metrics, properties.getMaintenanceInterval(),
                 properties.getOrphanRetention(),
-                environment.getProperty(SchedulerPass.BACKGROUND_PROPERTY, Boolean.class, true));
+                environment.getProperty(SchedulerPass.BACKGROUND_PROPERTY, Boolean.class, true), orphan);
     }
 
     @Bean
