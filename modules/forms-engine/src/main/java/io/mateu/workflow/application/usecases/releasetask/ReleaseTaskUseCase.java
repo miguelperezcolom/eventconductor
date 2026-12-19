@@ -31,8 +31,12 @@ public class ReleaseTaskUseCase {
         if (!TaskVisibility.canRelease(task, caller)) {
             throw new TaskActionRefusedException("Task " + taskId + " cannot be released by " + caller.subject(), false);
         }
-        var released = task.withUserId(null).withStatus(FormExecutionStatus.PENDING);
-        formExecutionRepository.save(released);
+        // On the task as it is stored now: one completed, cancelled or handed to somebody else since it was
+        // read is not put back.
+        var released = formExecutionRepository.update(taskId, current -> TaskVisibility.canRelease(current, caller)
+                        ? current.withUserId(null).withStatus(FormExecutionStatus.PENDING) : null)
+                .orElseThrow(() -> new TaskActionRefusedException(
+                        "Task " + taskId + " cannot be released by " + caller.subject(), false));
         taskTimeline.log(released.stepExecutionId(), "form " + released.formId() + " released by " + caller.subject());
         humanTaskEvents.changed(released, HumanTaskChanged.RELEASED);
         return released;

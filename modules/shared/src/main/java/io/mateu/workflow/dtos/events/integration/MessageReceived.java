@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.Variable;
+import io.mateu.workflow.security.AuthorizationContext;
 
 import java.util.List;
 
@@ -20,10 +21,16 @@ import java.util.List;
  *               records the event's receipt only once a waiting step actually takes the message,
  *               so a redelivery of an event that arrived before the step was waiting is not
  *               mistaken for a duplicate, and a redelivery of one already taken is.
+ * @param sender who sent the message through one of the engine's doors (the REST API, the MCP tool), stamped by
+ *               the door when namespace isolation is on: the message then completes only waits of processes in
+ *               a namespace the sender is granted. Null for a message nobody is judged for — the engine's own
+ *               (a {@code SEND_MESSAGE} step, a domain event) and, as before, one produced straight to the topic.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MessageReceived(String messageName, String correlationKey, List<Variable> variables,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) EventOrigin origin) implements DomainEvent {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) EventOrigin origin,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) AuthorizationContext sender)
+        implements DomainEvent {
 
     @JsonCreator
     public MessageReceived {
@@ -31,7 +38,17 @@ public record MessageReceived(String messageName, String correlationKey, List<Va
 
     /** A message sent as such — not made from a domain event. */
     public MessageReceived(String messageName, String correlationKey, List<Variable> variables) {
-        this(messageName, correlationKey, variables, null);
+        this(messageName, correlationKey, variables, null, null);
+    }
+
+    /** The shape before senders: a message nobody is judged for. */
+    public MessageReceived(String messageName, String correlationKey, List<Variable> variables, EventOrigin origin) {
+        this(messageName, correlationKey, variables, origin, null);
+    }
+
+    /** This message, sent by {@code sender} (null: nobody is judged). */
+    public MessageReceived withSender(AuthorizationContext sender) {
+        return new MessageReceived(messageName, correlationKey, variables, origin, sender);
     }
 
     /**

@@ -45,7 +45,8 @@ public class CompensationService {
          * The compensation of a step already ran (or was cancelled before it ever started, the
          * rollback having found nothing of that step to undo), and a run of the step it did not cover
          * has completed since — a forEach iteration, or a step on a parallel branch, that the engine
-         * had cancelled and whose work won the race. Run it again, as a new pass of
+         * had cancelled and whose work won the race. Or the compensation is shared by several steps and
+         * has undone another of them: it has this one's runs still to undo. Run it again, as a new pass of
          * {@link Decision#next()}, over just {@link Decision#units()}.
          */
         RUN_AGAIN
@@ -57,19 +58,30 @@ public class CompensationService {
      *              an ordinary step (then {@code next} runs once, as it always did), one per completed
      *              iteration of a forEach or per completed pass of a loop (then {@code next} runs once
      *              per unit, see {@link #isMultiUnit()})
+     * @param shared whether {@code next} is the compensation of several steps: it then runs once per
+     *              step it undoes, a pass each, every pass seeing the run it undoes
      */
-    public record Decision(Outcome outcome, StepExecution next, List<StepExecution> units) {
+    public record Decision(Outcome outcome, StepExecution next, List<StepExecution> units, boolean shared) {
+        public Decision(Outcome outcome, StepExecution next, List<StepExecution> units) {
+            this(outcome, next, units, false);
+        }
+
         public Decision(Outcome outcome, StepExecution next) {
-            this(outcome, next, List.of());
+            this(outcome, next, List.of(), false);
         }
 
         static Decision of(Outcome outcome) {
-            return new Decision(outcome, null, List.of());
+            return new Decision(outcome, null, List.of(), false);
         }
 
-        /** Whether the compensation must run once per unit rather than once. */
+        /**
+         * Whether the compensation must run once per unit rather than once: there are several units, or
+         * they are forEach iterations, or the compensation is {@code shared} — several steps name it, so
+         * each run must record whose work it undoes (a single run records nothing, and would be taken as
+         * having undone every step that names it).
+         */
         public boolean isMultiUnit() {
-            return units.size() > 1 || units.stream().anyMatch(StepExecution::isIteration);
+            return shared || units.size() > 1 || units.stream().anyMatch(StepExecution::isIteration);
         }
     }
 
@@ -143,6 +155,21 @@ public class CompensationService {
                 .sorted(REVERSE_EXECUTION_ORDER)
                 .toList();
 
+        // A compensation several steps name: it undoes each of them in a run of its own (see Decision).
+        var namedBy = new HashMap<String, Integer>();
+        for (var execution : current) {
+            try {
+                var step = step(execution);
+                if (step.compensable() && step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
+                    namedBy.merge(step.compensationStepId(), 1, Integer::sum);
+                }
+            } catch (RuntimeException e) {
+                // A step that cannot be read names nothing.
+            }
+        }
+        var sharedCompensations = namedBy.entrySet().stream().filter(entry -> entry.getValue() > 1)
+                .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet());
+
         if (toCompensate.isEmpty()) {
             // Failed, but no compensable step ran: a plain error, not a rollback — unless the rollback
             // was asked for from outside, which is over as soon as there is nothing to undo.
@@ -175,7 +202,10 @@ public class CompensationService {
                                 : new Decision(Outcome.RUN_AGAIN, compensation, notUndone);
                     }
                 }
-                case CREATED -> { return new Decision(Outcome.RUN, compensation, compensable.units()); }
+                case CREATED -> {
+                    return new Decision(Outcome.RUN, compensation, compensable.units(),
+                            sharedCompensations.contains(compensable.step().compensationStepId()));
+                }
                 // AWAITING_RETRY is a compensation waiting out its own backoff before retrying —
                 // still in flight, so wait for it, exactly like PENDING/RUNNING.
                 case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK -> { return Decision.of(Outcome.WAITING); }
@@ -183,8 +213,12 @@ public class CompensationService {
                     // Cancelled without ever starting: the rollback ended finding nothing of this
                     // step to undo, and cancelled it with the other steps that never ran. A late
                     // iteration has given it something now.
+                    // Only that: a unit that had completed before the compensation was cancelled was
+                    // there to undo, and an operator's cancel stopped the rollback short of it.
                     var notUndone = compensation.getStartedAt() == null
-                            ? notYetUndone(compensable, executions) : List.<StepExecution>of();
+                            ? notYetUndone(compensable, executions).stream()
+                                    .filter(unit -> !completedBefore(unit, compensation)).toList()
+                            : List.<StepExecution>of();
                     if (notUndone.isEmpty()) {
                         return Decision.of(Outcome.FAILED);
                     }
@@ -244,6 +278,11 @@ public class CompensationService {
         return units.stream()
                 .filter(unit -> runs.stream().noneMatch(run -> covers(run, unit)))
                 .toList();
+    }
+
+    private static boolean completedBefore(StepExecution unit, StepExecution cancelled) {
+        return unit.getFinishedAt() != null && cancelled.getFinishedAt() != null
+                && unit.getFinishedAt().isBefore(cancelled.getFinishedAt());
     }
 
     private static boolean covers(StepExecution run, StepExecution unit) {

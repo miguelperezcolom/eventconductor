@@ -36,7 +36,7 @@ final class GrpcDelivery {
             return new io.mateu.workflow.worker.remote.grpc.GrpcStreamTransport(
                     new io.mateu.workflow.worker.remote.grpc.GrpcStreamTransport.Config(grpc.getTarget(), grpc.isTls(),
                             properties.getApiKey(), properties.getHeaders(), workerId, properties.getConcurrency(),
-                            properties.getConnectTimeout(), properties.getRequestTimeout()));
+                            properties.getConnectTimeout(), properties.getRequestTimeout(), grpc.maxMessageBytes()));
         }
     }
 }

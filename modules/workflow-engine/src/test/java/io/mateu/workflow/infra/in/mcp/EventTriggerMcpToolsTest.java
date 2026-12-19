@@ -196,6 +196,6 @@ class EventTriggerMcpToolsTest {
     void theReceivedEventsDefaultTo50() {
         var service = mock(EventTriggerService.class);
         new EventTriggerMcpTools(service, mock(InboundEventService.class)).listReceivedEvents(null, null, null);
-        verify(service).received(50, null, null);
+        verify(service).received(50, null, null, null);
     }
 }

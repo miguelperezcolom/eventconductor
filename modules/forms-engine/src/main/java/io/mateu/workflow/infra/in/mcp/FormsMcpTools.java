@@ -93,10 +93,15 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
                 .toList();
     }
 
-    @Tool(description = "List all form executions (pending user tasks) with their status and assignment")
+    @Tool(description = "List the form executions (user tasks, whatever their status) the current user may see, "
+            + "with their status and assignment")
     public List<FormExecutionSummary> listFormExecutions() {
         log.info("Listing form executions");
+        // The caller's, by the inbox's rule (what the task names, what its form requires) — as searchTasks,
+        // the REST API and the pages answer. A task admin sees them all.
+        var caller = taskCallers.current();
         return formExecutionRepository.findAll().stream()
+                .filter(fe -> taskInbox.sees(fe, caller))
                 .map(fe -> new FormExecutionSummary(
                         fe.id(), fe.formId(), fe.processId(),
                         fe.stepExecutionId(), fe.status().name(),
@@ -122,10 +127,13 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
         return sb.toString();
     }
 
-    @Tool(description = "Get full details of a form execution including variable values")
+    @Tool(description = "Get full details of a form execution the current user may see, including variable values")
     public FormExecutionDetail getFormExecution(String id) {
         log.info("Getting form execution " + id);
+        // One the caller may not see is one that does not exist, as the REST API answers 404 for both.
+        var caller = taskCallers.current();
         var fe = formExecutionRepository.findById(id)
+                .filter(task -> taskInbox.sees(task, caller))
                 .orElseThrow(() -> new IllegalArgumentException("FormExecution not found: " + id));
         var vars = fe.variables() != null
                 ? fe.variables().stream().map(v -> v.name() + "=" + v.value()).toList()

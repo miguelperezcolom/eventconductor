@@ -4,6 +4,7 @@ import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.StepGroup;
+import io.mateu.workflow.domain.aggregates.Variable;
 
 import java.util.Comparator;
 import java.util.HashMap;
@@ -36,6 +37,37 @@ public final class StepGroups {
     /** The variable, kept on the process, holding when a group with a timeout started (ISO local date-time). */
     public static String startedAtVariable(String groupId) {
         return "__group." + groupId + ".startedAt";
+    }
+
+    /** Whether the name is a group's clock ({@link #startedAtVariable}) — the one engine variable kept on the process. */
+    public static boolean isStartedAtVariable(String name) {
+        return name != null && name.startsWith("__group.") && name.endsWith(".startedAt");
+    }
+
+    /**
+     * {@code variables} with every group's start moved forward by {@code pause}: a paused process freezes
+     * its groups' timeouts like every other clock, so on resume the start a group's deadline is counted
+     * from moves by the time the process spent paused. The same list when it holds no group start.
+     */
+    public static List<Variable> shiftedBy(java.time.Duration pause, List<Variable> variables) {
+        if (variables == null || variables.stream().noneMatch(StepGroups::isAGroupStart)) {
+            return variables;
+        }
+        return variables.stream().map(variable -> {
+            if (!isAGroupStart(variable)) {
+                return variable;
+            }
+            try {
+                return new Variable(variable.name(), java.time.LocalDateTime.parse(variable.value().trim()).plus(pause).toString());
+            } catch (RuntimeException e) {
+                return variable;
+            }
+        }).collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
+    }
+
+    private static boolean isAGroupStart(Variable variable) {
+        return variable.name() != null && variable.value() != null
+                && variable.name().startsWith("__group.") && variable.name().endsWith(".startedAt");
     }
 
     /** The execution variable marking a TIMEOUT that the group's deadline, not the step's own limit, caused. */

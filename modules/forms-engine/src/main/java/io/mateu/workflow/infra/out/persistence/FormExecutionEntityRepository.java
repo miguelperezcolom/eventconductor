@@ -96,6 +96,25 @@ public interface FormExecutionEntityRepository extends JpaRepository<FormExecuti
     List<FormExecutionEntity> findByStepExecutionId(String stepExecutionId);
 
     /**
+     * The task's row, locked until the transaction ends ({@code SELECT … FOR UPDATE}): what makes a
+     * read-then-write of a task one step ({@code FormExecutionDBRepository#update}). A claim — a single
+     * UPDATE of the same row — waits for it too.
+     */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT f FROM FormExecutionEntity f WHERE f.id = :id")
+    java.util.Optional<FormExecutionEntity> findByIdForUpdate(@Param("id") String id);
+
+    /**
+     * Replaces the task's row with what {@code change} makes of it — null leaves it alone — in one
+     * transaction, the row locked from the read to the write. No version column to migrate: of two
+     * writers, the second waits and decides on what the first wrote.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    default void updateLocked(String id, java.util.function.UnaryOperator<FormExecutionEntity> change) {
+        findByIdForUpdate(id).map(change).ifPresent(this::save);
+    }
+
+    /**
      * Gives one open task nobody holds to {@code userId}, in one statement: the guard is the claim,
      * so two people claiming the same task at once cannot both get it.
      */

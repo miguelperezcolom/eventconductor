@@ -143,6 +143,9 @@ class OracleReadStoresTest {
 
         assertThat(store.search("ORDER-2", false, 0, 10).orElseThrow().content())
                 .extracting(ProcessIndexRow::processId).containsExactly("p2");
+        // Text, not a LIKE pattern: neither wildcard matches the keys that merely have a character there.
+        assertThat(store.search("order_2", false, 0, 10).orElseThrow().content()).isEmpty();
+        assertThat(store.search("%", false, 0, 10).orElseThrow().content()).isEmpty();
         assertThat(store.search(null, true, 0, 10).orElseThrow().content())
                 .extracting(ProcessIndexRow::processId).containsExactly("p3");
         assertThat(store.findByBusinessKey("order-1").orElseThrow().processId()).isEqualTo("p1");

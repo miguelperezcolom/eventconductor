@@ -17,7 +17,14 @@ final class Names {
             "interface", "long", "native", "new", "package", "private", "protected", "public",
             "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this",
             "throw", "throws", "transient", "try", "void", "volatile", "while", "true", "false",
-            "null", "var", "record", "yield");
+            "null", "var", "record", "yield", "_");
+
+    /**
+     * Names a record component may not have: its accessor would clash with a method of
+     * {@code Object} (JLS §8.10.1).
+     */
+    private static final Set<String> NOT_A_COMPONENT = Set.of(
+            "clone", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait");
 
     private Names() {
     }
@@ -64,9 +71,15 @@ final class Names {
     /**
      * A legal identifier for a record component, keeping an already-legal name as-is so binding by
      * name needs no {@code @JsonProperty}. Returns the same string when the attribute name is
-     * already a fine Java field name.
+     * already a fine Java field name. A name Java reserves for something else ({@code notify},
+     * {@code wait}, {@code hashCode}…: a record component may not be called like a method of
+     * {@code Object}) gets a trailing underscore, and binds by {@code @JsonProperty} like any other
+     * renamed attribute.
      */
     static String fieldIdentifier(String attributeName) {
+        if (NOT_A_COMPONENT.contains(attributeName)) {
+            return attributeName + "_";
+        }
         if (isLegalIdentifier(attributeName)) {
             return attributeName;
         }
@@ -81,8 +94,21 @@ final class Names {
                 upperNext = out.length() > 0;
             }
         }
-        return legal(out.toString(), "value").transform(s ->
+        var field = legal(out.toString(), "value").transform(s ->
                 Character.toLowerCase(s.charAt(0)) + s.substring(1));
+        // Lower-casing the first letter can land on a reserved word again (Class -> class).
+        return RESERVED.contains(field) || NOT_A_COMPONENT.contains(field) ? field + "_" : field;
+    }
+
+    /**
+     * Free text (a description, an id) made safe inside a Java comment: it cannot close the comment
+     * ({@code *}{@code /}), and a backslash cannot start a Unicode escape — which the compiler
+     * translates everywhere, comments included, so a Windows path under a users folder alone would
+     * not compile. Line breaks become spaces: the generated comments are one-liners.
+     */
+    static String comment(String text) {
+        return text.replace("\\", "&#92;").replace("*/", "*&#47;")
+                .replaceAll("[\\r\\n]+", " ");
     }
 
     static boolean isLegalIdentifier(String s) {

@@ -6,6 +6,11 @@ public class HttpTaskException extends RuntimeException {
     public enum Reason {
         /** 400: the request is malformed. */
         INVALID,
+        /**
+         * 422: the task's final answer carries more than the engine accepts (an output over the input limits). It
+         * will never be accepted, so the engine failed the task with that reason: do not send it again.
+         */
+        REJECTED,
         /** 404: the task is gone — answered already, cancelled and dropped, or never queued. */
         NOT_FOUND,
         /** 409: the reply is for a dispatch the engine has since replaced (the step ran again). */

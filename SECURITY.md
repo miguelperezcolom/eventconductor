@@ -55,10 +55,24 @@ browser. The behaviour that follows from that is pinned by an adversarial test s
 test by test in [TESTING.md §8](TESTING.md) and run in CI on every change:
 
 - **Expression sandbox** — every JEXL expression (step guards, link conditions, correlation
-  expressions, rule expressions) runs under `JexlPermissions.RESTRICTED` with loops, lambdas,
-  instantiation and global assignment denied, and behind a length and nesting ceiling. Reflection
-  reaches nothing, an expression cannot spin an orchestration thread, and an oversized one fails as
-  an ordinary exception rather than unwinding the thread that was evaluating it.
+  expressions, templates, trigger filters, rule expressions) runs under `JexlPermissions.RESTRICTED`
+  with loops, instantiation and assignment denied, lambdas allowed only as arguments of the function
+  library, interpolated strings refused, and behind a length and nesting ceiling. Reflection reaches
+  nothing, and an oversized expression fails as an ordinary exception rather than unwinding the
+  thread that was evaluating it.
+- **Expression cost** — what one evaluation may do is bounded, not assumed: a work budget of
+  1,000,000 steps (one per item a library function reads — a range is charged for its size before
+  anything is read — and one per lambda call, nested calls against the same budget), 16,777,216
+  characters of text produced, and 2 seconds of CPU time
+  (`eventconductor.expression.max-steps`, `.max-text`, `.max-millis`). The methods an expression may
+  call on text, numbers, lists and maps are an allowlist; the ones that take a pattern (`matches`,
+  `replaceAll`, `replaceFirst`, `split`) run on the same linear-time engine as `=~`, and the ones that
+  allocate or compute without bound (`format`, `indent`, `pow`, a list's `addAll`, …) are refused. An
+  expression that spends its budget fails closed like one that does not parse. What is *not* bounded
+  is how many expressions a definition contains.
+- **Outbound addresses** — a value interpolated into the `path` or `url` of an HTTP call is
+  percent-encoded as one segment, so a variable cannot redirect a request made with a connection's
+  credential; the worker refuses a path that leaves the connection's base URL.
 - **Definitions** — graph invariants (duplicate ids, dangling references, cycles, unreachable
   steps), the document validated as written so a misspelled key cannot be silently ignored, and a
   runtime cap on how deeply PROCESS steps may nest, so two workflows that start each other cannot

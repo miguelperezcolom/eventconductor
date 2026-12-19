@@ -1,6 +1,7 @@
 package io.mateu.workflow.codegen;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -63,7 +64,7 @@ class TaskSourceGeneratorTest {
                         + "io.mateu.workflow.worker.api.TaskHandler<ConfirmBookingV1Input, ConfirmBookingV1Output>")
                 .contains("final class SoldOut extends io.mateu.workflow.worker.api.TaskFailure")
                 .contains("public SoldOut() { super(\"SOLD_OUT\"); }")
-                .contains("public SoldOut(String reason) { super(\"SOLD_OUT\", reason); }")
+                .contains("public SoldOut(java.lang.String reason) { super(\"SOLD_OUT\", reason); }")
                 .contains("final class AlreadyConfirmed extends io.mateu.workflow.worker.api.TaskFailure");
     }
 
@@ -175,5 +176,87 @@ class TaskSourceGeneratorTest {
                 .contains("java.lang.Boolean b")
                 .contains("java.time.LocalDate d")
                 .contains("java.time.LocalDateTime dt");
+    }
+
+    @Test
+    void attributes_java_cannot_name_a_record_component_after_are_renamed_and_bound_by_property() {
+        var input = generate("""
+            {"id": "send", "version": 1, "group": "g",
+             "input": {"notify": {"type": "boolean"}, "wait": {"type": "integer"}, "_": {"type": "string"}}}""")
+                .get("SendV1Input");
+
+        assertThat(input.source())
+                .contains("@com.fasterxml.jackson.annotation.JsonProperty(\"notify\") java.lang.Boolean notify_")
+                .contains("@com.fasterxml.jackson.annotation.JsonProperty(\"wait\") java.lang.Long wait_")
+                .contains("@com.fasterxml.jackson.annotation.JsonProperty(\"_\") java.lang.String value");
+    }
+
+    @Test
+    void free_text_cannot_end_a_comment_or_start_a_unicode_escape() {
+        var task = generate("""
+            {"id": "send", "version": 1, "group": "g",
+             "description": "Lists /inbox/*/ and C:\\\\users\\\\export.csv",
+             "errors": [{"code": "BAD", "description": "glob */ did not match"}]}""").get("SendV1Task");
+
+        assertThat(task.source())
+                .contains("Lists /inbox/*&#47; and C:&#92;users&#92;export.csv")
+                .contains("glob *&#47; did not match")
+                .doesNotContain("\\u");
+    }
+
+    @Test
+    void two_task_ids_that_become_one_java_name_fail_the_generation_naming_both() {
+        assertThatThrownBy(() -> generate("""
+            {"id": "confirm-booking", "version": 1, "group": "g"}""", """
+            {"id": "confirm_booking", "version": 1, "group": "g"}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("confirm-booking@1")
+                .hasMessageContaining("confirm_booking@1")
+                .hasMessageContaining("com.acme.tasks.g.ConfirmBookingV1Task");
+        // In different groups they are different types: fine.
+        assertThat(new TaskSourceGenerator("com.acme.tasks").generate(List.of(
+                contract("""
+                    {"id": "confirm-booking", "version": 1, "group": "a"}"""),
+                contract("""
+                    {"id": "confirm_booking", "version": 1, "group": "b"}"""))).javaFiles()).hasSize(4);
+    }
+
+    @Test
+    void the_same_contract_twice_and_two_groups_that_become_one_package_fail_too() {
+        assertThatThrownBy(() -> generate("""
+            {"id": "ping", "version": 1, "group": "g"}""", """
+            {"id": "ping", "version": 1, "group": "g"}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("ping@1 is declared twice");
+        assertThatThrownBy(() -> generate("""
+            {"id": "ping", "version": 1, "group": "Booking Ops"}""", """
+            {"id": "pong", "version": 1, "group": "booking-ops"}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("group 'Booking Ops'")
+                .hasMessageContaining("group 'booking-ops'");
+    }
+
+    @Test
+    void two_attributes_that_become_one_field_fail_the_generation_naming_both() {
+        assertThatThrownBy(() -> generate("""
+            {"id": "send", "version": 1, "group": "g",
+             "input": {"first-name": {"type": "string"}, "firstName": {"type": "string"}}}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("send@1")
+                .hasMessageContaining("'first-name' and 'firstName'")
+                .hasMessageContaining("Rename one");
+    }
+
+    @Test
+    void two_error_codes_that_become_one_class_fail_the_generation_naming_both() {
+        assertThatThrownBy(() -> generate("""
+            {"id": "send", "version": 1, "group": "g", "errors": [{"code": "SOLD_OUT"}, {"code": "SoldOut"}]}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'SOLD_OUT' and 'SoldOut'")
+                .hasMessageContaining("SendV1Task.SoldOut");
+        assertThatThrownBy(() -> generate("""
+            {"id": "send", "version": 1, "group": "g", "errors": [{"code": "SendV1Task"}]}"""))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Rename the error code");
     }
 }

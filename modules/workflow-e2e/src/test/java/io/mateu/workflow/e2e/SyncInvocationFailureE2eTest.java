@@ -159,7 +159,7 @@ class SyncInvocationFailureE2eTest extends AbstractE2eTest {
         assertThat(refused.getResponse().getStatus()).isEqualTo(409);
         assertThat(refused.getResponse().getHeader("Retry-After")).isNotNull();
         assertThat(processRepository.findByBusinessKey("sync-lock-refused")).isEmpty();
-        assertThat(service.findByKey("sync-lock-fail", "f-lock-2")).as("the key stays free for the retry").isEmpty();
+        assertThat(service.findByKey("sync-lock-fail", "f-lock-2", null)).as("the key stays free for the retry").isEmpty();
 
         var otherKey = http.invoke("sync-lock-fail", "f-lock-3", "wait=0", request("sync-lock-other", "B-L2"));
         assertThat(otherKey.getResponse().getStatus()).as("a different booking is not blocked").isEqualTo(202);

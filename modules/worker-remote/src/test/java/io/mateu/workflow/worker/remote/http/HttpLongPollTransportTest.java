@@ -255,11 +255,18 @@ class HttpLongPollTransportTest {
         assertThatThrownBy(() -> transport.complete(task, List.of()))
                 .isInstanceOfSatisfying(RemoteTransportException.class, e -> {
                     assertThat(e.retryable()).isFalse();
+                    assertThat(e.invalid()).as("it is the reply that is refused: the worker fails the task").isTrue();
                     assertThat(e.getMessage()).endsWith("…");
                 });
+        for (var status : List.of(413, 422)) {
+            engine.overrides.put("complete", r -> Answer.of(status, "{\"reason\":\"REJECTED\"}"));
+            assertThatThrownBy(() -> transport.complete(task, List.of())).as("HTTP " + status)
+                    .isInstanceOfSatisfying(RemoteTransportException.class, e -> assertThat(e.invalid()).isTrue());
+        }
         engine.overrides.put("complete", r -> Answer.of(403, "<html>forbidden</html>"));
         assertThatThrownBy(() -> transport.complete(task, List.of()))
-                .hasMessageContaining("<html>forbidden</html>");
+                .hasMessageContaining("<html>forbidden</html>")
+                .isInstanceOfSatisfying(RemoteTransportException.class, e -> assertThat(e.invalid()).isFalse());
     }
 
     @Test

@@ -37,7 +37,8 @@ class RulesGitImportScanTest {
                     new io.mateu.workflow.application.services.RuleValidator(),
                     mock(io.mateu.workflow.application.out.RuleRepository.class),
                     mock(io.mateu.workflow.application.out.RuleCatalogMetrics.class),
-                    new io.mateu.workflow.webhook.InMemoryImportedDefinitionsRegistry()));
+                    new io.mateu.workflow.webhook.InMemoryImportedDefinitionsRegistry(),
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class)));
 
     private static RuleGitImportProperties.GitRepository repo(String directory) {
         var repo = new RuleGitImportProperties.GitRepository();
@@ -107,7 +108,8 @@ class RulesGitImportScanTest {
                         new io.mateu.workflow.application.services.RuleValidator(),
                         mock(io.mateu.workflow.application.out.RuleRepository.class),
                         mock(io.mateu.workflow.application.out.RuleCatalogMetrics.class),
-                        new io.mateu.workflow.webhook.InMemoryImportedDefinitionsRegistry()));
+                        new io.mateu.workflow.webhook.InMemoryImportedDefinitionsRegistry(),
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class)));
 
         Files.createDirectories(repoDir.resolve("rules"));
         Files.writeString(repoDir.resolve("rules/wanted.json"), rule("wanted", "Wanted"));

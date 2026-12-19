@@ -158,7 +158,7 @@ public class EventTriggerForm {
         var trimmed = value.strip();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return io.mateu.workflow.json.WholeJson.read(trimmed);
             } catch (JsonProcessingException notJson) {
                 return value;
             }

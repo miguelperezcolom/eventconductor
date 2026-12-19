@@ -47,6 +47,18 @@ Or with an absolute URL:
 
 For a known API, a [connector](/guides/connectors/) writes the request for you: `http: { operation: slack/chat.postMessage, input: {...} }`.
 
+### Values in the path and the url
+
+A `${…}` in `path` or `url` is a **value**, and a value cannot change where the request goes: it is percent-encoded as one path segment (or one query value), so with `path: "/charges/${bookingId}"` a `bookingId` of `../admin/refunds?confirm=true` asks for the charge named `..%2Fadmin%2Frefunds%3Fconfirm%3Dtrue` — a 404 — and not for another resource under the connection's credential. The text you write around the expressions is yours and is sent as written, a literal `?lang=en` included. Letters, digits and `-._~` are left as they are, and so are `:` and `@` once the path has begun (ids such as `19:4a95f7d8@thread.tacv2` are made of them and they separate nothing there); everything else is encoded.
+
+- A value that is exactly `.` or `..` fails the step: no encoding makes a dot segment a name.
+- An expression that calls `urlEncode` is you doing the encoding, and is used as written rather than encoded twice: `/values/${urlEncode(range)}:append`, `/${urlEncode(base) + '/' + urlEncode(table)}`.
+- The expression an absolute `url` **begins with** is the address itself and is used as written — `url: "${callbackUrl}"`, `url: "${pmsBaseUrl}/bookings/${bookingId}"` (there, `bookingId` is still encoded). It is subject to the host rules below like any absolute URL. This is also how to call an address another system handed you whole (a `next` link, a callback URL).
+- Query parameters belong in `query:`, where each value is encoded for you.
+- Whatever reaches it, the worker refuses (`HTTP_REQUEST`, not retried) a request on a connection whose path has a `.` or `..` segment — `%2e%2e` included — or does not stay under the connection's base URL.
+
+Connector operations and polling triggers render their `path` and `url` the same way.
+
 ## How it runs
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:
@@ -58,6 +70,7 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 
 - A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name.
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
+- A request that cannot be built — a header whose value contains a line break (a variable interpolated into it, typically), a header name that is not a token or that the HTTP client sets itself (`Host`, `Content-Length`…), a method that is not one — fails with `HTTP_REQUEST` and is **never retried**, whatever `retryOn` says: it would be refused the same way every time. The reason names the header, not its value.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.
 - **`errorWhen`** fails a response the status accepted — for the APIs that answer `200` with `{"ok": false}`. It is a JEXL over the same `{status, headers, body}`, and the failure (`HTTP_ERROR`) is final.
 - **Named `errors`** tell an API's own errors apart: checked in order on every response, before the status, the first whose `when` holds fails the step with **its name as the error code** — so the Errors tab, incidents and alerts say `channel_not_found`, not `HTTP_200`. It is retried only with `retryable: true`.

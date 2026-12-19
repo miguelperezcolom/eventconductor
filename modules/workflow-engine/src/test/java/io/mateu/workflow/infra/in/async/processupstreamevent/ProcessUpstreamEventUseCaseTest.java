@@ -3,7 +3,11 @@ package io.mateu.workflow.infra.in.async.processupstreamevent;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.ddd.DomainEventHandler;
 import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
+import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
+import io.mateu.workflow.dtos.events.integration.TaskStatus;
+import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
 import io.mateu.workflow.input.InputLimits;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
@@ -83,5 +88,80 @@ class ProcessUpstreamEventUseCaseTest {
 
         verify(handler, never()).handle(any());
         verify(handler, never()).canHandle(any());
+    }
+
+    /**
+     * The one refusal that is not only the caller's business. A worker's completion over the limits (a Kafka
+     * worker's, which nothing checks before the topic) used to be thrown like any other absurd event: parked
+     * on the dead-letter destination while its step waited for an answer that could never be accepted. The
+     * task is failed with the refusal as its reason instead.
+     */
+    @Test
+    void aWorkersCompletionOverTheLimitsFailsItsTaskInsteadOfBeingThrown() {
+        when(handler.canHandle(any())).thenReturn(true);
+        var completion = new TaskStatusChanged("se-1", TaskStatus.COMPLETED,
+                List.of(new Variable("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))), "p-1", false, 2);
+
+        useCase.handle(new ProcessUpstreamEventCommand(completion));
+
+        var handled = org.mockito.ArgumentCaptor.forClass(DomainEvent.class);
+        verify(handler, times(2)).handle(handled.capture());
+        var log = (TaskLogEmitted) handled.getAllValues().get(0);
+        assertThat(log.taskExecutionId()).isEqualTo("se-1");
+        assertThat(log.messageType()).isEqualTo(MessageType.Error);
+        assertThat(log.message()).startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").contains("variable 'blob'");
+        var failure = (TaskStatusChanged) handled.getAllValues().get(1);
+        assertThat(failure.status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(failure.nonRetryable()).isTrue();
+        assertThat(failure.attempt()).isEqualTo(2);
+        assertThat(failure.processId()).isEqualTo("p-1");
+        assertThat(failure.variables()).isEmpty();
+    }
+
+    /** A failure reported with too much keeps the worker's word on whether it may be retried. */
+    @Test
+    void aWorkersFailureOverTheLimitsStillFailsItsTaskAsRetryableAsItSaid() {
+        when(handler.canHandle(any())).thenReturn(true);
+        var failed = new TaskStatusChanged("se-1", TaskStatus.ERROR,
+                List.of(new Variable("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))), "p-1", false, 1);
+
+        useCase.handle(new ProcessUpstreamEventCommand(failed));
+
+        var handled = org.mockito.ArgumentCaptor.forClass(DomainEvent.class);
+        verify(handler, times(2)).handle(handled.capture());
+        assertThat(((TaskLogEmitted) handled.getAllValues().get(0)).message()).startsWith("WORKER_REPLY_REJECTED: ");
+        assertThat(((TaskStatusChanged) handled.getAllValues().get(1)).nonRetryable()).isFalse();
+    }
+
+    /** A report while the task runs is not its answer: refused as before, the task goes on. */
+    @Test
+    void aMidTaskReportOverTheLimitsIsStillThrown() {
+        var update = new TaskStatusChanged("se-1", TaskStatus.RUNNING,
+                List.of(new Variable("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))), "p-1", false, 1);
+
+        assertThatThrownBy(() -> useCase.handle(new ProcessUpstreamEventCommand(update)))
+                .isInstanceOf(InputLimits.InputRejectedException.class);
+        verify(handler, never()).handle(any());
+    }
+
+    /** When it is the task's own id that is refused there is no task to fail: thrown, as before. */
+    @Test
+    void aReplyWhoseIdentifiersAreRefusedIsStillThrown() {
+        var reply = new TaskStatusChanged("x".repeat(InputLimits.MAX_IDENTIFIER_LENGTH + 1), TaskStatus.COMPLETED,
+                List.of(), "p-1", false, 1);
+
+        assertThatThrownBy(() -> useCase.handle(new ProcessUpstreamEventCommand(reply)))
+                .isInstanceOf(InputLimits.InputRejectedException.class);
+        verify(handler, never()).handle(any());
+    }
+    /** The event is logged before its size is judged, so the line must not be as large as what it carries. */
+    @Test
+    void anEnormousEventIsNotAnEnormousLogLine() {
+        var line = ProcessUpstreamEventUseCase.abbreviated("x".repeat(InputLimits.MAX_VALUE_LENGTH + 1));
+
+        org.assertj.core.api.Assertions.assertThat(line)
+                .hasSizeLessThan(ProcessUpstreamEventUseCase.LOGGED_EVENT_LENGTH + 100)
+                .endsWith("(" + (InputLimits.MAX_VALUE_LENGTH + 1) + " characters)");
+        org.assertj.core.api.Assertions.assertThat(ProcessUpstreamEventUseCase.abbreviated("small")).isEqualTo("small");
     }
 }

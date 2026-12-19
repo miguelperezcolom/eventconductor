@@ -80,14 +80,14 @@ public class ScheduleRestController {
                                    @RequestParam(value = "workflowId", required = false) String workflowId,
                                    @RequestParam(value = "q", required = false) String searchText) {
         verifyApiKey(apiKey);
-        return scheduleService.list(workflowId, searchText);
+        return scheduleService.list(workflowId, searchText, callerContext());
     }
 
     @GetMapping("/{id}")
     public ScheduleView get(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                             @PathVariable("id") String id) {
         verifyApiKey(apiKey);
-        return scheduleService.get(id);
+        return scheduleService.get(id, callerContext());
     }
 
     @PostMapping
@@ -109,7 +109,7 @@ public class ScheduleRestController {
     public ResponseEntity<Void> delete(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                        @PathVariable("id") String id) {
         verifyApiKey(apiKey);
-        scheduleService.delete(id);
+        scheduleService.delete(id, callerContext());
         return ResponseEntity.noContent().build();
     }
 
@@ -117,14 +117,14 @@ public class ScheduleRestController {
     public ScheduleView pause(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                               @PathVariable("id") String id) {
         verifyApiKey(apiKey);
-        return scheduleService.pause(id, caller());
+        return scheduleService.pause(id, caller(), callerContext());
     }
 
     @PostMapping("/{id}/resume")
     public ScheduleView resume(@RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                @PathVariable("id") String id) {
         verifyApiKey(apiKey);
-        return scheduleService.resume(id);
+        return scheduleService.resume(id, callerContext());
     }
 
     /** 202: the start is requested, like an occurrence's — the process is created asynchronously. */
@@ -141,7 +141,7 @@ public class ScheduleRestController {
         verifyApiKey(apiKey);
         return ResponseEntity.ok()
                 .contentType(new MediaType("application", "yaml", StandardCharsets.UTF_8))
-                .body(scheduleService.exportYaml(id));
+                .body(scheduleService.exportYaml(id, callerContext()));
     }
 
     @ExceptionHandler(UnknownScheduleException.class)
@@ -168,7 +168,7 @@ public class ScheduleRestController {
         return new ScheduleDraft(id, body.workflowId(), body.cron(), body.zone(), body.variables());
     }
 
-    /** The caller as resolved at this request, for the flow-authorization check. */
+    /** The caller as resolved at this request: every call here is judged for them (namespace, flow authorization). */
     private io.mateu.workflow.security.AuthorizationContext callerContext() {
         var resolver = callerResolver.getIfAvailable();
         return resolver == null ? null : resolver.current();

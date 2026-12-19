@@ -122,4 +122,44 @@ class InputLimitsTest {
         assertThatCode(() -> InputLimits.checkVariables(variables, "a worker reply"))
                 .doesNotThrowAnyException();
     }
+
+    /**
+     * PostgreSQL stores no text with a NUL in it, and says so in the transaction that writes the row —
+     * for a start variable, one that runs long after the request was answered 201.
+     */
+    @Test
+    void aNulCharacterIsRefusedInAnIdentifierATextAVariableNameAndAVariableValue() {
+        assertThatThrownBy(() -> InputLimits.checkIdentifier("ord\u0000er", "businessKey"))
+                .isInstanceOf(InputRejectedException.class)
+                .hasMessageContaining("businessKey").hasMessageContaining("NUL");
+        assertThatThrownBy(() -> InputLimits.checkText("be\u0000cause", "an operation's reason"))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("NUL");
+        assertThatThrownBy(() -> InputLimits.checkVariables(List.of(new Variable("a\u0000b", "x")), "this process"))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("name");
+        assertThatThrownBy(() -> InputLimits.checkVariables(List.of(new Variable("note", "x\u0000y")), "this process"))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("'note'");
+        // Every other control character is text like any other.
+        assertThatCode(() -> InputLimits.checkVariables(
+                List.of(new Variable("bell", "\u0007\u001b[31m\r\n\u2028")), "this process"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void whatACallerNamesMustHaveAName() {
+        for (var name : new String[]{null, "", " ", "\t"}) {
+            assertThatThrownBy(() -> InputLimits.checkNames(List.of(new Variable(name, "x")), Variable::name,
+                    "A variable to set"))
+                    .as("name [%s]", name)
+                    .isInstanceOf(InputRejectedException.class).hasMessage("A variable to set needs a name.");
+        }
+        var withANull = new java.util.ArrayList<String>();
+        withANull.add(null);
+        assertThatThrownBy(() -> InputLimits.checkNames(withANull, name -> name, "A variable to remove"))
+                .isInstanceOf(InputRejectedException.class);
+        assertThatCode(() -> {
+            InputLimits.checkNames(null, Variable::name, "A variable");
+            InputLimits.checkNames(List.of(), Variable::name, "A variable");
+            InputLimits.checkNames(List.of(new Variable("amount", null)), Variable::name, "A variable");
+        }).doesNotThrowAnyException();
+    }
 }

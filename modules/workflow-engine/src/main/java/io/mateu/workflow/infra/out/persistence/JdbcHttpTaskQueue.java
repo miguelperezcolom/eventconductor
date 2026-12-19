@@ -133,21 +133,43 @@ public class JdbcHttpTaskQueue implements HttpTaskQueue {
     }
 
     @Override
-    public CancelOutcome cancel(String id, LocalDateTime now) {
-        var removed = jdbc.update("DELETE FROM http_task WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)",
-                id, Timestamp.valueOf(now));
+    public CancelOutcome cancel(String id, Integer attempt, LocalDateTime now) {
+        // A later dispatch than the cancelled one is not this cancellation's to take (COALESCE: a row or a
+        // cancellation that names no attempt matches, as before attempts were named).
+        int upTo = attempt == null ? Integer.MAX_VALUE : attempt;
+        var removed = jdbc.update("DELETE FROM http_task WHERE id = ? AND COALESCE(attempt, 0) <= ? "
+                        + "AND (lease_until IS NULL OR lease_until < ?)",
+                id, upTo, Timestamp.valueOf(now));
         if (removed > 0) {
             return CancelOutcome.REMOVED;
         }
-        var flagged = jdbc.update("UPDATE http_task SET cancelled = ? WHERE id = ?", true, id);
+        var flagged = jdbc.update("UPDATE http_task SET cancelled = ? WHERE id = ? AND COALESCE(attempt, 0) <= ?",
+                true, id, upTo);
         return flagged > 0 ? CancelOutcome.FLAGGED : CancelOutcome.ABSENT;
     }
 
     @Override
-    public int purge(LocalDateTime now, LocalDateTime orphansBefore) {
-        return jdbc.update("DELETE FROM http_task WHERE (cancelled = ? AND (lease_until IS NULL OR lease_until < ?)) "
-                        + "OR created_at < ?",
-                true, Timestamp.valueOf(now), Timestamp.valueOf(orphansBefore));
+    public int purge(LocalDateTime now) {
+        return jdbc.update("DELETE FROM http_task WHERE cancelled = ? AND (lease_until IS NULL OR lease_until < ?)",
+                true, Timestamp.valueOf(now));
+    }
+
+    @Override
+    public List<HttpTask> queuedBefore(LocalDateTime before, String afterId, int max) {
+        if (max <= 0) {
+            return List.of();
+        }
+        return jdbc.query(connection -> {
+            var statement = connection.prepareStatement("SELECT " + COLUMNS + " FROM http_task WHERE created_at < ? "
+                    + (afterId == null ? "" : "AND id > ? ") + "ORDER BY id");
+            statement.setTimestamp(1, Timestamp.valueOf(before));
+            if (afterId != null) {
+                statement.setString(2, afterId);
+            }
+            statement.setMaxRows(max);
+            statement.setFetchSize(max);
+            return statement;
+        }, ROW);
     }
 
     @Override

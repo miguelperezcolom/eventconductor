@@ -25,6 +25,27 @@ import static io.mateu.uidl.Humanizer.toUpperCaseFirst;
 public class StepExecutionsCrudAdapter {
 
     final StepExecutionRepository repository;
+
+    /** Who may read a process (namespace isolation, flow authorization); absent in hand-built instances: everyone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+
+    /**
+     * Whether the caller may read the process a step belongs to — asked only while a rule is on, so the page
+     * costs what it did otherwise. A step whose process is gone is nobody's to hide.
+     */
+    public boolean readable(String processId, io.mateu.workflow.security.AuthorizationContext caller) {
+        var access = processAccess == null ? null : processAccess.getIfAvailable();
+        var store = processes == null ? null : processes.getIfAvailable();
+        if (access == null || !access.enforcing() || store == null || processId == null) {
+            return true;
+        }
+        return store.findById(processId)
+                .map(process -> access.permits(process.getWorkflowDefinitionId(), caller)).orElse(true);
+    }
     final DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public ListingData<StepExecutionRow> search(String searchText, StepExecutionFilters filters, Pageable pageable, HttpRequest httpRequest) {
@@ -34,7 +55,11 @@ public class StepExecutionsCrudAdapter {
         // Filtering, ordering and paging all happen in the store. Doing them here meant loading
         // every step execution — the engine's largest table, step JSON and all — to paint ten rows.
         var found = repository.searchSummaries(searchText, onlyErrors, pageable.page(), pageable.size());
-        List<StepExecutionRow> page = found.content().stream().map(this::map).toList();
+        // The steps of processes the caller may not read are left out of the page it is shown (the store pages
+        // every step, so such a page comes short rather than the listing being narrowed in the query).
+        var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+        List<StepExecutionRow> page = found.content().stream()
+                .filter(summary -> readable(summary.processId(), caller)).map(this::map).toList();
         // The page served, not the page asked for — see SimpleProcessCrudAdapter.
         return new ListingData<>(new Page<>(
                 searchText, found.pageSize(), found.pageNumber(), found.totalElements(), page));
@@ -69,7 +94,9 @@ public class StepExecutionsCrudAdapter {
         return new CrudStore<StepExecutionRow>() {
             @Override
             public Optional<StepExecutionRow> findById(String id) {
-                return repository.findById(id).map(StepExecutionsCrudAdapter.this::map);
+                var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+                return repository.findById(id).filter(step -> readable(step.getProcessId(), caller))
+                        .map(StepExecutionsCrudAdapter.this::map);
             }
 
             @Override
@@ -79,7 +106,9 @@ public class StepExecutionsCrudAdapter {
 
             @Override
             public List<StepExecutionRow> findAll() {
-                return repository.findAll().stream().map(StepExecutionsCrudAdapter.this::map).toList();
+                var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+                return repository.findAll().stream().filter(step -> readable(step.getProcessId(), caller))
+                        .map(StepExecutionsCrudAdapter.this::map).toList();
             }
 
             @Override

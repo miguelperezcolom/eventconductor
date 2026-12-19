@@ -80,6 +80,22 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
     }
 
     /**
+     * {@code +}, with the text it makes charged to the evaluation's {@link ExpressionBudget}. Concatenation is
+     * the one operator that allocates in proportion to its operands, and inside a lambda it does so once per
+     * item: {@code map(1..1000000, x -> big + x)} is a million copies of a variable. A list or a map on either
+     * side is written out by {@code toString}, so it is weighed first — a list of a million references to one
+     * string is small until then.
+     */
+    @Override
+    public Object add(Object left, Object right) {
+        if (left instanceof CharSequence || right instanceof CharSequence) {
+            ExpressionBudget.weighed(left);
+            ExpressionBudget.weighed(right);
+        }
+        return ExpressionBudget.produced(super.add(left, right));
+    }
+
+    /**
      * The operator behind {@code =~} and {@code !~}.
      *
      * <p>JEXL calls this with the operands swapped from how they are written: {@code left =~ right}
@@ -105,7 +121,10 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
 
     private Boolean matches(String pattern, Object value) {
         try {
-            return Pattern.compile(pattern).matcher(value.toString()).matches();
+            var text = value.toString();
+            // Linear in the text, but still work: inside a lambda it is done once per item.
+            ExpressionBudget.text(text.length());
+            return Pattern.compile(pattern).matcher(text).matches();
         } catch (PatternSyntaxException e) {
             throw new UnsupportedRegexException(pattern, e);
         }
@@ -158,6 +177,42 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
             case NOT, AND, OR, EQ, EQSTRICT, LT, LTE, GT, GTE, CONDITION, EMPTY, SIZE -> false;
             default -> super.isStrict(operator);
         };
+    }
+
+    /**
+     * What a string has to look like to be read as a number when the other operand is one: decimal notation,
+     * with an optional sign, fraction and exponent.
+     *
+     * <p>JEXL reads such a string with {@code Double.parseDouble}, which is Java's own literal syntax and so
+     * also takes the float suffixes ({@code 12D}, {@code 12F}), hexadecimal floats, {@code NaN} and
+     * {@code Infinity}. A seat called {@code 12D} then equalled 12, and equalled seat {@code 12F}. None of
+     * those is a number anybody wrote as one: here they are text, exactly as {@code VIP} is.
+     */
+    private static final java.util.regex.Pattern DECIMAL_NOTATION =
+            java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+
+    private static void requireDecimalNotation(Object val) {
+        if (val instanceof String text && !text.isEmpty() && !DECIMAL_NOTATION.matcher(text.trim()).matches()) {
+            throw new CoercionException("Not a number: (" + text + ")");
+        }
+    }
+
+    @Override
+    public double toDouble(Object val) {
+        requireDecimalNotation(val);
+        return super.toDouble(val);
+    }
+
+    @Override
+    public long toLong(Object val) {
+        requireDecimalNotation(val);
+        return super.toLong(val);
+    }
+
+    @Override
+    public int toInteger(Object val) {
+        requireDecimalNotation(val);
+        return super.toInteger(val);
     }
 
     public static class UnsupportedRegexException extends RuntimeException {

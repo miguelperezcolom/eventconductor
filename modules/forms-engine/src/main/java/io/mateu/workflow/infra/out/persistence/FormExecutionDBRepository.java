@@ -105,6 +105,11 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
 
     @Override
     public String save(FormExecution execution) {
+        formExecutionEntityRepository.save(entity(execution));
+        return execution.id();
+    }
+
+    private FormExecutionEntity entity(FormExecution execution) {
         var entity = new FormExecutionEntity(
                 execution.id(),
                 execution.formId(),
@@ -128,8 +133,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         entity.setEscalatedAt(execution.escalatedAt());
         entity.setRestricted(execution.restricted());
         entity.setNamespace(execution.namespace());
-        formExecutionEntityRepository.save(entity);
-        return execution.id();
+        return entity;
     }
 
     @Override
@@ -147,6 +151,20 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         return formExecutionEntityRepository.findByStepExecutionId(stepExecutionId).stream()
                 .map(this::map)
                 .toList();
+    }
+
+    /**
+     * In one transaction, on the row locked ({@code FormExecutionEntityRepository#updateLocked}): the task a
+     * transition decides on is the task it writes over.
+     */
+    @Override
+    public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
+        var written = new FormExecution[1];
+        formExecutionEntityRepository.updateLocked(taskId, stored -> {
+            written[0] = change.apply(map(stored));
+            return written[0] == null ? null : entity(written[0]);
+        });
+        return Optional.ofNullable(written[0]);
     }
 
     @Override

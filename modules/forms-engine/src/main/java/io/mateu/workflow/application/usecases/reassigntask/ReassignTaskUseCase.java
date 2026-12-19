@@ -40,12 +40,15 @@ public class ReassignTaskUseCase {
         var users = candidateUsers == null ? List.<String>of() : candidateUsers.stream()
                 .filter(user -> user != null && !user.isBlank()).map(String::trim).distinct().toList();
         var groups = CreateTaskUseCase.groups(candidateGroups);
-        var reassigned = task.withUserId(holder)
-                .withStatus(holder == null ? FormExecutionStatus.PENDING : FormExecutionStatus.ASSIGNED)
-                .withCandidateUsers(users)
-                .withCandidateGroups(groups)
-                .withRestricted(holder != null || !users.isEmpty() || !groups.isEmpty());
-        formExecutionRepository.save(reassigned);
+        // On the task as it is stored now: one completed or cancelled since it was read is not reopened.
+        var reassigned = formExecutionRepository.update(taskId, current -> !TaskVisibility.canReassign(current, caller)
+                        ? null : current.withUserId(holder)
+                        .withStatus(holder == null ? FormExecutionStatus.PENDING : FormExecutionStatus.ASSIGNED)
+                        .withCandidateUsers(users)
+                        .withCandidateGroups(groups)
+                        .withRestricted(holder != null || !users.isEmpty() || !groups.isEmpty()))
+                .orElseThrow(() -> new TaskActionRefusedException(
+                        "Only a task admin reassigns a task, and only an open one", false));
         taskTimeline.log(reassigned.stepExecutionId(), "form " + reassigned.formId() + " reassigned by "
                 + caller.subject() + (holder == null ? "" : " to " + holder)
                 + (users.isEmpty() ? "" : ", candidate users " + users)

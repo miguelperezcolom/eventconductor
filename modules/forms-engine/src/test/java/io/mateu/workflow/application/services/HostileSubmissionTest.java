@@ -235,4 +235,46 @@ class HostileSubmissionTest {
         assertThatThrownBy(() -> accepted(form(component("level", true, FieldDataType.string, false, options)),
                 new Value("level", "root"))).isInstanceOf(InvalidSubmissionException.class);
     }
+
+    /**
+     * And so is every other answer: an input field's value is posted like a component's, by whoever
+     * holds the task, and becomes a process variable. A select offering APPROVE and REJECT accepts
+     * those two; an integer is a whole number; a date is a date.
+     */
+    @Test
+    void anInputFieldsValueMustMatchItsTypeAndOptionsToo() {
+        var decision = new Field("decision", "Decision", FieldDataType.string, FieldStereotype.select, true, null,
+                List.of(new FieldOption("APPROVE", "Approve"), new FieldOption("REJECT", "Reject")));
+        var amount = new Field("amount", "Amount", FieldDataType.integer, FieldStereotype.regular, false, null);
+        var when = new Field("when", "When", FieldDataType.date, FieldStereotype.regular, false, null);
+        var at = new Field("at", "At", FieldDataType.dateTime, FieldStereotype.regular, false, null);
+        var sure = new Field("sure", "Sure", FieldDataType.bool, FieldStereotype.regular, false, null);
+        var form = form(decision, amount, when, at, sure);
+
+        assertThat(accepted(form, new Value("decision", "REJECT"), new Value("amount", "5"),
+                new Value("when", "2026-10-19"), new Value("at", "2026-10-19T10:00"), new Value("sure", "true")))
+                .hasSize(5);
+        assertThat(accepted(form, new Value("decision", "APPROVE"), new Value("amount", ""), new Value("when", " ")))
+                .as("an optional field left empty is not a wrong value").hasSize(3);
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "SUPER_APPROVE")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'decision'")
+                .hasMessageContaining("does not offer");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("amount", "five")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'amount'");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("when", "not-a-date")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'when'");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("at", "tomorrow")))
+                .isInstanceOf(InvalidSubmissionException.class);
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("sure", "maybe")))
+                .isInstanceOf(InvalidSubmissionException.class);
+    }
+
+    /** Not checked against the options: a field that takes several of them, and an output (dropped anyway). */
+    @Test
+    void aFieldThatTakesSeveralChoicesIsNotHeldToOneOfThem() {
+        var options = List.of(new FieldOption("a", "A"), new FieldOption("b", "B"));
+        var several = new Field("tags", "Tags", FieldDataType.array, FieldStereotype.multiSelect, false, null, options);
+
+        assertThat(accepted(form(several), new Value("tags", "[a, b]"))).containsExactly(new Value("tags", "[a, b]"));
+    }
 }

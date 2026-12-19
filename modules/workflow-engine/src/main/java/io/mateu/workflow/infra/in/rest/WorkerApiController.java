@@ -401,6 +401,7 @@ public class WorkerApiController {
     ResponseEntity<ProblemDetail> onRefused(HttpTaskException e) {
         var status = switch (e.reason()) {
             case INVALID -> HttpStatus.BAD_REQUEST;
+            case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case STALE_ATTEMPT, LEASE_LOST, CANCELLED -> HttpStatus.CONFLICT;
             case OVERLOADED -> HttpStatus.TOO_MANY_REQUESTS;

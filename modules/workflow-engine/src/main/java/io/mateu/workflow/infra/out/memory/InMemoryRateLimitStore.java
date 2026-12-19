@@ -6,7 +6,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,10 +58,8 @@ public class InMemoryRateLimitStore implements RateLimitStore {
 
     @Override
     public List<Deferred> deferred(String topic, int max) {
-        return deferred.values().stream().filter(d -> d.topic().equals(topic))
-                .sorted(Comparator.comparingInt(Deferred::priority).reversed()
-                        .thenComparing(Deferred::deferredAt).thenComparing(Deferred::stepExecutionId))
-                .limit(max).toList();
+        return RateLimitStore.fairOrder(deferred.values().stream().filter(d -> d.topic().equals(topic)).toList())
+                .stream().limit(Math.max(0, max)).toList();
     }
 
     @Override

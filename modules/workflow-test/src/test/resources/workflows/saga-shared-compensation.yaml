@@ -1,0 +1,10 @@
+id: saga-shared-compensation
+name: Two bookings undone by the same compensation step
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: flight, type: ACTION, name: Book the flight, topic: shared-flight, preconditionStepId: start, compensable: true, compensationStepId: cancel-booking }
+  - { id: hotel, type: ACTION, name: Book the hotel, topic: shared-hotel, preconditionStepId: flight, compensable: true, compensationStepId: cancel-booking }
+  - { id: pay, type: ACTION, name: Pay, topic: shared-pay, preconditionStepId: hotel, retries: 0 }
+  - { id: end, type: END, name: End, preconditionStepId: pay }
+  - { id: cancel-booking, type: ACTION, name: Cancel a booking, topic: shared-cancel }

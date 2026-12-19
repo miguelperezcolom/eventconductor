@@ -55,19 +55,37 @@ public enum BusinessKeyPolicy {
         TERMINATE_AND_REUSE
     }
 
-    /** What this policy decides about a holder of the same definition in {@code status}. */
+    /** What this policy decides about a holder of the same definition in {@code status}, not rolling back. */
     public Decision decide(ProcessStatus status) {
-        var ended = status != null && ENDED.contains(status);
+        return decide(status, false);
+    }
+
+    /**
+     * What this policy decides about a holder of the same definition in {@code status}.
+     *
+     * @param rollingBack the holder failed and its saga is still undoing its work (ERROR, compensations to
+     *                    run or in flight). It has not ended: {@code allowAfterFinished} and
+     *                    {@code allowAfterFailed} keep it until its rollback settles, so a new run does not
+     *                    start beside the compensations of the last one. {@code terminateRunning} hands the
+     *                    key over without cancelling it — a cancel would stop the rollback half way.
+     */
+    public Decision decide(ProcessStatus status, boolean rollingBack) {
+        var ended = ended(status, rollingBack);
         return switch (this) {
             case UNIQUE -> Decision.KEEP;
             case ALLOW_AFTER_FINISHED -> ended ? Decision.REUSE : Decision.KEEP;
             case ALLOW_AFTER_FAILED -> ended && status != ProcessStatus.COMPLETED ? Decision.REUSE : Decision.KEEP;
-            case TERMINATE_RUNNING -> ended ? Decision.REUSE : Decision.TERMINATE_AND_REUSE;
+            case TERMINATE_RUNNING -> ended || rollingBack ? Decision.REUSE : Decision.TERMINATE_AND_REUSE;
         };
     }
 
     /** Whether a process in this status has ended (no step of it will run again on its own). */
     public static boolean ended(ProcessStatus status) {
         return status != null && ENDED.contains(status);
+    }
+
+    /** {@link #ended(ProcessStatus)}, for a process that may be rolling back: that one has not ended yet. */
+    public static boolean ended(ProcessStatus status, boolean rollingBack) {
+        return ended(status) && !rollingBack;
     }
 }

@@ -1,0 +1,18 @@
+id: ticket-notes
+name: Hand a ticket's text to a worker, and note each of its items
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: show
+    type: ACTION
+    name: Show the ticket
+    topic: show-ticket
+    preconditionStepId: start
+    input: { title: "${title}", todo: "${todo}", payload: "${payload}", lines: "${lines}" }
+  - id: note
+    type: ACTION
+    name: Note an item
+    topic: note-item
+    preconditionStepId: show
+    forEach: { items: lines, output: notes }
+  - { id: end, type: END, name: End, preconditionStepId: note }

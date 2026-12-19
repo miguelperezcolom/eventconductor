@@ -36,7 +36,8 @@ class RulesImportIdsTest {
             new RuleGitImportProperties(), mock(RuleCatalogMetrics.class),
             new ImportRulesFromDirectoryUseCase(new RuleDirectoryImportProperties(), saveRule,
                     new io.mateu.workflow.application.services.RuleValidator(),
-                    mock(RuleRepository.class), mock(RuleCatalogMetrics.class), registry));
+                    mock(RuleRepository.class), mock(RuleCatalogMetrics.class), registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class)));
 
     RulesImportIdsTest() {
         // The real one returns the id it saved under; the id is what this test is about.

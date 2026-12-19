@@ -17,6 +17,12 @@ import java.util.Map;
  * are append-only). Types use fully-qualified names for everything outside their own package, so no
  * import bookkeeping is needed and the output is stable. The generator is a pure function of the
  * contracts and the base package — no Maven, no filesystem — so it is unit-tested directly.
+ *
+ * <p>Contract names are free-form and Java's are not, so two different names can map to one Java
+ * name ({@code confirm-booking} and {@code confirm_booking}; {@code SOLD_OUT} and {@code SoldOut};
+ * {@code first-name} and {@code firstName}). The generator does not pick a winner or emit sources
+ * that do not compile: {@link #generate} fails with an {@link IllegalArgumentException} that names
+ * both and says what to rename.
  */
 public final class TaskSourceGenerator {
 
@@ -41,18 +47,37 @@ public final class TaskSourceGenerator {
 
         var files = new ArrayList<GeneratedJavaFile>();
         var configFqns = new ArrayList<String>();
+        // Which contract or group each generated type comes from, by its file name as a case-insensitive
+        // file system sees it: two types that differ only in case cannot both be written on every machine.
+        var origins = new java.util.HashMap<String, String>();
         byGroup.forEach((group, groupContracts) -> {
             var pkg = basePackage + "." + Names.groupPackage(group);
             for (var contract : groupContracts) {
-                files.addAll(typesFor(contract, pkg));
+                var origin = "task " + contract.get("id").asText() + "@" + contract.get("version").asInt();
+                for (var file : typesFor(contract, pkg)) {
+                    claim(origins, file, origin);
+                    files.add(file);
+                }
             }
             var config = groupConfiguration(group, pkg, groupContracts);
+            claim(origins, config, "group '" + group + "'");
             files.add(config);
             configFqns.add(pkg + "." + config.typeName());
         });
 
         var imports = configFqns.isEmpty() ? "" : String.join("\n", configFqns) + "\n";
         return new GeneratedTasks(files, imports);
+    }
+
+    private static void claim(Map<String, String> origins, GeneratedJavaFile file, String origin) {
+        var fqn = file.packageName() + "." + file.typeName();
+        var other = origins.putIfAbsent(fqn.toLowerCase(java.util.Locale.ROOT), origin);
+        if (other != null) {
+            throw new IllegalArgumentException(other.equals(origin)
+                    ? "Task contracts: " + origin + " is declared twice (both would generate " + fqn + ")."
+                    : "Task contracts: " + other + " and " + origin + " would both generate the Java type " + fqn
+                            + " — their names differ only in characters Java names cannot keep. Rename one of them.");
+        }
     }
 
     /**
@@ -87,12 +112,10 @@ public final class TaskSourceGenerator {
         var hasOutput = hasAttributes(contract.get("output"));
 
         if (hasInput) {
-            files.add(record(pkg, base + "Input", contract.get("input"),
-                    "Input of task " + ref + "."));
+            files.add(record(pkg, base + "Input", contract.get("input"), "input", ref));
         }
         if (hasOutput) {
-            files.add(record(pkg, base + "Output", contract.get("output"),
-                    "Output of task " + ref + "."));
+            files.add(record(pkg, base + "Output", contract.get("output"), "output", ref));
         }
         files.add(handlerInterface(pkg, base, contract, hasInput, hasOutput));
         return files;
@@ -103,11 +126,19 @@ public final class TaskSourceGenerator {
         return attributes != null && attributes.isObject() && attributes.size() > 0;
     }
 
-    private GeneratedJavaFile record(String pkg, String name, JsonNode attributes, String summary) {
+    private GeneratedJavaFile record(String pkg, String name, JsonNode attributes, String side, String ref) {
+        var summary = Character.toUpperCase(side.charAt(0)) + side.substring(1) + " of task " + Names.comment(ref) + ".";
         var components = new ArrayList<String>();
+        var attributeOf = new LinkedHashMap<String, String>();
         attributes.fields().forEachRemaining(entry -> {
             var attrName = entry.getKey();
             var field = Names.fieldIdentifier(attrName);
+            var other = attributeOf.putIfAbsent(field, attrName);
+            if (other != null) {
+                throw new IllegalArgumentException("Task contract " + ref + ": the " + side + " attributes '" + other
+                        + "' and '" + attrName + "' would both become the Java field '" + field
+                        + "' of " + name + ". Rename one of them.");
+            }
             var annotation = field.equals(attrName) ? ""
                     : "@com.fasterxml.jackson.annotation.JsonProperty(\"" + escape(attrName) + "\") ";
             components.add("        " + annotation + javaType(entry.getValue()) + " " + field);
@@ -125,18 +156,33 @@ public final class TaskSourceGenerator {
         var inputType = hasInput ? base + "Input" : VOID;
         var outputType = hasOutput ? base + "Output" : VOID;
         var ref = contract.get("id").asText() + "@" + contract.get("version").asInt();
-        var description = contract.hasNonNull("description") ? " " + contract.get("description").asText() : "";
+        var description = contract.hasNonNull("description")
+                ? " " + Names.comment(contract.get("description").asText()) : "";
 
         var errors = new StringBuilder();
         var errorsNode = contract.get("errors");
         if (errorsNode != null && errorsNode.isArray()) {
+            var codeOf = new LinkedHashMap<String, String>();
             for (var error : errorsNode) {
+                var code = error.get("code").asText();
+                var type = Names.pascal(code);
+                if (type.equals(base + "Task")) {
+                    throw new IllegalArgumentException("Task contract " + ref + ": the error code '" + code
+                            + "' would become a class called like the handler interface that holds it, "
+                            + type + ". Rename the error code.");
+                }
+                var other = codeOf.putIfAbsent(type, code);
+                if (other != null) {
+                    throw new IllegalArgumentException("Task contract " + ref + ": the error codes '" + other
+                            + "' and '" + code + "' would both become the Java class " + base + "Task." + type
+                            + ". Rename one of them.");
+                }
                 errors.append(errorClass(error));
             }
         }
 
         var body = HEADER + "\npackage " + pkg + ";\n\n"
-                + "/** Handler for task " + ref + "." + description
+                + "/** Handler for task " + Names.comment(ref) + "." + description
                 + " Implement this as a Spring bean. Generated — do not edit. */\n"
                 + "public interface " + base + "Task extends " + HANDLER + "<" + inputType + ", " + outputType + "> {\n"
                 + errors
@@ -147,12 +193,14 @@ public final class TaskSourceGenerator {
     private String errorClass(JsonNode error) {
         var code = error.get("code").asText();
         var name = Names.pascal(code);
-        var description = error.hasNonNull("description") ? " " + error.get("description").asText() : "";
+        var description = error.hasNonNull("description")
+                ? " " + Names.comment(error.get("description").asText()) : "";
         var literal = "\"" + escape(code) + "\"";
-        return "\n    /** Business error " + code + "." + description + " */\n"
+        // java.lang.String in full: inside a class an error code names "String", String is that class.
+        return "\n    /** Business error " + Names.comment(code) + "." + description + " */\n"
                 + "    final class " + name + " extends " + FAILURE + " {\n"
                 + "        public " + name + "() { super(" + literal + "); }\n"
-                + "        public " + name + "(String reason) { super(" + literal + ", reason); }\n"
+                + "        public " + name + "(java.lang.String reason) { super(" + literal + ", reason); }\n"
                 + "    }\n";
     }
 
@@ -163,7 +211,7 @@ public final class TaskSourceGenerator {
             beans.append(registrationBean(contract));
         }
         var body = HEADER + "\npackage " + pkg + ";\n\n"
-                + "/** Registers the implemented tasks of group '" + escape(group)
+                + "/** Registers the implemented tasks of group '" + Names.comment(group)
                 + "'. Generated — do not edit. */\n"
                 + "@org.springframework.boot.autoconfigure.AutoConfiguration\n"
                 + "public class " + name + " {\n"

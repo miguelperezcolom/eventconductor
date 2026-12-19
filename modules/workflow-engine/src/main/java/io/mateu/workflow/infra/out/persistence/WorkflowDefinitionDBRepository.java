@@ -332,7 +332,7 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 workflowDefinition.name(),
                 version,
                 workflowDefinition.description(),
-                toJson(workflowDefinition.steps().stream().map(step -> step.withWorkflowDefinitionId(workflowDefinition.id())).toList()),
+                toJson(workflowDefinition.withStepsStamped().steps()),
                 workflowDefinition.limitConcurrentExecutions(),
                 workflowDefinition.maxConcurrentExecutions(),
                 workflowDefinition.enqueueOnLimit(),

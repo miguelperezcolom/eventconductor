@@ -164,6 +164,7 @@ public class CompleteStepManuallyUseCase {
             target.recordOutput(outputs);
         } else {
             updated.updateVariables(outputs);
+            target.keepOutputForCompensation(outputs);
         }
         processRepository.save(updated);
         if (target.isContainer()) {

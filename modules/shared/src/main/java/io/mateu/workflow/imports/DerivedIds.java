@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -112,6 +115,55 @@ public final class DerivedIds {
             });
         }
         return declared;
+    }
+
+    /**
+     * The files of one import, in the order it reads them: sorted by path. {@code Files.walk} promises no
+     * order, so which of two files won, and which error came first, depended on the file system.
+     */
+    public static List<Path> filesUnder(Path scanRoot, Predicate<Path> isDefinitionFile) throws IOException {
+        try (var stream = ImportFiles.walk(scanRoot)) {
+            return stream.filter(isDefinitionFile).sorted().toList();
+        }
+    }
+
+    /**
+     * The files that declare an id another file of the same import declares too, each with what to say about
+     * it. An id belongs to one file: with two, whichever was walked last overwrote the other — and where
+     * definitions are versioned, each import recorded two new versions of content nobody had changed. Neither
+     * is imported; what is stored stays as it is until the source says which one it means.
+     *
+     * <p>A file that cannot be read is not this pass's problem (the import pass reports it), and one that
+     * {@code isDefinition} does not recognise is not a definition of this kind, whatever its {@code id} says.
+     */
+    public static Map<Path, String> declaredTwice(Path scanRoot, List<Path> files, FileReader reader,
+                                                  Predicate<JsonNode> isDefinition) {
+        var claims = new LinkedHashMap<String, List<Path>>();
+        for (var file : files) {
+            try {
+                var node = reader.read(file);
+                if (node != null && isDefinition.test(node) && node.hasNonNull("id")
+                        && !node.get("id").asText("").isBlank()) {
+                    claims.computeIfAbsent(node.get("id").asText(), id -> new ArrayList<>()).add(file);
+                }
+            } catch (Exception ignored) {
+                // Unreadable here, reported there.
+            }
+        }
+        var refused = new LinkedHashMap<Path, String>();
+        claims.forEach((id, claimants) -> {
+            if (claimants.size() < 2) {
+                return;
+            }
+            for (var file : claimants) {
+                var others = claimants.stream().filter(other -> !other.equals(file))
+                        .map(other -> scanRoot.relativize(other).toString()).toList();
+                refused.put(file, "it declares the id '" + id + "', which " + String.join(", ", others)
+                        + (others.size() == 1 ? " declares" : " declare") + " too; an id belongs to one file, so"
+                        + " none of them was imported — remove one, or give it another id");
+            }
+        });
+        return refused;
     }
 
     /**

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,6 +37,32 @@ class WorkflowDefinitionValidatorTest {
         var wd = new WorkflowDefinition("wd-1", "Test Workflow", 1, "desc",  false, 0, false, null, 0, List.of(startStep(), actionStep("s1")));
 
         assertThatNoException().isThrownBy(() -> validator.validate(wd));
+    }
+
+    /**
+     * limitConcurrentExecutions is declared, stored and shown, and nothing applies it. Until something does, a
+     * definition that sets it is told so on import rather than left to assume a cap.
+     */
+    @Test
+    void aConcurrencyLimitIsAcceptedWithAWarningThatItIsNotEnforced() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(WorkflowDefinitionValidator.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            validator.validate(new WorkflowDefinition("capped", "Capped", 1, null, true, 1, false, null, 0,
+                    List.of(startStep(), actionStep("s1"))));
+            validator.validate(new WorkflowDefinition("open", "Open", 1, null, false, 0, false, null, 0,
+                    List.of(startStep(), actionStep("s1"))));
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list).filteredOn(event -> event.getFormattedMessage().contains("does not enforce yet"))
+                .singleElement().satisfies(event -> {
+                    assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN);
+                    assertThat(event.getFormattedMessage()).contains("'capped'").contains("limitConcurrentExecutions");
+                });
     }
 
     @Test

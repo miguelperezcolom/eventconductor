@@ -2,6 +2,7 @@ package io.mateu.workflow.worker.remote;
 
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
+import io.mateu.workflow.worker.FailureMarkers;
 import io.mateu.workflow.worker.api.Cancellations;
 import io.mateu.workflow.worker.api.ReplyNotAcceptedException;
 import io.mateu.workflow.worker.api.TaskDispatcher;
@@ -41,6 +42,12 @@ import java.util.function.BiFunction;
  *   <li><b>Replies</b>: retried with back-off while the engine is unavailable (the lease keeps being
  *       extended meanwhile, so the task stays ours); dropped when the engine no longer wants them. A reply
  *       that never gets through leaves the task to its lease, which expires and redelivers it.</li>
+ *   <li><b>A completion the engine refuses for what it carries</b> (an output over the engine's input limits,
+ *       a message too large for the channel) is not left to its lease: the task would come back, the handler
+ *       would run again and produce the same output, for ever. The worker reports the task <b>failed</b>
+ *       instead, finally (the step's retries are not spent on it), with the refusal as the reason. An engine
+ *       that fails such a task itself (it answers 422 {@code REJECTED}) then says the task is gone, which is
+ *       fine; an older one only refuses, and this is what ends the task.</li>
  *   <li><b>Engine down</b>: receiving is retried with exponential back-off and jitter; the worker logs when
  *       it loses and regains the engine, not every attempt.</li>
  *   <li><b>Shutdown</b> ({@link #stop()}): ends its long-poll on the engine (2.51), gives back what arrives
@@ -458,8 +465,30 @@ public final class RemoteWorker {
                 }
             }
         }
+        if (last != null && last.invalid()) {
+            throw new RefusedReply("the engine refused its " + what + " (" + last.getMessage() + ")", last);
+        }
         throw new ReplyNotAcceptedException("the engine did not take its " + what
                 + (last == null ? "" : " (" + last.getMessage() + ")"), last);
+    }
+
+    /** A reply refused for what it carries: sending it again, on this delivery or the next, cannot work. */
+    private static final class RefusedReply extends ReplyNotAcceptedException {
+        RefusedReply(String message, RemoteTransportException cause) {
+            super(message, cause);
+        }
+    }
+
+    /** Longest refusal quoted in the failure that replaces a refused completion: the failure itself must fit. */
+    private static final int MAX_REFUSAL_LENGTH = 2_000;
+
+    static String refusedCompletionReason(String refusal) {
+        var why = refusal == null ? "" : refusal;
+        if (why.length() > MAX_REFUSAL_LENGTH) {
+            why = why.substring(0, MAX_REFUSAL_LENGTH) + "…";
+        }
+        return FailureMarkers.nonRetryable("WORKER_REPLY_REJECTED: the task ran, but the engine refused its "
+                + "completion and would refuse it again: " + why);
     }
 
     /**
@@ -516,7 +545,16 @@ public final class RemoteWorker {
 
         @Override
         public void completed(TaskExecutionRequested requested, List<Variable> variables) {
-            reply(requested, "completion", task -> transport.complete(task, variables));
+            try {
+                reply(requested, "completion", task -> transport.complete(task, variables));
+            } catch (RefusedReply refused) {
+                // Leaving it to its lease would run the handler again, to the same refusal. The task is failed.
+                var cause = (RemoteTransportException) refused.getCause();
+                log.error("Task {}: {} — the task is reported failed instead", requested.taskExecutionId(),
+                        refused.getMessage());
+                var reason = refusedCompletionReason(cause.getMessage());
+                reply(requested, "failure (its completion was refused)", task -> transport.fail(task, reason));
+            }
         }
 
         @Override

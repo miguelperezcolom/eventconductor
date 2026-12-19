@@ -42,7 +42,7 @@ class GitHubWebhookProviderTest {
     void aSignedDeliveryBecomesACloudEventTypedByEventAndAction() {
         var event = provider.read("github", endpoint(SECRET), headers(PR, "pull_request", "d-1", SECRET), PR);
 
-        assertThat(event.id()).isEqualTo("d-1");
+        assertThat(event.id()).isEqualTo(Signatures.sha256Hex(PR));
         assertThat(event.source()).isEqualTo("github");
         assertThat(event.type()).isEqualTo("com.github.pull_request.opened");
         assertThat(event.subject()).isEqualTo("acme/shop");
@@ -50,7 +50,8 @@ class GitHubWebhookProviderTest {
         assertThat(event.dataContentType()).isEqualTo("application/json");
         assertThat(event.data()).contains("\"number\": 7");
         assertThat(event.extensions()).containsEntry("githubevent", "pull_request").containsEntry("githubaction", "opened")
-                .containsEntry("repository", "acme/shop").containsEntry("sender", "alice");
+                .containsEntry("repository", "acme/shop").containsEntry("sender", "alice")
+                .containsEntry("githubdelivery", "d-1");
         assertThat(event.time()).isNotBlank();
     }
 
@@ -66,8 +67,32 @@ class GitHubWebhookProviderTest {
         assertThat(event.type()).isEqualTo("gh.push");
         assertThat(event.source()).isEqualTo("github.com/acme");
         assertThat(event.subject()).isNull();
-        assertThat(event.id()).isNotBlank();   // no delivery id: a fresh one
+        assertThat(event.id()).isEqualTo(Signatures.sha256Hex(push));   // the id never came from the delivery header
         assertThat(event.extensions()).containsOnlyKeys("githubevent");
+    }
+
+    /**
+     * GitHub signs the body and nothing else. The id used to be {@code X-GitHub-Delivery}, so one captured
+     * delivery sent again under another GUID — or none — was a new event each time, and "the same source and id
+     * start at most one process per trigger" held for nobody who could resend a request.
+     */
+    @Test
+    void aCapturedDeliveryReplayedUnderAnotherDeliveryIdIsTheSameEvent() {
+        var first = provider.read("github", endpoint(SECRET), headers(PR, "pull_request", "d-1", SECRET), PR);
+        var replayed = provider.read("github", endpoint(SECRET), headers(PR, "pull_request", "d-2", SECRET), PR);
+        var withoutId = provider.read("github", endpoint(SECRET), headers(PR, "pull_request", null, SECRET), PR);
+
+        assertThat(replayed.id()).isEqualTo(first.id());
+        assertThat(withoutId.id()).isEqualTo(first.id());
+        assertThat(replayed.extensions()).containsEntry("githubdelivery", "d-2");
+
+        // The event name is the one thing the body cannot say (see the provider): relabelled, it is still that event.
+        var relabelled = provider.read("github", endpoint(SECRET), headers(PR, "issues", "d-3", SECRET), PR);
+        assertThat(relabelled.id()).isEqualTo(first.id());
+
+        var other = "{\"action\": \"opened\", \"number\": 8}".getBytes(StandardCharsets.UTF_8);
+        assertThat(provider.read("github", endpoint(SECRET), headers(other, "pull_request", "d-1", SECRET), other).id())
+                .isNotEqualTo(first.id());
     }
 
     @Test
@@ -113,7 +138,7 @@ class GitHubWebhookProviderTest {
 
         assertThat(event.type()).isEqualTo("com.github.push");
         assertThat(event.subject()).isNull();
-        assertThat(event.extensions()).containsOnlyKeys("githubevent");
+        assertThat(event.extensions()).containsOnlyKeys("githubevent", "githubdelivery");
     }
 
     @Test

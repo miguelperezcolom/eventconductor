@@ -173,7 +173,7 @@
         "boolean",
         "null"
       ],
-      "description": "Whether to cap the number of concurrent process instances.",
+      "description": "Whether to cap the number of concurrent process instances. Declared and stored, but NOT ENFORCED yet: the engine starts every process. To limit starts use startPolicy (singleton, throttle).",
       "default": false
     },
     "maxConcurrentExecutions": {
@@ -181,7 +181,7 @@
         "integer",
         "null"
       ],
-      "description": "Maximum allowed concurrent instances. Only relevant when limitConcurrentExecutions is true.",
+      "description": "Maximum allowed concurrent instances. Only relevant when limitConcurrentExecutions is true. Not enforced yet.",
       "minimum": 0,
       "default": 0
     },
@@ -190,7 +190,7 @@
         "boolean",
         "null"
       ],
-      "description": "When the concurrency limit is reached, enqueue new requests instead of rejecting them.",
+      "description": "When the concurrency limit is reached, enqueue new requests instead of rejecting them. Not enforced yet.",
       "default": false
     },
     "processLock": {

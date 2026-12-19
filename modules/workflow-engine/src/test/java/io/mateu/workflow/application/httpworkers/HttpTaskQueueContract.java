@@ -169,21 +169,57 @@ public abstract class HttpTaskQueueContract {
     }
 
     @Test
-    void purgeDropsExpiredCancelledTasksAndOrphans() {
+    void aCancellationOfAnEarlierDispatchLeavesTheRetryThatIsQueued() {
+        // The step was retried: dispatch 2 is queued when the cancellation of dispatch 1 (re)arrives.
+        queue.offer(task("free", "payments", 2, T0));
+        queue.offer(task("held", "billing", 2, T0));
+        queue.claim(List.of("billing"), 1, "w1", T0.plusSeconds(1), T0.plusSeconds(60));
+
+        assertThat(queue.cancel("free", 1, T0.plusSeconds(2))).isEqualTo(HttpTaskQueue.CancelOutcome.ABSENT);
+        assertThat(queue.cancel("held", 1, T0.plusSeconds(2))).isEqualTo(HttpTaskQueue.CancelOutcome.ABSENT);
+        assertThat(queue.find("free")).isPresent();
+        assertThat(queue.find("held").orElseThrow().cancelled()).isFalse();
+
+        // Its own cancellation, or a later one, does cancel it — and so does one that names no dispatch.
+        assertThat(queue.cancel("held", 2, T0.plusSeconds(2))).isEqualTo(HttpTaskQueue.CancelOutcome.FLAGGED);
+        assertThat(queue.cancel("free", 3, T0.plusSeconds(2))).isEqualTo(HttpTaskQueue.CancelOutcome.REMOVED);
+        queue.offer(task("unnamed", "payments", 2, T0));
+        assertThat(queue.cancel("unnamed", null, T0.plusSeconds(2))).isEqualTo(HttpTaskQueue.CancelOutcome.REMOVED);
+    }
+
+    @Test
+    void purgeDropsExpiredCancelledTasksAndNothingForItsAge() {
         queue.offer(task("cancelled", "payments", 1, T0.plusDays(1)));
         queue.claim(List.of("payments"), 1, "w1", T0.plusDays(1), T0.plusDays(1).plusSeconds(60));
         queue.cancel("cancelled", T0.plusDays(1));
-        queue.offer(task("orphan", "payments", 1, T0));
+        queue.offer(task("old", "payments", 1, T0.minusYears(1)));
         queue.offer(task("live", "payments", 1, T0.plusDays(1)));
 
         var now = T0.plusDays(1).plusSeconds(30);
-        assertThat(queue.purge(now, T0.plusHours(1))).isEqualTo(1); // the orphan; the cancelled one is still leased
-        assertThat(queue.find("orphan")).isEmpty();
+        assertThat(queue.purge(now)).isZero(); // the cancelled one is still leased
 
         var later = T0.plusDays(1).plusSeconds(120);
-        assertThat(queue.purge(later, T0.plusHours(1))).isEqualTo(1);
+        assertThat(queue.purge(later)).isEqualTo(1);
         assertThat(queue.find("cancelled")).isEmpty();
+        assertThat(queue.find("old")).isPresent();
         assertThat(queue.find("live")).isPresent();
+    }
+
+    @Test
+    void oldTasksAreListedInIdOrderLeasedOrNotAPageAtATime() {
+        queue.offer(task("c", "payments", 1, T0));
+        queue.offer(task("a", "payments", 1, T0.plusSeconds(1)));
+        queue.offer(task("b", "billing", 3, T0.plusSeconds(2)));
+        queue.offer(task("recent", "payments", 1, T0.plusDays(2)));
+        queue.claim(List.of("billing"), 1, "w1", T0.plusSeconds(3), T0.plusDays(30));
+        var before = T0.plusDays(1);
+
+        assertThat(queue.queuedBefore(before, null, 2)).extracting(HttpTask::id).containsExactly("a", "b");
+        assertThat(queue.queuedBefore(before, "b", 2)).extracting(HttpTask::id).containsExactly("c");
+        assertThat(queue.queuedBefore(before, "c", 2)).isEmpty();
+        assertThat(queue.queuedBefore(before, null, 10)).extracting(HttpTask::attempt).containsExactly(1, 3, 1);
+        assertThat(queue.queuedBefore(T0, null, 10)).isEmpty();
+        assertThat(queue.queuedBefore(before, null, 0)).isEmpty();
     }
 
     @Test

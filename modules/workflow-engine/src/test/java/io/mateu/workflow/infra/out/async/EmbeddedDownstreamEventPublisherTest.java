@@ -189,6 +189,134 @@ class EmbeddedDownstreamEventPublisherTest {
         verifyNoInteractions(updateStepExecution);
     }
 
+    /**
+     * A worker that answers inline dispatches the next step from inside its own answer. Each used to run
+     * on top of the one before, and a flow of a hundred-odd synchronous steps ended in a
+     * StackOverflowError with the process left RUNNING.
+     */
+    @Test
+    void aLongChainOfInlineAnswersRunsAtAConstantStackDepth() {
+        var publisherRef = new AtomicReference<EmbeddedDownstreamEventPublisher>();
+        var depths = new ArrayList<Integer>();
+        var publisher = inline(request -> {
+            depths.add(Thread.currentThread().getStackTrace().length);
+            int n = Integer.parseInt(request.taskExecutionId());
+            if (n < 5000) {
+                publisherRef.get().publish(aTask(String.valueOf(n + 1)), null);
+            }
+        });
+        publisherRef.set(publisher);
+
+        publisher.publish(aTask("0"), null);
+
+        assertThat(depths).hasSize(5001);
+        assertThat(depths.get(5000)).isEqualTo(depths.get(1));
+        verifyNoInteractions(updateStepExecution);
+    }
+
+    /** What a task dispatches runs before the tasks that were already waiting: a branch, then its sibling. */
+    @Test
+    void tasksDispatchedFromInsideAWorkerRunInTheOrderTheyDidWhenEachRanWhereItWasDispatched() {
+        var publisherRef = new AtomicReference<EmbeddedDownstreamEventPublisher>();
+        var ran = new ArrayList<String>();
+        var next = java.util.Map.of(
+                "start", List.of("a", "b"),
+                "a", List.of("a1", "a2"),
+                "a1", List.of("a1x"),
+                "b", List.of("b1"));
+        var publisher = inline(request -> {
+            ran.add(request.taskExecutionId());
+            next.getOrDefault(request.taskExecutionId(), List.of())
+                    .forEach(id -> publisherRef.get().publish(aTask(id), null));
+        });
+        publisherRef.set(publisher);
+
+        publisher.publish(aTask("start"), null);
+
+        assertThat(ran).containsExactly("start", "a", "a1", "a1x", "a2", "b", "b1");
+    }
+
+    @Test
+    void theWorkerHasReturnedBeforeTheTaskItDispatchedStarts() {
+        var publisherRef = new AtomicReference<EmbeddedDownstreamEventPublisher>();
+        var trace = new ArrayList<String>();
+        var publisher = inline(request -> {
+            trace.add("in " + request.taskExecutionId());
+            if (request.taskExecutionId().equals("first")) {
+                publisherRef.get().publish(aTask("second"), null);
+            }
+            trace.add("out " + request.taskExecutionId());
+        });
+        publisherRef.set(publisher);
+
+        publisher.publish(aTask("first"), null);
+
+        assertThat(trace).containsExactly("in first", "out first", "in second", "out second");
+    }
+
+    /** No dispatch is left to hand a failure back to, so even a retryable one becomes the step's. */
+    @Test
+    void aTaskDispatchedFromInsideAWorkerThatThrowsFailsItsOwnStepAndTheRestStillRun() {
+        var publisherRef = new AtomicReference<EmbeddedDownstreamEventPublisher>();
+        var failed = new ArrayList<String>();
+        doAnswer(invocation -> {
+            failed.add(invocation.<UpdateStepExecutionCommand>getArgument(0).stepId());
+            return null;
+        }).when(updateStepExecution).handle(any());
+        var ran = new ArrayList<String>();
+        var publisher = inline(request -> {
+            ran.add(request.taskExecutionId());
+            switch (request.taskExecutionId()) {
+                case "first" -> List.of("throws", "retryable", "error", "last")
+                        .forEach(id -> publisherRef.get().publish(aTask(id), null));
+                case "throws" -> throw new IllegalStateException("no reservation service");
+                case "retryable" -> throw new CannotCreateTransactionException("database is down");
+                case "error" -> throw new StackOverflowError();
+                default -> { }
+            }
+        });
+        publisherRef.set(publisher);
+
+        publisher.publish(aTask("first"), null);
+
+        assertThat(ran).containsExactly("first", "throws", "retryable", "error", "last");
+        assertThat(failed).containsExactly("throws", "retryable", "error");
+    }
+
+    @Test
+    void aRetryableFailureIsStillRethrownAfterTheTasksTheWorkerHadDispatchedHaveRun() {
+        var publisherRef = new AtomicReference<EmbeddedDownstreamEventPublisher>();
+        var ran = new ArrayList<String>();
+        var publisher = inline(request -> {
+            ran.add(request.taskExecutionId());
+            if (request.taskExecutionId().equals("first")) {
+                publisherRef.get().publish(aTask("second"), null);
+                throw new CannotCreateTransactionException("database is down");
+            }
+        });
+        publisherRef.set(publisher);
+
+        assertThatThrownBy(() -> publisher.publish(aTask("first"), null))
+                .isInstanceOf(CannotCreateTransactionException.class);
+        assertThat(ran).containsExactly("first", "second");
+        verifyNoInteractions(updateStepExecution);
+
+        // And the thread is left clean: the next dispatch runs where it is made.
+        publisher.publish(aTask("third"), null);
+        assertThat(ran).containsExactly("first", "second", "third");
+    }
+
+    /** An Error while recording a failure must not surface in the worker whose answer dispatched the task. */
+    @Test
+    void anErrorWhileRecordingAFailureDoesNotEscapeTheDispatch() {
+        doThrow(new StackOverflowError()).when(updateStepExecution).handle(any());
+        var publisher = inline(request -> {
+            throw new IllegalStateException("no reservation service");
+        });
+
+        publisher.publish(aTask(), null);
+    }
+
     @Test
     void afterAThrowThePoolThreadKeepsTakingWork() throws Exception {
         // Reporting the failure fails too — the database is what broke, after all. The worker

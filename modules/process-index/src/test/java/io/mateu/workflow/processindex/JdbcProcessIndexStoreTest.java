@@ -137,6 +137,23 @@ class JdbcProcessIndexStoreTest {
         assertThat(first.pageSize()).isEqualTo(2);
     }
 
+    /** The text box takes text: {@code _} and {@code %} find themselves, not "any character" and "anything". */
+    @Test
+    void theListingsTextIsMatchedLiterallyNotAsALikePattern() {
+        store.upsert(new ProcessIndexRow("p1", "ord_1", "one", "orders", 1, "RUNNING", 0, T0, T0, null, T0, null));
+        store.upsert(new ProcessIndexRow("p2", "ordX1", "two", "orders", 1, "RUNNING", 0, T0, T0, null, T0, null));
+        store.upsert(new ProcessIndexRow("p3", "ord%1", "three", "orders", 1, "RUNNING", 0, T0, T0, null, T0, null));
+        store.upsert(new ProcessIndexRow("p4", "ord!1", "four", "orders", 1, "RUNNING", 0, T0, T0, null, T0, null));
+
+        assertThat(store.search("ord_1", false, 0, 10).orElseThrow().content())
+                .extracting(ProcessIndexRow::processId).containsExactly("p1");
+        assertThat(store.search("%", false, 0, 10).orElseThrow().content())
+                .extracting(ProcessIndexRow::processId).containsExactly("p3");
+        assertThat(store.search("d!1", false, 0, 10).orElseThrow().content())
+                .extracting(ProcessIndexRow::processId).containsExactly("p4");
+        assertThat(store.search("_", false, 0, 10).orElseThrow().totalElements()).isEqualTo(1);
+    }
+
     @Test
     void filtersTheListingByTextAndByErrorStatus() {
         store.upsert(new ProcessIndexRow("p1", "bk-alpha", "the first one", "order-fulfilment", 1,

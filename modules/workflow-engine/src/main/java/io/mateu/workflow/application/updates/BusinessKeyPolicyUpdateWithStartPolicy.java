@@ -27,9 +27,12 @@ import org.springframework.stereotype.Component;
 public class BusinessKeyPolicyUpdateWithStartPolicy implements UpdateWithStartPolicy {
 
     private final ProcessRepository processRepository;
+    private final io.mateu.workflow.application.out.StepExecutionRepository stepExecutionRepository;
 
-    public BusinessKeyPolicyUpdateWithStartPolicy(ProcessRepository processRepository) {
+    public BusinessKeyPolicyUpdateWithStartPolicy(ProcessRepository processRepository,
+                                                  io.mateu.workflow.application.out.StepExecutionRepository stepExecutionRepository) {
         this.processRepository = processRepository;
+        this.stepExecutionRepository = stepExecutionRepository;
     }
 
     @Override
@@ -45,7 +48,10 @@ public class BusinessKeyPolicyUpdateWithStartPolicy implements UpdateWithStartPo
         if (!BusinessKeyPolicy.ended(holder.getStatus())) {
             return new Existing(holder);
         }
-        return definition.keyPolicy().decide(holder.getStatus()) == BusinessKeyPolicy.Decision.KEEP
+        // A holder that failed and is still rolling back keeps its key under allowAfterFinished/-Failed
+        // until its rollback settles: it is still the run of this key.
+        var rollingBack = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(holder, stepExecutionRepository.findByProcess(holder));
+        return definition.keyPolicy().decide(holder.getStatus(), rollingBack) == BusinessKeyPolicy.Decision.KEEP
                 ? new Existing(holder) : new Start();
     }
 }

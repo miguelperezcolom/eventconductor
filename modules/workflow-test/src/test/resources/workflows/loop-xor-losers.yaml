@@ -1,0 +1,20 @@
+id: loop-xor-losers
+name: An XOR join that compensates its losers, inside a loopBack section
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: split, type: FORK, name: Ask both, preconditionStepId: start }
+  - { id: quote, type: ACTION, name: Get a quote, topic: xor-quote, preconditionStepId: split, compensable: true, compensationStepId: drop-quote }
+  - { id: accept, type: ACTION, name: Accept the quote, topic: xor-accept, preconditionStepId: quote }
+  - { id: gate, type: ACTION, name: Ask the other supplier, topic: xor-gate, preconditionStepId: split }
+  - { id: other, type: ACTION, name: Take the other offer, topic: xor-other, preconditionStepId: gate }
+  - { id: drop-quote, type: ACTION, name: Drop the quote, topic: xor-drop-quote }
+  - { id: first, type: JOIN, joinType: XOR, compensateLosers: true, name: First answer, preconditionStepIds: [other, accept] }
+  - id: review
+    type: ACTION
+    name: Review
+    topic: xor-review
+    preconditionStepId: first
+    loopBack: { to: split, while: "again == 'yes'", maxIterations: 5 }
+  - { id: hold, type: ACTION, name: Hold, topic: xor-hold, preconditionStepId: review }
+  - { id: end, type: END, name: End, preconditionStepId: hold }

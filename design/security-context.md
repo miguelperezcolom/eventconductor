@@ -301,6 +301,11 @@ From a trusted source, a trigger starts its process with that identity as initia
   rotate it (the JWKS serves the previous key during a rotation).
 - Task verification is per worker and off by default. A worker left on `off` or `warn` still runs an
   injected task.
+- The engine's replay cache for inbound envelopes is in memory and per engine process too: a record
+  copied to a partition another replica reads, or produced again after a restart, verifies again until
+  its `exp`. It is one more delivery of a genuinely signed message by someone who can already write to
+  the topic; the envelope's ttl and the engine's idempotence bound it. A shared store was left out on
+  purpose: it would put a database write in front of every command.
 - The replay window is in memory and per worker process. Two replicas of a worker can each accept the
   same task once, which is the same at-least-once delivery the engine already tolerates.
 - Generated keys are per replica. Several engine replicas need configured keys, or workers will see

@@ -226,4 +226,32 @@ class BatchOperationRestControllerMvcTest {
                 .andExpect(jsonPath("$.searchAttributes.customerId").value("C-9"))
                 .andExpect(jsonPath("$.searchAttributes.amount").value("150"));
     }
+
+    /**
+     * A batch says which processes exist and what was done to them: another caller reads or cancels it only if
+     * they may operate on the definition it is over — to anyone else it does not exist.
+     */
+    @Test
+    void aBatchIsNeitherShownToNorCancelledByACallerWhoMayNotOperateOnItsDefinition() throws Exception {
+        var created = mvc.perform(post("/workflow/api/batch-operations").header("X-Api-Key", "k")
+                        .contentType("application/json").content("""
+                                {"type": "cancel", "filter": {"definitionId": "orders"}}"""))
+                .andExpect(status().isAccepted()).andReturn().getResponse();
+        var id = com.jayway.jsonpath.JsonPath.read(created.getContentAsString(), "$.id").toString();
+
+        caller.set(new AuthorizationContext("eve", List.of(), List.of()));
+        mvc.perform(get("/workflow/api/batch-operations/" + id).header("X-Api-Key", "k"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/workflow/api/batch-operations").header("X-Api-Key", "k"))
+                .andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(post("/workflow/api/batch-operations/" + id + "/cancel").header("X-Api-Key", "k"))
+                .andExpect(status().isNotFound());
+        assertThat(batchStore.findById(id).orElseThrow().status().name()).isEqualTo("CREATED");
+
+        caller.set(new AuthorizationContext("omar", List.of("orders"), List.of()));
+        mvc.perform(get("/workflow/api/batch-operations/" + id).header("X-Api-Key", "k"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/workflow/api/batch-operations/" + id + "/cancel").header("X-Api-Key", "k"))
+                .andExpect(status().isOk());
+    }
 }

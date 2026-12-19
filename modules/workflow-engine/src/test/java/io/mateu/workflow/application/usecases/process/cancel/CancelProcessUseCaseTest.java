@@ -237,6 +237,23 @@ class CancelProcessUseCaseTest {
     }
 
     @Test
+    void aCompensatedProcessIsNotRelabelledCancelled() {
+        // Its saga ran to the end: that is its outcome, and a cancel has nothing left to stop.
+        var process = process("p-1").withStatus(ProcessStatus.COMPENSATED);
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process));
+
+        useCase.handle(new CancelProcessCommand("p-1"));
+
+        verify(processRepository, never()).save(any());
+        verify(stepExecutionRepository, never()).save(any());
+        verify(workflowMetrics, never()).processCancelled(any(), any());
+        assertThat(CancelProcessUseCase.acceptsFrom(ProcessStatus.COMPENSATED)).isFalse();
+        assertThat(CancelProcessUseCase.acceptsFrom(ProcessStatus.COMPENSATION_FAILED)).isFalse();
+        assertThat(CancelProcessUseCase.acceptsFrom(ProcessStatus.COMPLETED)).isFalse();
+        assertThat(CancelProcessUseCase.acceptsFrom(ProcessStatus.ERROR)).isTrue();
+    }
+
+    @Test
     void aCancelArrivingForAnAlreadyCancelledProcessRunsTheCascadeAgain() {
         // The cascade runs after the cancel commits, outside the lock: a pod that died in between left
         // the children running and the parent step waiting. The redelivered cancel finds the process

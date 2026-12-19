@@ -52,10 +52,38 @@ public class NamespaceAccess {
         return !policy.enabled() || policy.canSee(caller, namespaceOf(definitionId));
     }
 
+    /** A sender nobody could identify: it holds nothing, so it reaches only what has no namespace. */
+    private static final AuthorizationContext UNIDENTIFIED = new AuthorizationContext(null, List.of(), List.of());
+
+    /**
+     * Who a door (the REST API, the MCP tool) stamps on a message it takes in, for correlation to judge: null
+     * with isolation off — nobody is judged, a message completes whatever waits for it, as always — otherwise the
+     * caller, or a sender that holds nothing when the door could not identify one (an api-key, an anonymous
+     * deployment), which then reaches only the processes with no namespace.
+     */
+    public AuthorizationContext senderOf(AuthorizationContext caller) {
+        if (!policy.enabled()) return null;
+        return caller == null ? UNIDENTIFIED : caller;
+    }
+
     /** @throws FlowAuthorizationDeniedException when the definition's namespace is not one the caller sees */
     public void refuseIfHidden(String definitionId, AuthorizationContext caller, String what) {
         if (!policy.enabled()) return;
         var namespace = namespaceOf(definitionId);
+        if (policy.canSee(caller, namespace)) return;
+        log.warn("Refused to {}: caller '{}' is not granted namespace '{}'", what,
+                caller == null ? null : caller.subject(), namespace);
+        throw FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
+                List.of(), List.of(NamespacePolicy.GRANT_PREFIX + namespace));
+    }
+
+    /**
+     * {@link #refuseIfHidden(String, AuthorizationContext, String)} for a definition in hand — one about to be
+     * started, which may be in no repository (a test run): the namespace it declares is the one judged.
+     */
+    public void refuseIfHidden(WorkflowDefinition definition, AuthorizationContext caller, String what) {
+        if (!policy.enabled() || definition == null) return;
+        var namespace = definition.namespace() != null ? definition.namespace() : namespaceOf(definition.id());
         if (policy.canSee(caller, namespace)) return;
         log.warn("Refused to {}: caller '{}' is not granted namespace '{}'", what,
                 caller == null ? null : caller.subject(), namespace);

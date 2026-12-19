@@ -68,7 +68,7 @@ Declare a `cronExpression` on the workflow definition and the engine creates a p
 }
 ```
 
-The expression uses Spring cron syntax (six fields, seconds first — `0 0 9 * * MON-FRI` is 09:00 on weekdays). Only `ACTIVE`, non-draft definitions are scheduled. Each occurrence gets a deterministic business key derived from the definition id and the occurrence time, so redeliveries and multiple orchestrator pods never create duplicate instances. Occurrences that pass while no node is running are skipped, not replayed.
+The expression uses Spring cron syntax (six fields, seconds first — `0 0 9 * * MON-FRI` is 09:00 on weekdays). Only `ACTIVE`, non-draft definitions are scheduled. Each occurrence gets a deterministic business key derived from the definition id and the occurrence time, so redeliveries and multiple orchestrator pods never create duplicate instances — whatever the definition's [`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy): an occurrence's key is never handed to a second run. Occurrences that pass while no node is running are skipped, not replayed.
 
 ### Schedules with parameters
 
@@ -96,7 +96,7 @@ Or put them in a `cron.yaml` next to the definitions — `classpath:/workflows/c
   variables: { region: LATAM }
 ```
 
-`cron.yaml` is never imported as a definition. Each import of a source replaces that source's entries (a removed entry stops firing); an entry naming an unknown workflow, or with an invalid cron or zone, is logged and skipped. Business keys stay deterministic and distinct per schedule: `<workflow>-cron-<id>-<time with offset>` for a schedule that declares an `id`, wherever it is declared; otherwise `<workflow>-cron-<local time>` for `cronExpression` (as before), `<workflow>-cron-s<index>-<time with offset>` for `schedules[index]`, `<workflow>-cron-f<hash>-<time with offset>` for a `cron.yaml` entry. The definition page's **Schedules** tab lists them all with their next start and status, each id a link to the schedule's own page.
+`cron.yaml` is never imported as a definition. Each import of a source replaces that source's entries (a removed entry stops firing); an entry naming an unknown workflow, or with an invalid cron or zone, is logged and skipped. Business keys stay deterministic and distinct per schedule: `<workflow>-cron-<id>-<time with offset>` for a schedule that declares an `id`, wherever it is declared; otherwise `<workflow>-cron-<local time>` for `cronExpression` (as before; in the hour a zone repeats when its clocks go back, the second pass adds its offset — `…T02:30:00+01:00` — so both starts happen), `<workflow>-cron-s<index>-<time with offset>` for `schedules[index]`, `<workflow>-cron-f<hash>-<time with offset>` for a `cron.yaml` entry. The definition page's **Schedules** tab lists them all with their next start and status, each id a link to the schedule's own page.
 
 An `id` (letters, digits, `.`, `_`, `-`) names a schedule across the engine: one schedule per id. Without one the engine derives it from the workflow and the entry's content (`<workflow>~cron`, `<workflow>~s<hash>`, `<workflow>~f<hash>`), which is stable across imports but changes when the entry is edited.
 
@@ -228,7 +228,7 @@ CancelProcessUseCase cancelProcessUseCase;
 cancelProcessUseCase.handle(new CancelProcessCommand(processId));
 ```
 
-Running step executions will be cancelled (workers are notified via `TaskCancellationRequested`), and the process status will transition to `CANCELLED`. Cancelling an already `COMPLETED` or `CANCELLED` process is a no-op.
+Running step executions will be cancelled (workers are notified via `TaskCancellationRequested`), and the process status will transition to `CANCELLED`. Cancelling an already `COMPLETED`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED` process is a no-op. Cancelling a failed process whose saga rollback is under way stops the rest of the rollback and leaves it `COMPENSATION_FAILED` — partially rolled back — rather than `CANCELLED`.
 
 Over HTTP the same commands are `POST /workflow/api/processes/{id}/cancel`, `/pause`, `/resume`, `/retry`, `/restart` and `/steps/{stepExecutionId}/retry` (`202`; `409` when the status does not allow it) — see the [Processes REST API](/reference/processes-rest-api/#commands).
 

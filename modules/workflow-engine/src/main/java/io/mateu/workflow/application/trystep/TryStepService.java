@@ -582,7 +582,7 @@ public class TryStepService {
         var trimmed = value.strip();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return io.mateu.workflow.json.WholeJson.read(trimmed);
             } catch (com.fasterxml.jackson.core.JsonProcessingException notJson) {
                 return value;
             }

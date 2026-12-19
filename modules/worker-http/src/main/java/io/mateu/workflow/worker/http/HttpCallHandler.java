@@ -260,7 +260,18 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (auth != null) {
             target = auth.apply(headers, uri);
         }
-        headers.forEach(builder::header);
+        for (var header : headers.entrySet()) {
+            try {
+                builder.header(header.getKey(), header.getValue());
+            } catch (IllegalArgumentException refused) {
+                // A line break or control character in the value, a name that is not a token, or one the
+                // client sets itself (Host, Content-Length…): the same request is refused every time, so
+                // it is not worth a retry. The name only — the value may be a credential.
+                throw new TaskFailure("HTTP_REQUEST", "the request header '" + printable(header.getKey())
+                        + "' cannot be sent: its name or its value is not a legal HTTP header (a line break or"
+                        + " control character, or a header the HTTP client sets itself)", false);
+            }
+        }
         sent.clear();
         sent.put("method", method);
         // Query values may carry personal data, and an api-key profile may have put a key there.
@@ -273,9 +284,19 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             sent.put("body", body);
         }
         builder.uri(target);
-        builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        try {
+            builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException refused) {
+            throw new TaskFailure("HTTP_REQUEST", "'" + printable(method) + "' is not an HTTP method", false);
+        }
         return builder.build();
+    }
+
+    /** A name from the definition, safe in a failure reason: bounded, and without control characters. */
+    private static String printable(String name) {
+        var cut = name.length() > 80 ? name.substring(0, 80) + "…" : name;
+        return cut.replaceAll("\\p{Cntrl}", "?");
     }
 
     private URI uriOf(JsonNode request, HttpWorkerProperties.Connection connection) {
@@ -298,11 +319,56 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     .append(URLEncoder.encode(entry.getValue().asText(), StandardCharsets.UTF_8));
         });
         var full = query.isEmpty() ? base : base + (base.contains("?") ? "&" : "?") + query;
+        URI uri;
         try {
-            return URI.create(full);
+            uri = URI.create(full);
         } catch (IllegalArgumentException e) {
             throw new TaskFailure("HTTP_REQUEST", "not a valid URL: " + full, false);
         }
+        if (connection != null && connection.getBaseUrl() != null && !connection.getBaseUrl().isBlank()) {
+            confine(uri, connection.getBaseUrl());
+        }
+        return uri;
+    }
+
+    /**
+     * Refuses a request whose path does not stay under its connection's base URL. A connection is an address and
+     * the credential that goes with it; a step adds a path <em>under</em> it. The engine percent-encodes the
+     * values a definition interpolates into a path, so this is the second line, for a path that still arrives
+     * with a way out in it — a literal {@code ..} in a definition, a value an expression encoded itself, a
+     * request rendered by an engine older than that rule: {@code /charges/../admin/refunds} is not a charge.
+     * A dot segment is refused however it is spelled ({@code %2e%2e} is the same segment to the server).
+     */
+    private static void confine(URI uri, String baseUrl) {
+        URI base;
+        try {
+            base = URI.create(baseUrl);
+        } catch (IllegalArgumentException e) {
+            return; // not ours to report: the request itself fails on it
+        }
+        var path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        for (var segment : path.split("/", -1)) {
+            var plain = segment.replace("%2e", ".").replace("%2E", ".");
+            if (plain.equals(".") || plain.equals("..")) {
+                throw new TaskFailure("HTTP_REQUEST", "the path " + path + " has a '" + plain
+                        + "' segment: a request stays under its connection's base URL", false);
+            }
+        }
+        var basePath = base.getRawPath() == null ? "" : base.getRawPath();
+        if (basePath.endsWith("/")) {
+            basePath = basePath.substring(0, basePath.length() - 1);
+        }
+        boolean sameServer = java.util.Objects.equals(lower(base.getScheme()), lower(uri.getScheme()))
+                && java.util.Objects.equals(lower(base.getRawAuthority()), lower(uri.getRawAuthority()));
+        boolean under = path.equals(basePath) || path.startsWith(basePath + "/");
+        if (!sameServer || !under) {
+            throw new TaskFailure("HTTP_REQUEST", "the request would go to " + uri.getScheme() + "://"
+                    + uri.getRawAuthority() + path + ", which is not under its connection's base URL", false);
+        }
+    }
+
+    private static String lower(String text) {
+        return text == null ? null : text.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** The auth to apply: the step's (profile name or inline block), else the connection's default. */

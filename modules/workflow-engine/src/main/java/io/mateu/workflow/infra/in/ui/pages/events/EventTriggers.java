@@ -69,7 +69,7 @@ public class EventTriggers extends Crud<Object, EventTriggerForm, EventTriggerFo
     @Override
     public ListingData<EventTriggerRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         var filters = searchRequest.filters() instanceof EventTriggerFilters f ? f : null;
-        var all = eventTriggerService.list(filters == null ? null : filters.workflowId(), searchRequest.searchText()).stream()
+        var all = eventTriggerService.list(filters == null ? null : filters.workflowId(), searchRequest.searchText(), callerContext()).stream()
                 .filter(v -> filters == null || filters.origin() == null || filters.origin().name().equals(v.origin()))
                 .filter(v -> filters == null || filters.state() == null || filters.state() == v.state())
                 .map(EventTriggerRow::of)
@@ -101,7 +101,7 @@ public class EventTriggers extends Crud<Object, EventTriggerForm, EventTriggerFo
     /** Only a trigger created here is edited here; the detail hides Edit for the others. */
     @Override
     public EventTriggerForm edit(String id, HttpRequest httpRequest) {
-        return EventTriggerForm.of(eventTriggerService.get(EventTriggerRow.workflowOf(id), EventTriggerRow.triggerOf(id)));
+        return EventTriggerForm.of(eventTriggerService.get(EventTriggerRow.workflowOf(id), EventTriggerRow.triggerOf(id), callerContext()));
     }
 
     @Override
@@ -148,14 +148,14 @@ public class EventTriggers extends Crud<Object, EventTriggerForm, EventTriggerFo
     @Label("Pause")
     public void pauseSelected(List<EventTriggerRow> selectedRows) {
         var by = caller();
-        selectedRows.forEach(row -> eventTriggerService.pause(row.workflow(), row.trigger(), by));
+        selectedRows.forEach(row -> eventTriggerService.pause(row.workflow(), row.trigger(), by, callerContext()));
     }
 
     /** Resumes the selected triggers. */
     @ListToolbarButton(rowsSelectedRequired = true)
     @Label("Resume")
     public void resumeSelected(List<EventTriggerRow> selectedRows) {
-        selectedRows.forEach(row -> eventTriggerService.resume(row.workflow(), row.trigger()));
+        selectedRows.forEach(row -> eventTriggerService.resume(row.workflow(), row.trigger(), callerContext()));
     }
 
     /** The caller as resolved at this request, for the flow-authorization check. */

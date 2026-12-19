@@ -122,6 +122,9 @@ How it combines with the rest:
 
 Retrying the failed step from the UI (or `RetryStepExecution` on any of its iterations) re-runs
 **only the failed and cancelled iterations**, each with a fresh retry budget; the completed ones stand.
+Not once the saga is rolling back, though: when the step is compensable and its completed iterations
+are being compensated, the retry is refused like any other during a rollback (see
+[Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes)).
 
 **Compensation.** The unit of compensation is the completed iteration. When the saga rolls back —
 because a later step failed, or because the forEach itself failed after some iterations completed —

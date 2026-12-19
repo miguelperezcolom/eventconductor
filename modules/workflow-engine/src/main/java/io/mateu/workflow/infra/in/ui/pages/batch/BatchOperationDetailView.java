@@ -83,7 +83,7 @@ public class BatchOperationDetailView implements VisibilitySupplier {
     Element details;
 
     public BatchOperationDetailView load(String batchId) {
-        return fill(batches.get(batchId).orElseThrow(() -> new BatchOperationService.BatchOperationNotFoundException(batchId)));
+        return fill(batches.get(batchId, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).orElseThrow(() -> new BatchOperationService.BatchOperationNotFoundException(batchId)));
     }
 
     BatchOperationDetailView fill(BatchOperation op) {
@@ -158,7 +158,7 @@ public class BatchOperationDetailView implements VisibilitySupplier {
             confirmationMessage = "Stop this batch? No further process is touched; what was done stays done.",
             confirmationText = "Cancel batch", confirmationDenialText = "Keep running")
     public UICommand cancelBatch(HttpRequest httpRequest) {
-        batches.cancel(id);
+        batches.cancel(id, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller());
         return UICommand.navigateTo(id);
     }
 

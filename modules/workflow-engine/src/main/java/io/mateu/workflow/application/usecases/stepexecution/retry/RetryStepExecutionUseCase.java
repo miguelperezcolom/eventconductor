@@ -59,7 +59,8 @@ public class RetryStepExecutionUseCase {
         }
 
         var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
-        if (stepExecutionRepository.findByProcess(process).stream().anyMatch(step ->
+        var executions = stepExecutionRepository.findByProcess(process);
+        if (executions.stream().anyMatch(step ->
                 step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
         if (!retriesStepOfProcessIn(process.getStatus())) {
             // Retrying a step must not revive a finished process: a cancelled one's other steps
@@ -68,6 +69,18 @@ public class RetryStepExecutionUseCase {
             // COMPLETED one is over. Same refusal as RetryProcessUseCase for the last three.
             log.warn("Step execution {} of process {} cannot be retried while the process is {} — ignoring",
                     stepExecution.id(), process.getId(), process.getStatus());
+            return;
+        }
+
+        // Nor a saga that is rolling back, nor a failure the flow already went on from: see the rules.
+        var held = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                .whyNotRetryStep(process, stepExecution, executions);
+        if (held == null) {
+            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+        }
+        if (held != null) {
+            log.warn("Step execution {} of process {} cannot be retried while the process is {}: {} — ignoring",
+                    stepExecution.id(), process.getId(), process.getStatus(), held);
             return;
         }
 

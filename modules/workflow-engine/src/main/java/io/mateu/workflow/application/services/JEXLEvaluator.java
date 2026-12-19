@@ -1,7 +1,7 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.expression.ExpressionBudget;
 import io.mateu.workflow.expression.ExpressionGuard;
-import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.jexl3.*;
 import org.apache.commons.jexl3.introspection.JexlPermissions;
@@ -28,7 +28,11 @@ public class JEXLEvaluator {
      * one anywhere else, so none can be called directly or call itself;
      * {@code newInstance} is a second lock on the door {@link JexlPermissions#RESTRICTED} already
      * holds shut; {@code sideEffectGlobal} is what stops a guard from rewriting the process
-     * variables it is supposed to be reading.
+     * variables it is supposed to be reading, and {@code sideEffect} keeps a lambda from assigning to
+     * its own parameters, as in a template.
+     *
+     * <p>None of this says how much <em>work</em> a well-formed guard may do — nested library calls
+     * over ranges are loop-free and run for minutes. That is {@link ExpressionBudget}'s.
      */
     private static final JexlFeatures GUARD_FEATURES = new JexlFeatures()
             .loops(false)
@@ -37,16 +41,18 @@ public class JEXLEvaluator {
             .script(false)
             .annotation(false)
             .pragma(false)
-            .sideEffectGlobal(false);
+            .sideEffectGlobal(false)
+            .sideEffect(false);
 
     // Expressions come from workflow definitions, which may be imported from git or edited
     // in the UI — treat them as untrusted: RESTRICTED blocks reflection, System, Runtime, etc.
-    static JexlEngine jexl = new JexlBuilder()
-            .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
+    // ExpressionSandbox adds what RESTRICTED cannot say: which methods of a string, a number, a list or a
+    // map may be called, and the linear-time arithmetic. How much work an evaluation may do is
+    // ExpressionBudget's, opened by ExpressionGuard.failClosed below.
+    static JexlEngine jexl = io.mateu.workflow.expression.ExpressionSandbox
+            .builder(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
             .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(GUARD_FEATURES)
-            .cache(512)
             // Falsy, not strict: a guard reading a variable nobody set used to throw, every
             // caller fails closed, and BOTH sides of a two-way branch became ineligible — so the
             // process did not take the negative branch, it stopped dead with every downstream step
@@ -153,8 +159,8 @@ public class JEXLEvaluator {
                 }
             }
 
-            // 3. Evaluar
-            return new Evaluation(e.evaluate(jc), java.util.Set.copyOf(jc.undefined));
+            // 3. Evaluar. A list or a map handed back is weighed: what it would serialise to counts as work done.
+            return new Evaluation(ExpressionBudget.weighed(e.evaluate(jc)), java.util.Set.copyOf(jc.undefined));
         });
     }
 }

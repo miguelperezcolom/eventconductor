@@ -83,7 +83,7 @@ public class DefinitionDeploymentController {
             @RequestBody(required = false) String document) {
         String deployer = authorize(apiKey);
         InputLimits.checkText(document == null ? "" : document, "workflow definition");
-        var deployed = deployments.deploy(id, document, deployer);
+        var deployed = deployments.deploy(id, document, deployer, namespaceCaller(apiKey));
         var response = deployed.created()
                 ? ResponseEntity.created(URI.create("/workflow/api/definitions/" + deployed.id()))
                 : ResponseEntity.ok();
@@ -97,7 +97,7 @@ public class DefinitionDeploymentController {
     public DefinitionDeploymentService.Archived archive(
             @PathVariable("id") String id,
             @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey) {
-        return deployments.archive(id, authorize(apiKey));
+        return deployments.archive(id, authorize(apiKey), namespaceCaller(apiKey));
     }
 
     /** Lets the caller in and says who they are, for the audit log; or throws 404, 401 or 403. */
@@ -121,6 +121,17 @@ public class DefinitionDeploymentController {
         if (!decision.allowed()) throw FlowAuthorizationDeniedException.of("deploy workflow definitions", caller.subject(),
                 decision.missingScopes(), decision.missingRoles());
         return caller.subject();
+    }
+
+    /**
+     * Who the deployment is judged as under namespace isolation, once {@link #authorize} let it in: the caller
+     * with its grants; the engine for a deployment API key or an allowed unidentified caller, which are not
+     * somebody with grants — whoever holds a deployment key deploys to every namespace.
+     */
+    AuthorizationContext namespaceCaller(String apiKey) {
+        if (matchingKey(properties.getApiKeys(), apiKey) != null) return AuthorizationContext.SYSTEM;
+        var caller = caller();
+        return caller == null || caller.subject() == null ? AuthorizationContext.SYSTEM : caller;
     }
 
     /** The name of the deployment key {@code received} matches, compared in constant time, or null. */

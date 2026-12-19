@@ -144,4 +144,12 @@ class EventTriggersTest {
         // Saved back unchanged: the nested map is a map again, not its toString().
         assertThat(form.draft().variables()).containsEntry("customer", nested);
     }
+
+    /** A form value is a structure when all of it is JSON; "[urgent] ${data.title}" is a text template. */
+    @Test
+    void aTemplateThatOnlyStartsLikeJsonStaysText() {
+        assertThat(EventTriggerForm.template("[\"a\", \"b\"]")).isEqualTo(List.of("a", "b"));
+        assertThat(EventTriggerForm.template("[urgent] ${data.title}")).isEqualTo("[urgent] ${data.title}");
+        assertThat(EventTriggerForm.template("{\"a\": 1} (see ${data.id})")).isEqualTo("{\"a\": 1} (see ${data.id})");
+    }
 }

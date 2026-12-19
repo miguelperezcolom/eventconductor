@@ -82,9 +82,9 @@ public class InMemoryHttpTaskQueue implements HttpTaskQueue {
     }
 
     @Override
-    public synchronized CancelOutcome cancel(String id, LocalDateTime now) {
+    public synchronized CancelOutcome cancel(String id, Integer attempt, LocalDateTime now) {
         var task = tasks.get(id);
-        if (task == null) {
+        if (task == null || (attempt != null && task.attempt() != null && task.attempt() > attempt)) {
             return CancelOutcome.ABSENT;
         }
         if (task.leasedAt(now)) {
@@ -96,11 +96,20 @@ public class InMemoryHttpTaskQueue implements HttpTaskQueue {
     }
 
     @Override
-    public synchronized int purge(LocalDateTime now, LocalDateTime orphansBefore) {
+    public synchronized int purge(LocalDateTime now) {
         var before = tasks.size();
-        tasks.values().removeIf(task -> (task.cancelled() && !task.leasedAt(now))
-                || task.createdAt().isBefore(orphansBefore));
+        tasks.values().removeIf(task -> task.cancelled() && !task.leasedAt(now));
         return before - tasks.size();
+    }
+
+    @Override
+    public synchronized List<HttpTask> queuedBefore(LocalDateTime before, String afterId, int max) {
+        return tasks.values().stream()
+                .filter(task -> task.createdAt().isBefore(before))
+                .filter(task -> afterId == null || task.id().compareTo(afterId) > 0)
+                .sorted(java.util.Comparator.comparing(HttpTask::id))
+                .limit(Math.max(0, max))
+                .toList();
     }
 
     @Override
