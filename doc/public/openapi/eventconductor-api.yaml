@@ -1169,7 +1169,9 @@ paths:
   /workflow/api/processes/{id}/restart:
     post:
       description: "ERROR or CANCELLED: every step runs again, including the ones\
-        \ that succeeded, with the variables it was created with."
+        \ that succeeded, with the variables it was created with. Refused with 409\
+        \ while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),\
+        \ and for a run whose business key a later run has taken."
       operationId: restartProcess
       parameters:
       - in: path
@@ -1234,7 +1236,9 @@ paths:
   /workflow/api/processes/{id}/retry:
     post:
       description: "ERROR or CANCELLED: the failed (or cancelled) steps run again;\
-        \ the ones that succeeded are left alone."
+        \ the ones that succeeded are left alone. Refused with 409 while a saga is\
+        \ rolling back or after it has (COMPENSATED, COMPENSATION_FAILED), and for\
+        \ a run whose business key a later run has taken."
       operationId: retryProcess
       parameters:
       - in: path
