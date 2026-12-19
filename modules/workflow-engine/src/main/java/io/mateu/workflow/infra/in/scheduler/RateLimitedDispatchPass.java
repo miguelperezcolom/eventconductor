@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Dispatches the tasks a topic's rate limit held back, as its permits free up — every
  * {@code workflow.workers.rate-limit-interval} (200 ms). Any pod may run it: a waiting task is claimed by one.
- * Each task is dispatched in a transaction of its own (when there is a transaction manager), as the outbox relay
- * dispatches it.
+ * Each task is claimed and dispatched in a transaction of its own (when there is a transaction manager), as the
+ * outbox relay dispatches it.
  */
 @Component
 @Slf4j
@@ -67,13 +67,19 @@ public class RateLimitedDispatchPass implements SchedulerPass {
 
     @Override
     public int runOnce() {
-        return limiter.releaseDue(stepExecutionId -> {
-            if (transactions == null) {
-                startStepExecution.dispatchHeldBack(stepExecutionId);
-            } else {
-                transactions.executeWithoutResult(status -> startStepExecution.dispatchHeldBack(stepExecutionId));
-            }
-        });
+        // The claim (the waiting row's delete) and the dispatch are one transaction: a pod that dies, or a
+        // dispatch that fails, between the two leaves the task waiting instead of neither waiting nor dispatched.
+        return limiter.dispatchDue((stepExecutionId, claim) -> transactions == null
+                ? claimAndDispatch(stepExecutionId, claim)
+                : Boolean.TRUE.equals(transactions.execute(status -> claimAndDispatch(stepExecutionId, claim))));
+    }
+
+    private boolean claimAndDispatch(String stepExecutionId, java.util.function.BooleanSupplier claim) {
+        if (!claim.getAsBoolean()) {
+            return false;
+        }
+        startStepExecution.dispatchHeldBack(stepExecutionId);
+        return true;
     }
 
     @Override

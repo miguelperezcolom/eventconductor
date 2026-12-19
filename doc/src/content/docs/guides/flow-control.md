@@ -155,11 +155,13 @@ Over the limit the task **waits**: its step stays `PENDING`, its log says so, an
 run — a step's clock starts at dispatch, as it always has. The `RateLimitedDispatchPass`
 (`workflow.workers.rate-limit-interval`, `PT0.2S`) dispatches waiting tasks as permits free up: **higher
 priority first, then one task per process in turn**, oldest first — a process with a thousand items cannot
-starve the others. A new task never jumps the queue of its topic.
+starve the others, however long its queue is: the turn is worked out over the topic's whole queue, not only
+over its oldest rows. A new task never jumps the queue of its topic.
 
 Permits are a fixed window per topic in `rate_limit_window`, taken with a conditional `UPDATE … WHERE used <
 permits` in the dispatch's own transaction (a dispatch that rolls back gives its permit back); waiting tasks are
-rows of `deferred_dispatch`, claimed by exactly one pod. Metric:
+rows of `deferred_dispatch`, claimed by exactly one pod — in the same transaction that dispatches the task, so
+a dispatch that fails or a pod that dies half-way leaves the task waiting instead of losing it. Metric:
 `eventconductor.dispatch.rate_limited{topic, outcome}` (`deferred`, `released`).
 
 ## Task priority
