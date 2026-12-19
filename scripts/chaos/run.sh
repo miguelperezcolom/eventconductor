@@ -34,7 +34,7 @@ done
 [ -n "$CELL$ALL$SOAK" ] || { echo "give --cell <cell>, --all or --soak (--list shows the cells)" >&2; exit 2; }
 echo "chaos seed: $SEED"
 if [ -n "$BUILD" ]; then MAVEN_REPO="${MAVEN_REPO:-}" bash "$CAMPAIGN/build.sh"; fi
-ARGS=(--seed "$SEED" --minutes "$DURATION" ${RATE:+--rate "$RATE"} "${EXTRA[@]}")
+ARGS=(--seed "$SEED" --minutes "$DURATION" ${RATE:+--rate "$RATE"} ${EXTRA[@]+"${EXTRA[@]}"})
 if [ -n "$SOAK" ]; then exec python3 "$CAMPAIGN/campaign.py" soak "${ARGS[@]}"; fi
 if [ -n "$ALL" ]; then exec python3 "$CAMPAIGN/campaign.py" matrix "${ARGS[@]}"; fi
 exec python3 "$CAMPAIGN/campaign.py" run --cell "$CELL" "${ARGS[@]}"
