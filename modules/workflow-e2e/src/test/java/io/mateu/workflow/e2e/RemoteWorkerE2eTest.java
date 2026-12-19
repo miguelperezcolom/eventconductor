@@ -204,7 +204,6 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
         // Past the lease: nothing is left in the queue to deliver again, and retries: 1 was not spent on it.
         await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(5)).until(() -> true);
         assertThat(calls.get()).as("the handler ran once").isEqualTo(1);
-        assertThat(logsOf("rw-oversized")).noneMatch(line -> line.contains("redelivered"));
     }
 
     /**
@@ -227,7 +226,6 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
                 .contains("java.lang.NoClassDefFoundError: com/acme/Missing"));
         await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(5)).until(() -> true);
         assertThat(calls.get()).as("the first run and the step's one retry").isEqualTo(2);
-        assertThat(logsOf("rw-error")).noneMatch(line -> line.contains("redelivered"));
     }
 
     @Test

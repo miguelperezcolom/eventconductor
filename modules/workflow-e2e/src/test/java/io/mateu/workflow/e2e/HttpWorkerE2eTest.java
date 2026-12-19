@@ -99,6 +99,37 @@ class HttpWorkerE2eTest extends AbstractE2eTest {
         assertThat(http.activate("py-1", "http-payments", 1, 30_000, 300).path("tasks")).isEmpty();
     }
 
+    @Autowired io.mateu.workflow.infra.in.scheduler.HttpTaskMaintenance maintenance;
+    @Autowired io.mateu.workflow.application.httpworkers.HttpTaskQueue queue;
+
+    /**
+     * orphan-retention used to purge by age alone: a step that had waited more than a week for a worker lost
+     * its task and waited for ever. Only a task whose step is finished or gone is an orphan.
+     */
+    @Test
+    void aTaskOlderThanTheOrphanRetentionIsStillServedWhileItsStepWaitsForIt() throws Exception {
+        createProcess("http-worker", "hw-old");
+        worker.on("ship", TestWorker.succeed());
+        // A task of a step execution that no longer exists (its process was deleted): a true orphan.
+        queue.offer(io.mateu.workflow.application.httpworkers.HttpTask.queued("gone-step-execution", "gone-process",
+                "http-worker", "charge", "", "some-other-topic", java.util.List.of(), 1,
+                io.mateu.workflow.time.EngineClock.now()));
+        try {
+            io.mateu.workflow.time.EngineClock.set(java.time.Clock.offset(java.time.Clock.systemDefaultZone(),
+                    properties.getOrphanRetention().plusDays(3)));
+
+            assertThat(maintenance.runOnce()).as("only the orphan is purged").isEqualTo(1);
+        } finally {
+            io.mateu.workflow.time.EngineClock.reset();
+        }
+
+        assertThat(queue.find("gone-step-execution")).isEmpty();
+        var task = http.next("py-1", "http-payments", 2_000);
+        assertThat(task.path("processId").asText()).isEqualTo(process("hw-old").getId());
+        assertThat(http.complete(task, Map.of("chargeId", "ch-1"))).isEqualTo(204);
+        assertThat(process("hw-old").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+    }
+
     @Test
     void cancellingTheProcessReachesTheWorkerThroughItsHeartbeat() throws Exception {
         createProcess("http-worker", "hw-4");
