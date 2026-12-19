@@ -21,12 +21,12 @@ The machine-readable description is published with these docs: **[`/openapi/even
 | `GET /workflow/api/processes/{id}/logs` | Its log, oldest first | `200` `LogEntry[]` |
 | `GET /workflow/api/processes/{id}/ai-usage` | What its steps spent on models: totals, per model, every record ([guide](/guides/ai-usage-and-cost/)) | `200` `ProcessAiUsage` |
 | `GET /workflow/api/ai-usage/summary?workflowDefinitionId=&from=&to=` | Tokens and cost per definition, model and currency over a period | `200` `SummaryRow[]` |
-| `POST /workflow/api/processes/{id}/cancel` | Cancel (not a `COMPLETED` process) | `202` |
+| `POST /workflow/api/processes/{id}/cancel` | Cancel (not a `COMPLETED`, `COMPENSATED` or `COMPENSATION_FAILED` process: `409`). A process whose saga rollback is under way ends `COMPENSATION_FAILED`, not `CANCELLED` | `202` |
 | `POST /workflow/api/processes/{id}/pause` | Pause a `PENDING` or `RUNNING` process | `202` |
 | `POST /workflow/api/processes/{id}/resume` | Resume a `PAUSED` process | `202` |
-| `POST /workflow/api/processes/{id}/retry` | Pick an `ERROR` or `CANCELLED` process up where it stopped | `202` |
-| `POST /workflow/api/processes/{id}/restart` | Run an `ERROR` or `CANCELLED` process again from the beginning | `202` |
-| `POST /workflow/api/processes/{id}/steps/{stepExecutionId}/retry` | Run one `ERROR`/`TIMEOUT` step execution again | `202` |
+| `POST /workflow/api/processes/{id}/retry` | Pick an `ERROR` or `CANCELLED` process up where it stopped. `409` for one a retry does not revive: its saga rollback is under way or already ran, a later run took its business key, or its parent `PROCESS` step has started another child | `202` |
+| `POST /workflow/api/processes/{id}/restart` | Run an `ERROR` or `CANCELLED` process again from the beginning. `409` as for retry | `202` |
+| `POST /workflow/api/processes/{id}/steps/{stepExecutionId}/retry` | Run one `ERROR`/`TIMEOUT` step execution again. `409` when the process is finished or rolling back, or the flow already went on from that failure (its step group's `onError`/`onTimeout` route, or an `onTimeout` route, handled it) | `202` |
 | `POST /workflow/api/processes/{id}/variables` | Change a live process's variables `{set?, remove?, reason}` | `202` |
 | `POST /workflow/api/processes/{id}/steps/{stepExecutionId}/complete` | Complete a step execution by hand `{variables?, reason}` | `202` |
 | `POST /workflow/api/processes/{id}/retry-from/{stepId}` | Run a live process again from one of its steps `{reason}` | `202` |

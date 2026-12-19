@@ -40,7 +40,7 @@ triggers:
 | `debounce` | ISO-8601 duration. The first start for a key opens a window; every further start in it **replaces** the pending one (its data and business key win) and pushes the window to now + debounce. When the window closes, the last start goes on. |
 | `maxWait` | ISO-8601 duration, with `debounce` and not shorter than it. However often the key keeps changing, the start waits at most this long after the first start of the window. Absent: a key that never goes quiet is postponed for as long as it changes. Equal to `debounce` (`debounce: PT10S`, `maxWait: PT10S`), the window is fixed and counted from the first start. |
 | `throttle` | `{limit, period, onLimit}`: at most `limit` starts per key per fixed window of `period` (opened by the first start). Over it, `queue` (default) keeps the start FIFO and releases it when a window has room; `drop` discards it. A new start never overtakes queued ones. |
-| `singleton` | `skip`: while the last process the policy started for the key is still running, a new start is skipped. `replace`: the running one is cancelled (as an operator cancel: compensation runs) and the new one starts. |
+| `singleton` | `skip`: while the last process the policy started for the key is still running, a new start is skipped. `replace`: the running one is cancelled (as an operator cancel: compensation runs) and the new one starts. A failed process whose saga rollback is still under way counts as running for `skip`; `replace` starts the new one beside it and lets the rollback finish — it is not cancelled half undone. |
 
 At least one of `debounce`, `throttle` or `singleton` is required. Durations are positive ISO-8601 days to
 seconds (`PT30S`, `PT1M`, `P1D`).

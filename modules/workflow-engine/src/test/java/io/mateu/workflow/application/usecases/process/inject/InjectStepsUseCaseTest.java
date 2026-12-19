@@ -98,7 +98,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void injectsStepsWithContinuingPositionsAndPreservedPreconditions() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 5);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 5);
         wire(injecting, List.of(injecting));
 
         var injectedA = step("a", StepType.ACTION, "dyn");
@@ -137,7 +137,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void rejectsDuplicateIdAgainstExistingStep() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 2);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 2);
         var existing = se("se-x", "x", StepType.ACTION, StepExecutionStatus.COMPLETED, 1);
         wire(injecting, List.of(injecting, existing));
 
@@ -148,7 +148,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void rejectsDuplicateIdAmongSiblings() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 2);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 2);
         wire(injecting, List.of(injecting));
 
         useCase.handle(new InjectStepsCommand("se-dyn",
@@ -159,7 +159,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void rejectsDanglingPreconditionReference() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 2);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 2);
         wire(injecting, List.of(injecting));
 
         useCase.handle(new InjectStepsCommand("se-dyn",
@@ -170,7 +170,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void rejectsCycleAmongInjectedSteps() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 2);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 2);
         wire(injecting, List.of(injecting));
 
         // a -> b -> a
@@ -185,7 +185,7 @@ class InjectStepsUseCaseTest {
         // Definition declares no cap (maxSteps 0) → the engine-wide default applies. Drop it to 2 so
         // a tiny fixture trips it: existing(1) + injected(2) > 2.
         org.springframework.test.util.ReflectionTestUtils.setField(useCase, "maxStepsPerProcess", 2);
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 1);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 1);
         wire(injecting, List.of(injecting), 0);
 
         useCase.handle(new InjectStepsCommand("se-dyn",
@@ -198,7 +198,7 @@ class InjectStepsUseCaseTest {
     void perDefinitionMaxStepsOverridesTheGlobalDefault() {
         // Global default is generous (500, set in @BeforeEach) — this batch is only rejected because
         // the definition declares its own tighter cap of 2: existing(1) + injected(2) > 2.
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 1);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 1);
         wire(injecting, List.of(injecting), 2);
 
         useCase.handle(new InjectStepsCommand("se-dyn",
@@ -212,7 +212,7 @@ class InjectStepsUseCaseTest {
         // The mirror case: the global default is tight (1), but the definition raises its own cap to
         // 10, so existing(1) + injected(1) = 2 is allowed and the injection goes through.
         org.springframework.test.util.ReflectionTestUtils.setField(useCase, "maxStepsPerProcess", 1);
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 1);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 1);
         wire(injecting, List.of(injecting), 10);
 
         useCase.handle(new InjectStepsCommand("se-dyn", json(step("a", StepType.ACTION, "dyn"))));
@@ -225,7 +225,7 @@ class InjectStepsUseCaseTest {
 
     @Test
     void redeliveryDoesNotDoubleInject() {
-        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.COMPLETED, 5);
+        var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 5);
         // A child already exists: a step stamped as injected by this DYNAMIC step. The exact marker
         // is what makes the redelivery a no-op — no reliance on the precondition graph.
         var childStep = step("a", StepType.ACTION, "dyn");
@@ -238,6 +238,39 @@ class InjectStepsUseCaseTest {
 
         useCase.handle(new InjectStepsCommand("se-dyn", json(step("a", StepType.ACTION, "dyn"))));
 
+        verify(stepExecutionRepository, never()).save(any());
+        verify(stepOverProcessUseCase, never()).handle(any());
+    }
+
+    // --- late injections --------------------------------------------------------------------
+
+    @Test
+    void ignoresAnInjectionFromAStepThatAlreadyEnded() {
+        // The worker's reply arrives after its step timed out, completed, or was cancelled with its process.
+        for (var ended : List.of(StepExecutionStatus.COMPLETED, StepExecutionStatus.CANCELLED,
+                StepExecutionStatus.TIMEOUT, StepExecutionStatus.ERROR, StepExecutionStatus.AWAITING_RETRY)) {
+            var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, ended, 5);
+            wire(injecting, List.of(injecting));
+
+            useCase.handle(new InjectStepsCommand("se-dyn", json(step("a", StepType.ACTION, "dyn"))));
+
+            assertThat(injecting.getStatus()).isEqualTo(ended);
+        }
+        verify(stepExecutionRepository, never()).save(any());
+        verify(stepOverProcessUseCase, never()).handle(any());
+    }
+
+    @Test
+    void ignoresAnInjectionIntoAProcessThatAlreadyEnded() {
+        for (var ended : List.of(ProcessStatus.COMPLETED, ProcessStatus.CANCELLED, ProcessStatus.ERROR,
+                ProcessStatus.COMPENSATED, ProcessStatus.COMPENSATION_FAILED)) {
+            var injecting = se("se-dyn", "dyn", StepType.DYNAMIC, StepExecutionStatus.RUNNING, 5);
+            when(stepExecutionRepository.findById(injecting.id())).thenReturn(Optional.of(injecting));
+            when(processRepository.findById(PROCESS_ID)).thenReturn(Optional.of(Process.builder().id(PROCESS_ID)
+                    .workflowDefinitionId(WD_ID).status(ended).variables(List.of()).build()));
+
+            useCase.handle(new InjectStepsCommand("se-dyn", json(step("a", StepType.ACTION, "dyn"))));
+        }
         verify(stepExecutionRepository, never()).save(any());
         verify(stepOverProcessUseCase, never()).handle(any());
     }

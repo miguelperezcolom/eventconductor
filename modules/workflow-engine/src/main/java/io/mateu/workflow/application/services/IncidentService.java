@@ -222,7 +222,23 @@ public class IncidentService {
                 "retry incident '" + key + "' in process '" + first.processId() + "'");
         var requestedBy = caller == null ? null : caller.subject();
         var family = family(first.error());
+        // Before anything is audited or dispatched: a step the retry would ignore — its process's saga is
+        // rolling back, the flow already went on from the failure — is left out, and a process with none
+        // left is counted as one the retry does not apply to (ProcessStateConflictException), not as retried.
+        var applied = new java.util.ArrayList<FailedStep>();
+        ProcessOperationsService.ProcessStateConflictException refused = null;
         for (var step : steps) {
+            try {
+                processOperations.refuseStepRetryNotApplied(step.processId(), step.stepExecutionId());
+                applied.add(step);
+            } catch (ProcessOperationsService.ProcessStateConflictException notApplied) {
+                refused = notApplied;
+            }
+        }
+        if (applied.isEmpty() && refused != null) {
+            throw refused;
+        }
+        for (var step : applied) {
             audit.performed(step.processId(), step.workflowDefinitionId(), step.stepExecutionId(),
                     OperatorAudit.RETRY_INCIDENT, requestedBy, reason,
                     "retried step " + step.stepId() + " with the rest of its incident (" + family + ")");

@@ -1,0 +1,10 @@
+id: saga-key-reuse
+name: A saga whose business key a new run may take once the last one failed
+version: 1
+businessKeyPolicy: allowAfterFailed
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold, type: ACTION, name: Hold, topic: reuse-hold, preconditionStepId: start, compensable: true, compensationStepId: release }
+  - { id: pay, type: ACTION, name: Pay, topic: reuse-pay, preconditionStepId: hold, retries: 0 }
+  - { id: end, type: END, name: End, preconditionStepId: pay }
+  - { id: release, type: ACTION, name: Release, topic: reuse-release }

@@ -81,6 +81,11 @@ businessKeyPolicy: allowAfterFinished   # unique (default) | allowAfterFinished 
 | `allowAfterFailed` | ended other than `COMPLETED`: a new run takes the key; completed or running: collapses |
 | `terminateRunning` | running: it is cancelled (compensation runs as for any cancel), then a new run takes the key; ended: a new run takes the key |
 
+A failed run whose **saga rollback is still under way** has not ended: under `allowAfterFinished` and
+`allowAfterFailed` a start collapses into it until the rollback finishes, and `terminateRunning`
+takes the key without cancelling it, so its compensations run to the end. Once a later run holds
+the key, the earlier one is history — it can no longer be retried or restarted.
+
 The policy is applied where every start ends — process creation — so it holds for every door: REST, sync
 invocation, event triggers, cron, the console, upstream records. It is applied to a start that goes ahead: one
 that is refused (the caller may not start the workflow, the definition is disabled or unknown) leaves the holder

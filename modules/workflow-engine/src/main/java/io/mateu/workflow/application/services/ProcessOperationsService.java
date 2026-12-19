@@ -239,7 +239,8 @@ public class ProcessOperationsService {
             // The existing run answers (200) unless the definition's businessKeyPolicy lets a new run take the
             // key over — which the creation below then does (cancelling a running holder for terminateRunning).
             if (existing.isPresent() && (!definitionId.equals(existing.get().getWorkflowDefinitionId())
-                    || definition.keyPolicy().decide(existing.get().getStatus())
+                    || definition.keyPolicy().decide(existing.get().getStatus(),
+                            io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(existing.get(), stepExecutionRepository.findByProcess(existing.get())))
                     == io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.Decision.KEEP)) {
                 return replay(existing.get(), definitionId, caller);
             }
@@ -451,19 +452,27 @@ public class ProcessOperationsService {
         request(processId, "resume", ResumeProcessUseCase::acceptsFrom, ResumeProcessRequested::new, caller);
     }
 
+    /**
+     * @throws ProcessStateConflictException the process is not ERROR or CANCELLED, or it is one a retry does
+     *                                       not revive — see {@code ProcessOperationRules#whyNotRevive}
+     */
     public void retry(String processId, AuthorizationContext caller) {
-        request(processId, "retry", RetryProcessUseCase::acceptsFrom, RetryProcessRequested::new, caller);
+        request(processId, "retry", RetryProcessUseCase::acceptsFrom, RetryProcessRequested::new, caller,
+                this::whyNotRevive);
     }
 
+    /** @throws ProcessStateConflictException as {@link #retry} */
     public void restart(String processId, AuthorizationContext caller) {
-        request(processId, "restart", RestartProcessUseCase::acceptsFrom, RestartProcessRequested::new, caller);
+        request(processId, "restart", RestartProcessUseCase::acceptsFrom, RestartProcessRequested::new, caller,
+                this::whyNotRevive);
     }
 
     /**
      * Runs one failed (ERROR or TIMEOUT) step execution of the process again.
      *
      * @throws ProcessNotFoundException      no such process, or the step is not one of its steps
-     * @throws ProcessStateConflictException the step did not fail, or the process is finished
+     * @throws ProcessStateConflictException the step did not fail, the process is finished or rolling back,
+     *                                       or the flow already went on from the failure
      */
     public void retryStep(String processId, String stepExecutionId, AuthorizationContext caller) {
         var process = ref(processId);
@@ -473,6 +482,29 @@ public class ProcessOperationsService {
                         + "' has no step execution '" + stepExecutionId + "'."));
         authorize(process.workflowDefinitionId(), caller, "retry a step of process '" + processId + "'");
         authorizeExistingTest(process, caller);
+        refuseStepRetryNotApplied(process, step);
+        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId));
+    }
+
+    /**
+     * Refuses the retry of a step execution the use case would ignore, with the reason — for a door that
+     * dispatches the retry itself (an incident's group retry) and must say so per process. Says nothing of a
+     * process this node does not hold: the node that owns it decides.
+     *
+     * @throws ProcessStateConflictException as {@link #retryStep}
+     */
+    public void refuseStepRetryNotApplied(String processId, String stepExecutionId) {
+        var local = processRepository.findById(processId).orElse(null);
+        var step = local == null ? null : stepExecutionRepository.findById(stepExecutionId)
+                .filter(found -> processId.equals(found.getProcessId())).orElse(null);
+        if (step != null) {
+            refuseStepRetryNotApplied(new ProcessRef(processId, local.getWorkflowDefinitionId(), local.getStatus(), local), step);
+        }
+    }
+
+    private void refuseStepRetryNotApplied(ProcessRef process, StepExecution step) {
+        var processId = process.id();
+        var stepExecutionId = step.getId();
         if (!RetryStepExecutionUseCase.retriesStepFrom(step.getStatus())) {
             throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
                     process.status(), "the step is " + step.getStatus() + "; only ERROR or TIMEOUT steps are retried");
@@ -481,7 +513,27 @@ public class ProcessOperationsService {
             throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
                     process.status(), "a finished process is not revived");
         }
-        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId));
+        var local = process.local();
+        if (local != null) {
+            // An iteration is retried through its forEach container, as the use case does.
+            var target = step.isIteration()
+                    ? stepExecutionRepository.findById(step.getParentExecutionId()).orElse(step) : step;
+            var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                    .whyNotRetryStep(local, target, stepExecutionRepository.findByProcess(local));
+            if (why == null) {
+                why = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, local);
+            }
+            if (why != null) {
+                throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
+                        process.status(), why);
+            }
+        }
+    }
+
+    private String whyNotRevive(Process process, List<StepExecution> steps) {
+        var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.whyNotRevive(process, steps);
+        return why != null ? why
+                : io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
     }
 
     // ── Manual operations (instance modification) ────────────────────────────────────────────────
@@ -753,11 +805,28 @@ public class ProcessOperationsService {
 
     private void request(String processId, String operation, Predicate<ProcessStatus> accepts,
                          Function<String, DomainEvent> command, AuthorizationContext caller) {
+        request(processId, operation, accepts, command, caller, (process, steps) -> null);
+    }
+
+    /**
+     * @param whyNot what the use case refuses beyond the status, read off the process and its steps: the reason,
+     *               or null. Asked when this node holds the process; for one another shard owns, the use case
+     *               refuses on its own (and says so in its log).
+     */
+    private void request(String processId, String operation, Predicate<ProcessStatus> accepts,
+                         Function<String, DomainEvent> command, AuthorizationContext caller,
+                         java.util.function.BiFunction<Process, List<StepExecution>, String> whyNot) {
         var process = ref(processId);
         authorize(process.workflowDefinitionId(), caller, operation + " process '" + processId + "'");
         authorizeExistingTest(process, caller);
         if (!accepts.test(process.status())) {
             throw new ProcessStateConflictException(processId, operation, process.status(), null);
+        }
+        if (process.local() != null) {
+            var why = whyNot.apply(process.local(), stepExecutionRepository.findByProcess(process.local()));
+            if (why != null) {
+                throw new ProcessStateConflictException(processId, operation, process.status(), why);
+            }
         }
         // Requested, not performed here: the process belongs to the node that owns it (its Kafka
         // partition, its shard), which is where the use case runs — under the process lock.

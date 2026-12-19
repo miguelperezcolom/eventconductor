@@ -216,6 +216,35 @@ class ForEachE2eTest extends AbstractE2eTest {
 
     @Test
     void retryingAFailedForEachRerunsOnlyTheFailedIterations() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        worker.on("call", (req, cb, n) -> {
+            if (calls.incrementAndGet() == 2) {
+                cb.fail();
+            } else {
+                cb.complete();
+            }
+        });
+
+        createProcess("foreach-throttled", "fe-retry");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(container("fe-retry", "call").getStatus()).isEqualTo(StepExecutionStatus.ERROR));
+        int before = worker.invocationsOf("call");
+        var stood = iterations("fe-retry", "call").stream()
+                .filter(i -> i.getStatus() == StepExecutionStatus.COMPLETED).count();
+        var failed = iterations("fe-retry", "call").stream()
+                .filter(i -> i.getStatus() == StepExecutionStatus.ERROR).findFirst().orElseThrow();
+
+        retryStepExecutionUseCase.handle(new io.mateu.workflow.application.usecases.stepexecution.retry
+                .RetryStepExecutionCommand(failed.getId()));
+
+        // Only the failed and cancelled items ran again; the completed ones stand.
+        assertThat(worker.invocationsOf("call")).isEqualTo(before + 5 - (int) stood);
+        assertThat(container("fe-retry", "call").getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(process("fe-retry").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+    }
+
+    @Test
+    void aFailedForEachWhoseCompletedIterationsAreBeingCompensatedIsNotRetried() {
         var room2Calls = new java.util.concurrent.atomic.AtomicInteger();
         worker.on("reserve", (req, cb, n) -> {
             if ("2".equals(var(req, "room")) && room2Calls.incrementAndGet() <= 2) {
@@ -224,20 +253,22 @@ class ForEachE2eTest extends AbstractE2eTest {
                 cb.complete();
             }
         });
-        worker.on("release", TestWorker.deferForever());
+        worker.on("release", TestWorker.deferForever());   // room 1 is being released: the rollback is under way
 
-        createProcess("foreach-rooms", "fe-retry", new io.mateu.workflow.dtos.Variable("rooms", "[\"1\",\"2\"]"));
+        createProcess("foreach-rooms", "fe-retry-rollback", new io.mateu.workflow.dtos.Variable("rooms", "[\"1\",\"2\"]"));
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThat(container("fe-retry", "reserve").getStatus()).isEqualTo(StepExecutionStatus.ERROR));
+                assertThat(container("fe-retry-rollback", "reserve").getStatus()).isEqualTo(StepExecutionStatus.ERROR));
         int before = worker.invocationsOf("reserve");
 
-        var failed = iterations("fe-retry", "reserve").get(1);
+        var failed = iterations("fe-retry-rollback", "reserve").get(1);
         retryStepExecutionUseCase.handle(new io.mateu.workflow.application.usecases.stepexecution.retry
                 .RetryStepExecutionCommand(failed.getId()));
 
-        // Only the failed item ran again; the completed one stands.
-        assertThat(worker.invocationsOf("reserve")).isEqualTo(before + 1);
-        assertThat(container("fe-retry", "reserve").getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        // Running room 2 again would complete the step and move the flow on while room 1 is released.
+        assertThat(worker.invocationsOf("reserve")).isEqualTo(before);
+        assertThat(container("fe-retry-rollback", "reserve").getStatus()).isEqualTo(StepExecutionStatus.ERROR);
+        assertThat(process("fe-retry-rollback").getStatus()).isEqualTo(ProcessStatus.ERROR);
+        assertThat(worker.invocationsOf("confirm")).isZero();
     }
 
     private String processVariable(String businessKey, String name) {

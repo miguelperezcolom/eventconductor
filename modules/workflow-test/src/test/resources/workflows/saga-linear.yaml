@@ -1,0 +1,12 @@
+id: saga-linear
+name: A saga of two compensable steps and one that fails
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold, type: ACTION, name: Hold the room, topic: saga-hold, preconditionStepId: start, compensable: true, compensationStepId: release }
+  - { id: charge, type: ACTION, name: Charge the card, topic: saga-charge, preconditionStepId: hold, compensable: true, compensationStepId: refund }
+  - { id: confirm, type: ACTION, name: Confirm, topic: saga-confirm, preconditionStepId: charge, retries: 0 }
+  - { id: notify, type: ACTION, name: Notify, topic: saga-notify, preconditionStepId: confirm }
+  - { id: end, type: END, name: End, preconditionStepId: notify }
+  - { id: release, type: ACTION, name: Release the room, topic: saga-release }
+  - { id: refund, type: ACTION, name: Refund the card, topic: saga-refund }

@@ -289,7 +289,8 @@ public class SyncInvocationService {
             var holder = processRepository.findByBusinessKey(businessKey);
             // Taken, unless the definition's businessKeyPolicy lets a new run take the key over from it.
             if (holder.isPresent() && (!definition.id().equals(holder.get().getWorkflowDefinitionId())
-                    || definition.keyPolicy().decide(holder.get().getStatus())
+                    || definition.keyPolicy().decide(holder.get().getStatus(),
+                            io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(holder.get(), stepExecutionRepository.findByProcess(holder.get())))
                     == io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.Decision.KEEP)) {
                 throw reject(definition.id(), SyncInvocationRejectedException.Reason.BUSINESS_KEY_TAKEN,
                         "A process with business key '" + businessKey + "' already exists.");

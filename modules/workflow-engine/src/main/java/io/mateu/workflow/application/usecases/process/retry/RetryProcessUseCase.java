@@ -4,6 +4,7 @@ import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.out.WorkflowMetrics;
+import io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules;
 import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessCommand;
 import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessUseCase;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
@@ -25,7 +26,10 @@ import java.util.Set;
  * the failed case, only the ones that actually failed.
  *
  * <p>Refuses anything else. Nothing in flight is safe to re-drive from the outside, and a
- * COMPLETED or COMPENSATED process is finished by a definition the engine treats as sticky. The
+ * COMPLETED or COMPENSATED process is finished by a definition the engine treats as sticky. So is a
+ * saga that is still rolling back (ERROR, its compensations running), or that was cancelled after its
+ * rollback ran: what the failed steps would build on is being undone, or has been — see
+ * {@link ProcessOperationRules#whyNotRevive}. The
  * check lives here rather than in the buttons because the list applies this to a whole selection,
  * and because the request also arrives from MCP and the REST API.
  */
@@ -74,17 +78,30 @@ public class RetryProcessUseCase {
             return;
         }
 
+        var allExecutions = stepExecutionRepository.findByProcess(process);
+        var held = ProcessOperationRules.whyNotRevive(process, allExecutions);
+        if (held == null) {
+            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+        }
+        if (held != null) {
+            log.warn("Process {} cannot be retried while it is {}: {} — ignoring",
+                    process.getId(), process.getStatus(), held);
+            return;
+        }
+
         var revivable = ProcessStatus.CANCELLED.equals(process.getStatus())
                 ? FAILED_OR_CANCELLED : FAILED;
 
         // The current execution of each step: a failed forEach is retried through its container, which
         // re-runs the failed iterations itself; a loop's earlier passes are history.
-        var stepExecutions = io.mateu.workflow.domain.services.StepExecutions.current(
-                stepExecutionRepository.findByProcess(process));
-        if (stepExecutionRepository.findByProcess(process).stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
+        var stepExecutions = io.mateu.workflow.domain.services.StepExecutions.current(allExecutions);
+        if (allExecutions.stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
         boolean changed = false;
         for (var stepExecution : stepExecutions) {
-            if (revivable.contains(stepExecution.getStatus())) {
+            // A failure the flow already handled — a routed timeout, a failure its group recovered from —
+            // is not where the process stopped: the flow went on down that route, and reviving the step
+            // would run the path the failure closed beside it.
+            if (revivable.contains(stepExecution.getStatus()) && !ProcessOperationRules.alreadyHandled(stepExecution)) {
                 stepExecution.updateStatus(StepExecutionStatus.CREATED);
                 stepExecutionRepository.save(stepExecution);
                 workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),

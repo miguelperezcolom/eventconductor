@@ -107,8 +107,12 @@ public class AbandonedBranchService {
                     if (loser != null && LIVE.contains(loser.getStatus())) {
                         toCancel.add(loser);
                     }
-                    collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, u -> true);
                 }
+                // Inside a loop the join fires once per pass, and a branch that loses this pass may have
+                // won an earlier one: what it completed then is work the flow went on with, not a loser's.
+                // Each pass's losers are that pass's own.
+                lostPerPass(execution, step, losing, executions, graph).forEach((stepId, lost) ->
+                        collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, lost));
             }
             if (step.type() == StepType.END) {
                 var kept = graph.ancestorsInclusive(Set.of(step.id()));
@@ -170,6 +174,70 @@ public class AbandonedBranchService {
             return new Plan(List.of(), new Cleanup(compensation, notUndone, reasonByStep.get(entry.getKey())));
         }
         return Plan.NOTHING;
+    }
+
+    /**
+     * For each step on a branch that lost a pass of this XOR join, which of its units that pass lost.
+     *
+     * <p>A join outside any loop fired once: every unit of the steps that lost it. Inside a loop it fires
+     * once per pass and its branches run once per pass with it, so each pass is judged with its own
+     * executions — the pass's winner keeps its work, whatever a later pass decides, and a loser a looping
+     * flow left behind before it was cleaned up is still undone. A step that does not run in step with
+     * the join (it repeats on its own) cannot be paired with the join's passes: of that one, only what
+     * it completed since the join last fired is undone.
+     */
+    private static Map<String, java.util.function.Predicate<StepExecution>> lostPerPass(
+            StepExecution join, Step joinStep, Set<String> losingNow, List<StepExecution> executions, Graph graph) {
+        Map<String, java.util.function.Predicate<StepExecution>> lost = new HashMap<>();
+        var joinPasses = passesOf(join.getStepId(), executions);
+        if (joinPasses.size() <= 1) {
+            losingNow.forEach(stepId -> lost.put(stepId, unit -> true));
+            return lost;
+        }
+        var firedBefore = joinPasses.stream()
+                .filter(pass -> pass != join && pass.getStatus() == StepExecutionStatus.COMPLETED && pass.getFinishedAt() != null)
+                .map(StepExecution::getFinishedAt).max(Comparator.naturalOrder()).orElse(null);
+        java.util.function.Predicate<StepExecution> sinceItLastFired = unit -> !unit.isSuperseded() || firedBefore == null
+                || (unit.getFinishedAt() != null && unit.getFinishedAt().isAfter(firedBefore));
+        Map<String, Set<String>> lostRuns = new HashMap<>();
+        Set<String> unpaired = new HashSet<>();
+        for (int pass = 0; pass < joinPasses.size(); pass++) {
+            var fired = joinPasses.get(pass);
+            if (fired.getStatus() != StepExecutionStatus.COMPLETED) {
+                continue;
+            }
+            Map<String, StepExecution> inThatPass = new HashMap<>();
+            for (Precondition link : joinStep.resolvedPreconditions()) {
+                var linkPasses = passesOf(link.stepId(), executions);
+                if (linkPasses.size() == joinPasses.size()) {
+                    inThatPass.put(link.stepId(), linkPasses.get(pass));
+                }
+            }
+            var winner = fired == join ? null : winningLink(joinStep, inThatPass,
+                    fired.getFinishedAt() != null ? fired.getFinishedAt() : fired.getStartedAt());
+            var losing = fired == join ? losingNow : winner == null ? Set.<String>of() : branchesLosingTo(winner, joinStep, graph);
+            for (var stepId : losing) {
+                var passes = passesOf(stepId, executions);
+                if (passes.size() == joinPasses.size()) {
+                    lostRuns.computeIfAbsent(stepId, id -> new HashSet<>()).add(passes.get(pass).getId());
+                } else if (fired == join) {
+                    unpaired.add(stepId);
+                }
+            }
+        }
+        lostRuns.forEach((stepId, runs) -> lost.put(stepId,
+                unit -> runs.contains(unit.isIteration() ? unit.getParentExecutionId() : unit.getId())));
+        unpaired.forEach(stepId -> lost.put(stepId, sinceItLastFired));
+        return lost;
+    }
+
+    /** A step's runs, one per loop pass, oldest first: no forEach iteration, nothing a restart discarded. */
+    private static List<StepExecution> passesOf(String stepId, List<StepExecution> executions) {
+        return executions.stream()
+                .filter(e -> stepId.equals(e.getStepId()) && !e.isIteration()
+                        && !StepExecution.LOOP_DISCARDED.equals(e.getLoopDecision()))
+                .sorted(Comparator.comparing(StepExecution::getIteration))
+                .toList();
     }
 
     private static void collect(String stepId, Map<String, Step> steps, List<StepExecution> executions, String reason,

@@ -41,6 +41,7 @@ public class CreateProcessUseCase {
     final ObjectProvider<io.mateu.workflow.application.services.ProcessTrace> processTrace;
     // A provider: cancelling a holder (businessKeyPolicy terminateRunning) reaches back into the step pipeline.
     final ObjectProvider<io.mateu.workflow.application.usecases.process.cancel.CancelProcessUseCase> cancelProcessUseCase;
+    final io.mateu.workflow.application.out.ProcessLockService processLockService;
 
     /**
      * Whether a process created with a caller's W3C trace context joins that trace. On by default:
@@ -95,23 +96,62 @@ public class CreateProcessUseCase {
 
     public void handle(CreateProcessCommand command) {
         if (isAPROCESSStepsChild(command) && command.continuedFromProcessId() == null) {
-            var child = childToStart(command);
-            if (child != null) {
-                create(child);
+            // Under the parent's lock: whether the step still waits for this child, and the child's
+            // creation, are one unit against everything that moves the parent. A cancel of the parent
+            // either ran first — the step is CANCELLED and no child is started — or runs after, and its
+            // cascade finds the child. Checked outside it, the cancel could land in between and leave
+            // the child running for a parent that is gone.
+            var parentProcessId = stepExecutionRepository.findById(command.parentStepExecutionId())
+                    .map(StepExecution::getProcessId).orElse(null);
+            Runnable start = () -> {
+                var child = childToStart(command);
+                if (child != null) {
+                    createChild(child);
+                }
+            };
+            if (parentProcessId == null) {
+                start.run();
+            } else {
+                io.mateu.workflow.application.out.ProcessLockService.runExclusivelyOrThrow(processLockService,
+                        parentProcessId, start);
             }
             return;
         }
         create(command);
     }
 
-    private void create(CreateProcessCommand command) {
+    /**
+     * {@link #create}, for the child of a PROCESS step: a child that cannot be started fails the step
+     * that asked for it — for good, the next attempt would ask for the same — instead of leaving it
+     * PENDING on a child that will never exist. The definition is unknown (a step injected at run time
+     * names one that is not deployed), or it is disabled or archived and accepts no new instances.
+     */
+    private void createChild(CreateProcessCommand command) {
+        String notStarted;
+        try {
+            notStarted = create(command);
+        } catch (UnknownWorkflowDefinitionException unknown) {
+            log.error("PROCESS step execution {} names workflow definition '{}', which does not exist",
+                    command.parentStepExecutionId(), command.workflowDefinitionId());
+            notStarted = "it does not exist";
+        }
+        if (notStarted != null) {
+            updateStepExecutionUseCase.getObject().handle(new UpdateStepExecutionCommand(
+                    command.parentStepExecutionId(), List.of(),
+                    "Child process not started: workflow '" + command.workflowDefinitionId() + "' " + notStarted + ".",
+                    io.mateu.workflow.domain.aggregates.StepExecutionStatus.ERROR, true, null, null, false, null));
+        }
+    }
+
+    /** @return null when the process was created or the request was a duplicate; else why a definition refused it */
+    private String create(CreateProcessCommand command) {
         // Idempotency: a redelivered creation event carries the same processId and/or
         // businessKey — skip silently instead of creating a duplicate process.
         if (command.processId() != null && !command.processId().isBlank()) {
             if (processRepository.findById(command.processId()).isPresent()) {
                 log.warn("Process with process Id '{}' already exists, ignoring duplicate creation request",
                         command.processId());
-                return;
+                return null;
             }
         }
         // A key held by a run that may hand it over (businessKeyPolicy, CONTINUE_AS_NEW) is only looked at here:
@@ -123,7 +163,7 @@ public class CreateProcessUseCase {
             if (keyHolder != null && !mayTakeKeyFrom(command, keyHolder)) {
                 log.warn("Process with business key '{}' already exists, ignoring duplicate creation request",
                         command.businessKey());
-                return;
+                return null;
             }
         }
 
@@ -143,7 +183,7 @@ public class CreateProcessUseCase {
                             + "' would nest more than " + maxProcessDepth + " levels deep."
                             + " Check for a cycle between PROCESS steps.",
                     io.mateu.workflow.domain.aggregates.StepExecutionStatus.ERROR));
-            return;
+            return null;
         }
 
         // The fallback timeout is applied here, at the one moment a definition becomes a
@@ -165,7 +205,7 @@ public class CreateProcessUseCase {
         if (!workflowDefinition.status().accceptsNewInstances()) {
             log.warn("Workflow definition '{}' is {} — process creation for business key '{}' ignored",
                     workflowDefinition.id(), workflowDefinition.status(), command.businessKey());
-            return;
+            return "is " + workflowDefinition.status() + " and accepts no new instances";
         }
 
         // Who may start this. Checked here rather than at each door because there are four of them —
@@ -260,7 +300,7 @@ public class CreateProcessUseCase {
 
         // enviar evento proceso creado (para step over)
 
-
+        return null;
     }
 
     /**
@@ -291,7 +331,7 @@ public class CreateProcessUseCase {
         }
         var definition = keyPolicyDefinition(command);
         return definition != null
-                && definition.keyPolicy().decide(holder.getStatus()) != BusinessKeyPolicy.Decision.KEEP;
+                && definition.keyPolicy().decide(holder.getStatus(), rollingBack(holder)) != BusinessKeyPolicy.Decision.KEEP;
     }
 
     /**
@@ -302,7 +342,7 @@ public class CreateProcessUseCase {
         var definition = command.continuedFromProcessId() != null ? null : keyPolicyDefinition(command);
         if (definition != null) {
             var policy = definition.keyPolicy();
-            if (policy.decide(holder.getStatus()) == BusinessKeyPolicy.Decision.TERMINATE_AND_REUSE) {
+            if (policy.decide(holder.getStatus(), rollingBack(holder)) == BusinessKeyPolicy.Decision.TERMINATE_AND_REUSE) {
                 log.info("Business key '{}' of workflow '{}' is held by running process {}: cancelled for a new run"
                         + " (businessKeyPolicy terminateRunning)", command.businessKey(), definition.id(), holder.getId());
                 cancelProcessUseCase.getObject().handle(
@@ -315,6 +355,11 @@ public class CreateProcessUseCase {
             workflowMetrics.businessKeyReused(definition.id(), policy.text());
         }
         processRepository.releaseBusinessKey(holder.getId());
+    }
+
+    private boolean rollingBack(Process holder) {
+        return io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(holder,
+                stepExecutionRepository.findByProcess(holder));
     }
 
     private io.mateu.workflow.domain.aggregates.WorkflowDefinition keyPolicyDefinition(CreateProcessCommand command) {
@@ -496,9 +541,11 @@ public class CreateProcessUseCase {
      * same key as the first time, and dedupe matched it to the child that already finished and
      * dropped it — leaving the parent step PENDING, and the parent RUNNING, forever. So:
      * <ul>
-     *   <li>no child yet: start the first one, under {@code parent:<id>};</li>
-     *   <li>a child still in flight: this is a redelivery, or a retry after a timeout, which
-     *       re-attaches to that child — start nothing;</li>
+     *   <li>no child yet: start the first one, under {@code parent:<id>} — unless the step has already
+     *       left its wait (its process was cancelled before this request was handled), which makes the
+     *       request stale: start nothing;</li>
+     *   <li>a child still in flight — or failed and still rolling back, which is not ended yet: this is
+     *       a redelivery, or a retry after a timeout, which re-attaches to that child — start nothing;</li>
      *   <li>every child finished and the parent step is waiting again: run the child afresh, under
      *       the next key ({@code parent:<id>#2}, …). A parent step that is not waiting (it already
      *       took the child's outcome) makes this a stale redelivery — start nothing.</li>
@@ -507,18 +554,26 @@ public class CreateProcessUseCase {
     private CreateProcessCommand childToStart(CreateProcessCommand command) {
         var parentStepExecutionId = command.parentStepExecutionId();
         var children = ChildProcesses.of(processRepository, parentStepExecutionId);
+        var parentStep = stepExecutionRepository.findById(parentStepExecutionId).orElse(null);
+        var waiting = parentStep != null
+                && io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING.equals(parentStep.getStatus());
         if (children.isEmpty()) {
+            if (parentStep != null && !waiting) {
+                // The step left its wait before its child was created — its process was cancelled, the
+                // step was completed by hand or timed out: a child started now would run for nobody.
+                log.info("PROCESS step execution {} is {} — not starting the child process it asked for",
+                        parentStepExecutionId, parentStep.getStatus());
+                return null;
+            }
             return command;
         }
-        var live = children.stream().filter(child -> !ChildProcesses.isFinished(child)).findFirst();
+        // Still in flight, or failed and still rolling back: ERROR is not that child's end.
+        var live = children.stream().filter(child -> !ChildProcesses.hasEnded(child, stepExecutionRepository)).findFirst();
         if (live.isPresent()) {
             log.info("PROCESS step execution {} already has child process {} in flight — not starting another",
                     parentStepExecutionId, live.get().getId());
             return null;
         }
-        var waiting = stepExecutionRepository.findById(parentStepExecutionId)
-                .map(parent -> io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING.equals(parent.getStatus()))
-                .orElse(false);
         if (!waiting) {
             log.warn("Process with business key '{}' already exists, ignoring duplicate creation request",
                     command.businessKey());

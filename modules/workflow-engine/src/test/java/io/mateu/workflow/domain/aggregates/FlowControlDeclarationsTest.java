@@ -32,6 +32,19 @@ class FlowControlDeclarationsTest {
     }
 
     @Test
+    void aHolderThatIsStillRollingBackHasNotEnded() {
+        // ERROR is where a failed saga passes through while its compensations run.
+        assertThat(BusinessKeyPolicy.ended(ProcessStatus.ERROR, true)).isFalse();
+        assertThat(BusinessKeyPolicy.ended(ProcessStatus.ERROR, false)).isTrue();
+        assertThat(BusinessKeyPolicy.ALLOW_AFTER_FINISHED.decide(ProcessStatus.ERROR, true)).isEqualTo(KEEP);
+        assertThat(BusinessKeyPolicy.ALLOW_AFTER_FAILED.decide(ProcessStatus.ERROR, true)).isEqualTo(KEEP);
+        assertThat(BusinessKeyPolicy.ALLOW_AFTER_FAILED.decide(ProcessStatus.ERROR, false)).isEqualTo(REUSE);
+        // not cancelled half undone: the new run takes the key and the rollback finishes
+        assertThat(BusinessKeyPolicy.TERMINATE_RUNNING.decide(ProcessStatus.ERROR, true)).isEqualTo(REUSE);
+        assertThat(BusinessKeyPolicy.UNIQUE.decide(ProcessStatus.ERROR, true)).isEqualTo(KEEP);
+    }
+
+    @Test
     void aStartPolicyReadsItsDurationsAndModes() {
         var policy = new StartPolicy(" ", " PT30S ", new StartPolicy.Throttle(3, "PT1M", "drop"), "replace");
         assertThat(policy.key()).isNull();

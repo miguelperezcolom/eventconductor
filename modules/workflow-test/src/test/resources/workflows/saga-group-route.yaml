@@ -1,0 +1,13 @@
+id: saga-group-route
+name: A group that recovers from a failure and routes on
+version: 1
+groups:
+  - { id: reservation, name: Reservation, onError: offer }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold, type: ACTION, name: Hold, topic: group-hold, preconditionStepId: start, group: reservation, compensable: true, compensationStepId: release }
+  - { id: confirm, type: ACTION, name: Confirm, topic: group-confirm, preconditionStepId: hold, group: reservation, retries: 0 }
+  - { id: reserved, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer, type: ACTION, name: Offer an alternative, topic: group-offer }
+  - { id: offered, type: END, name: Offered, preconditionStepId: offer }
+  - { id: release, type: ACTION, name: Release, topic: group-release }

@@ -244,7 +244,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
 
     /**
      * For a forEach iteration, what it reported, as a JSON object (an iteration never writes the
-     * process's variables). For a container, the collected {@code output} once it completed.
+     * process's variables). For a container, the collected {@code output} once it completed. For an
+     * ordinary run of a step that declares a compensation, what that run reported — written to the process
+     * too — so its compensation sees it whatever a later pass of a loop reported since.
      */
     private String outputJson;
 
@@ -380,6 +382,31 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         // a check-in date, and recomputing from the start snapshot would undo a moved one.
         shifted.deadlineAt = step.until() != null && deadlineAt != null ? deadlineAt : shifted.computeDeadline();
         return shifted;
+    }
+
+    /**
+     * This in-flight step with its clocks moved forward by {@code pause} — the time its process spent
+     * paused, during which nothing was counting down:
+     *
+     * <ul>
+     *   <li>its start, and with it its timeout, a TIMER's duration, a USER_TASK's escalations and a
+     *       backoff's wake ({@link #withStartedAt});</li>
+     *   <li>the start of its group, frozen into its variables, which the group's timeout is counted
+     *       from ({@link #groupDeadline()});</li>
+     *   <li>the wake of a loop's pass parked for its {@code delay} ({@link #parkUntil}), which has not
+     *       started and so has no start to move.</li>
+     * </ul>
+     */
+    public StepExecution resumedAfter(java.time.Duration pause) {
+        if (startedAt != null) {
+            var groupStarts = io.mateu.workflow.domain.services.StepGroups.shiftedBy(pause, variables);
+            return (groupStarts == variables ? this : toBuilder().variables(groupStarts).build())
+                    .withStartedAt(startedAt.plus(pause));
+        }
+        if (StepExecutionStatus.AWAITING_RETRY.equals(status) && deadlineAt != null) {
+            return toBuilder().deadlineAt(deadlineAt.plus(pause)).build();
+        }
+        return this;
     }
 
     /**
@@ -1607,6 +1634,27 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         var merged = new java.util.LinkedHashMap<String, String>(output());
         reported.forEach(variable -> merged.put(variable.name(), variable.value()));
         this.outputJson = io.mateu.workflow.domain.services.MultiInstance.toJson(merged);
+    }
+
+    /**
+     * Keeps what an ordinary run reported on the run itself as well, when its step declares a compensation:
+     * the report went to the process variables, which the next pass of a loop ({@code repeat}, a
+     * {@code loopBack} section) overwrites — and the compensation that undoes <em>this</em> pass needs what
+     * this pass reported (the booking it made), not what the last one did. Nothing is kept for a step with
+     * no compensation, nor for an iteration or a container, which keep theirs already.
+     */
+    public void keepOutputForCompensation(List<Variable> reported) {
+        if (isIteration() || isContainer() || reported == null || reported.isEmpty() || stepJson == null) {
+            return;
+        }
+        try {
+            var step = pojoFromJson(stepJson, Step.class);
+            if (step.compensable() && step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
+                recordOutput(reported);
+            }
+        } catch (RuntimeException e) {
+            // A step that cannot be read declares nothing.
+        }
     }
 
     /** Completes this container with its collected {@code output} (null when it declares none). */

@@ -228,7 +228,7 @@ CancelProcessUseCase cancelProcessUseCase;
 cancelProcessUseCase.handle(new CancelProcessCommand(processId));
 ```
 
-Running step executions will be cancelled (workers are notified via `TaskCancellationRequested`), and the process status will transition to `CANCELLED`. Cancelling an already `COMPLETED` or `CANCELLED` process is a no-op.
+Running step executions will be cancelled (workers are notified via `TaskCancellationRequested`), and the process status will transition to `CANCELLED`. Cancelling an already `COMPLETED`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED` process is a no-op. Cancelling a failed process whose saga rollback is under way stops the rest of the rollback and leaves it `COMPENSATION_FAILED` — partially rolled back — rather than `CANCELLED`.
 
 Over HTTP the same commands are `POST /workflow/api/processes/{id}/cancel`, `/pause`, `/resume`, `/retry`, `/restart` and `/steps/{stepExecutionId}/retry` (`202`; `409` when the status does not allow it) — see the [Processes REST API](/reference/processes-rest-api/#commands).
 
