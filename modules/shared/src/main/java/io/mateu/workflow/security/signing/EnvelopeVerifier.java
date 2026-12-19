@@ -22,6 +22,15 @@ import java.util.function.Supplier;
  * Checks a {@link SignedEnvelope} against the message it came with: signed by a registered producer, for this
  * audience, not expired, not seen before, about this very message. Answers who the message is from and for whom
  * — never from the message's own fields.
+ *
+ * <p><b>"Not seen before" is this JVM's memory.</b> The {@code jti}s are remembered in the heap of the process
+ * that verified them, until they expire. Another replica, or this one after a restart, has not seen them: a
+ * record copied — header and value — to a partition another replica reads, or sent again after a restart,
+ * verifies again while its {@code exp} holds. Who can do that already writes to the topic, and gains one more
+ * delivery of a message a registered producer really signed, for the same recipient; never a message of their
+ * own. What bounds it is the envelope's lifetime (the producer's {@code workflow.security.signing.ttl}) and the
+ * engine's own idempotence (a creation's idempotency key, a task report for a step already settled). A message
+ * that is not idempotent by nature — a signal, a correlated message — is delivered once more.
  */
 public final class EnvelopeVerifier {
 
@@ -82,6 +91,11 @@ public final class EnvelopeVerifier {
             return Result.refused("not a JWS");
         }
         try {
+            // Its kind is part of what was signed: a task assertion or an initiator token under the same key is
+            // not an envelope, whatever claims it carries.
+            var typ = jwt.getHeader().getType();
+            if (typ == null || !SignedEnvelope.TYPE.equalsIgnoreCase(typ.getType()))
+                return Result.refused("not an envelope (typ " + (typ == null ? "missing" : typ.getType()) + ")");
             var claims = jwt.getJWTClaimsSet();
             var producer = claims.getIssuer() == null ? null : producers.get(claims.getIssuer());
             if (producer == null) return Result.refused("unknown producer '" + claims.getIssuer() + "'");

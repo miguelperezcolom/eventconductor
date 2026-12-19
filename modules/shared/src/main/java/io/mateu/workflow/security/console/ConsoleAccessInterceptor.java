@@ -1,5 +1,6 @@
 package io.mateu.workflow.security.console;
 
+import io.mateu.workflow.security.VerifiedBearerCallerResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -46,11 +47,22 @@ public class ConsoleAccessInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws IOException {
-        if (!isGuarded(handler) || access.allows()) {
+        if (!isGuarded(handler) || access.allows() || verifiedMcpCaller(handler)) {
             return true;
         }
         refuse(request, response);
         return false;
+    }
+
+    /**
+     * An MCP call whose bearer token the engine verified itself ({@code workflow.security.jwt.*}) comes in, as it
+     * does at the REST API: the token is the credential, with no Spring Security in the application. Only MCP —
+     * the engine verifies tokens on the API and the MCP endpoints, and a browser at the admin UI sends none.
+     */
+    private static boolean verifiedMcpCaller(Object handler) {
+        var type = handler instanceof HandlerMethod method
+                ? ClassUtils.getUserClass(method.getBeanType()) : handler.getClass();
+        return isMcp(type.getName()) && VerifiedBearerCallerResolver.verifiedCaller() != null;
     }
 
     /**

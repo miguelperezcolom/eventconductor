@@ -57,6 +57,49 @@ class TemplatesTest {
     }
 
     @Test
+    void aValueInAPathIsOneSegmentWhateverItHolds() {
+        var hostile = Map.<String, Object>of("bookingId", "../admin/refunds/all?confirm=true&x=", "room", "12 B#1",
+                "range", "Bookings 2026!A:F", "dots", "..", "dot", ".", "plain", "B-1_x.y~z");
+        assertThat(Templates.renderPath("/charges/${bookingId}", hostile))
+                .isEqualTo("/charges/..%2Fadmin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
+        assertThat(Templates.renderPath("/rooms/${room}/notes?lang=en", hostile)).isEqualTo("/rooms/12%20B%231/notes?lang=en");
+        assertThat(Templates.renderPath("/charges/${plain}", hostile)).isEqualTo("/charges/B-1_x.y~z");
+        assertThat(Templates.renderPath("/by-ref/${plain}-${room}", hostile)).isEqualTo("/by-ref/B-1_x.y~z-12%20B%231");
+        assertThat(Templates.renderPath("/charges/${missing}/x", hostile)).isEqualTo("/charges//x");
+        assertThat(Templates.renderPath("/static/path", hostile)).isEqualTo("/static/path");
+        assertThat(Templates.renderPath(null, hostile)).isNull();
+        // ':' and '@' are ordinary characters of a path and a query, and ids are made of them; before the path
+        // begins they would name a port or a user, and stay encoded.
+        var ids = Map.<String, Object>of("channel", "19:4a95f7d8@thread.tacv2", "key", "parent:7eb7", "host", "api@evil.example:8443");
+        assertThat(Templates.renderPath("/channels/${channel}/messages?ref=${key}", ids))
+                .isEqualTo("/channels/19:4a95f7d8@thread.tacv2/messages?ref=parent:7eb7");
+        assertThat(Templates.renderPath("${host}/x", ids)).isEqualTo("api%40evil.example%3A8443/x");
+        assertThat(Templates.renderUrl("https://${host}/x/${key}", ids)).isEqualTo("https://api%40evil.example%3A8443/x/parent:7eb7");
+        assertThat(Templates.renderUrl("https://api.example${host}/x", ids)).isEqualTo("https://api.exampleapi%40evil.example%3A8443/x");
+        assertThat(Templates.renderPath("/x/${v}", Map.of("v", "a%3Ab:c"))).isEqualTo("/x/a%253Ab:c");
+        // The author encoding is the author's call, and is not done twice.
+        assertThat(Templates.renderPath("/values/${urlEncode(range)}:append", hostile)).isEqualTo("/values/Bookings%202026%21A%3AF:append");
+        assertThat(Templates.renderPath("/${urlEncode(plain) + '/' + urlEncode(room)}", hostile)).isEqualTo("/B-1_x.y~z/12%20B%231");
+        // A dot segment cannot be encoded into a name: %2E%2E is the same segment to the server.
+        assertThatThrownBy(() -> Templates.renderPath("/charges/${dots}", hostile))
+                .isInstanceOf(Templates.TemplateException.class).hasMessageContaining("'..'");
+        assertThatThrownBy(() -> Templates.renderPath("/charges/${dot}/refund", hostile))
+                .isInstanceOf(Templates.TemplateException.class);
+    }
+
+    @Test
+    void inAUrlOnlyTheExpressionItBeginsWithIsTheAddress() {
+        var context = Map.<String, Object>of("callback", "https://partner.example/hooks/a?b=c", "base", "https://pms.example/api",
+                "bookingId", "../../admin?x=1#f", "ref", "a&admin=true");
+        assertThat(Templates.renderUrl("${callback}", context)).isEqualTo("https://partner.example/hooks/a?b=c");
+        assertThat(Templates.renderUrl("${base}/bookings/${bookingId}", context))
+                .isEqualTo("https://pms.example/api/bookings/..%2F..%2Fadmin%3Fx%3D1%23f");
+        assertThat(Templates.renderUrl("https://pms.example/holds/${bookingId}?ref=${ref}", context))
+                .isEqualTo("https://pms.example/holds/..%2F..%2Fadmin%3Fx%3D1%23f?ref=a%26admin%3Dtrue");
+        assertThat(Templates.renderUrl("https://${ref}.example/x", context)).isEqualTo("https://a%26admin%3Dtrue.example/x");
+    }
+
+    @Test
     void theSandboxHolds() {
         // RESTRICTED permissions: reflection is not reachable. Non-strict, the forbidden call reads as
         // null (as it does in every guard) rather than handing anything back.

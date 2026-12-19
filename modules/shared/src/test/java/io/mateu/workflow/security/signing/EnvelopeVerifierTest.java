@@ -90,6 +90,84 @@ class EnvelopeVerifierTest {
         assertThat(v.verify(once, START).reason()).startsWith("replayed");
     }
 
+    /** A JWS of another kind under a registered key — or of no declared kind — is not an envelope. */
+    @Test
+    void aTokenThatIsNotAnEnvelopeIsRefusedEvenWithEveryClaimInPlace() throws Exception {
+        var claims = new JWTClaimsSet.Builder().issuer("billing").audience("eventconductor")
+                .expirationTime(Date.from(Instant.now().plusSeconds(300))).jwtID("j-1")
+                .claim(SignedEnvelope.DIGEST, CanonicalDigest.of(START)).build();
+        for (var typ : new String[]{null, "JWT", TaskAssertion.TYPE}) {
+            var header = new JWSHeader.Builder(BILLING.algorithm()).keyID(BILLING.current().getKeyID());
+            if (typ != null) header.type(new com.nimbusds.jose.JOSEObjectType(typ));
+            var jwt = new SignedJWT(header.build(), claims);
+            jwt.sign(BILLING.signer());
+            assertThat(verifier(null).verify(jwt.serialize(), START).reason()).as("typ %s", typ).startsWith("not an envelope");
+        }
+        var header = new JWSHeader.Builder(BILLING.algorithm()).keyID(BILLING.current().getKeyID())
+                .type(new com.nimbusds.jose.JOSEObjectType(SignedEnvelope.TYPE)).build();
+        var envelope = new SignedJWT(header, claims);
+        envelope.sign(BILLING.signer());
+        assertThat(verifier(null).verify(envelope.serialize(), START).valid()).isTrue();
+    }
+
+    /**
+     * A token naming a key the engine has not seen asks for the issuer's keys again — before any signature is
+     * checked, so anyone can ask. It used to be one request to the issuer per token; it is one per interval.
+     */
+    @Test
+    void tokensNamingUnknownKeysDoNotMakeTheEngineFetchTheIssuersKeysEachTime() throws Exception {
+        var published = new java.util.concurrent.atomic.AtomicReference<>(SigningKeys.generated());
+        var hits = new java.util.concurrent.atomic.AtomicInteger();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/jwks", exchange -> {
+            hits.incrementAndGet();
+            var bytes = published.get().publicJwks().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var now = new java.util.concurrent.atomic.AtomicReference<>(Instant.now());
+            var clock = new Clock() {
+                @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+                @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+                @Override public Instant instant() { return now.get(); }
+            };
+            var jwks = new RemoteJwks("http://127.0.0.1:" + server.getAddress().getPort() + "/jwks",
+                    Duration.ofMinutes(5), RemoteJwks.MIN_REFETCH, clock);
+            var verifier = new BearerTokenVerifier(jwks, null, List.of(), Duration.ofSeconds(60),
+                    new ForwardedTokenCallerResolver(List.of("sub"), List.of("scope"), List.of("roles")), clock);
+            java.util.function.Function<SigningKeys, String> token = keys -> {
+                try {
+                    var jwt = new SignedJWT(new JWSHeader.Builder(keys.algorithm()).keyID(keys.current().getKeyID()).build(),
+                            new JWTClaimsSet.Builder().subject("ana").expirationTime(Date.from(now.get().plusSeconds(300))).build());
+                    jwt.sign(keys.signer());
+                    return jwt.serialize();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            assertThat(verifier.verify(token.apply(published.get())).subject()).isEqualTo("ana");
+            assertThat(hits).hasValue(1);
+
+            for (int i = 0; i < 50; i++) {
+                var forged = token.apply(SigningKeys.generated());   // its own key, its own kid
+                assertThatThrownBy(() -> verifier.verify(forged)).hasMessage("bad signature");
+            }
+            assertThat(hits).as("50 tokens with made-up key ids").hasValue(1);
+
+            // A real rotation is still picked up, once the interval has passed — not after the five-minute ttl.
+            var rotated = SigningKeys.generated();
+            published.set(rotated);
+            now.set(now.get().plus(RemoteJwks.MIN_REFETCH));
+            assertThat(verifier.verify(token.apply(rotated)).subject()).isEqualTo("ana");
+            assertThat(hits).hasValue(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void theSameRecordReadAgainIsARedeliveryNotAReplay() {
         var v = verifier(null);

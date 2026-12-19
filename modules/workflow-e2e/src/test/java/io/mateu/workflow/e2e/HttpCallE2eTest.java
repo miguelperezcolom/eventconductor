@@ -40,6 +40,8 @@ class HttpCallE2eTest extends AbstractE2eTest {
 
     HttpServer server;
     final AtomicInteger calls = new AtomicInteger();
+    /** Method and request target of every call, as they came over the wire (not decoded). */
+    final List<String> requested = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile int status = 201;
     TaskDispatcher dispatcher;
 
@@ -48,6 +50,8 @@ class HttpCallE2eTest extends AbstractE2eTest {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/pay/charges/", exchange -> {
             calls.incrementAndGet();
+            requested.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath()
+                    + (exchange.getRequestURI().getRawQuery() == null ? "" : "?" + exchange.getRequestURI().getRawQuery()));
             var body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             var response = status / 100 == 2 ? "{\"id\":\"ch_" + exchange.getRequestURI().getPath().substring("/pay/charges/".length())
                     + "\",\"echo\":" + body + "}" : "{\"error\":\"card declined\"}";
@@ -103,6 +107,29 @@ class HttpCallE2eTest extends AbstractE2eTest {
                         org.assertj.core.groups.Tuple.tuple("chargedAt", "2026-09-24T12:00:00Z"));
         assertThat(process.getReply().payload()).isEqualTo("{\"bookingId\":\"B-1\",\"chargeId\":\"ch_B-1\"}");
         assertThat(calls.get()).isEqualTo(1);
+    }
+
+    /**
+     * The id a caller sends is a value, not a path: {@code /charges/${bookingId}} with this one used to reach
+     * {@code POST /pay/charges/../admin/refunds/all?confirm=true&x=} — another resource, with a query of its
+     * own, under the connection's credential. It is one segment of the path the definition wrote.
+     */
+    @Test
+    void aVariableInThePathIsOneSegmentAndCannotReachAnotherResource() {
+        createProcess("http-call-saga", "hc-4", new Variable("bookingId", "../admin/refunds/all?confirm=true&x="),
+                new Variable("amount", "40"));
+
+        assertThat(requested).containsExactly("POST /pay/charges/..%2Fadmin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
+        assertThat(process("hc-4").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+    }
+
+    /** And a value that is nothing but a way up is no path at all: the step fails, and nothing is called. */
+    @Test
+    void aDotSegmentForAValueFailsTheStepWithoutACall() {
+        createProcess("http-call-saga", "hc-5", new Variable("bookingId", ".."), new Variable("amount", "40"));
+
+        assertThat(calls.get()).isZero();
+        assertThat(process("hc-5").getStatus()).isNotEqualTo(ProcessStatus.COMPLETED);
     }
 
     @Test

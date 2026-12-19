@@ -1,8 +1,7 @@
 package io.mateu.workflow.application.services;
 
 import io.mateu.workflow.expression.ExpressionGuard;
-import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
-import org.apache.commons.jexl3.JexlBuilder;
+import io.mateu.workflow.expression.ExpressionSandbox;
 import org.apache.commons.jexl3.JexlContext;
 import org.apache.commons.jexl3.JexlEngine;
 import org.apache.commons.jexl3.JexlFeatures;
@@ -40,11 +39,11 @@ public class RuleExpressionEvaluator {
     // The arithmetic is the same one the workflow guards run with, and for the same reason: it is
     // what stops `facts =~ '(a+)+$'` from pinning the thread this rule evaluates on. A rule
     // catalogue is written by the same git import and the same editor a workflow definition is.
-    private final JexlEngine jexl = new JexlBuilder()
-            .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(JexlPermissions.RESTRICTED)
+    //
+    // ExpressionSandbox carries that arithmetic and the rules for the methods of text, numbers, lists and maps
+    // (no `'x'.repeat(2147483647)`, no backtracking `matches`), exactly as for a workflow guard.
+    private final JexlEngine jexl = ExpressionSandbox.builder(JexlPermissions.RESTRICTED)
             .features(RULE_FEATURES)
-            .cache(512)
             // Falsy, like the workflow guards and through the same shared arithmetic: a fact
             // that is not in the map reads as false rather than throwing, so a rule that mentions
             // one does not fail — it simply does not match.

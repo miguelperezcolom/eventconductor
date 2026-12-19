@@ -132,6 +132,36 @@ class HttpCallHandlerTest {
         assertThat(lastHeaders().get("Content-type")).containsExactly("application/json");
     }
 
+    /**
+     * A connection is an address and the credential that goes with it; a request adds a path under it. One that
+     * arrives with a way out — however it got there — is refused before anything is sent.
+     */
+    @Test
+    void aPathThatLeavesTheConnectionsBaseUrlIsRefusedBeforeAnythingIsSent() throws Exception {
+        for (var path : List.of("/charges/../admin/refunds", "/../admin", "/charges/%2e%2e/admin", "/charges/%2E%2E",
+                "/./charges", "/charges/.."))  {
+            assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"" + path + "\"}"))
+                    .as(path)
+                    .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                        assertThat(f.code()).isEqualTo("HTTP_REQUEST");
+                        assertThat(f.retryable()).isFalse();
+                        assertThat(f.getMessage()).contains("stays under its connection's base URL");
+                    });
+        }
+        assertThat(seen).isEmpty();
+
+        // An encoded value is one segment, and a literal query in the path is still the author's to write.
+        routes.put("/api/charges/../admin?x=1", (e, b) -> reply(e, 200, "{}"));   // the test server's keys are decoded
+        routes.put("/api/charges/v1.2/..x/a.b", (e, b) -> reply(e, 200, "{}"));
+        routes.put("/api", (e, b) -> reply(e, 200, "{}"));
+        call("{\"connection\":\"local\",\"path\":\"/charges/..%2Fadmin%3Fx%3D1?lang=en\",\"query\":{\"a\":\"b\"}}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/..%2Fadmin%3Fx%3D1?lang=en&a=b");
+        call("{\"connection\":\"local\",\"path\":\"charges/v1.2/..x/a.b\"}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/v1.2/..x/a.b");
+        call("{\"connection\":\"local\"}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api");
+    }
+
     @Test
     void aClientErrorIsFinalAndAServerErrorIsRetryable() throws Exception {
         routes.put("/api/bad", (e, b) -> reply(e, 422, "{\"error\":\"invalid\"}"));

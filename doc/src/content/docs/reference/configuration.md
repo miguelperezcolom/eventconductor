@@ -65,7 +65,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.security.signing.enabled` | boolean | `false` | Sign every message this application sends the engine's command topics (`ec-auth` header). See [Security defaults](/guides/security-defaults/#kafka-producer-signed-messages) |
 | `workflow.security.signing.issuer` | string | `spring.application.name` | The producer name this application signs as (its registration on the engine) |
 | `workflow.security.signing.audience` | string | `eventconductor` | The engine's inbound audience |
-| `workflow.security.signing.ttl` | duration | `10m` | How long an envelope is valid: the longest a message may wait in its topic |
+| `workflow.security.signing.ttl` | duration | `10m` | How long an envelope is valid: the longest a message may wait in its topic — and the time a captured record could be replayed to another engine replica, so no longer than needed |
 | `workflow.security.signing.keys.<kid>` | PEM | — (a key generated at start) | PKCS#8 private keys (EC P-256 → ES256, RSA → RS256); the first signs, all are published at `/workflow/.well-known/jwks.json`. Every engine pod needs the same keys |
 | `workflow.security.signing.assert-users` | boolean | `false` (the engine: always) | Assert a creation request's caller as the end user (`ec_user`): only for an application that authenticated the caller itself and that the engine trusts to assert users |
 | `workflow.security.inbound.mode` | `off`/`warn`/`enforce` | `off` | The envelope check on every command topic (`upstream`, `upstream-<shard>`, `messages`). `enforce` parks what fails on the dead-letter topic with the reason |
@@ -75,7 +75,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.security.inbound.producers.<name>.public-keys.<kid>` | PEM | — | Or its public keys directly (SubjectPublicKeyInfo) |
 | `workflow.security.inbound.producers.<name>.trusted-to-assert-users` | boolean | `false` | Whether its envelopes may name the end user (`ec_user`); otherwise its messages run as `service` `producer:<name>` and an asserted user is refused |
 | `workflow.security.inbound.user-token-grace` | duration | `15m` | How long past its expiry an end user's token carried in a message is accepted |
-| `workflow.security.inbound.clock-skew` | duration | `30s` | Leeway on an envelope's `exp` |
+| `workflow.security.inbound.clock-skew` | duration | `30s` | Leeway on an envelope's `exp`. An envelope's `jti` is remembered until `exp` plus this, **in the memory of the engine process that verified it** (up to 100 000 of them): replicas do not share it and a restart forgets it, so "once" holds per process — see [Security defaults](/guides/security-defaults/#kafka-producer-signed-messages) |
 | `workflow.security.task-assertions.enabled` | boolean | `true` | Sign every task the engine dispatches (`assertion`), on every transport, for its worker to verify. See [Workers › Is this task real?](/guides/workers/#is-this-task-real) |
 | `workflow.security.task-assertions.ttl` | duration | `24h` | How long a task's assertion is valid: the longest a task may wait for its worker (HTTP and gRPC tasks are signed again at the lease) |
 | `eventconductor.worker.task-assertions.mode` | `off`/`warn`/`enforce` | `off` | Worker side: check every task's assertion before the handler runs; `enforce` fails a task that does not verify with `[non-retryable] TASK_ASSERTION_INVALID` |
@@ -434,6 +434,18 @@ how the purge job runs. A definition's own `retention` wins over these; see
 | `workflow.processes.purge.batch-size` | `100` | Process trees read per query. Each tree is deleted in its own transaction. |
 | `workflow.processes.purge.max-per-pass` | `10000` | Processes one pass may delete — a backlog (retention just switched on over years of history) is worked off over several passes. |
 
+### Expression limits (JVM system properties)
+
+What every expression in a definition, a trigger or a rule must clear, and what one evaluation of it may cost ([what one expression may cost](/guides/transforming-data/#what-one-expression-may-cost)). These are JVM system properties (`-Deventconductor.expression.max-steps=…`), read once at startup, in the engine and in anything else that evaluates expressions (the rule engine, a worker running `worker-http`, the test kit). The defaults are far above what a business expression needs; raise one for the installation that proves otherwise.
+
+| System property | Default | What it bounds |
+|---|---|---|
+| `eventconductor.expression.max-length` | `4096` | Characters of one expression's source. Longer is refused before it is parsed. |
+| `eventconductor.expression.max-nesting` | `64` | Bracket nesting of one expression. |
+| `eventconductor.expression.max-steps` | `1000000` | Items read by library functions plus lambda calls, per evaluation. |
+| `eventconductor.expression.max-text` | `16777216` | Characters of text one evaluation may produce. |
+| `eventconductor.expression.max-millis` | `2000` | CPU time of one evaluation, in milliseconds. |
+
 ### Batch operations (`workflow.batch-operations.*`)
 
 The runner that walks [batch operations](/guides/searching-and-bulk-operations/#batch-operations). One node at a
@@ -570,8 +582,11 @@ Read by the `webhook-gateway` module (`webhook-gateway-standalone-app`, or any a
 | `workflow.webhooks.endpoints.<name>.signature-header` | `X-Signature-256` | Generic: the header carrying the signature (hex HMAC-SHA256 of the body, `sha256=` prefix tolerated). |
 | `workflow.webhooks.endpoints.<name>.type-header` | `CE-Type` | Generic: the header carrying the CloudEvents type; absent or empty, `type`. |
 | `workflow.webhooks.endpoints.<name>.type` | — | Generic: the type when no header carries one. |
-| `workflow.webhooks.endpoints.<name>.id-header` | `CE-Id` | Generic: the header carrying the event id; absent, a random UUID (every delivery is a new event). |
-| `workflow.webhooks.endpoints.<name>.subject-header` | `CE-Subject` | Generic: the header carrying the subject (also the record key); optional. |
+| `workflow.webhooks.endpoints.<name>.id-header` | `CE-Id` | Generic: the header carrying the event id. Without a `secret` it is the event's id (absent, a random UUID: every delivery is a new event). With a `secret` the id is the SHA-256 of what was signed and this header is only kept as the extension `deliveryid`. |
+| `workflow.webhooks.endpoints.<name>.subject-header` | `CE-Subject` | Generic: the header carrying the subject (also the record key); optional, unsigned. Ignored when `subject-pointer` is set. |
+| `workflow.webhooks.endpoints.<name>.subject-pointer` | — | Generic: a JSON Pointer into the body (`/order/id`) the subject is read from instead of a header; a body without a value there is refused with `400`. |
+| `workflow.webhooks.endpoints.<name>.timestamp-header` | — | Generic, with a `secret`: the header carrying the time of sending in Unix seconds. When set it is required, the signature is the HMAC-SHA256 of `<timestamp>.<body>`, and a delivery outside `timestamp-tolerance` is refused with `401`. See [What the signature covers](/guides/webhooks/#what-the-signature-covers). |
+| `workflow.webhooks.endpoints.<name>.timestamp-tolerance` | `PT5M` | Generic: how far a timestamped delivery's time may be from the gateway's clock, either way. |
 
 The gateway reads the destinations' topics from the same `workflow.events.destinations.<name>.topic` keys as the engine, so one set of environment variables names the topics for every component.
 
@@ -980,7 +995,8 @@ Calling it from outside: send `X-Api-Key` when the engine has a key; against the
 **The consoles** — the admin UI (`/_workflow`, `/_workflow-admin`, `/_rules`, `/_forms…`, and every other Mateu UI in an application that mounts one of them, since the engine's menus and pages can be mounted in any of them), the MCP endpoints (Mateu's `/mateu/mcp`, and a Spring AI MCP server exposing the engine's tools), the rule-read endpoints (`GET /rules`, `GET /rules/{id}`) and the task-project downloads (`/eventconductor/tasks/{group}/*.zip`) — follow the same rule **without the api key**, which a browser cannot send. A request comes in when:
 
 1. a Spring Security filter chain protects the application; or
-2. `workflow.message-api.allow-anonymous=true`.
+2. `workflow.message-api.allow-anonymous=true`; or
+3. for the MCP endpoints only, it carries a bearer token the engine verified itself (`workflow.security.jwt.*`).
 
 Otherwise it answers `403`, with a page (or a JSON body) that tells the operator what to do. Since 2.28.0: before, an application without Spring Security served them to anyone who could reach the port. The check is made on the handler Spring MVC resolved for the request, not on its path, so no spelling of a URL (encoded characters, `;parameters`, a UI mounted at the application's root) gets past it; the application's own endpoints, the actuator and static resources are not touched, and an application without a console (a worker with Mateu pages of its own) keeps its UIs as they were. The startup line of the engine says how the API and the consoles are protected.
 

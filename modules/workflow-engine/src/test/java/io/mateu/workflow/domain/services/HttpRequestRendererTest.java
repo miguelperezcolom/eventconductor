@@ -38,6 +38,31 @@ class HttpRequestRendererTest {
         assertThat(rendered.path("successStatus").toString()).isEqualTo("[200]");
     }
 
+    /**
+     * A variable is data: whatever a caller put in it, it is one segment of the path the definition wrote. Rendered
+     * as it was, this id made the worker call another resource, with a query of its own and the connection's
+     * credential.
+     */
+    @Test
+    void aVariableInThePathOrTheUrlCannotChangeWhereTheRequestGoes() throws Exception {
+        var process = Process.builder().id("p").businessKey("BK").variables(List.of(
+                new Variable("bookingId", "../admin/refunds/all?confirm=true&x="), new Variable("tenant", "t 1"))).build();
+        var onAConnection = new HttpCall("payments", "POST", null, "/charges/${bookingId}", Map.of("tenant", "${tenant}"),
+                null, null, null, null, null, null, null);
+        var rendered = JSON.readTree(HttpRequestRenderer.render(STEP.withHttp(onAConnection), process, "se-1"));
+        assertThat(rendered.path("path").asText()).isEqualTo("/charges/..%2Fadmin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
+        // Query values are the worker's to encode, as before: they travel as they are.
+        assertThat(rendered.path("query").path("tenant").asText()).isEqualTo("t 1");
+
+        var absolute = JSON.readTree(HttpRequestRenderer.render(STEP.withHttp(
+                http(null, "https://api.x.com/o/${bookingId}", null, null, null)), process, "se-1"));
+        assertThat(absolute.path("url").asText()).isEqualTo("https://api.x.com/o/..%2Fadmin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
+
+        var dots = Process.builder().id("p").businessKey("BK").variables(List.of(new Variable("bookingId", ".."))).build();
+        assertThatThrownBy(() -> HttpRequestRenderer.render(STEP.withHttp(onAConnection), dots, "se-1"))
+                .isInstanceOf(io.mateu.workflow.template.Templates.TemplateException.class);
+    }
+
     @Test
     void problemsCoverStructureTemplatesAndOutputExpressions() {
         assertThat(HttpRequestRenderer.problems(STEP.withHttp(http("c", null, Map.of("a", "${id +}"), null, null))))

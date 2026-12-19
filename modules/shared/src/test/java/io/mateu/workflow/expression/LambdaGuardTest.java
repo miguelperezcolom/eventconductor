@@ -48,6 +48,34 @@ class LambdaGuardTest {
                 .hasMessageContaining("lambda");
     }
 
+    /**
+     * An interpolated string is parsed when it is evaluated, so a lambda inside one never met the guard and could
+     * call itself: exponential time at bounded stack depth, the very thing the guard exists to refuse.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "`${((f, n) -> n == 0 ? 1 : f(f, n - 1) + f(f, n - 1))((f, n) -> n == 0 ? 1 : f(f, n - 1) + f(f, n - 1), 40)}`",
+            "`total ${(x -> x)(1)}`",
+            "`#{(x -> x)(1)}`",
+            "`${sum(items, i -> i.price)}`",
+            "'a' + `${(f \\u002d> f(f))(f \\u002d> f(f))}`",
+            "map(items, i -> `${i.name}: ${i.price}`)",
+            "`Hello ${name}`",
+    })
+    void refusesAnInterpolatedStringWhichCouldHideALambda(String expression) {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () ->
+                assertThatThrownBy(() -> Templates.render("${" + expression + "}", Map.of("items", java.util.List.of())))
+                        .isInstanceOf(Templates.TemplateException.class)
+                        .hasMessageContaining("interpolated string"));
+        assertThat(Templates.expressionProblems(expression, "test")).isNotEmpty();
+    }
+
+    @Test
+    void aBackquoteInsideOrdinaryTextIsJustACharacter() {
+        assertThat(Templates.render("${'a `quoted` word: ' + name}", Map.of("name", "Ada"))).isEqualTo("a `quoted` word: Ada");
+        assertThat(Templates.render("${count(filter(items, i -> i != '`'))}", Map.of("items", "[\"`\", \"x\"]"))).isEqualTo(1);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"x => x", "((x) => x + 1)(2)", "map(items, function(i) { i })(1)"})
     void theOtherLambdaSyntaxesDoNotParseAtAll(String expression) {

@@ -6,6 +6,7 @@ import org.apache.commons.jexl3.parser.ASTFunctionNode;
 import org.apache.commons.jexl3.parser.ASTIdentifier;
 import org.apache.commons.jexl3.parser.ASTJexlLambda;
 import org.apache.commons.jexl3.parser.ASTJexlScript;
+import org.apache.commons.jexl3.parser.ASTJxltLiteral;
 import org.apache.commons.jexl3.parser.ASTNamespaceIdentifier;
 import org.apache.commons.jexl3.parser.JexlNode;
 import org.apache.commons.jexl3.parser.Parser;
@@ -22,11 +23,16 @@ import org.apache.commons.jexl3.parser.Parser;
  * arguments of the library, a lambda is only ever called by Java code, once per item of a list the
  * expression was given, and never becomes a value the expression can hold, store or call: the library
  * never hands a function back. So {@code map}, {@code filter}, {@code groupBy} and the rest stay linear
- * in their input.
+ * in their input — and what "their input" may add up to, across nested calls, is metered at run time by
+ * {@code ExpressionBudget}: this guard decides where a lambda may stand, not how much work it does.
+ *
+ * <p>An interpolated string (text between backquotes holding <code>${…}</code>) is refused wherever it
+ * stands: it is an expression of its own that this walk would not see.
  *
  * <p>The check walks JEXL's own parse tree rather than the text, so a lambda cannot be hidden inside
  * what a text scan would take for a string or a regex literal. It runs only when the source could hold
- * a lambda at all ({@code ->}, {@code =>} or {@code function}), so ordinary guards on the hot path pay
+ * a lambda at all ({@code ->}, {@code =>}, {@code function}, or the quote of an interpolated string, which
+ * is parsed later and could hide one), so ordinary guards on the hot path pay
  * for one {@code indexOf}. Shared by the engine ({@code ExpressionGuard}) and the Maven plugin, so a
  * definition is refused at build time for exactly what the engine would refuse at import.
  */
@@ -53,6 +59,9 @@ public final class LambdaGuard {
         ASTJexlScript tree;
         try {
             tree = new Parser(";").parse(null, PARSE_FEATURES, expression, null);
+        } catch (IllegalStateException interpolation) {
+            // What a parser with no engine behind it says of an interpolated string, and of nothing else.
+            throw interpolated(what);
         } catch (RuntimeException unparseable) {
             // Not this guard's call: the engine's own parse reports it, with its own message.
             return;
@@ -64,8 +73,16 @@ public final class LambdaGuard {
         walk(tree, what);
     }
 
+    private static final char INTERPOLATION_QUOTE = 0x60;
+
+    /** Whether the parse tree has to be looked at: a lambda, or an interpolated string that could hide one. */
     private static boolean mayHoldALambda(String expression) {
-        return expression.contains("->") || expression.contains("=>") || expression.contains("function");
+        // An escape could spell either: cheap to let the parser, which is the one that reads escapes, decide.
+        return lambdaMarker(expression) || expression.indexOf(INTERPOLATION_QUOTE) >= 0 || expression.contains("\\u");
+    }
+
+    private static boolean lambdaMarker(String source) {
+        return source.contains("->") || source.contains("=>") || source.contains("function");
     }
 
     private static void walk(JexlNode node, String what) {
@@ -76,6 +93,9 @@ public final class LambdaGuard {
             }
             if (child instanceof ASTFunctionNode call && callsALocal(call)) {
                 throw refused(what, "calls a lambda parameter as a function");
+            }
+            if (child instanceof ASTJxltLiteral) {
+                throw interpolated(what);
             }
             walk(child, what);
         }
@@ -101,6 +121,18 @@ public final class LambdaGuard {
                 && !(identifier instanceof ASTNamespaceIdentifier)
                 && identifier.getSymbol() < 0
                 && FunctionLibrary.NAMES.contains(identifier.getName());
+    }
+
+    /**
+     * An interpolated string is a second expression inside the first, parsed by the engine on its own: what it
+     * holds never passes through {@link #walk}, so a lambda in one would be a lambda this guard never saw, free
+     * to call itself — and inside a lambda it would make text once per item with no operator or function for
+     * the evaluation's budget to meter. {@code +} says everything it can, so it is refused outright rather than
+     * half-inspected.
+     */
+    private static MisplacedLambdaException interpolated(String what) {
+        return new MisplacedLambdaException(what + " expression has an interpolated string (text between"
+                + " backquotes); it could hide a lambda from this check, so build the text with + instead");
     }
 
     /** A lambda where the sandbox does not allow one. */

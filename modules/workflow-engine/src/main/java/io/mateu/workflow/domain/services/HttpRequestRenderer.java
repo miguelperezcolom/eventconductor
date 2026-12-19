@@ -65,8 +65,10 @@ public final class HttpRequestRenderer {
         var request = new LinkedHashMap<String, Object>();
         request.put("method", http.method() == null ? "GET" : http.method().toUpperCase());
         request.put("connection", http.connection());
-        request.put("url", http.url() == null ? null : Templates.renderText(http.url(), context));
-        request.put("path", http.path() == null ? null : Templates.renderText(http.path(), context));
+        // Not renderText: a value interpolated into an address is percent-encoded, so it stays one segment (or one
+        // query value) of the address the definition wrote and cannot become a different one. See Templates.
+        request.put("url", http.url() == null ? null : Templates.renderUrl(http.url(), context));
+        request.put("path", http.path() == null ? null : Templates.renderPath(http.path(), context));
         request.put("query", renderValues(http.query(), context, withInputs));
         request.put("headers", renderValues(http.headers(), context, withInputs));
         if (http.body() != null) {

@@ -38,6 +38,7 @@ class BearerTokenVerificationFilterTest {
     HttpServer server;
     String issuer;
     BearerTokenVerificationFilter filter;
+    EngineBearerTokens tokens;
 
     @BeforeEach
     void identityProvider() throws Exception {
@@ -60,8 +61,9 @@ class BearerTokenVerificationFilterTest {
         var jwt = new SecurityContextProperties.Jwt();
         jwt.setIssuerUri(issuer);
         jwt.setAudiences(List.of("eventconductor"));
-        filter = new BearerTokenVerificationFilter(new EngineBearerTokens(jwt, List.of("preferred_username", "sub"),
-                List.of("scope"), List.of("realm_access.roles", "roles")), List.of("/workflow/api"));
+        tokens = new EngineBearerTokens(jwt, List.of("preferred_username", "sub"),
+                List.of("scope"), List.of("realm_access.roles", "roles"));
+        filter = new BearerTokenVerificationFilter(tokens, List.of("/workflow/api"));
     }
 
     @AfterEach
@@ -111,6 +113,27 @@ class BearerTokenVerificationFilterTest {
             assertThat(response.getStatus()).isEqualTo(401);
             assertThat(response.getHeader("WWW-Authenticate")).contains("invalid_token");
             assertThat(chain.getRequest()).as("not passed on").isNull();
+        }
+    }
+
+    /** Mateu's MCP endpoint is an MCP endpoint: a token sent there is verified too, never passed on unread. */
+    @Test
+    void aTokenIsVerifiedOnEveryMcpEndpointIncludingMateus() throws Exception {
+        var everywhere = new BearerTokenVerificationFilter(tokens, SecurityContextConfiguration.VERIFIED_PATHS);
+        for (var path : List.of("/workflow/api/processes", "/mcp", "/sse", "/workflow/mcp", "/mateu/mcp")) {
+            var request = new MockHttpServletRequest("POST", path);
+            request.addHeader("Authorization", "Bearer not.a.jwt");
+            var response = new MockHttpServletResponse();
+            var chain = new MockFilterChain();
+            everywhere.doFilter(request, response, chain);
+            assertThat(response.getStatus()).as(path).isEqualTo(401);
+            assertThat(chain.getRequest()).as(path).isNull();
+
+            var good = new MockHttpServletRequest("POST", path);
+            good.addHeader("Authorization", "Bearer " + token("eventconductor", Instant.now().plusSeconds(300), idp));
+            var passed = new MockFilterChain();
+            everywhere.doFilter(good, new MockHttpServletResponse(), passed);
+            assertThat(passed.getRequest().getAttribute(VerifiedBearerCallerResolver.ATTRIBUTE)).as(path).isNotNull();
         }
     }
 

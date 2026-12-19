@@ -14,13 +14,17 @@ import java.util.Map;
  * <ul>
  *   <li>{@code X-Hub-Signature-256} — {@code sha256=<hex HMAC-SHA256 of the body>} under the secret
  *       given to GitHub; required, a delivery without a valid one is answered 401.</li>
- *   <li>{@code X-GitHub-Delivery} — the delivery's GUID, the CloudEvents id: GitHub's redeliveries
- *       carry the same one, so the engine uses each delivery once.</li>
+ *   <li>The CloudEvents id is a <b>digest of the body</b> — of what GitHub signed. A redelivery has the
+ *       same body, so the engine still uses each delivery once; and so does a captured delivery sent again
+ *       with another {@code X-GitHub-Delivery}, which a header-based id took for a new event.
+ *       {@code X-GitHub-Delivery}, the delivery's GUID, is kept as the {@code githubdelivery} extension.</li>
  *   <li>{@code X-GitHub-Event} — the event name ({@code push}, {@code pull_request}, {@code ping}…),
  *       which with the payload's {@code action} ({@code opened}, {@code closed}…) makes the type:
  *       {@code <typePrefix><event>[.<action>]} — {@code com.github.push},
  *       {@code com.github.pull_request.opened}. A trigger on {@code com.github.pull_request.*} gets
- *       every pull-request action.</li>
+ *       every pull-request action. The event name is a header, and GitHub does not sign headers: the body
+ *       cannot say which event it is, so this is the one attribute still taken on trust — a captured body
+ *       sent again under another event name keeps its id, and can reach a trigger on that other type once.</li>
  *   <li>The subject, and the record key, is the repository's {@code full_name} when the payload has one
  *       ({@code acme/shop}); the extensions carry {@code githubevent} and, when present,
  *       {@code githubaction}, the repository and the sender's login.</li>
@@ -45,7 +49,8 @@ public class GitHubWebhookProvider implements WebhookDeliveryProvider {
             throw new WebhookRejectedException(400, "Missing X-GitHub-Event header.");
         }
         var delivery = headers.get("x-github-delivery");
-        var id = delivery == null || delivery.isBlank() ? java.util.UUID.randomUUID().toString() : delivery.trim();
+        // The signature covers the body alone, so the body is what identifies the event: see the class comment.
+        var id = Signatures.sha256Hex(body);
         var text = body == null ? "" : new String(body, StandardCharsets.UTF_8);
         JsonNode payload;
         try {
@@ -60,6 +65,9 @@ public class GitHubWebhookProvider implements WebhookDeliveryProvider {
         var sender = payload.isObject() && payload.has("sender") ? text(payload.get("sender"), "login") : null;
         var extensions = new LinkedHashMap<String, String>();
         extensions.put("githubevent", event.trim());
+        if (delivery != null && !delivery.isBlank()) {
+            extensions.put("githubdelivery", delivery.trim());
+        }
         if (action != null) {
             extensions.put("githubaction", action);
         }
