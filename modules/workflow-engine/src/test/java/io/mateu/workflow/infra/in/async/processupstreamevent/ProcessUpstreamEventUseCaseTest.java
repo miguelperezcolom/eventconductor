@@ -154,4 +154,14 @@ class ProcessUpstreamEventUseCaseTest {
                 .isInstanceOf(InputLimits.InputRejectedException.class);
         verify(handler, never()).handle(any());
     }
+    /** The event is logged before its size is judged, so the line must not be as large as what it carries. */
+    @Test
+    void anEnormousEventIsNotAnEnormousLogLine() {
+        var line = ProcessUpstreamEventUseCase.abbreviated("x".repeat(InputLimits.MAX_VALUE_LENGTH + 1));
+
+        org.assertj.core.api.Assertions.assertThat(line)
+                .hasSizeLessThan(ProcessUpstreamEventUseCase.LOGGED_EVENT_LENGTH + 100)
+                .endsWith("(" + (InputLimits.MAX_VALUE_LENGTH + 1) + " characters)");
+        org.assertj.core.api.Assertions.assertThat(ProcessUpstreamEventUseCase.abbreviated("small")).isEqualTo("small");
+    }
 }
