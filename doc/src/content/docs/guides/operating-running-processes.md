@@ -33,6 +33,8 @@ POST /workflow/api/processes/{id}/variables
 {"set": {"checkIn": "2026-11-02"}, "remove": ["tempQuote"], "reason": "Guest moved the stay by phone"}
 ```
 
+Names starting with `__` are the engine's own (`__task`, `__escalations`, a group's `__group.<id>.startedAt` …) and cannot be set or removed: the request is refused with `400`, and so is a *complete step* whose `variables` name one, or a batch that would.
+
 What the variables feed follows them, exactly as when a worker writes them: a `WAIT_FOR_MESSAGE` step's correlation key, and a `TIMER` or `deadline` computed from a variable (`until: checkIn - 3d`), are re-armed. On a `RUNNING` process, a step held by a [link guard](/guides/workflow-definitions/) that now holds is released. A `PAUSED` process keeps its successors held until it is resumed; an `ERROR` process stays failed — fix the data, then retry.
 
 ## Complete step
