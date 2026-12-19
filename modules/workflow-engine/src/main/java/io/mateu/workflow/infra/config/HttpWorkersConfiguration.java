@@ -54,10 +54,12 @@ public class HttpWorkersConfiguration {
     @Bean
     HttpTaskService httpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
                                     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators,
-                                    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions) {
+                                    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions,
+                                    HttpWorkersProperties properties) {
         // Activations are reported RUNNING off the long-poll dispatcher's thread; close() stops it.
         var service = new HttpTaskService(queue, upstream, metrics, Clock.systemUTC(), HttpTaskService.reportExecutor());
         // A leased task is handed over with who its process runs for (the queue does not store it).
+        service.maxDeliveries(properties.getMaxDeliveries());
         var found = initiators.getIfAvailable();
         if (found != null) service.initiators(found::of);
         // ... and signed then (TaskAssertions), so a task that waited in the queue gets a fresh assertion.

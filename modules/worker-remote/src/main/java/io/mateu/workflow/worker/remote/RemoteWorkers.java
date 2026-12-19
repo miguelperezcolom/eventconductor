@@ -287,7 +287,8 @@ public final class RemoteWorkers {
             Map.entry("connecttimeout", (p, v) -> p.setConnectTimeout(duration(v))),
             Map.entry("requesttimeout", (p, v) -> p.setRequestTimeout(duration(v))),
             Map.entry("grpctarget", (p, v) -> p.getGrpc().setTarget(v)),
-            Map.entry("grpctls", (p, v) -> p.getGrpc().setTls(bool(v))));
+            Map.entry("grpctls", (p, v) -> p.getGrpc().setTls(bool(v))),
+            Map.entry("grpcmaxmessagesize", (p, v) -> p.getGrpc().setMaxMessageSize(v)));
 
     /**
      * Binds {@code config} onto {@code properties}; answers {@code eventconductor.worker.strict} (or

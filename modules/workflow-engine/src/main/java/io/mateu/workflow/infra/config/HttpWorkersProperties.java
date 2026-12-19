@@ -62,6 +62,15 @@ public class HttpWorkersProperties {
     /** The most tasks one activation hands out. */
     private int maxTasks = 100;
 
+    /**
+     * How many times one dispatch of a task is handed to a worker before the engine stops: a task leased this
+     * many times and never answered — every worker that took it crashed, lost the engine or could not report
+     * its result — is failed with {@code TASK_DELIVERY_LIMIT} (a final failure: an incident, not a retry)
+     * instead of being redelivered without end. A lease given back by a worker that is stopping counts as a
+     * delivery; a retry of the step starts the count again. 0 turns the limit off.
+     */
+    private int maxDeliveries = 100;
+
     /** How many activations may be waiting on this node at once; past it, new ones get a 429. */
     private int maxWaiting = 200;
 

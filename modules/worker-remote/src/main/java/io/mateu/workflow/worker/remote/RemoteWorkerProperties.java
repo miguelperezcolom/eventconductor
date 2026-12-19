@@ -294,6 +294,50 @@ public class RemoteWorkerProperties {
         /** Whether the channel uses TLS (the JVM's trust store). Off by default, like the engine's gRPC server. */
         private boolean tls;
 
+        /**
+         * The largest gRPC message this worker takes from the engine, and sends: a number of bytes, or one
+         * with a unit ({@code 16MB}, {@code 512KB}; binary multiples, as the engine's
+         * {@code workflow.workers.grpc.max-inbound-message-size}, which it should match). gRPC's own default
+         * (4 MiB) is under what one task may carry (8 MiB of variables). A completion over it is not sent:
+         * the task is reported failed instead.
+         */
+        private String maxMessageSize = "16MB";
+
+        public String getMaxMessageSize() {
+            return maxMessageSize;
+        }
+
+        public void setMaxMessageSize(String maxMessageSize) {
+            bytes(maxMessageSize); // refuse a value that does not parse where it is set
+            this.maxMessageSize = maxMessageSize;
+        }
+
+        /** {@link #getMaxMessageSize()} in bytes. */
+        public int maxMessageBytes() {
+            return bytes(maxMessageSize);
+        }
+
+        static int bytes(String size) {
+            var text = size == null ? "" : size.trim().toUpperCase(java.util.Locale.ROOT);
+            var matcher = java.util.regex.Pattern.compile("(\\d+)\\s*(B|KB|MB|GB)?").matcher(text);
+            if (!matcher.matches()) {
+                throw new IllegalArgumentException("grpc.max-message-size must be a number of bytes, or one with "
+                        + "a unit (KB, MB, GB), not '" + size + "'");
+            }
+            var unit = matcher.group(2) == null ? "B" : matcher.group(2);
+            var bytes = Long.parseLong(matcher.group(1)) * switch (unit) {
+                case "KB" -> 1024L;
+                case "MB" -> 1024L * 1024;
+                case "GB" -> 1024L * 1024 * 1024;
+                default -> 1L;
+            };
+            if (bytes <= 0 || bytes > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("grpc.max-message-size must be between 1 byte and 2GB, not '"
+                        + size + "'");
+            }
+            return (int) bytes;
+        }
+
         public String getTarget() {
             return target;
         }

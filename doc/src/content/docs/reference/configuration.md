@@ -471,6 +471,23 @@ Only relevant to definitions that declare `syncInvocation`; see [Synchronous Inv
 | `workflow.sync.inline.sweep-interval-ms` | `5000` | How often lapsed inline claims are handed back. |
 | `workflow.sync.notify.enabled` | `true` | PostgreSQL `LISTEN/NOTIFY` wake-up across nodes (needs a direct connection, not PgBouncer in transaction mode). |
 
+### Input limits
+
+What one event from outside the engine may carry — a process creation, a message, a worker's reply — whatever
+the channel (REST, MCP, Kafka, the worker API). JVM system properties (`-D…`), read once at startup:
+
+| System property | Default | Limit |
+|---|---|---|
+| `eventconductor.input.max-value-length` | `1048576` | Characters in one variable value, one log message or failure reason, one injected steps document. |
+| `eventconductor.input.max-variables` | `500` | Variables in one event. |
+| `eventconductor.input.max-total-length` | `8388608` | Characters across all the variables of one event. |
+| `eventconductor.input.max-identifier-length` | `255` | A business key, correlation key, message name, definition or execution id (the width of their columns). |
+
+An API call over them is refused (`400`). A worker's **completion** over them fails its task with
+`WORKER_REPLY_REJECTED` — a final failure — whichever transport it arrived on (the HTTP worker API answers
+`422 REJECTED`; a Kafka worker's reply is no longer parked while its step waits); a failure **reason** over
+the value limit is cut to fit. An embedded worker's output is the application's own and is not limited.
+
 ### Workers over HTTP (`workflow.workers.http.*`)
 
 Serve the tasks of some topics to workers in any language that long-poll `/workflow/api/workers`. See [Workers over HTTP](/guides/http-workers/) and the [HTTP worker API](/reference/http-worker-api/).
@@ -485,6 +502,7 @@ Serve the tasks of some topics to workers in any language that long-poll `/workf
 | `workflow.workers.http.max-lease` | `PT30M` | The longest lease or heartbeat extension. |
 | `workflow.workers.http.max-tasks` | `100` | The most tasks one activation gets. |
 | `workflow.workers.http.max-waiting` | `200` | Activations waiting per node; past it, 429. |
+| `workflow.workers.http.max-deliveries` | `100` | How many times one dispatch of a task is leased to a worker (long-poll, SSE or gRPC) before the engine gives up: a task taken this many times and never answered — each worker crashed, lost the engine, or could not report its result — is failed with `TASK_DELIVERY_LIMIT`, a final failure (an incident; the step's `retries` are not spent), instead of being redelivered without end. A lease a stopping worker gives back counts; a retry of the step starts the count again. `0`: no limit, as before. |
 | `workflow.workers.http.poll-interval` | `PT1S` | How often waiting activations look at the queue when nothing woke them (tasks queued on another node, expired leases). A task queued on the same node wakes them at once. |
 | `workflow.workers.http.maintenance-interval` | `PT30S` | How often cancelled and orphaned tasks are purged, the queue gauges refreshed and waiting workers woken for expired leases (a scheduler pass: with `workflow.schedulers.background=false` only the test kit runs it). |
 | `workflow.workers.http.sse.enabled` | `true` | Task streams over SSE (`GET /workflow/api/workers/stream`, 2.50), on whenever the HTTP worker API is. |
@@ -503,7 +521,7 @@ The worker side of the table above: a Spring Boot application with `worker-remot
 `X-Api-Key`), `headers.*`, `topics` (default: the registrations' topics), `concurrency` (`4`), `wait`
 (`20s`), `lease` (`60s`), `heartbeat-interval` (a third of the lease), `backoff-initial`/`backoff-max`
 (`500ms`/`30s`), `reply-attempts` (`10`), `shutdown-grace` (`30s`), `transport` (`http`), `delivery` (`polling`, or `sse` for a
-task stream, 2.50). Every property,
+task stream, 2.50), `grpc.target`, `grpc.tls` and `grpc.max-message-size` (`16MB`, with `delivery=grpc`). Every property,
 with its meaning, in [Implementing Workers → Remote worker](/guides/workers/#remote-worker-worker-remote).
 
 ### Flow control and worker rate limits (`workflow.flow-control.*`, `workflow.workers.rate-limits.*`)

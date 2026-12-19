@@ -115,6 +115,18 @@ class GrpcStreamTransportTest {
         engine.responder = m -> FakeGrpcEngine.error(m, "fail", "INVALID");
         assertThatThrownBy(() -> t.fail(task, "x")).isInstanceOfSatisfying(RemoteTransportException.class,
                 e -> assertThat(e.retryable()).isFalse());
+        // What the reply carries is refused: not retryable, and marked so the worker fails the task instead.
+        for (var refused : List.of("INVALID", "REJECTED")) {
+            engine.responder = m -> FakeGrpcEngine.error(m, "complete", refused);
+            assertThatThrownBy(() -> t.complete(task, null)).as(refused)
+                    .isInstanceOfSatisfying(RemoteTransportException.class, e -> {
+                        assertThat(e.retryable()).isFalse();
+                        assertThat(e.invalid()).isTrue();
+                    });
+        }
+        engine.responder = m -> FakeGrpcEngine.error(m, "complete", "UNAUTHENTICATED");
+        assertThatThrownBy(() -> t.complete(task, null)).isInstanceOfSatisfying(RemoteTransportException.class,
+                e -> assertThat(e.invalid()).isFalse());
         engine.responder = m -> EngineMessage.newBuilder().setCancelled(Cancelled.newBuilder().setRequestId(m.getRequestId())).build();
         assertThatThrownBy(() -> t.complete(task, null)).isInstanceOf(RemoteTransportException.class);
     }
@@ -288,6 +300,30 @@ class GrpcStreamTransportTest {
         await().atMost(Duration.ofSeconds(2)).until(() -> engine.received.contains(WorkerMessage.getDefaultInstance()));
         assertThatThrownBy(() -> t.receive(TOPICS, 1, LEASE, Duration.ZERO)).isInstanceOf(RemoteTransportException.class);
         transport = null;
+    }
+
+    /**
+     * gRPC's own limit (4 MiB) is under what a task may carry; the default here is the engine's. A message over
+     * the limit is not sent — it would break the stream, and again after every reconnect — but refused as invalid.
+     */
+    @Test
+    void theMessageSizeDefaultsToTheEnginesAndALargerMessageIsRefusedBeforeItBreaksTheStream() throws Exception {
+        assertThat(new GrpcStreamTransport.Config("e:1", false, null, null, "w", 1, null, null).maxMessageSize())
+                .isEqualTo(16 * 1024 * 1024);
+        engine = new FakeGrpcEngine(true);
+        transport = new GrpcStreamTransport(new GrpcStreamTransport.Config("in-process", false, "key", Map.of(),
+                "w-grpc", 3, Duration.ofSeconds(2), Duration.ofSeconds(2), 10_000), engine.channel(), true);
+        assertThat(transport.receive(TOPICS, 3, LEASE, Duration.ZERO)).isEmpty();
+        var task = new RemoteTask("t1", "p", "wf", "step", "step", "greetings", List.of(), 4, 1, "lt", null);
+
+        assertThatThrownBy(() -> transport.complete(task, List.of(new Variable("blob", "x".repeat(20_000)))))
+                .isInstanceOfSatisfying(RemoteTransportException.class, e -> {
+                    assertThat(e.invalid()).isTrue();
+                    assertThat(e.retryable()).isFalse();
+                    assertThat(e.getMessage()).contains("over the 10000 byte limit").contains("grpc.max-message-size");
+                });
+        assertThat(engine.of(WorkerMessage.KindCase.COMPLETE)).isEmpty();
+        assertThat(transport.complete(task, List.of(new Variable("ok", "1")))).isEqualTo(ReplyOutcome.ACCEPTED);
     }
 
     @Test

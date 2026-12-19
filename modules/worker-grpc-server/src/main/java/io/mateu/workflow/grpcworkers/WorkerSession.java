@@ -277,7 +277,8 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
 
     private static boolean gone(HttpTaskException.Reason reason) {
         return switch (reason) {
-            case NOT_FOUND, STALE_ATTEMPT, LEASE_LOST, CANCELLED -> true;
+            // REJECTED: the engine failed the task over a completion it will never accept — it is gone too.
+            case NOT_FOUND, STALE_ATTEMPT, LEASE_LOST, CANCELLED, REJECTED -> true;
             default -> false;
         };
     }

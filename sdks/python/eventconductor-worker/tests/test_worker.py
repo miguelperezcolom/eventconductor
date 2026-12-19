@@ -121,6 +121,88 @@ def test_long_tasks_keep_their_lease_with_heartbeats(engine):
     assert other_seen == []
 
 
+def serve_one(engine, handler, settle=1.5, **kwargs):
+    """Runs ``handler`` for one task of a short lease and returns the deliveries it saw, past several leases."""
+    worker = make_worker(engine, lease_ms=300, max_reply_attempts=2, **kwargs)
+    deliveries = []
+
+    def counted(task):
+        deliveries.append(task.delivery)
+        return handler(task)
+
+    worker.handle("payments", counted)
+    engine.add("t1", "payments", {"amount": "10"})
+    worker.start()
+    try:
+        engine.wait_for(lambda e: "t1" not in e.tasks)
+        time.sleep(settle)
+    finally:
+        worker.stop()
+    return deliveries
+
+
+@pytest.mark.parametrize("output, said", [
+    ({"when": __import__("datetime").datetime(2026, 1, 1)}, "output variable 'when' cannot be written as JSON"),
+    ({"total": __import__("decimal").Decimal("1.5")}, "output variable 'total' cannot be written as JSON"),
+    ("ch-1", "a handler returns a mapping of output variables (or None), not str"),
+    ([("chargeId", "ch-1")], "not list"),
+    ({1: "one"}, "output variable names are strings, not int"),
+])
+def test_an_output_that_cannot_be_sent_fails_the_task_instead_of_running_it_again(engine, output, said):
+    """It used to be given up on as network trouble: the lease expired and the handler ran again, for ever."""
+    deliveries = serve_one(engine, lambda task: output)
+
+    assert deliveries == [1]
+    assert engine.completed == []
+    assert len(engine.failed) == 1
+    failure = engine.failed[0]
+    assert (failure["code"], failure["retryable"], failure["attempt"]) == ("INVALID_OUTPUT", False, 1)
+    assert said in failure["message"]
+
+
+def test_a_handler_may_return_nothing_or_any_json_values(engine):
+    serve_one(engine, lambda task: None, settle=0)
+    assert engine.completed[0]["variables"] == {}
+
+    serve_one(engine, lambda task: {"n": 3, "tags": ["a"], "meta": {"k": None}, "ok": True}, settle=0)
+    assert engine.completed[1]["variables"] == {"n": 3, "tags": ["a"], "meta": {"k": None}, "ok": True}
+
+
+def test_a_completion_the_engine_refuses_for_its_content_is_not_sent_again(engine):
+    """The engine answers 422 and fails the task itself: the worker's own failure finds it gone."""
+    engine.max_value_length = 1_000
+
+    deliveries = serve_one(engine, lambda task: {"blob": "x" * 2_000})
+
+    assert deliveries == [1]
+    assert len(engine.refused) == 1
+    assert engine.completed == [] and engine.failed == []
+
+
+def test_a_completion_an_older_engine_refuses_fails_the_task(engine):
+    """An engine that only refuses (400) leaves the task queued: the worker fails it, finally, with the refusal."""
+    engine.max_value_length = 1_000
+    engine.fails_refused_tasks = False
+
+    deliveries = serve_one(engine, lambda task: {"blob": "x" * 2_000})
+
+    assert deliveries == [1]
+    assert len(engine.failed) == 1
+    failure = engine.failed[0]
+    assert (failure["code"], failure["retryable"]) == ("WORKER_REPLY_REJECTED", False)
+    assert "a worker reply carries a variable over the limit" in failure["message"]
+
+
+def test_a_failure_message_too_long_for_the_engine_is_cut(engine):
+    def charge(task):
+        raise RuntimeError("x" * 2_000_000)
+
+    serve_one(engine, charge, settle=0)
+
+    message = engine.failed[0]["message"]
+    assert len(message) < 1_048_576 and message.endswith("... [truncated]")
+
+
 def test_a_reply_the_engine_cannot_take_is_retried(engine):
     worker = make_worker(engine)
     worker.handle("payments", lambda task: {"ok": "yes"})

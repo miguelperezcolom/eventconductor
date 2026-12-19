@@ -2,6 +2,8 @@ package io.mateu.workflow.application.httpworkers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.application.out.UpstreamEventPublisher;
+import io.mateu.workflow.application.services.RefusedWorkerReply;
+import io.mateu.workflow.application.services.UpstreamInputGuard;
 import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.dtos.events.integration.StepsInjected;
@@ -32,6 +34,7 @@ import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.INVALID;
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.LEASE_LOST;
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.NOT_FOUND;
+import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.REJECTED;
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.STALE_ATTEMPT;
 import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason.UNAVAILABLE;
 
@@ -57,7 +60,21 @@ import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason
  * engine time.
  *
  * <p><b>Order.</b> The reply is published first and the task removed after, so a reply the engine
- * would not take leaves the task where it was (503, the worker retries) rather than lost.
+ * could not take right now leaves the task where it was (503, the worker retries) rather than lost.
+ *
+ * <p><b>A reply that can never be taken.</b> What a reply carries is checked here, against the limits the
+ * engine applies to everything from outside ({@link UpstreamInputGuard}), before it travels. A completion over
+ * them is not answered "retry": it would be refused the same way every time, the worker would give up, the
+ * lease would expire and the handler would run again — for ever. The engine fails the task itself, with the
+ * refusal as the reason ({@link RefusedWorkerReply}), removes it and answers
+ * {@link HttpTaskException.Reason#REJECTED} — so a worker in any language, over any transport, is covered. A
+ * failure's reason is cut to fit instead: the failure is what matters. A mid-task report over the limits is
+ * refused {@link HttpTaskException.Reason#INVALID} and the task goes on.
+ *
+ * <p><b>A task nobody answers.</b> Every lease counts as a delivery. With {@link #maxDeliveries(int)} set, a
+ * task that would be handed out once more than that — each worker that took it crashed, lost the engine or
+ * could not report — is failed instead of delivered, with a reason that says so, rather than redelivered
+ * without end.
  *
  * <p><b>Activation is RUNNING (2.49).</b> Leasing a task reports it {@link TaskStatus#RUNNING} for the
  * worker that took it — the very {@link TaskStatusChanged} a Kafka worker sends when it starts, with
@@ -173,6 +190,17 @@ public class HttpTaskService implements AutoCloseable {
         this.assertions = assertions;
     }
 
+    /** The most leases one dispatch of a task is given before it is failed; 0 or less: no limit. */
+    private volatile int maxDeliveries;
+
+    /**
+     * How many times one dispatch of a task may be leased ({@code workflow.workers.http.max-deliveries}). A
+     * task claimed once more than that is failed, finally, instead of handed out. 0 or less: no limit.
+     */
+    public void maxDeliveries(int maxDeliveries) {
+        this.maxDeliveries = maxDeliveries;
+    }
+
     /** The lease clock's now (wall clock, UTC in production). */
     public LocalDateTime now() {
         return LocalDateTime.now(clock);
@@ -184,7 +212,7 @@ public class HttpTaskService implements AutoCloseable {
             return List.of();
         }
         var now = now();
-        var tasks = queue.claim(topics, max, workerId, now, now.plus(lease));
+        var tasks = deliverable(queue.claim(topics, max, workerId, now, now.plus(lease)));
         if (initiators != null && !tasks.isEmpty()) {
             tasks = tasks.stream().map(task -> task.processId() == null ? task
                     : task.withInitiator(initiators.apply(task.processId()))).toList();
@@ -201,6 +229,45 @@ public class HttpTaskService implements AutoCloseable {
         }
         reportActivated(workerId, tasks);
         return tasks;
+    }
+
+    /** The claimed tasks that may still be handed out; one past {@link #maxDeliveries} is failed instead. */
+    private List<HttpTask> deliverable(List<HttpTask> claimed) {
+        var limit = maxDeliveries;
+        if (limit <= 0 || claimed.stream().noneMatch(task -> task.deliveries() > limit)) {
+            return claimed;
+        }
+        var kept = new ArrayList<HttpTask>(claimed.size());
+        for (var task : claimed) {
+            if (task.deliveries() <= limit) {
+                kept.add(task);
+            } else {
+                failUndelivered(task, limit);
+            }
+        }
+        return kept;
+    }
+
+    private void failUndelivered(HttpTask task, int limit) {
+        var reason = "TASK_DELIVERY_LIMIT: the task was delivered to a worker " + limit + " times and never "
+                + "answered (the last one: " + task.workerId() + "). Every worker that took it stopped before "
+                + "reporting a result — it crashed, lost the engine, or could not send its answer — so the task is "
+                + "failed instead of being delivered again (workflow.workers.http.max-deliveries=" + limit + ")";
+        try {
+            publish(new TaskLogEmitted(task.id(), MessageType.Error, FailureMarkers.nonRetryable(reason)));
+            publish(new TaskStatusChanged(task.id(), TaskStatus.ERROR, List.of(), task.processId(), true,
+                    task.attempt()));
+            queue.remove(task.id(), task.attempt());
+            forgetCounts(task);
+            metrics.reply("undelivered");
+            answered(task.id());
+            log.warn("Task {} (step '{}' of process {}) failed after {} deliveries without an answer",
+                    task.id(), task.stepId(), task.processId(), limit);
+        } catch (RuntimeException e) {
+            // The engine did not take the failure: the task is given back and failed on a later claim.
+            log.warn("Could not fail task {} past its delivery limit; it is tried again: {}", task.id(), e.toString());
+            release(List.of(task));
+        }
     }
 
     /**
@@ -257,11 +324,22 @@ public class HttpTaskService implements AutoCloseable {
         queue.release(id, leaseToken);
     }
 
-    /** The worker finished the task: its output variables go to the engine. */
+    /**
+     * The worker finished the task: its output variables go to the engine. An output the engine does not accept
+     * (over its input limits) fails the task instead, and the call is refused
+     * {@link HttpTaskException.Reason#REJECTED} — see the class comment.
+     */
     public void complete(String id, Integer attempt, Map<String, Object> variables) {
         var task = answerable(id, attempt);
-        publish(new TaskStatusChanged(task.id(), TaskStatus.COMPLETED, toVariables(variables), task.processId(),
-                false, task.attempt()));
+        try {
+            publish(new TaskStatusChanged(task.id(), TaskStatus.COMPLETED, toVariables(variables), task.processId(),
+                    false, task.attempt()));
+        } catch (HttpTaskException e) {
+            if (e.reason() != INVALID) {
+                throw e;
+            }
+            throw rejected(task, e.getMessage());
+        }
         queue.remove(task.id(), task.attempt());
         forgetCounts(task);
         metrics.reply("completed");
@@ -269,12 +347,32 @@ public class HttpTaskService implements AutoCloseable {
     }
 
     /**
-     * The worker failed the task. The reason ({@code code: message}) is logged on the process; a
-     * failure that is not {@code retryable} fails the step at once instead of spending its retries.
+     * Fails the task whose completion is refused for what it carries, and says so to the worker: the same
+     * completion would be refused on every delivery, so there is nothing to redeliver.
+     */
+    private HttpTaskException rejected(HttpTask task, String why) {
+        var reason = FailureMarkers.nonRetryable(RefusedWorkerReply.reasonOf(why));
+        publish(new TaskLogEmitted(task.id(), MessageType.Error, reason));
+        publish(new TaskStatusChanged(task.id(), TaskStatus.ERROR, List.of(), task.processId(), true,
+                task.attempt()));
+        queue.remove(task.id(), task.attempt());
+        forgetCounts(task);
+        metrics.reply("rejected");
+        answered(task.id());
+        log.warn("The completion of task {} (step '{}' of process {}) was refused: {}. The task is failed.",
+                task.id(), task.stepId(), task.processId(), why);
+        return new HttpTaskException(REJECTED, "The completion of task " + task.id() + " is refused: " + why
+                + ". The engine failed the task with this reason; it is not delivered again.");
+    }
+
+    /**
+     * The worker failed the task. The reason ({@code code: message}) is logged on the process, cut to the
+     * longest value the engine takes; a failure that is not {@code retryable} fails the step at once instead of
+     * spending its retries.
      */
     public void fail(String id, Integer attempt, String code, String message, boolean retryable) {
         var task = answerable(id, attempt);
-        var reason = reasonOf(code, message);
+        var reason = FailureMarkers.fitting(reasonOf(code, message));
         if (!retryable) {
             reason = FailureMarkers.nonRetryable(reason);
         }
@@ -476,7 +574,13 @@ public class HttpTaskService implements AutoCloseable {
 
     private void publish(io.mateu.workflow.ddd.DomainEvent event) {
         try {
+            // Checked here, before it travels: in kafka mode the reply goes to a topic and nobody would tell
+            // the worker; embedded, the engine's own check is this one.
+            UpstreamInputGuard.check(event);
             upstream.publish(event);
+        } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
+            // Not "retry": the same reply is refused the same way every time.
+            throw new HttpTaskException(INVALID, e.getMessage(), e);
         } catch (RuntimeException e) {
             log.warn("The engine did not take a worker reply ({}): {}", event.getClass().getSimpleName(), e.toString());
             throw new HttpTaskException(UNAVAILABLE, "The engine could not take the reply right now; retry it.", e);
