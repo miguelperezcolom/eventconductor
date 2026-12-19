@@ -84,7 +84,9 @@ businessKeyPolicy: allowAfterFinished   # unique (default) | allowAfterFinished 
 The policy is applied where every start ends — process creation — so it holds for every door: REST, sync
 invocation, event triggers, cron, the console, upstream records. A key held by **another definition's**
 process is never reused (409 on REST, an `ERROR` receipt for a trigger, as before). `CONTINUE_AS_NEW` always
-reuses its own key, whatever the policy.
+reuses its own key, whatever the policy. The key of a **scheduled start** (`<workflow>-cron-…`, fired by the
+engine) is never reused either: it names one occurrence of one schedule, and a second request for it is the
+same occurrence fired by another replica, not a new run — the next occurrence has a key of its own.
 
 ### Update-with-start
 

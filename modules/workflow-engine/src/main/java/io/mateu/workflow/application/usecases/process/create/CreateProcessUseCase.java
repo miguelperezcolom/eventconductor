@@ -267,6 +267,11 @@ public class CreateProcessUseCase {
      * <ul>
      *   <li>A CONTINUE_AS_NEW continues its own run: always reused.</li>
      *   <li>A key held by another definition's process is never reused.</li>
+     *   <li>Neither is the key of a scheduled start: it names one occurrence of one schedule, and a second
+     *       request for it is that occurrence fired again — by another replica, whose scan does not know
+     *       what this one's fired — never a new run. Under {@code terminateRunning} each replica cancelled
+     *       the run the other had just started; under the {@code allowAfter…} policies a short run ran
+     *       once per replica.</li>
      *   <li>Otherwise the definition's {@code businessKeyPolicy} decides (see {@link BusinessKeyPolicy});
      *       {@code terminateRunning} cancels a running holder first, here, before the new run is created.</li>
      * </ul>
@@ -276,6 +281,10 @@ public class CreateProcessUseCase {
             return holder.getId().equals(command.continuedFromProcessId()) ? holder.getId() : null;
         }
         if (!java.util.Objects.equals(holder.getWorkflowDefinitionId(), command.workflowDefinitionId())) {
+            return null;
+        }
+        if (AuthorizationContext.isSystem(command.caller()) && io.mateu.workflow.domain.aggregates.Schedule
+                .isScheduledStartKey(command.workflowDefinitionId(), command.businessKey())) {
             return null;
         }
         var definition = command.definition() != null ? command.definition()

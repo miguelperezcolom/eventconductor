@@ -163,8 +163,31 @@ public record Schedule(String id, boolean idDeclared, ScheduleOrigin origin, Str
     /** The business key of the process started for {@code occurrence}. */
     public String businessKey(ZonedDateTime occurrence) {
         return businessKeyPrefix() + (legacy && !idDeclared
-                ? occurrence.toLocalDateTime().format(LEGACY_BUSINESS_KEY_TIMESTAMP)
+                ? legacyTimestamp(occurrence)
                 : occurrence.format(ZONED_BUSINESS_KEY_TIMESTAMP));
+    }
+
+    /**
+     * The legacy key's timestamp: the occurrence's local time, with no offset — as it always was, and
+     * deployments dedupe on it. A local time names two instants in the hour a zone repeats when its
+     * clocks go back, though, and the second pass through that hour had the keys of the first, so its
+     * starts collapsed into the runs of an hour before. Only there, the second instant carries its
+     * offset: {@code 2027-10-31T02:30:00+01:00} after {@code 2027-10-31T02:30:00}.
+     */
+    private static String legacyTimestamp(ZonedDateTime occurrence) {
+        var local = occurrence.toLocalDateTime();
+        var timestamp = local.format(LEGACY_BUSINESS_KEY_TIMESTAMP);
+        var offsets = occurrence.getZone().getRules().getValidOffsets(local);
+        boolean secondPass = offsets.size() > 1 && !occurrence.getOffset().equals(offsets.get(0));
+        return secondPass ? timestamp + occurrence.getOffset().getId() : timestamp;
+    }
+
+    /**
+     * Whether {@code businessKey} is the key of an occurrence (or a "run now") of a schedule of
+     * {@code workflowId}: every such key starts with {@code <workflowId>-cron-}.
+     */
+    public static boolean isScheduledStartKey(String workflowId, String businessKey) {
+        return workflowId != null && businessKey != null && businessKey.startsWith(workflowId + "-cron-");
     }
 
     /**
