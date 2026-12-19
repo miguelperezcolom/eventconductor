@@ -85,6 +85,7 @@ public final class InputLimits {
             throw new InputRejectedException(what + " is " + value.length() + " characters long ("
                     + excerpt(value) + "), over the " + MAX_IDENTIFIER_LENGTH + " character limit");
         }
+        checkNoNul(value, what);
     }
 
     /** Rejects a single free-text field — a log message, a step document — that is over the value limit. */
@@ -92,6 +93,44 @@ public final class InputLimits {
         if (value != null && value.length() > MAX_VALUE_LENGTH) {
             throw new InputRejectedException(what + " is " + value.length() + " characters long, over the "
                     + MAX_VALUE_LENGTH + " character limit");
+        }
+        checkNoNul(value, what);
+    }
+
+    /**
+     * Rejects text with a NUL character (U+0000) in it.
+     *
+     * <p>PostgreSQL stores no text that contains one, and says so only when the row is written:
+     * inside the transaction saving a process, which a caller then sees as a server error — or does
+     * not see at all, when the value was accepted at the start and written by a later step. No key,
+     * name or value a business process carries has one, so it is refused at the door, on every store,
+     * rather than accepted by some and not by others.
+     */
+    private static void checkNoNul(String value, String what) {
+        if (value != null && value.indexOf('\u0000') >= 0) {
+            throw new InputRejectedException(what + " contains a NUL character (U+0000), which the engine"
+                    + " does not store");
+        }
+    }
+
+    /**
+     * Rejects a list in which something has no name — a variable called {@code ""} or {@code " "}, a
+     * {@code null} among the names to remove. For what a caller hands in by name: a variable nobody
+     * can refer to is a mistake in the request, and it is cheaper to say so than to store it.
+     *
+     * @param items the items; {@code null} and empty pass, a {@code null} item does not
+     * @param name  how to read an item's name
+     * @param what  what the item is, for the message — e.g. {@code "A variable to set"}
+     */
+    public static <T> void checkNames(List<T> items, Function<T, String> name, String what) {
+        if (items == null) {
+            return;
+        }
+        for (var item : items) {
+            var itemName = item == null ? null : name.apply(item);
+            if (itemName == null || itemName.isBlank()) {
+                throw new InputRejectedException(what + " needs a name.");
+            }
         }
     }
 
@@ -136,10 +175,12 @@ public final class InputLimits {
                         + variableName.length() + " characters long (" + excerpt(variableName)
                         + "), over the " + MAX_IDENTIFIER_LENGTH + " character limit");
             }
+            checkNoNul(variableName, what + " carries a variable whose name");
             var variableValue = value.apply(item);
             if (variableValue == null) {
                 continue;
             }
+            checkNoNul(variableValue, what + " carries variable '" + excerpt(variableName) + "', whose value");
             if (variableValue.length() > MAX_VALUE_LENGTH) {
                 throw new InputRejectedException(what + " carries variable '" + excerpt(variableName)
                         + "' with " + variableValue.length() + " characters, over the "

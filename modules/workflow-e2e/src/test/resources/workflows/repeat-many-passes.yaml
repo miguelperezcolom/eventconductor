@@ -1,0 +1,14 @@
+id: repeat-many-passes
+name: Poll until done, with no delay between passes
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: poll
+    type: ACTION
+    name: Poll
+    topic: work
+    preconditionStepId: start
+    repeat:
+      until: "done == 'yes'"
+      maxIterations: 1000
+  - { id: end, type: END, name: End, preconditionStepId: poll }

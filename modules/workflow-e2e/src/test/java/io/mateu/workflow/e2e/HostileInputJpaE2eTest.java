@@ -191,10 +191,11 @@ class HostileInputJpaE2eTest extends AbstractJpaE2eTest {
 
     /**
      * HARD-IN-07. Bytes that are not text. A NUL is legal in a Java String and illegal in a
-     * PostgreSQL {@code text} column, so a variable carrying one is the one payload that does not
-     * fail in the engine at all — it fails in the driver, inside the transaction that was saving a
-     * running process, which is a far worse place for it. Whatever the store does with it, what
-     * must not happen is a process left mid-flight with no way forward.
+     * PostgreSQL {@code text} column, so a variable carrying one failed in the driver, inside the
+     * transaction that was saving a running process — a server error to the caller, or, for a start
+     * variable a later step writes, a process wedged long after its start was accepted. It is refused at
+     * the door instead, on every store, before anything is created. Every other control character is
+     * text like any other, and comes back as it went in.
      */
     @Test
     void controlCharactersDoNotWedgeAProcessMidFlight() {
@@ -202,12 +203,21 @@ class HostileInputJpaE2eTest extends AbstractJpaE2eTest {
         worker.on("s2", TestWorker.succeed());
         worker.on("s3", TestWorker.succeed());
 
+        assertThatThrownBy(() -> createProcess("sequential-3", "nul-variable",
+                new Variable("nul", "before\u0000after")))
+                .isInstanceOf(InputLimits.InputRejectedException.class)
+                .hasMessageContaining("NUL");
+        assertThatThrownBy(() -> createProcess("sequential-3", "nul\u0000key"))
+                .isInstanceOf(InputLimits.InputRejectedException.class)
+                .hasMessageContaining("businessKey");
+        assertThat(processOpt("nul-variable")).isEmpty();
+
         createProcess("sequential-3", "control-chars",
-                new Variable("nul", "before\u0000after"),
                 new Variable("bell", "\u0007\u001b[31m"),
                 new Variable("newlines", "line1\r\nline2\u2028line3"));
 
         awaitStatus("control-chars", ProcessStatus.COMPLETED);
+        assertThat(valueOf("control-chars", "bell")).isEqualTo("\u0007\u001b[31m");
         assertThat(valueOf("control-chars", "newlines")).isEqualTo("line1\r\nline2\u2028line3");
     }
 

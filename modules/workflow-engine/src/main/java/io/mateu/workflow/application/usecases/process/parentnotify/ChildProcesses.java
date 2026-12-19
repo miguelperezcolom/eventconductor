@@ -28,7 +28,7 @@ public final class ChildProcesses {
 
     /** The business key of the first child of a PROCESS step execution. */
     public static String firstKey(String parentStepExecutionId) {
-        return "parent:" + parentStepExecutionId;
+        return io.mateu.workflow.input.ReservedBusinessKeys.CHILD_PREFIX + parentStepExecutionId;
     }
 
     /** The business key of the {@code n}th child (1-based) of a PROCESS step execution. */

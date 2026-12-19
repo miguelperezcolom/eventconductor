@@ -31,6 +31,62 @@ class SearchAndBatchJpaE2eTest extends AbstractJpaE2eTest {
     }
 
     /**
+     * A filter's text is text. The store matched it with LIKE and nothing escaped it, so {@code _} stood for
+     * any character and {@code %} for anything: a batch told to cancel {@code ord_1} cancelled {@code ordX1}
+     * and {@code ord-1} with it, and one filtered by {@code %} — every process there is — passed for a
+     * filtered batch.
+     */
+    @Test
+    void aFiltersTextIsMatchedLiterallyByTheListingAndByABatch() throws Exception {
+        var http = new io.mateu.workflow.e2e.support.ProcessesHttp(processOperationsService);
+        worker.on("wait", TestWorker.deferForever());
+        var keys = java.util.List.of("ord_1", "ordX1", "ord-1", "ord%1", "ord!1", "other");
+        for (var key : keys) {
+            assertThat(http.start("{\"definitionId\": \"cancel\", \"businessKey\": \"" + key + "\"}").getStatus()).isEqualTo(201);
+        }
+        for (var key : keys) {
+            awaitStatus(key, io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING);
+        }
+
+        assertThat(listed(http, "businessKey", "ord_1")).containsExactly("ord_1");
+        assertThat(listed(http, "businessKey", "%")).containsExactly("ord%1");
+        assertThat(listed(http, "businessKey", "d!")).containsExactly("ord!1");
+        assertThat(listed(http, "q", "ord%1")).containsExactly("ord%1");
+        assertThat(listed(http, "q", "_")).containsExactly("ord_1");
+
+        var batch = batchOperationService.create(io.mateu.workflow.domain.batch.BatchOperationType.CANCEL,
+                new io.mateu.workflow.domain.batch.BatchOperationFilter(null, null, null, null, null, "ord_1", null, false, null),
+                null, null);
+        assertThat(batch.matched()).isEqualTo(1);
+        org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() ->
+                assertThat(batchOperationService.get(batch.id()).orElseThrow().status())
+                        .isEqualTo(io.mateu.workflow.domain.batch.BatchOperationStatus.COMPLETED));
+        awaitStatus("ord_1", io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED);
+
+        // A filter of "%" is a filter — the keys with a percent sign — and no longer "everything".
+        var percent = batchOperationService.create(io.mateu.workflow.domain.batch.BatchOperationType.CANCEL,
+                new io.mateu.workflow.domain.batch.BatchOperationFilter(null, null, null, null, null, "%", null, false, null),
+                null, null);
+        assertThat(percent.matched()).isEqualTo(1);
+        org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() ->
+                assertThat(batchOperationService.get(percent.id()).orElseThrow().status())
+                        .isEqualTo(io.mateu.workflow.domain.batch.BatchOperationStatus.COMPLETED));
+        awaitStatus("ord%1", io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED);
+        for (var untouched : java.util.List.of("ordX1", "ord-1", "ord!1", "other")) {
+            assertThat(process(untouched).getStatus()).as(untouched)
+                    .isEqualTo(io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING);
+        }
+    }
+
+    private static java.util.List<String> listed(io.mateu.workflow.e2e.support.ProcessesHttp http, String parameter,
+                                                 String value) throws Exception {
+        var keys = new java.util.ArrayList<String>();
+        io.mateu.workflow.e2e.support.ProcessesHttp.json(http.get("", parameter, value)).path("content")
+                .forEach(row -> keys.add(row.path("businessKey").asText()));
+        return keys;
+    }
+
+    /**
      * Attributes belong to the process, not to a forEach iteration: the iteration's item ({@code room}) is
      * laid over the variables for that iteration only and is never indexed, while what the loop leaves in
      * the process (its output) is.

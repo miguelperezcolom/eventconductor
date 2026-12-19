@@ -64,7 +64,7 @@ Location: /workflow/api/processes/5f0c…
  "parentStepExecutionId": null, "variables": {"orderId": "1001", "lines": "[{\"sku\":\"A\",\"qty\":2}]"}}
 ```
 
-- **Idempotent on the business key.** The same `businessKey` and `definitionId` again answers `200` with the process that already has it — a retried request never starts a second process. The same key for *another* definition is `409`. Without a business key every request starts a new process. A definition's [`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy) can let a new run take the key once the previous one ended (or cancel a running one): then the same request starts a new run (`201`).
+- **Idempotent on the business key.** The same `businessKey` and `definitionId` again answers `200` with the process that already has it — a retried request never starts a second process. The same key for *another* definition is `409`. That holds for requests that arrive together too: one starts the process (`201`), the others are answered `200` with it (or `409`). Without a business key every request starts a new process. A key may not start with `parent:` (`400`): those are the keys of the child processes of [`PROCESS` steps](/reference/step-types/#process), which the engine alone gives out. A definition's [`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy) can let a new run take the key once the previous one ended (or cancel a running one): then the same request starts a new run (`201`).
 - **Flow control.** A definition's [`startPolicy`](/guides/flow-control/) decides first: the `EventConductor-Flow-Control` header says what it did (`started`, `replaced`, `skipped`); a held-back start answers `202` with `{flowControl, businessKey, dueAt, detail}` and no process yet; a dropped one `429` with `Retry-After`.
 - **Initiator.** A process view carries `initiator`: who the process runs for (`type`, `subject`, `roles`, `scopes`, the allowed `claims`), or null. An identity, never a token. See [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator).
 - **Chains.** A process view carries `continuedFrom`, `continuedAs` and `outcome` (`continued` for a run a [`CONTINUE_AS_NEW`](/guides/long-running-processes/) handed over); `by-key` answers the run that holds the key now.
@@ -83,8 +83,8 @@ Location: /workflow/api/processes/5f0c…
 | `tag` | processes of the definitions carrying this [tag](/guides/workflow-definitions/) (case-insensitive); a tag no definition carries lists nothing |
 | `status` | any of these statuses — repeat it (`status=ERROR&status=CANCELLED`) or separate with commas; an unknown status is `400` |
 | `from`, `to` | created at or after / at or before — an ISO date-time (`2026-10-18T09:30:00`) or a date (`from` = its first moment, `to` = its last), in the engine's time zone |
-| `businessKey` | business key contains this, case-insensitively |
-| `q` | name or business key contains this, case-insensitively |
+| `businessKey` | business key contains this, case-insensitively. Literal text: `_` and `%` match themselves |
+| `q` | name or business key contains this, case-insensitively. Literal text as well |
 | `startedBy` | started by this subject, exactly (the initiator's; a child run counts as started by whoever started its parent) |
 | `attr.<name>` | the [search attribute](/guides/searching-and-bulk-operations/) equals this — exactly for a keyword or bool, as a case-insensitive substring for a text, numerically for a number, as a moment for a date; repeatable |
 | `attr.<name>.gt`, `.gte`, `.lt`, `.lte` | a number or date attribute is above / at least / below / at most this (a bare date as an upper bound is its last moment); a value that is neither a number nor a date is `400` |
@@ -158,7 +158,7 @@ Errors are `application/problem+json` (RFC 9457):
 
 | Status | When |
 |---|---|
-| `400` | no `definitionId`; a value over the input limits; a malformed body, status, date, `page` or `size` |
+| `400` | no `definitionId`; a value over the input limits; a variable without a name (`""`, `" "`); a NUL character (`\u0000`) in a key, a name or a value; a business key starting with `parent:`; a malformed body, status, date, `page` or `size` |
 | `401` | missing or wrong `X-Api-Key`, or an anonymous request the engine refuses |
 | `403` | flow authorization, or `workflow.security.operations.required-roles`, refused the caller |
 | `404` | no such process, step execution of it, or definition (on start) |

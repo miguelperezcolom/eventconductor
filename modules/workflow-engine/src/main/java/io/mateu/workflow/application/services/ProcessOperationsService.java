@@ -226,7 +226,9 @@ public class ProcessOperationsService {
         }
         InputLimits.checkIdentifier(definitionId, "definitionId");
         InputLimits.checkIdentifier(businessKey, "businessKey");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(businessKey);
         InputLimits.checkNamedValues(variables, Variable::name, Variable::value, "this process");
+        InputLimits.checkNames(variables, Variable::name, "A variable of this process");
         var key = businessKey == null || businessKey.isBlank() ? null : businessKey;
 
         var definition = workflowDefinitionRepository.findById(definitionId)
@@ -250,11 +252,23 @@ public class ProcessOperationsService {
         var processId = UUID.randomUUID().toString();
         var policy = definition.startPolicy();
         var flow = flowControl == null ? null : flowControl.getIfAvailable();
-        if (policy != null && flow != null) {
-            return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext);
+        try {
+            if (policy != null && flow != null) {
+                return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext);
+            }
+            createProcessUseCase.handle(new CreateProcessCommand(processId, definitionId, key,
+                    variables == null ? List.of() : variables, null, caller, traceContext));
+        } catch (org.springframework.dao.DataIntegrityViolationException raced) {
+            // Two requests with one key both found it free, and the store's unique key let one of them
+            // commit. This is the other: its creation rolled back whole, and it is answered like the
+            // retry it amounts to, with the process that took the key. Any other integrity violation
+            // leaves no such process behind, and stays the failure it was.
+            var winner = key == null ? java.util.Optional.<Process>empty() : processRepository.findByBusinessKey(key);
+            if (winner.isEmpty()) {
+                throw raced;
+            }
+            return replay(winner.get(), definitionId, caller);
         }
-        createProcessUseCase.handle(new CreateProcessCommand(processId, definitionId, key,
-                variables == null ? List.of() : variables, null, caller, traceContext));
         var created = processRepository.findById(processId);
         if (created.isPresent()) {
             return new StartOutcome(created.get(), true);
@@ -496,6 +510,7 @@ public class ProcessOperationsService {
             }
             refuseReserved(variable.name());
         });
+        InputLimits.checkNames(toRemove, name -> name, "A variable to remove");
         toRemove.forEach(name -> InputLimits.checkIdentifier(name, "a variable to remove"));
         toRemove.forEach(ProcessOperationsService::refuseReserved);
         var process = ref(processId);
@@ -534,6 +549,7 @@ public class ProcessOperationsService {
         requireReason(reason);
         var outputs = outputVariables == null ? List.<Variable>of() : outputVariables;
         InputLimits.checkNamedValues(outputs, Variable::name, Variable::value, "a manual step completion");
+        InputLimits.checkNames(outputs, Variable::name, "An output variable of a manual step completion");
         outputs.forEach(variable -> refuseReserved(variable.name()));
         InputLimits.checkIdentifier(stepExecutionId, "stepExecutionId");
         var process = ref(processId);
@@ -681,9 +697,12 @@ public class ProcessOperationsService {
                                             java.util.Map<String, String> variableMapping) {
         io.mateu.workflow.application.services.UpstreamInputGuard.checkMapping(stepMapping, "a migration's step mapping");
         if (variableMapping != null) {
-            variableMapping.keySet().forEach(name -> {
+            variableMapping.forEach((name, value) -> {
                 if (name == null || name.isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
+                }
+                if (value == null) {
+                    throw new IllegalArgumentException("Variable '" + name + "' to set needs a value.");
                 }
             });
             InputLimits.checkNamedValues(List.copyOf(variableMapping.entrySet()), java.util.Map.Entry::getKey,

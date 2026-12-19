@@ -505,7 +505,7 @@ level and keeps resources nowhere.
 
 ### By hand
 
-Workers can report `RUNNING` status to indicate they are still working. This resets the timeout clock and updates the step execution status:
+Workers can report `RUNNING` status to indicate they are still working. This resets the timeout clock and updates the step execution status. A report says what became of a task the engine dispatched — `RUNNING`, `COMPLETED`, `ERROR` (or `TIMEOUT`) — and nothing else: any other status, and any report for a step that has not been dispatched, is ignored with a warning in the engine's log.
 
 ```java
 // Kafka mode

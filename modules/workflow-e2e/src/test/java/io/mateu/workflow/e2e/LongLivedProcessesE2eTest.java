@@ -144,6 +144,57 @@ class LongLivedProcessesE2eTest extends AbstractE2eTest {
         }
     }
 
+    /**
+     * Every replica's cron scan fires an occurrence it finds due, and only the occurrence's key makes
+     * those starts one. A policy that hands a key over let the second replica's request through: under
+     * terminateRunning it cancelled the run the first had just started.
+     */
+    @Test
+    void aScheduledOccurrenceFiredByTwoReplicasIsOneRunUnderTerminateRunning() {
+        worker.on("bkt-work", TestWorker.deferForever());
+        var occurrence = "bk-terminate-cron-2026-12-19T12:01:00";
+
+        scheduledStart("bk-terminate", occurrence);   // one replica's scan
+        scheduledStart("bk-terminate", occurrence);   // the other's, a moment later
+
+        var runs = processRepository.findAllByBusinessKey(occurrence);
+        assertThat(runs).extracting(Process::getStatus).containsExactly(ProcessStatus.RUNNING);
+        assertThat(worker.invocationsOf("bkt-work")).isEqualTo(1);
+    }
+
+    /** And under allowAfterFinished a run short enough to end between the two scans ran once per replica. */
+    @Test
+    void aScheduledOccurrenceFiredByTwoReplicasIsOneRunUnderAllowAfterFinished() {
+        worker.on("bkf-work", TestWorker.succeed());
+        var occurrence = "bk-after-finished-cron-nightly-2026-12-19T12:01:00Z";
+
+        scheduledStart("bk-after-finished", occurrence);
+        scheduledStart("bk-after-finished", occurrence);
+
+        assertThat(processRepository.findAllByBusinessKey(occurrence))
+                .extracting(Process::getStatus).containsExactly(ProcessStatus.COMPLETED);
+        assertThat(worker.invocationsOf("bkf-work")).isEqualTo(1);
+    }
+
+    /** The next occurrence has a key of its own, so the policy has nothing to say about it either. */
+    @Test
+    void theNextOccurrenceOfAScheduleStartsItsOwnRun() {
+        worker.on("bkt-work", TestWorker.deferForever());
+
+        scheduledStart("bk-terminate", "bk-terminate-cron-2026-12-19T12:01:00");
+        scheduledStart("bk-terminate", "bk-terminate-cron-2026-12-19T12:02:00");
+
+        assertThat(process("bk-terminate-cron-2026-12-19T12:01:00").getStatus()).isEqualTo(ProcessStatus.RUNNING);
+        assertThat(process("bk-terminate-cron-2026-12-19T12:02:00").getStatus()).isEqualTo(ProcessStatus.RUNNING);
+    }
+
+    /** What the cron scan sends: the engine acting for itself, under the occurrence's key. */
+    private void scheduledStart(String definitionId, String occurrenceKey) {
+        processUpstreamEventUseCase.handle(new io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand(
+                new io.mateu.workflow.dtos.events.integration.ProcessCreationRequested(definitionId, occurrenceKey, List.of(),
+                        null, io.mateu.workflow.security.AuthorizationContext.SYSTEM)));
+    }
+
     @Test
     void aKeyHeldByAnotherDefinitionIsNeverReused() {
         worker.on("bku-work", TestWorker.succeed());

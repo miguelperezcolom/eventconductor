@@ -124,6 +124,12 @@ answers — stops the engine: no step-over runs, and processes created afterward
 step in `CREATED`, which reads as "waiting for its preconditions" and looks nothing like the
 problem it is.
 
+A worker that answers before it returns moves its process on from inside that answer, and the next
+step is dispatched there. That step's worker does not run on top of the first: it runs once the
+first has returned, on the same thread, so a synchronous flow of any length — a long chain, a
+sequential forEach, a `repeat` with many passes — uses the stack of one step. A worker therefore
+sees its own call return before the next step's worker starts.
+
 `workflow.embedded.worker-threads > 0` hands the task to a pool instead. Three things change:
 
 - **Delivery stops meaning completion.** Inline, the outbox row is marked `Sent` only once the
