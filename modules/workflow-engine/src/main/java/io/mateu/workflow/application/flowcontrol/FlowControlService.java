@@ -94,6 +94,17 @@ public class FlowControlService {
     @Value("${workflow.flow-control.creation-grace:PT5M}")
     Duration creationGrace = Duration.ofMinutes(5);
 
+    /**
+     * Optional, so the narrower wirings need not have it: with it, a singleton's last process that failed
+     * and is still rolling back counts as running (see {@link #runningOf}).
+     */
+    private io.mateu.workflow.application.out.StepExecutionRepository stepExecutions;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStepExecutions(io.mateu.workflow.application.out.StepExecutionRepository stepExecutions) {
+        this.stepExecutions = stepExecutions;
+    }
+
     public FlowControlService(FlowControlStore store, ProcessRepository processes,
                               ObjectProvider<CancelProcessUseCase> cancelProcessUseCase,
                               ObjectProvider<IngressRouter> ingressRouter, WorkflowMetrics metrics) {
@@ -168,7 +179,9 @@ public class FlowControlService {
                             "skipped: a start of this key is still running ("
                                     + (p.processId() == null ? "business key " + p.businessKey() : "process " + p.processId()) + ")");
                 }
-                running = holder.get().process();
+                // Replaced, unless it is already ending: a failed run that is rolling back is not cancelled
+                // — the cancel would stop its rollback half way — and the new one starts beside it.
+                running = holder.get().rollingBack() ? null : holder.get().process();
             }
         }
         var throttle = policy.throttle();
@@ -239,16 +252,20 @@ public class FlowControlService {
             process = processes.findByBusinessKey(state.lastBusinessKey()).orElse(null);
         }
         if (process != null) {
-            return BusinessKeyPolicy.ended(process.getStatus()) ? Optional.empty()
-                    : Optional.of(new Holder(process.getId(), process.getBusinessKey(), process));
+            // Failed and still undoing its work: not ended yet, so a `skip` singleton does not start the
+            // next run beside the compensations of this one.
+            boolean rollingBack = stepExecutions != null && io.mateu.workflow.application.usecases.process.operate
+                    .ProcessOperationRules.rollingBack(process, stepExecutions.findByProcess(process));
+            return BusinessKeyPolicy.ended(process.getStatus(), rollingBack) ? Optional.empty()
+                    : Optional.of(new Holder(process.getId(), process.getBusinessKey(), process, rollingBack));
         }
         // Not visible yet: routed for creation and not created (or refused). Running, for a while.
         var startedAt = state.lastStartedAt();
         return startedAt != null && now.isBefore(startedAt.plus(creationGrace))
-                ? Optional.of(new Holder(state.lastProcessId(), state.lastBusinessKey(), null)) : Optional.empty();
+                ? Optional.of(new Holder(state.lastProcessId(), state.lastBusinessKey(), null, false)) : Optional.empty();
     }
 
-    private record Holder(String processId, String businessKey, Process process) {
+    private record Holder(String processId, String businessKey, Process process, boolean rollingBack) {
     }
 
     // ── releasing ────────────────────────────────────────────────────────────────────────────────

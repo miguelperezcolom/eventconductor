@@ -132,6 +132,36 @@ class HttpCallHandlerTest {
         assertThat(lastHeaders().get("Content-type")).containsExactly("application/json");
     }
 
+    /**
+     * A connection is an address and the credential that goes with it; a request adds a path under it. One that
+     * arrives with a way out — however it got there — is refused before anything is sent.
+     */
+    @Test
+    void aPathThatLeavesTheConnectionsBaseUrlIsRefusedBeforeAnythingIsSent() throws Exception {
+        for (var path : List.of("/charges/../admin/refunds", "/../admin", "/charges/%2e%2e/admin", "/charges/%2E%2E",
+                "/./charges", "/charges/.."))  {
+            assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"" + path + "\"}"))
+                    .as(path)
+                    .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                        assertThat(f.code()).isEqualTo("HTTP_REQUEST");
+                        assertThat(f.retryable()).isFalse();
+                        assertThat(f.getMessage()).contains("stays under its connection's base URL");
+                    });
+        }
+        assertThat(seen).isEmpty();
+
+        // An encoded value is one segment, and a literal query in the path is still the author's to write.
+        routes.put("/api/charges/../admin?x=1", (e, b) -> reply(e, 200, "{}"));   // the test server's keys are decoded
+        routes.put("/api/charges/v1.2/..x/a.b", (e, b) -> reply(e, 200, "{}"));
+        routes.put("/api", (e, b) -> reply(e, 200, "{}"));
+        call("{\"connection\":\"local\",\"path\":\"/charges/..%2Fadmin%3Fx%3D1?lang=en\",\"query\":{\"a\":\"b\"}}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/..%2Fadmin%3Fx%3D1?lang=en&a=b");
+        call("{\"connection\":\"local\",\"path\":\"charges/v1.2/..x/a.b\"}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/v1.2/..x/a.b");
+        call("{\"connection\":\"local\"}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api");
+    }
+
     @Test
     void aClientErrorIsFinalAndAServerErrorIsRetryable() throws Exception {
         routes.put("/api/bad", (e, b) -> reply(e, 422, "{\"error\":\"invalid\"}"));
@@ -534,6 +564,28 @@ class HttpCallHandlerTest {
                 .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_CONFIG"));
         assertThatThrownBy(() -> handler.handle(new HttpCallHandler.Input(null), null))
                 .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_REQUEST"));
+    }
+
+    @Test
+    void aHeaderOrMethodThatCannotBeSentIsNotWorthARetryAndItsValueStaysOutOfTheReason() {
+        // A line break in a value (a variable interpolated into a header), a name that is not a token, a
+        // header the client sets itself, a method with a space: refused the same way on every attempt.
+        for (var request : List.of(
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Note\":\"s3cret\\r\\nX-Injected: 1\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X Bad Name\":\"s3cret\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"Content-Length\":\"s3cret\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"method\":\"GET s3cret\\r\\n\"}")) {
+            assertThatThrownBy(() -> call(request))
+                    .as(request)
+                    .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                        assertThat(f.code()).isEqualTo("HTTP_REQUEST");
+                        assertThat(f.retryable()).isFalse();
+                        assertThat(f.getMessage()).doesNotContain("\r").doesNotContain("\n");
+                    });
+        }
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Note\":\"s3cret\\nmore\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.getMessage()).contains("X-Note")
+                        .doesNotContain("s3cret"));
     }
 
     /**

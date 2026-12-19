@@ -67,6 +67,8 @@ Every field of `assignment` is optional and may be a `${…}` [template](/guides
 
 An assignment that cannot be rendered — a template that fails, a priority that is not a number from 0 to 100, a date that is not a date — **fails the step** with the reason on the timeline, as an `HTTP_CALL` whose request cannot be rendered does: a task quietly offered to nobody, or to everybody, is worse than one that visibly did not start. The definition is validated on import and by the [Maven plugin](/reference/maven-plugin/) with the same rules.
 
+The rendered assignment travels to the task in the engine's own variable `__task`, and the escalations it has fired are counted in `__escalations`. Both are the engine's alone: names starting with `__` are [reserved](/guides/user-tasks/#names-the-engine-keeps-for-itself), so a process started with a `__task` of its own, or a worker that returns one, changes nothing about who the task is for.
+
 A task that declares no `assignment` behaves exactly as before: it names nobody and is open to whoever may work on its form.
 
 ### Who sees and claims a task
@@ -85,6 +87,8 @@ The forms engine decides, the same way in the UI, the REST API and the MCP tools
 - **Task admins** hold one of `forms.tasks.admin-roles` (default `task-admin`).
 - **The form still decides too.** A form's `requiredRoles`/`requiredScopes` (with `workflow.security.flow-authorization.enabled`) apply on top — both must allow it, an admin included.
 - A task that named somebody stays restricted to the people it names now: one assigned to a single person who releases it is visible to task admins only.
+- **Every door applies the same rules**: the inbox pages, the task's own page (what it shows *and* the values it sends the browser), **Form Executions**, the REST API and the MCP tools `searchTasks`, `listFormExecutions` and `getFormExecution`.
+- **A task changes one step at a time.** Claim, release, reassign, complete, cancel and an escalation each apply to the task as it is stored at that moment: an escalation that arrives while the task is being completed does not reopen it, and a release or a reassignment that loses to a completion is refused.
 - A task somebody else holds is not listed for anybody else (admins excepted), and a link to it says the task is not offered to you — as the REST API answers 404, like a task that does not exist.
 
 ## Escalation
@@ -134,7 +138,7 @@ The forms engine lists a person's tasks the same way everywhere, applying the ru
   | `GET /forms/api/tasks/{id}` | one task, with its variables and the values submitted; 404 when you may not see it |
   | `POST /forms/api/tasks/{id}/claim` | 409 when somebody holds it |
   | `POST /forms/api/tasks/{id}/release` | |
-  | `POST /forms/api/tasks/{id}/complete` | `{"values": {"decision": "APPROVE"}}` — validated against the form (400 when a required field is missing); only by the holder (409) |
+  | `POST /forms/api/tasks/{id}/complete` | `{"values": {"decision": "APPROVE"}}` — validated against the form (400 when a required field is missing, a value is not of the field's `dataType`, or is not one of its `options`); only by the holder (409); 409 too when the task's form is not in the catalogue |
   | `POST /forms/api/tasks/{id}/assign` | `{"assignee": "bob", "candidateUsers": [], "candidateGroups": ["finance"]}` — task admins only (403) |
 
   Each task: `id, formId, processId, businessKey, stepId, status, assignee, candidateUsers, candidateGroups, priority, dueDate, followUpDate, createdAt, overdue, escalationLevel, escalatedAt` (moments as ISO instants, UTC). A form's requirements refused answer 403.

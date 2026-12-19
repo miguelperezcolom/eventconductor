@@ -45,7 +45,8 @@ The admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`, and any
 mounts the engine's menus), the MCP endpoints (Mateu's `/mateu/mcp` and a Spring AI MCP server exposing the
 engine's tools), `GET /rules[/{id}]` and the task-project downloads follow the same rule **without** the api
 key — a browser cannot send one: they need a Spring Security filter chain or `allow-anonymous=true`, otherwise
-**403** with a page saying what to do. The application's own endpoints, the actuator and static resources are
+**403** with a page saying what to do. One more way in, for the MCP endpoints only: a bearer token the engine
+verified itself ([`workflow.security.jwt.*`](#http-the-engine-verifies-the-bearer-token-itself)). The application's own endpoints, the actuator and static resources are
 not touched by this check.
 
 - `workflow.ui.enabled=false` does not mount the admin UI at all (404).
@@ -174,7 +175,7 @@ engine over HTTP (REST, MCP, the consoles, synchronous invocation) or over Kafka
 ### HTTP: the engine verifies the bearer token itself
 
 Set the identity provider and the engine verifies every bearer token on `/workflow/api/**` and the MCP
-endpoints, with no gateway and no Spring Security:
+endpoints (`/mcp`, `/sse`, `/workflow/mcp` and Mateu's `/mateu/mcp`), with no gateway and no Spring Security:
 
 ```properties
 workflow.security.jwt.issuer-uri=https://idp.example.com/realms/acme
@@ -185,13 +186,14 @@ workflow.security.jwt.clock-skew=60s
 
 | The request carries | The engine |
 |---|---|
-| a token that verifies (signature by a key of the issuer, `iss`, `aud` when audiences are set, `exp`/`nbf` within the skew) | lets it through the API's door (no `X-Api-Key` needed) and makes it the caller: the initiator of what it starts |
+| a token that verifies (signature by a key of the issuer, `iss`, `aud` when audiences are set, `exp`/`nbf` within the skew) | lets it through the API's door (no `X-Api-Key` needed) and the MCP endpoints' (no Spring Security needed), and makes it the caller: the initiator of what it starts |
 | a token that does not | answers **401** with `WWW-Authenticate: Bearer error="invalid_token"` and the reason. Never an anonymous caller, never passed on to be read unverified |
 | no bearer token | applies the other rules: the api key, the application's Spring Security, `allow-anonymous` |
 
 The keys are discovered from `<issuer-uri>/.well-known/openid-configuration` at the first token (an identity
 provider that is down at start does not stop the engine) and refreshed when a token names a key not seen
-yet, which is how a key rotation at the provider is picked up. The claims are read with
+yet, which is how a key rotation at the provider is picked up — at most once every 10 seconds, so tokens
+naming made-up keys do not become a stream of requests to the provider. The claims are read with
 `workflow.security.claims.*`, like a forwarded token. An identity the application's own Spring Security
 authenticated still wins over this one, which wins over a forwarded token nobody verified.
 
@@ -219,6 +221,19 @@ or RS256, `typ: ec-envelope+jwt`):
 | `ec_dig` | base64url SHA-256 of the message's canonical JSON: keys sorted, nulls, `false`, empty strings, arrays and objects left out |
 | `ec_user` | optional: the end user, as the producer identified them (believed only from a producer trusted to assert users) |
 | `ec_user_token` | optional: the end user's own token, which the engine verifies with `workflow.security.jwt.*` and a grace for the time in the queue |
+
+An envelope without that `typ` is refused ("not an envelope"): a task assertion or an initiator token signed
+with the same key is not one.
+
+**"Once" is per engine process.** The `jti`s are remembered in the memory of the replica that verified them,
+until they expire. Another replica, or the same one after a restart, has not seen them: a record copied — header
+and value — to a partition another replica reads, or produced again after a restart, verifies again while its
+`exp` holds. Whoever can do that already writes to the topic, and gains one more delivery of a message a
+registered producer really signed — never a message of their own. Two things bound it: the envelope's lifetime
+(the producer's `workflow.security.signing.ttl`, ten minutes by default — keep it as short as the topic's delay
+allows) and the engine's own idempotence (a creation's idempotency key or business key, a report for a step
+already settled). A message that is not idempotent by nature — a signal, a correlated message — is delivered
+once more. Broker ACLs on the command topics remain the control against it.
 
 On the engine, the producers and the mode of each topic:
 

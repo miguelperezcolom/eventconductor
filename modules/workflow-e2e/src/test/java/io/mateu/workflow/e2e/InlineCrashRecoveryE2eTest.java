@@ -113,7 +113,7 @@ class InlineCrashRecoveryE2eTest {
                     assertThat(processes.findByBusinessKey("inline-crash-1").map(Process::getStatus))
                             .contains(ProcessStatus.COMPLETED));
             var service = nodeB.getBean(SyncInvocationService.class);
-            var view = service.view(service.find(invocationId).orElseThrow());
+            var view = service.view(service.find(invocationId, io.mateu.workflow.security.AuthorizationContext.SYSTEM).orElseThrow());
             assertThat(view.reply().outcome()).isEqualTo(ProcessReply.Outcome.REPLIED);
             assertThat(view.reply().payload()).contains("C-CR");
             assertThat(nodeB.getBean(OutboxMessageEntityRepository.class)

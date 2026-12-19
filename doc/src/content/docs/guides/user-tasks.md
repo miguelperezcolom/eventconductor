@@ -39,6 +39,12 @@ A `USER_TASK` step pauses a workflow process until a human submits a form. This 
 
 Assignment, visibility and claim rules, escalation, the task inbox and lifecycle events are described in [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-escalation/).
 
+## Names the engine keeps for itself
+
+The task a `USER_TASK` creates is told its form and who it is for by the engine, in two variables added to the process's own when the task is dispatched: `formId` and `__task`. Process data cannot stand in for either. Every variable name starting with `__` is **reserved for the engine**: a process never takes one from the variables it is started with, a worker's result, a message, a form's answers or a child process's outputs (they are dropped), and an operator's *set variables*, *complete step* or batch that names one is refused (400). A process may hold a variable called `formId` of its own — the task still gets the form its step declares.
+
+A task whose form is not in the catalogue (the definition names a form that was never imported) cannot be answered: its page says which form is missing, and completing it is refused (409 over REST) until the form is imported. The task stays open.
+
 ## Form execution lifecycle
 
 | Status | Description |
@@ -52,7 +58,7 @@ Assignment, visibility and claim rules, escalation, the task inbox and lifecycle
 
 ### Via the management UI
 
-**Tasks** lists the open tasks you may work on — yours, the ones offered to you or your groups, and those that name nobody — most urgent first, with filters for *Mine*, *Claimable*, *My groups*, *Overdue only*, priority, process and business key. **Form Executions** (administration) lists every task.
+**Tasks** lists the open tasks you may work on — yours, the ones offered to you or your groups, and those that name nobody — most urgent first, with filters for *Mine*, *Claimable*, *My groups*, *Overdue only*, priority, process and business key. **Form Executions** (administration) lists the tasks whatever their status — to a task admin all of them, to anybody else the ones they may see, by the same rules as the inbox.
 
 ### Via REST
 

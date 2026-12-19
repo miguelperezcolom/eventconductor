@@ -45,6 +45,34 @@ class UpstreamInputGuardTest {
                 .hasMessageContaining("payload");
     }
 
+    /**
+     * A PROCESS step takes whoever holds {@code parent:<its execution>} for its child. The engine's own
+     * request for that child names the step; anything else asking for such a key is refused.
+     */
+    @Test
+    void aProcessCreationUnderAPROCESSStepsChildKeyIsRefusedUnlessItIsThatStepsOwn() {
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of())))
+                .isInstanceOf(InputRejectedException.class)
+                .hasMessageContaining("parent:");
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of(), "se-2")))
+                .isInstanceOf(InputRejectedException.class);
+        assertThatCode(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of(), "se-1")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void aNulCharacterInAKeyOrAValueIsRefused() {
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "or\u0000der", List.of())))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("businessKey");
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new TaskStatusChanged(
+                "te-1", TaskStatus.COMPLETED, List.of(new Variable("out", "a\u0000b")), "p-1")))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("NUL");
+    }
+
     @Test
     void aMessageWithAnOversizedCorrelationKeyIsRefused() {
         assertThatThrownBy(() -> UpstreamInputGuard.check(

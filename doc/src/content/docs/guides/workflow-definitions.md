@@ -98,9 +98,9 @@ steps: [...]
 | `paused` | boolean | Runtime flag — **not authored in the definition file**. Toggled at runtime (UI, `PauseWorkflowUseCase`/`ResumeWorkflowUseCase`, MCP). While `true`, all the definition's processes are held and new instances (cron included) are created born-`PAUSED`. Kept in the schema (default `false`) only so exported definitions round-trip |
 | `status` | string | `ACTIVE` (default), `DISABLED` or `ARCHIVED`. **Authored in the definition file**, and a floor: an operator can take a workflow out of service at runtime, but cannot put one into service that its own definition closes. This is how a definition lives in the repository without being live |
 | `disabled`, `archived` | boolean | The older way of saying the same thing, still read: `disabled: true` means `status: DISABLED`, `archived: true` means `status: ARCHIVED` |
-| `limitConcurrentExecutions` | boolean | Cap concurrent running instances |
-| `maxConcurrentExecutions` | integer | Max instances (if limit enabled) |
-| `enqueueOnLimit` | boolean | Queue new instances when limit reached |
+| `limitConcurrentExecutions` | boolean | Cap concurrent running instances. **Not enforced yet** — see the note below |
+| `maxConcurrentExecutions` | integer | Max instances (if limit enabled). **Not enforced yet** |
+| `enqueueOnLimit` | boolean | Queue new instances when limit reached. **Not enforced yet** |
 | `cronExpression` | string | Spring cron expression (six fields, seconds first). Unless the definition is disabled or archived, the engine creates a process instance at each occurrence. `null` = no scheduled starts |
 | `triggers` | array | Event triggers, each `{id?, destination, type, filter?, businessKey?, variables?}`: the domain events (CloudEvents) that start a process of this definition — a logical destination, a type (`*` wildcards), a JEXL filter, and templates over the event for the business key and the initial variables. Each event starts at most one process per trigger. An optional `startPolicy` (debounce, throttle, singleton per key; see [Flow control](/guides/flow-control/)) controls the trigger's starts. The same entries, naming their workflow, can live in an `events.yaml` next to the definitions. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |
 | `startPolicy` | object | Per-key flow control of this definition's starts — `{key?, debounce?, throttle?: {limit, period, onLimit?: queue\|drop}, singleton?: skip\|replace}` — applied to `POST /workflow/api/processes`, synchronous invocation, and the triggers without a policy of their own. A trigger can carry its own `startPolicy` (key over the event). See [Flow control](/guides/flow-control/) |
@@ -110,6 +110,14 @@ steps: [...]
 | `defaultMaxStepExecutions` | integer | Default cap on how many times each step may successfully run within one process instance; a step's own `maxSuccessfulExecutions` overrides it. Enforced when a `repeat` or `loopBack` would run a step again (see [Loops and Multi-Instance](/guides/loops-and-multi-instance/#caps)). `0` or `null` = no cap of its own |
 | `maxSteps` | integer | Cap on the total number of step executions one process instance may ever hold, runtime injections included (see [Dynamic Workflows](/guides/dynamic-workflows/)). `0` or `null` falls back to the engine-wide `workflow.dynamic.max-steps-per-process` default; any positive value overrides it for this definition's processes |
 | `layout` | object | Where each step's node sits on the diagram, keyed by step id: `{x, y}` in whole pixels. Written by the graph editor as you drag, not by hand. Absent means the graph is laid out automatically (see [Diagram layout](#diagram-layout)) |
+
+:::caution[`limitConcurrentExecutions` is not enforced yet]
+`limitConcurrentExecutions`, `maxConcurrentExecutions` and `enqueueOnLimit` are read, stored and shown in
+the console, but the engine does not apply them: every start runs, whatever the cap says, and importing a
+definition that sets them logs a warning. To limit starts today use a
+[`startPolicy`](/guides/flow-control/) — `singleton` for one run per key, `throttle` (with `onLimit:
+queue`) for a rate.
+:::
 
 ### Diagram layout
 
@@ -254,8 +262,8 @@ Whatever keeps a tree is looked at again on the next pass.
 
 The engine keeps a **history of every version** of a definition. Whenever a definition is saved
 (imported from Git, or its content otherwise changed) the engine hashes its *content* — the steps
-and configuration, **excluding** the runtime state (pause, and the operator's disable/archive) and the
-`version` field — and, if that hash differs from the latest recorded version, records a new
+and configuration, `requiredScopes`, `requiredRoles` and `maxSteps` included, **excluding** the runtime state
+(pause, and the operator's disable/archive) and the `version` field — and, if that hash differs from the latest recorded version, records a new
 immutable version: an incrementing number (starting at **1**), a **creation timestamp**, and a
 frozen JSON snapshot. Re-importing an unchanged definition, or a runtime toggle (pause/disable/
 archive), records **nothing** — only a real content change bumps the version.
@@ -287,8 +295,13 @@ workflow:
 
 or, in the standalone app, `WORKFLOW_DEFINITIONS_DIRS=/definitions/workflows` (comma-separated).
 
-Each directory is scanned recursively for `.ec.yaml` / `.yaml` / `.yml` / `.json` / `.ec` files, and every file
-that has both `name` and `steps` is imported. A directory that is not there is reported as an
+Each directory is scanned recursively for `.ec.yaml` / `.yaml` / `.yml` / `.json` / `.ec` files, in path
+order, and every file that has both `name` and `steps` is imported. A `.json` or `.yaml` that is something
+else — a form, a rule, a `package.json` — is passed over. A file that says it is a workflow in its name
+(`.ec`, `.ec.yaml`, `.workflow.yaml`), or whose `steps` are workflow steps, and has no `name` or no `steps`
+(a misspelled key, an empty file) is an **error**, not a file that is not there: its definition is not
+archived by the prune. Two files that declare the same `id` are an error naming both, and neither is
+imported — what is stored stays as it is until one of them goes or takes another id. A directory that is not there is reported as an
 error rather than passed over in silence — the failure this saves you from is a typo in a mount
 path, an engine that starts clean, and an empty definition list for no stated reason.
 
@@ -484,12 +497,14 @@ compensation pipeline starts it directly and does not evaluate the guard).
 
 ## Validation at load
 
-Beyond the JSON schema, the engine checks these invariants when a definition is loaded or saved (`WorkflowDefinition.checkInvariants()`) and rejects the definition if any is violated:
+Beyond the JSON schema, the engine checks these invariants when a definition is loaded or saved (`WorkflowDefinition.checkInvariants()`) and rejects the definition if any is violated. Every store applies them, and at every way in — the classpath at startup, a directory or git import, the [deployment API](/guides/deploying-definitions/), the console — with `workflow.persistence` `memory` (the default, and what the [workflow-test kit](/guides/testing-workflows/) runs on), `mongo` or `jpa` alike: a definition one of them refuses, all of them refuse. At startup a file that does not validate is logged and skipped; the others load.
 
 - **Duplicate step ids** — every `id` must be unique within the workflow.
 - **Self-reference** — a step cannot be one of its own preconditions or its own `compensationStepId`.
 - **Dangling references** — every id in `preconditionStepIds`/`preconditionStepId` and `compensationStepId` must point to an existing step.
-- **Reachability (roots rule)** — a step with no preconditions never starts by itself, so it must be something that another mechanism starts: a `START`, a `WAIT_FOR_MESSAGE` that begins a flow, or a step named as some other step's `compensationStepId` (started by the rollback pipeline). Anything else with no preconditions is rejected — nothing would ever start it. Conversely, a `START` step must have **no** preconditions.
+- **On-timeout branches** — a step's `onTimeoutStepId` (and a `USER_TASK`'s `escalateTo`) must name a step that exists, is not the step itself, is not the `START` and is not a step the timed-out one waits for, directly or through others: that one has already run, so nothing would handle the timeout — the process would end `COMPLETED` with what followed the step cancelled. Checked by the shared `RouteRules`.
+- **Compensation targets** — a `compensationStepId` cannot name a `START`, an `END` or a `CONTINUE_AS_NEW`.
+- **Reachability (roots rule)** — a step with no preconditions never starts by itself, so it must be something that another mechanism starts: a `START`, a `WAIT_FOR_MESSAGE` that begins a flow, a step named as some other step's `compensationStepId` (started by the rollback pipeline) or `onErrorStepId`, a step group's route, or a step named as another's `onTimeoutStepId` / `escalateTo` (started when that step times out). Anything else with no preconditions is rejected — nothing would ever start it. Conversely, a `START` step must have **no** preconditions.
 - **At most one START** — a workflow has a single entry point (or enters via `WAIT_FOR_MESSAGE`); more than one `START` is rejected. Multiple `END` steps are fine — a flow may finish through several distinct outcomes.
 - **Precondition cycles** — the precondition graph must be acyclic (A waits for B waits for … waits for A would deadlock). Steps may declare several preconditions, so the check is a DFS over the multi-edge graph.
 - **Loops and multi-instance** — a loop is declared, never drawn as a cycle: `forEach`, `repeat` and `loopBack` are checked by the shared `LoopRules` (the step types that may carry them, `loopBack.to` upstream of its step, no REPLY or END inside a loop's section, loops nested or apart, required `maxIterations`) and their JEXL must parse. See [Loops and Multi-Instance](/guides/loops-and-multi-instance/#rules).

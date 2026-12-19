@@ -18,6 +18,10 @@ import java.util.stream.Collectors;
  * Validates a {@link Form} against the JSON schema defined in {@code form-schema.json}.
  *
  * <p>Throws {@link FormValidationException} if any violation is found.
+ *
+ * <p>Every {@code FormRepository} runs it in {@code save} — the one place an import, the editor and the
+ * catalogue page all go through — so what the schema refuses (an image with a {@code javascript:} url, a
+ * component with an {@code on…} attribute, two fields with one id) is refused whatever the persistence.
  */
 @Service
 @RequiredArgsConstructor
@@ -27,14 +31,24 @@ public class FormValidator {
     private static final String SCHEMA_RESOURCE = "form-schema.json";
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
-    private Schema schema;
+    private volatile Schema schema;
 
     @PostConstruct
     void init() throws IOException {
-        try (var stream = new ClassPathResource(SCHEMA_RESOURCE).getInputStream()) {
-            schema = DefinitionSchemas.registry().getSchema(stream);
-            log.debug("Loaded form JSON schema from classpath:{}", SCHEMA_RESOURCE);
+        schema();
+    }
+
+    /** Loaded on first use too, so a repository built outside Spring (a test, the runner) validates as well. */
+    private Schema schema() throws IOException {
+        var loaded = schema;
+        if (loaded == null) {
+            try (var stream = new ClassPathResource(SCHEMA_RESOURCE).getInputStream()) {
+                loaded = DefinitionSchemas.registry().getSchema(stream);
+                schema = loaded;
+                log.debug("Loaded form JSON schema from classpath:{}", SCHEMA_RESOURCE);
+            }
         }
+        return loaded;
     }
 
     public void validate(Form form) {
@@ -43,7 +57,7 @@ public class FormValidator {
         // passing and then behaving arbitrarily at submission time.
         form.checkInvariants();
         try {
-            var violations = schema.validate(objectMapper.writeValueAsString(form), InputFormat.JSON);
+            var violations = schema().validate(objectMapper.writeValueAsString(form), InputFormat.JSON);
             if (!violations.isEmpty()) {
                 String details = violations.stream()
                         .map(v -> v.getInstanceLocation() + ": " + v.getMessage())

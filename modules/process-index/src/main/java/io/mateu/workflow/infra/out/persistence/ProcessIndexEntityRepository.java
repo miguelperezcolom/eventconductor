@@ -42,7 +42,7 @@ public interface ProcessIndexEntityRepository extends JpaRepository<ProcessIndex
             select p from ProcessIndexEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern escape '!')
             order by p.created desc nulls last
             """)
     List<ProcessIndexEntity> search(@Param("onlyErrors") boolean onlyErrors,
@@ -54,7 +54,7 @@ public interface ProcessIndexEntityRepository extends JpaRepository<ProcessIndex
             select count(p) from ProcessIndexEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern escape '!')
             """)
     long countSearch(@Param("onlyErrors") boolean onlyErrors, @Param("pattern") String pattern);
 }

@@ -67,6 +67,60 @@ class ProcessRestApiE2eTest extends AbstractE2eTest {
         assertThat(ProcessesHttp.json(http.get("?q=rest-mem&size=10")).path("totalElements").asLong()).isEqualTo(2);
     }
 
+    /**
+     * A PROCESS step finds its child by the key {@code parent:<its execution>} and by nothing else, so a
+     * caller who started a process under that key had the step take it for the child: the real child never
+     * started and the step waited for good. The namespace is the engine's.
+     */
+    @Test
+    void aCallerMayNotStartAProcessUnderTheKeyOfAPROCESSStepsChild() throws Exception {
+        var http = new ProcessesHttp(processOperationsService);
+        worker.on("child-work", TestWorker.succeed());
+        createProcess("parent-flow", "api-child-key-parent");
+        var spawn = step("api-child-key-parent", "spawn-child");
+
+        for (var key : List.of("parent:" + spawn.getId(), "parent:" + spawn.getId() + "#2", "PARENT:anything")) {
+            var refused = http.start("{\"definitionId\": \"cancel\", \"businessKey\": \"" + key + "\"}");
+            assertThat(refused.getStatus()).as(key).isEqualTo(400);
+            assertThat(refused.getContentAsString()).contains("parent:");
+        }
+        // The step's own child is untouched by any of it.
+        assertThat(process("parent:" + spawn.getId()).getWorkflowDefinitionId()).isEqualTo("child-flow");
+        assertThat(processRepository.findByBusinessKey("PARENT:anything")).isEmpty();
+    }
+
+    /** What cannot be used is the caller's mistake, said as one (400) — each of these used to be a 500, or accepted. */
+    @Test
+    void unusableInputIsRefusedAsABadRequest() throws Exception {
+        var http = new ProcessesHttp(processOperationsService);
+        worker.on("wait", TestWorker.deferForever());
+
+        // A variable without a name, a NUL in the key or in a value: no process is started.
+        for (var body : List.of(
+                "{\"definitionId\": \"cancel\", \"businessKey\": \"api-bad-input\", \"variables\": {\"\": \"x\"}}",
+                "{\"definitionId\": \"cancel\", \"businessKey\": \"api-bad-input\", \"variables\": {\" \": \"x\"}}",
+                "{\"definitionId\": \"cancel\", \"businessKey\": \"api-bad-input\", \"variables\": {\"a\": \"x\\u0000y\"}}",
+                "{\"definitionId\": \"cancel\", \"businessKey\": \"api-bad\\u0000input\"}")) {
+            assertThat(http.start(body).getStatus()).as(body).isEqualTo(400);
+        }
+        assertThat(processRepository.findByBusinessKey("api-bad-input")).isEmpty();
+
+        var id = ProcessesHttp.json(http.start("{\"definitionId\": \"cancel\", \"businessKey\": \"api-bad-ops\"}")).path("id").asText();
+        var waiting = step("api-bad-ops", "wait").getId();
+        for (var request : List.of(
+                List.of("/variables", "{\"reason\": \"r\", \"remove\": [null]}"),
+                List.of("/variables", "{\"reason\": \"r\", \"remove\": [\" \"]}"),
+                List.of("/variables", "{\"reason\": \"r\", \"set\": {\"a\": \"x\\u0000y\"}}"),
+                List.of("/migrate", "{\"reason\": \"r\", \"targetVersion\": 1, \"variableMapping\": {\"a\": null}}"),
+                List.of("/steps/" + waiting + "/complete", "{\"reason\": \"r\", \"variables\": {\"\": \"x\"}}"),
+                List.of("/steps/" + waiting + "/complete", "{\"reason\": \"r\", \"variables\": {\"a\": \"x\\u0000y\"}}"))) {
+            var answer = http.post("/" + id + request.get(0), request.get(1));
+            assertThat(answer.getStatus()).as(request.toString()).isEqualTo(400);
+        }
+        assertThat(step("api-bad-ops", "wait").getStatus()).isEqualTo(io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING);
+        assertThat(process("api-bad-ops").getVariables()).isEmpty();
+    }
+
     @Test
     void stepsListForEachIterationsAndLoopPassesWithTheirPlace() throws Exception {
         var http = new ProcessesHttp(processOperationsService);

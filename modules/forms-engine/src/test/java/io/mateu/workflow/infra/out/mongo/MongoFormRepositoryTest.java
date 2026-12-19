@@ -36,7 +36,8 @@ class MongoFormRepositoryTest {
     @Test
     void aFormIsKeptReadAndDeleted() {
         var forms = new MongoFormRepository(freshDatabase());
-        var form = new Form("f1", "Approve", "Approve a refund", List.of());
+        var form = new Form("f1", "Approve", "Approve a refund", List.of(new io.mateu.workflow.domain.Field("decision",
+                "Decision", io.mateu.uidl.data.FieldDataType.string, io.mateu.uidl.data.FieldStereotype.regular, false, null)));
         forms.save(form);
         assertThat(forms.findById("f1")).contains(form);
         assertThat(forms.findAll()).containsExactly(form);

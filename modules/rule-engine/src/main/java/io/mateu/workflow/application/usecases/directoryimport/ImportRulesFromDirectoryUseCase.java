@@ -3,6 +3,7 @@ package io.mateu.workflow.application.usecases.directoryimport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import io.mateu.workflow.application.out.RuleCatalogEventPublisher;
 import io.mateu.workflow.application.out.RuleCatalogMetrics;
 import io.mateu.workflow.application.out.RuleRepository;
 import io.mateu.workflow.application.usecases.saverule.SaveRuleCommand;
@@ -53,6 +54,7 @@ public class ImportRulesFromDirectoryUseCase {
     final RuleRepository ruleRepository;
     final RuleCatalogMetrics ruleCatalogMetrics;
     final ImportedDefinitionsRegistry importedDefinitionsRegistry;
+    final RuleCatalogEventPublisher ruleCatalogEventPublisher;
 
     // Own mappers: headless embedders may not expose an ObjectMapper bean.
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -151,16 +153,20 @@ public class ImportRulesFromDirectoryUseCase {
                               Set<String> importedIds) throws IOException {
         var declaredIds = DerivedIds.declaredUnder(repoRoot,
                 ImportRulesFromDirectoryUseCase::isDefinitionFile, this::readTree);
-        try (var stream = io.mateu.workflow.imports.ImportFiles.walk(repoRoot)) {
-            stream.filter(ImportRulesFromDirectoryUseCase::isDefinitionFile)
-                    .forEach(file -> {
-                        try {
-                            importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
-                        } catch (Exception e) {
-                            log.warn("Skipping {}: {}", file, e.getMessage());
-                            errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
-                        }
-                    });
+        // In a fixed order, and never two files for one id: see DerivedIds.
+        var files = DerivedIds.filesUnder(repoRoot, ImportRulesFromDirectoryUseCase::isDefinitionFile);
+        var declaredTwice = DerivedIds.declaredTwice(repoRoot, files, this::readTree,
+                node -> node.has("name") && node.has("type") && RULE_TYPES.contains(node.get("type").asText()));
+        for (var file : files) {
+            try {
+                if (declaredTwice.containsKey(file)) {
+                    throw new IllegalStateException(declaredTwice.get(file));
+                }
+                importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
+            } catch (Exception e) {
+                log.warn("Skipping {}: {}", file, e.getMessage());
+                errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
+            }
         }
     }
 
@@ -216,6 +222,10 @@ public class ImportRulesFromDirectoryUseCase {
      * Deletes rules previously imported from this source that are no longer present. Scoped by the
      * registry to imported rules, so classpath and hand-authored rules are never touched. Rules have
      * no lifecycle status, so pruning removes them (unlike workflow definitions, which are archived).
+     *
+     * <p>A pruned rule is announced as deleted, exactly as one deleted by hand is: a remote runtime that
+     * follows the catalog's events ({@code rules.kafka-refresh}) would otherwise go on evaluating it until
+     * its next restart.
      */
     public void pruneRemovedRules(String source, Set<String> importedIds, List<String> pruned) {
         var previous = importedDefinitionsRegistry.idsFor(NAMESPACE, source);
@@ -225,6 +235,8 @@ public class ImportRulesFromDirectoryUseCase {
             }
             ruleRepository.findById(id).ifPresent(rule -> {
                 ruleRepository.deleteAllById(List.of(id));
+                ruleCatalogEventPublisher.deleted(id);
+                ruleCatalogMetrics.ruleDeleted(id);
                 log.info("Pruned (deleted) rule '{}' (id={}) — no longer in {}", rule.name(), id, source);
                 pruned.add(rule.name() + " [" + id + "]");
             });

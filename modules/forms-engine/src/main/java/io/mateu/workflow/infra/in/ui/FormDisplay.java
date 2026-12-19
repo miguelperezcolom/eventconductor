@@ -327,7 +327,12 @@ public final class FormDisplay {
         return String.valueOf(value);
     }
 
-    /** {@code ${name}} replaced by the variable, and the whole escaped for the renderer's interpolation. */
+    /**
+     * {@code ${name}} replaced by the variable, and the whole escaped for the renderer's interpolation —
+     * the whole, once the values are in. Escaped piece by piece, as this once was, the {@code $} an author
+     * writes in front of a variable (a dollar amount) and a value starting with a brace met as an
+     * interpolation neither piece contained, and the value was evaluated as an expression.
+     */
     static String text(String template, Map<String, String> vars) {
         if (template == null) {
             return "";
@@ -336,12 +341,12 @@ public final class FormDisplay {
         Matcher m = VARIABLE.matcher(template);
         int last = 0;
         while (m.find()) {
-            out.append(escapeTemplate(template.substring(last, m.start())));
-            out.append(escapeTemplate(vars.getOrDefault(m.group(1), "")));
+            out.append(template, last, m.start());
+            out.append(vars.getOrDefault(m.group(1), ""));
             last = m.end();
         }
-        out.append(escapeTemplate(template.substring(last)));
-        return out.toString();
+        out.append(template.substring(last));
+        return escapeTemplate(out.toString());
     }
 
     /** The author's Markdown as written; a variable's value escaped so it reads as text. */

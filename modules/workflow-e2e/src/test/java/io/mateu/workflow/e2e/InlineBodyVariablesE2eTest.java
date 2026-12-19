@@ -45,7 +45,11 @@ class InlineBodyVariablesE2eTest extends AbstractE2eTest {
 
     @Test
     void aCompensationInsideTheBodySeesThemToo() {
-        worker.on("create", TestWorker.succeed());
+        var held = new CopyOnWriteArrayList<String>();
+        worker.on("create", (req, cb, n) -> {
+            held.add(rendered(req).path("headers").path("Idempotency-Key").asText());
+            cb.complete();
+        });
         worker.on("check", (req, cb, n) -> cb.fail("no availability"));
         var releases = new CopyOnWriteArrayList<String>();
         worker.on("release", (req, cb, n) -> {
@@ -55,8 +59,12 @@ class InlineBodyVariablesE2eTest extends AbstractE2eTest {
 
         createProcess("inline-body-vars", "BOOKING-2", new Variable("rooms", ROOMS));
 
-        assertThat(releases).containsExactlyInAnyOrder("https://hotel.example.com/holds/BOOKING-2-101-0",
-                "https://hotel.example.com/holds/BOOKING-2-102-1");
+        // Every room that was held is released, with its own room and position. In memory mode the first
+        // room's failure fails the forEach before the second room's child is started, so that one holds
+        // nothing; through the database (InlineBodyVariablesJpaE2eTest) both are held, and both released.
+        assertThat(held).contains("BOOKING-2-101");
+        assertThat(releases).containsExactlyInAnyOrderElementsOf(held.stream()
+                .map(key -> "https://hotel.example.com/holds/" + key + "-" + (key.endsWith("101") ? 0 : 1)).toList());
     }
 
     /** The request the engine rendered for an HTTP_CALL step (task variable {@code __http}). */

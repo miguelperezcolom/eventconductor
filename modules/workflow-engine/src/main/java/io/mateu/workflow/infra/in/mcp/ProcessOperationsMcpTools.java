@@ -154,7 +154,7 @@ public class ProcessOperationsMcpTools implements McpTools, McpSystemContext {
             + " with how many steps and processes each holds and when it was first and last seen.")
     public List<IncidentEntry> listIncidents(
             @ToolParam(required = false, description = "Only this workflow definition id's; empty for all") String workflowDefinitionId) {
-        return incidentService.incidents(workflowDefinitionId).groups().stream()
+        return incidentService.incidents(workflowDefinitionId, caller()).groups().stream()
                 .map(group -> new IncidentEntry(group.key(), group.workflowDefinitionId(), group.stepId(),
                         group.errorFamily(), group.sampleError(), group.failedSteps(), group.processes(),
                         String.valueOf(group.firstSeen()), String.valueOf(group.lastSeen())))
@@ -163,7 +163,7 @@ public class ProcessOperationsMcpTools implements McpTools, McpSystemContext {
 
     @Tool(description = "The failed steps (and their processes) of one incident, most recent first — key from listIncidents.")
     public List<IncidentMember> getIncidentProcesses(String key) {
-        return incidentService.members(key, 100).stream()
+        return incidentService.members(key, 100, caller()).stream()
                 .map(step -> new IncidentMember(step.processId(), step.businessKey(), step.stepExecutionId(),
                         String.valueOf(step.status()), String.valueOf(step.failedAt()), step.error()))
                 .toList();

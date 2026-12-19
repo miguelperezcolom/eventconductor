@@ -165,7 +165,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId,
             @RequestParam(value = "follow", defaultValue = "false") boolean follow) {
         verifyApiKey(apiKey);
-        var invocation = service.find(invocationId)
+        var invocation = service.find(invocationId, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No such invocation."));
         acquireOrRefuse(invocation.workflowDefinitionId());
         return stream(invocation, service.waitFor(waitOf(prefer)), follow, lastEventId);
@@ -300,7 +300,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "Prefer", required = false) String prefer) {
         verifyApiKey(apiKey);
-        var invocation = service.find(invocationId)
+        var invocation = service.find(invocationId, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No such invocation."));
         return waitAndAnswer(invocation, prefer);
     }
@@ -312,7 +312,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "Prefer", required = false) String prefer) {
         verifyApiKey(apiKey);
-        var invocation = service.findByKey(definitionId, idempotencyKey)
+        var invocation = service.findByKey(definitionId, idempotencyKey, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No invocation with that key."));
         return waitAndAnswer(invocation, prefer);
     }
@@ -426,10 +426,13 @@ public class SyncInvocationController {
             InputLimits.checkIdentifier(idempotencyKey, "Idempotency-Key");
             if (businessKey != null) {
                 InputLimits.checkIdentifier(businessKey, "businessKey");
+                io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(businessKey);
             }
-            InputLimits.checkVariables(variables.entrySet().stream()
+            var named = variables.entrySet().stream()
                     .map(entry -> new io.mateu.workflow.dtos.Variable(entry.getKey(), entry.getValue()))
-                    .toList(), "invocation");
+                    .toList();
+            InputLimits.checkVariables(named, "invocation");
+            InputLimits.checkNames(named, io.mateu.workflow.dtos.Variable::name, "A variable of an invocation");
         } catch (InputLimits.InputRejectedException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }

@@ -33,6 +33,8 @@ POST /workflow/api/processes/{id}/variables
 {"set": {"checkIn": "2026-11-02"}, "remove": ["tempQuote"], "reason": "Guest moved the stay by phone"}
 ```
 
+Names starting with `__` are the engine's own (`__task`, `__escalations`, a group's `__group.<id>.startedAt` …) and cannot be set or removed: the request is refused with `400`, and so is a *complete step* whose `variables` name one, or a batch that would.
+
 What the variables feed follows them, exactly as when a worker writes them: a `WAIT_FOR_MESSAGE` step's correlation key, and a `TIMER` or `deadline` computed from a variable (`until: checkIn - 3d`), are re-armed. On a `RUNNING` process, a step held by a [link guard](/guides/workflow-definitions/) that now holds is released. A `PAUSED` process keeps its successors held until it is resumed; an `ERROR` process stays failed — fix the data, then retry.
 
 ## Complete step
@@ -91,7 +93,9 @@ An iteration of a forEach that has already failed is refused ("complete or retry
 
 ## Compensations and terminal processes
 
-None of the operations applies to a finished process: `COMPLETED`, `CANCELLED` (use retry or restart, which revive what the cancel stopped), `COMPENSATED` and `COMPENSATION_FAILED`. A failed process whose **saga rollback is under way** — a compensation is about to run or is running — is refused for complete-step and retry-from-step: the rollback is undoing exactly what they would build on. Once it ends the process is `COMPENSATED` or `COMPENSATION_FAILED`, finished either way. Setting variables is allowed during a rollback; it moves no step.
+None of the operations applies to a finished process: `COMPLETED`, `CANCELLED` (use retry or restart, which revive what the cancel stopped), `COMPENSATED` and `COMPENSATION_FAILED`. A failed process whose **saga rollback is under way** — a compensation is about to run, is running or is waiting out a retry — is refused for complete-step and retry-from-step: the rollback is undoing exactly what they would build on. Once it ends the process is `COMPENSATED` or `COMPENSATION_FAILED`, finished either way. Setting variables is allowed during a rollback; it moves no step.
+
+The process commands follow the same rule. **Retry, restart and step retry** are refused (`409`; skipped as *not applicable* by a batch or an incident's "Retry all") while the rollback is under way and after it ran — a cancel in between does not make the process retryable again. **Cancel** is refused on a `COMPENSATED` or `COMPENSATION_FAILED` process; on one that is still rolling back it stops the compensations that have not run and leaves the process `COMPENSATION_FAILED`, with what was and was not undone readable on its steps. Two more stopped processes are not revived: one whose business key a later run took (`businessKeyPolicy`), and a child process whose parent `PROCESS` step has since started another child. And a step retry is refused for a failure the flow already handled — the step's group routed it through `onError`/`onTimeout` — since running the step again would open a second path beside the route.
 
 ## AGENT invocations
 

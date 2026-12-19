@@ -63,7 +63,10 @@ public class SetProcessVariablesUseCase {
         var changes = new ArrayList<String>();
         if (command.set() != null) {
             for (var variable : command.set()) {
-                if (variable == null || variable.name() == null) {
+                // A name reserved for the engine is not an operator's to write (Process#updateVariables
+                // would drop it): left out here, so the audit trail does not record a change that was not made.
+                if (variable == null || variable.name() == null
+                        || io.mateu.workflow.dtos.ReservedVariables.isReserved(variable.name())) {
                     continue;
                 }
                 var had = current.containsKey(variable.name());
@@ -81,7 +84,8 @@ public class SetProcessVariablesUseCase {
         var removed = new ArrayList<String>();
         if (command.remove() != null) {
             for (var name : command.remove()) {
-                if (name != null && current.containsKey(name) && written.stream().noneMatch(v -> name.equals(v.name()))) {
+                if (name != null && !io.mateu.workflow.dtos.ReservedVariables.isReserved(name)
+                        && current.containsKey(name) && written.stream().noneMatch(v -> name.equals(v.name()))) {
                     removed.add(name);
                     changes.add("removed " + name + " (was " + OperatorAudit.quote(process, name, current.get(name)) + ")");
                 }

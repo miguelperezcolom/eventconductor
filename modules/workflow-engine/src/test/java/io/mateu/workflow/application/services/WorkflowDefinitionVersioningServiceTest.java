@@ -145,4 +145,48 @@ class WorkflowDefinitionVersioningServiceTest {
         assertThat(service.reconcile(fromGit)).isEqualTo(1);
         verify(versions, never()).save(any());
     }
+
+    /**
+     * Who may start a process of a definition, and how many steps one may hold, are part of the version: a
+     * definition that only changed them used to keep its version, so "v3" named two different access rules.
+     */
+    @Test
+    void changingOnlyTheRequirementsOrTheStepCapRecordsANewVersion() throws Exception {
+        var open = def(TWO_STEPS);
+        for (var changed : java.util.List.of(
+                open.withRequirements(java.util.List.of("payroll:start"), java.util.List.of()),
+                open.withRequirements(java.util.List.of(), java.util.List.of("payroll-admins")),
+                open.withMaxSteps(50))) {
+            assertThat(service.contentHash(changed)).isNotEqualTo(service.contentHash(open));
+        }
+        var restricted = open.withRequirements(java.util.List.of("a", "b"), java.util.List.of());
+        assertThat(service.contentHash(open.withRequirements(java.util.List.of("b", "a"), java.util.List.of())))
+                .as("a caller needs all of them, in no order").isEqualTo(service.contentHash(restricted));
+
+        var latest = new WorkflowDefinitionVersionEntity("d1:1", "d1", 1, "Demo",
+                io.mateu.core.infra.JsonSerializer.toJson(open.withVersion(1)), service.contentHash(open), null);
+        when(versions.findTopByDefinitionIdOrderByVersionDesc("d1")).thenReturn(Optional.of(latest));
+
+        assertThat(service.reconcile(restricted)).isEqualTo(2);
+        verify(versions).save(any(WorkflowDefinitionVersionEntity.class));
+    }
+
+    @Test
+    void aRestrictedDefinitionRecordedBeforeItsRequirementsWereHashedKeepsItsVersion() throws Exception {
+        var restricted = def(TWO_STEPS).withRequirements(java.util.List.of("payroll:start"), java.util.List.of("admins"))
+                .withMaxSteps(50);
+        // As recorded before: the hash of the same content without the three, the snapshot carrying them.
+        var latest = new WorkflowDefinitionVersionEntity("d1:1", "d1", 1, "Demo",
+                io.mateu.core.infra.JsonSerializer.toJson(restricted.withVersion(1)),
+                service.contentHash(def(TWO_STEPS)), null);
+        when(versions.findTopByDefinitionIdOrderByVersionDesc("d1")).thenReturn(Optional.of(latest));
+
+        assertThat(service.reconcile(restricted)).isEqualTo(1);
+        verify(versions, never()).save(any());
+
+        // And a change to them since is still a new version.
+        assertThat(service.reconcile(restricted.withRequirements(java.util.List.of("payroll:start"), java.util.List.of())))
+                .isEqualTo(2);
+        verify(versions).save(any(WorkflowDefinitionVersionEntity.class));
+    }
 }

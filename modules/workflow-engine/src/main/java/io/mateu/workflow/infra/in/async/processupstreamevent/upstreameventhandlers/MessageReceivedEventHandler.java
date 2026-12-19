@@ -29,6 +29,6 @@ public class MessageReceivedEventHandler implements DomainEventHandler<MessageRe
                 e.correlationKey(),
                 e.variables() == null ? List.of() : e.variables().stream()
                         .map(variable -> new Variable(variable.name(), variable.value())).toList(),
-                e.origin()));
+                e.origin(), e.sender()));
     }
 }

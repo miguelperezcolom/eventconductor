@@ -109,7 +109,7 @@ public class BatchOperationRestController {
     @Operation(operationId = "listBatchOperations", summary = "List batch operations", description = "The most recent first.")
     public List<BatchOperationView> list(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey) {
         verify(apiKey);
-        return batches.list().stream().map(BatchOperationView::of).toList();
+        return batches.list(caller()).stream().map(BatchOperationView::of).toList();
     }
 
     @GetMapping("/{id}")
@@ -119,7 +119,7 @@ public class BatchOperationRestController {
     public BatchOperationView get(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                   @PathVariable("id") String id) {
         verify(apiKey);
-        return BatchOperationView.of(batches.get(id).orElseThrow(() -> new BatchOperationNotFoundException(id)));
+        return BatchOperationView.of(batches.get(id, caller()).orElseThrow(() -> new BatchOperationNotFoundException(id)));
     }
 
     @PostMapping("/{id}/cancel")
@@ -131,7 +131,7 @@ public class BatchOperationRestController {
     public BatchOperationView cancel(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                      @PathVariable("id") String id) {
         verify(apiKey);
-        return BatchOperationView.of(batches.cancel(id));
+        return BatchOperationView.of(batches.cancel(id, caller()));
     }
 
     @ExceptionHandler(BatchOperationNotFoundException.class)

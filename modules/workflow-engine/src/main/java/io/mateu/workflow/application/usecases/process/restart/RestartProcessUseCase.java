@@ -87,6 +87,19 @@ public class RestartProcessUseCase {
         }
 
         var stepExecutions = stepExecutionRepository.findByProcess(process);
+        // A saga that rolls back, or rolled back, is not started over inside the same instance: its
+        // compensations would be reset with everything else, in flight or not, and the undo they did lost
+        // from the record. Nor is a run whose business key a later run took over, nor a child its parent
+        // step has replaced with another.
+        var held = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.whyNotRevive(process, stepExecutions);
+        if (held == null) {
+            held = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
+        }
+        if (held != null) {
+            log.warn("Process {} cannot be restarted while it is {}: {} — ignoring",
+                    process.getId(), process.getStatus(), held);
+            return;
+        }
         // An AGENT invocation under review, or still in flight, has an outcome only its runtime can give: a
         // restart would orphan it and dispatch a second one beside it (see ProcessOperationRules).
         var heldByAgent = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.agentUnderReview(stepExecutions);
@@ -131,7 +144,8 @@ public class RestartProcessUseCase {
                 .withFinished(null)
                 .withCompletionPercentage(0);
         if (initialVariables != null) {
-            restarted = restarted.withVariables(initialVariables);
+            // What a restart is given is data, like what a start is: the engine's own names are not its to write.
+            restarted = restarted.withVariables(io.mateu.workflow.domain.aggregates.Process.withoutReserved(initialVariables));
         }
         processRepository.save(restarted);
 

@@ -90,7 +90,7 @@ public class EventTriggerDetailView implements VisibilitySupplier {
     Element details;
 
     public EventTriggerDetailView load(String rowId) {
-        return fill(eventTriggerService.get(EventTriggerRow.workflowOf(rowId), EventTriggerRow.triggerOf(rowId)));
+        return fill(eventTriggerService.get(EventTriggerRow.workflowOf(rowId), EventTriggerRow.triggerOf(rowId), callerContext()));
     }
 
     EventTriggerDetailView fill(TriggerView view) {
@@ -120,7 +120,7 @@ public class EventTriggerDetailView implements VisibilitySupplier {
                         + " import the file owns trigger " + triggerId + " of " + workflowId + ": it replaces this one"
                         + " (its pause carries over), and removing it from the file deletes it."
                 : "Already owned by a file: " + view.declaredIn() + ".";
-        var yaml = view.duplicateOf() != null ? "" : eventTriggerService.exportYaml(workflowId, triggerId);
+        var yaml = view.duplicateOf() != null ? "" : eventTriggerService.exportYaml(workflowId, triggerId, callerContext());
         this.details = Element.builder()
                 .attributes(java.util.Map.of())
                 .on(java.util.Map.of())
@@ -139,14 +139,14 @@ public class EventTriggerDetailView implements VisibilitySupplier {
     @Toolbar
     @Label("Pause")
     public UICommand pause(HttpRequest httpRequest) {
-        eventTriggerService.pause(workflowId, triggerId, caller());
+        eventTriggerService.pause(workflowId, triggerId, caller(), callerContext());
         return navigateToTrigger();
     }
 
     @Toolbar
     @Label("Resume")
     public UICommand resume(HttpRequest httpRequest) {
-        eventTriggerService.resume(workflowId, triggerId);
+        eventTriggerService.resume(workflowId, triggerId, callerContext());
         return navigateToTrigger();
     }
 
@@ -156,7 +156,7 @@ public class EventTriggerDetailView implements VisibilitySupplier {
             confirmationMessage = "Delete this trigger? Events that match it no longer start the workflow.",
             confirmationText = "Delete", confirmationDenialText = "Cancel")
     public UICommand deleteTrigger(HttpRequest httpRequest) {
-        eventTriggerService.delete(workflowId, triggerId);
+        eventTriggerService.delete(workflowId, triggerId, callerContext());
         return navigateToList();
     }
 
@@ -174,6 +174,12 @@ public class EventTriggerDetailView implements VisibilitySupplier {
             case "resume" -> !paused;
             default -> false;
         };
+    }
+
+    /** The caller as resolved at this request: what the page shows and does is judged for them. */
+    private io.mateu.workflow.security.AuthorizationContext callerContext() {
+        var resolver = callerResolver == null ? null : callerResolver.getIfAvailable();
+        return resolver == null ? null : resolver.current();
     }
 
     private String caller() {

@@ -97,6 +97,10 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
 
+    /** Who may read the process: namespace isolation and flow authorization, as every other door. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+
     final io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
     final ProcessRepository processRepository;
     final StepExecutionRepository stepExecutionRepository;
@@ -317,9 +321,16 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         var access = namespaces == null ? null : namespaces.getIfAvailable();
         if (access != null && process != null) {
             var resolver = callers == null ? null : callers.getIfAvailable();
+            var caller = resolver == null ? null : resolver.current();
             io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.refuseIfHidden(
-                    process.getWorkflowDefinitionId(), resolver == null ? null : resolver.current(),
-                    "view process '" + process.getId() + "'"));
+                    process.getWorkflowDefinitionId(), caller, "view process '" + process.getId() + "'"));
+            // And the definition's requiredScopes/requiredRoles, as reading it over REST or MCP: the page shows
+            // its variables, steps and log.
+            var gate = processAccess == null ? null : processAccess.getIfAvailable();
+            if (gate != null) {
+                io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorize(
+                        process.getWorkflowDefinitionId(), caller, "view process '" + process.getId() + "'"));
+            }
         }
         this.name = process.getName();
         this.processStatus = process.getStatus();

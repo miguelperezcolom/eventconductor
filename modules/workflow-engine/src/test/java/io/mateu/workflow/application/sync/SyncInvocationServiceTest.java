@@ -163,8 +163,8 @@ class SyncInvocationServiceTest {
         var ghost = new Invocation("i", "wd", "k", "h", "no-process", null, null, null, null);
         assertThat(service.view(ghost).processStatus()).isNull();
         assertThat(service.tick(ghost, new InvocationProgress(null)).events()).isEmpty();
-        assertThat(service.find(started.invocation().id())).isPresent();
-        assertThat(service.findByKey("wd", "k")).isPresent();
+        assertThat(service.find(started.invocation().id(), null)).isPresent();
+        assertThat(service.findByKey("wd", "k", null)).isPresent();
     }
 
     @Test

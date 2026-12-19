@@ -58,7 +58,7 @@ public class Incidents extends Crud<Object, Object, Object, IncidentFilters, Inc
         var filters = searchRequest.filters() instanceof IncidentFilters f ? f : null;
         var text = searchRequest.searchText();
         var needle = text == null || text.isBlank() ? null : text.toLowerCase(Locale.ROOT);
-        var rows = incidentService.incidents(filters == null ? null : filters.workflowId()).groups().stream()
+        var rows = incidentService.incidents(filters == null ? null : filters.workflowId(), io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).groups().stream()
                 .map(IncidentRow::of)
                 .filter(row -> needle == null || (row.step() + " " + row.error() + " " + row.workflow())
                         .toLowerCase(Locale.ROOT).contains(needle))

@@ -77,12 +77,31 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     private static final Metadata.Key<String> API_KEY = Metadata.Key.of("x-api-key", Metadata.ASCII_STRING_MARSHALLER);
     private static final Set<String> GONE = Set.of("NOT_FOUND", "STALE_ATTEMPT", "LEASE_LOST", "CANCELLED");
     private static final Set<String> RETRYABLE = Set.of("UNAVAILABLE", "OVERLOADED", "INTERNAL");
+    /** The engine refuses what the message carries: sending it again cannot work (see RemoteTransportException). */
+    private static final Set<String> INVALID = Set.of("INVALID", "REJECTED");
 
-    /** How to reach the engine. */
+    /** The largest message unless configured: the engine's own default ({@code workflow.workers.grpc.max-inbound-message-size}). */
+    public static final int DEFAULT_MAX_MESSAGE_SIZE = 16 * 1024 * 1024;
+
+    /**
+     * How to reach the engine.
+     *
+     * @param maxMessageSize the largest message, in bytes, this worker takes from the engine — and sends: a
+     *                       larger completion is refused here rather than breaking the stream. gRPC's own
+     *                       default (4 MiB) is under what a task may carry (8 MiB of variables), and a task
+     *                       over it broke the stream at every redelivery. 0 or less: {@link #DEFAULT_MAX_MESSAGE_SIZE}
+     */
     public record Config(String target, boolean tls, String apiKey, Map<String, String> headers, String workerId,
-                         int maxTasks, Duration connectTimeout, Duration requestTimeout) {
+                         int maxTasks, Duration connectTimeout, Duration requestTimeout, int maxMessageSize) {
+
+        /** With the default message size. */
+        public Config(String target, boolean tls, String apiKey, Map<String, String> headers, String workerId,
+                      int maxTasks, Duration connectTimeout, Duration requestTimeout) {
+            this(target, tls, apiKey, headers, workerId, maxTasks, connectTimeout, requestTimeout, 0);
+        }
 
         public Config {
+            maxMessageSize = maxMessageSize <= 0 ? DEFAULT_MAX_MESSAGE_SIZE : maxMessageSize;
             if (target == null || target.isBlank()) {
                 throw new IllegalArgumentException("eventconductor.worker.remote.grpc.target is required with "
                         + "delivery=grpc: the engine's gRPC worker port, e.g. engine.example.com:9095");
@@ -115,6 +134,7 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
         this(config, Grpc.newChannelBuilder(config.target(), credentials(config.tls()))
                 .keepAliveTime(30, TimeUnit.SECONDS)
                 .keepAliveTimeout(10, TimeUnit.SECONDS)
+                .maxInboundMessageSize(config.maxMessageSize())
                 .build(), true);
     }
 
@@ -312,15 +332,24 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
 
     /** Sends a message on the stream (opening it if needed) and waits for the engine's answer to it. */
     private EngineMessage call(WorkerMessage.Builder message) throws RemoteTransportException {
-        var stream = connected();
         var id = requests.incrementAndGet();
+        var request = message.setRequestId(id).build();
+        if (request.getSerializedSize() > config.maxMessageSize()) {
+            // Sent, it would break the stream (the engine's server refuses it) and be sent again after every
+            // reconnect. Refused here as what it is: a message nobody will take.
+            throw RemoteTransportException.invalid("a " + request.getKindCase().name().toLowerCase(Locale.ROOT)
+                    + " message of " + request.getSerializedSize() + " bytes is over the " + config.maxMessageSize()
+                    + " byte limit of the gRPC stream (eventconductor.worker.remote.grpc.max-message-size, and the "
+                    + "engine's workflow.workers.grpc.max-inbound-message-size)", 0);
+        }
+        var stream = connected();
         var answer = new CompletableFuture<EngineMessage>();
         stream.pending.put(id, answer);
         try {
             if (stream.ended) {
                 throw broken(stream.failure);
             }
-            stream.send(message.setRequestId(id).build());
+            stream.send(request);
             return answer.get(config.requestTimeout().toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             throw new RemoteTransportException("the engine did not answer within " + config.requestTimeout(), true,
@@ -495,8 +524,12 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     }
 
     private static RemoteTransportException refused(String what, io.mateu.workflow.worker.grpc.Error error) {
-        return new RemoteTransportException("the engine refused the " + what + ": " + error.getCode()
-                + (error.getMessage().isBlank() ? "" : " — " + error.getMessage()), RETRYABLE.contains(error.getCode()));
+        var message = "the engine refused the " + what + ": " + error.getCode()
+                + (error.getMessage().isBlank() ? "" : " — " + error.getMessage());
+        if (INVALID.contains(error.getCode())) {
+            return RemoteTransportException.invalid(message, 0);
+        }
+        return new RemoteTransportException(message, RETRYABLE.contains(error.getCode()));
     }
 
     static RemoteTask toTask(Task task) {

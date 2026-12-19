@@ -88,13 +88,19 @@ class TokenExchangeJpaE2eTest extends AbstractJpaE2eTest {
                 .findFirst().orElseThrow();
     }
 
+    private io.mateu.workflow.dtos.events.integration.TaskExecutionRequested awaitTaskOf(String businessKey) {
+        org.awaitility.Awaitility.await().atMost(TIMEOUT).until(() -> processOpt(businessKey).isPresent()
+                && worker.received().stream().anyMatch(t -> process(businessKey).getId().equals(t.processId())));
+        return taskOf(businessKey);
+    }
+
     @Test
     void aUsersTaskCarriesTheEnginesStatementOfWhoItIsAndTheEngineExchangesItForTheWorker() throws Exception {
-        worker.on("child-work", TestWorker.succeed());
+        // The worker asks while it is working on the task: the task is still running.
+        worker.on("child-work", TestWorker.deferForever());
         processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new ProcessCreationRequested("child-flow",
                 "obo-1", List.of(), null, new AuthorizationContext("ana", List.of(), List.of("agent"), Map.of()))));
-        awaitStatus("obo-1", ProcessStatus.COMPLETED);
-        var task = taskOf("obo-1");
+        var task = awaitTaskOf("obo-1");
 
         var statement = SignedJWT.parse(task.initiatorToken());
         assertThat(statement.getJWTClaimsSet().getSubject()).isEqualTo("ana");
@@ -110,13 +116,33 @@ class TokenExchangeJpaE2eTest extends AbstractJpaE2eTest {
                 .containsEntry("audience", "orders-api").containsEntry("scope", "orders:read");
     }
 
+    /**
+     * A task's assertion stays valid for as long as a task may take, which is far longer than most do — so it is
+     * not enough to hold one: once the task has ended, nobody gets a token on behalf of its initiator with it.
+     */
     @Test
-    void noTokenForAProcessWithNoUserForAnAudienceNotAllowedOrWithAForgedAssertion() {
+    void theAssertionOfATaskThatHasEndedGetsNoToken() {
         worker.on("child-work", TestWorker.succeed());
         processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new ProcessCreationRequested("child-flow",
+                "obo-done", List.of(), null, new AuthorizationContext("ana", List.of(), List.of("agent"), Map.of()))));
+        awaitStatus("obo-done", ProcessStatus.COMPLETED);
+        var task = taskOf("obo-done");
+        int before = EXCHANGES.size();
+
+        assertThatThrownBy(() -> exchange.exchange(task.assertion(), "orders-api", List.of("orders:read")))
+                .isInstanceOfSatisfying(WorkerTokenExchange.Refused.class, e -> {
+                    assertThat(e.code()).isEqualTo("TASK_FINISHED");
+                    assertThat(e.status()).isEqualTo(409);
+                });
+        assertThat(EXCHANGES).hasSize(before);
+    }
+
+    @Test
+    void noTokenForAProcessWithNoUserForAnAudienceNotAllowedOrWithAForgedAssertion() {
+        worker.on("child-work", TestWorker.deferForever());
+        processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new ProcessCreationRequested("child-flow",
                 "obo-system", List.of(), null, AuthorizationContext.SYSTEM)));
-        awaitStatus("obo-system", ProcessStatus.COMPLETED);
-        var task = taskOf("obo-system");
+        var task = awaitTaskOf("obo-system");
         assertThat(task.initiatorToken()).isNull();
 
         assertThatThrownBy(() -> exchange.exchange(task.assertion(), "orders-api", List.of()))

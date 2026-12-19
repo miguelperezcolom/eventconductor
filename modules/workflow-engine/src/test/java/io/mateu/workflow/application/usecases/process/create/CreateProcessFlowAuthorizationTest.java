@@ -5,6 +5,7 @@ import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.out.WorkflowDefinitionRepository;
 import io.mateu.workflow.application.out.WorkflowMetrics;
 import io.mateu.workflow.domain.aggregates.Step;
+import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
@@ -43,8 +44,19 @@ class CreateProcessFlowAuthorizationTest {
     @Mock WorkflowDefinitionRepository workflowDefinitionRepository;
     @Mock StepExecutionRepository stepExecutionRepository;
     @Mock WorkflowMetrics workflowMetrics;
+    @Mock io.mateu.workflow.application.out.ProcessLockService processLockService;
 
     @InjectMocks CreateProcessUseCase useCase;
+
+    /** A child is started under its parent's lock: here it is always free. */
+    @org.junit.jupiter.api.BeforeEach
+    void theLockIsFree() {
+        lenient().when(processLockService.runExclusively(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            call.<Runnable>getArgument(1).run();
+            return true;
+        });
+    }
 
     private static final String DEFINITION_ID = "wd-1";
 
@@ -152,6 +164,11 @@ class CreateProcessFlowAuthorizationTest {
      * says so with SYSTEM and a PROCESS step says so by naming the parent step execution; re-judging
      * either would mean a scheduled definition could never run and a modelled child could never be
      * spawned, which is breakage rather than authorization.
+     *
+     * <p>Naming a parent step is a claim, though, and it travels in a record anybody who can write to the
+     * command topic can fill in — so it is believed only when it checks out: the step execution exists, is the
+     * PROCESS step of a process that has not ended, the key is that step's child key and the workflow the one
+     * the step runs.
      */
     @Test
     void whatTheEngineStartsForItselfIsNotJudgedAgainstTheCaller() {
@@ -162,8 +179,65 @@ class CreateProcessFlowAuthorizationTest {
                 .doesNotThrowAnyException();
 
         var child = new CreateProcessCommand("p-2", DEFINITION_ID, "parent:se-1", List.of(), "se-1", null);
-        when(stepExecutionRepository.findById("se-1")).thenReturn(Optional.empty());
+        parentStepIs("se-1", StepType.PROCESS, ProcessStatus.RUNNING, DEFINITION_ID);
         assertThatCode(() -> useCase.handle(child)).doesNotThrowAnyException();
+    }
+
+    private void parentStepIs(String stepExecutionId, StepType type, ProcessStatus parentStatus, String childDefinitionId) {
+        var step = new Step("spawn", "parent-wd", type, "Spawn", "Desc", null, null,
+                null, false, "topic", null, null, childDefinitionId, null, 0, null, null, null, null, 0, 0, false,
+                null, 0, null);
+        var parentDefinition = new WorkflowDefinition("parent-wd", "Parent", 1, "", false, 0, false, null, 0,
+                List.of(step), false, WorkflowStatus.ACTIVE, WorkflowStatus.ACTIVE, List.of(), List.of(), 0, null);
+        var parent = io.mateu.workflow.domain.aggregates.Process.builder().id("parent-1").workflowDefinitionId("parent-wd")
+                .status(parentStatus).build();
+        var execution = io.mateu.workflow.domain.aggregates.StepExecution.builder().id(stepExecutionId)
+                .processId("parent-1").stepId("spawn").workflowDefinitionId("parent-wd")
+                // still waiting for its child: a step that has left its wait starts none, whoever asks
+                .status(io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING)
+                .stepJson(io.mateu.core.infra.JsonSerializer.toJson(step)).build();
+        lenient().when(stepExecutionRepository.findById(stepExecutionId)).thenReturn(Optional.of(execution));
+        lenient().when(processRepository.findById("parent-1")).thenReturn(Optional.of(parent));
+        lenient().when(workflowDefinitionRepository.findById("parent-wd")).thenReturn(Optional.of(parentDefinition));
+    }
+
+    /** AUTHZ-FLOW-06, the other half: a parent step that does not check out exempts nothing. */
+    @Test
+    void aParentStepThatIsNotThisProcesssParentExemptsNothing() {
+        enforce(true);
+        definitionIs(definitionRequiring(List.of("payments:write"), List.of()));
+
+        // no such step execution
+        when(stepExecutionRepository.findById("ghost")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> useCase.handle(
+                new CreateProcessCommand("p-2", DEFINITION_ID, "parent:ghost", List.of(), "ghost", null)))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        // a real step, but not a PROCESS step
+        parentStepIs("se-action", StepType.ACTION, ProcessStatus.RUNNING, DEFINITION_ID);
+        assertThatThrownBy(() -> useCase.handle(
+                new CreateProcessCommand("p-3", DEFINITION_ID, "parent:se-action", List.of(), "se-action", null)))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        // a PROCESS step of another workflow's child
+        parentStepIs("se-other", StepType.PROCESS, ProcessStatus.RUNNING, "another-child");
+        assertThatThrownBy(() -> useCase.handle(
+                new CreateProcessCommand("p-4", DEFINITION_ID, "parent:se-other", List.of(), "se-other", null)))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        // the right step, a key of the caller's choosing
+        parentStepIs("se-1", StepType.PROCESS, ProcessStatus.RUNNING, DEFINITION_ID);
+        assertThatThrownBy(() -> useCase.handle(
+                new CreateProcessCommand("p-5", DEFINITION_ID, "BK-mine", List.of(), "se-1", null)))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        // the right step of a parent that has ended
+        parentStepIs("se-1", StepType.PROCESS, ProcessStatus.COMPLETED, DEFINITION_ID);
+        assertThatThrownBy(() -> useCase.handle(
+                new CreateProcessCommand("p-6", DEFINITION_ID, "parent:se-1", List.of(), "se-1", null)))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        verify(processRepository, never()).save(any());
     }
 
     /**

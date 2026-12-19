@@ -1,0 +1,16 @@
+id: loop-bookings
+name: A compensable step that books once per pass of a repeat
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: book
+    type: ACTION
+    name: Book a night
+    topic: loop-book
+    preconditionStepId: start
+    compensable: true
+    compensationStepId: cancel-night
+    repeat: { until: "iteration >= 3", maxIterations: 5 }
+  - { id: pay, type: ACTION, name: Pay, topic: loop-pay, preconditionStepId: book, retries: 0 }
+  - { id: end, type: END, name: End, preconditionStepId: pay }
+  - { id: cancel-night, type: ACTION, name: Cancel a night, topic: loop-cancel-night }

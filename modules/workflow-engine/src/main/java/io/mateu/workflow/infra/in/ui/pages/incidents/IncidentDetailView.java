@@ -73,7 +73,7 @@ public class IncidentDetailView {
 
     public IncidentDetailView load(String key) {
         this.key = key;
-        var group = incidentService.incident(key);
+        var group = incidentService.incident(key, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller());
         if (group == null) {
             // Resolved: every field the page lays out still gets a value. The members element left
             // null here had the whole page fail to render ("Something went wrong") instead of saying
@@ -99,7 +99,7 @@ public class IncidentDetailView {
                 + "<thead><tr><th style=\"text-align:left\">Process</th><th style=\"text-align:left\">Business key</th>"
                 + "<th style=\"text-align:left\">Status</th><th style=\"text-align:left\">Failed at</th>"
                 + "<th style=\"text-align:left\">Error</th></tr></thead><tbody>");
-        for (var member : incidentService.members(key, LISTED)) {
+        for (var member : incidentService.members(key, LISTED, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller())) {
             html.append("<tr><td><a href=\"../processes/").append(ScheduleFormats.pathSegment(member.processId()))
                     .append("\">").append(ScheduleFormats.escape(member.processId())).append("</a></td><td>")
                     .append(ScheduleFormats.escape(member.businessKey())).append("</td><td>")

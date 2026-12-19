@@ -40,7 +40,7 @@ triggers:
 | `debounce` | ISO-8601 duration. The first start for a key opens a window; every further start in it **replaces** the pending one (its data and business key win) and pushes the window to now + debounce. When the window closes, the last start goes on. |
 | `maxWait` | ISO-8601 duration, with `debounce` and not shorter than it. However often the key keeps changing, the start waits at most this long after the first start of the window. Absent: a key that never goes quiet is postponed for as long as it changes. Equal to `debounce` (`debounce: PT10S`, `maxWait: PT10S`), the window is fixed and counted from the first start. |
 | `throttle` | `{limit, period, onLimit}`: at most `limit` starts per key per fixed window of `period` (opened by the first start). Over it, `queue` (default) keeps the start FIFO and releases it when a window has room; `drop` discards it. A new start never overtakes queued ones. |
-| `singleton` | `skip`: while the last process the policy started for the key is still running, a new start is skipped. `replace`: the running one is cancelled (as an operator cancel: compensation runs) and the new one starts. |
+| `singleton` | `skip`: while the last process the policy started for the key is still running, a new start is skipped. `replace`: the running one is cancelled (as an operator cancel: compensation runs) and the new one starts. A failed process whose saga rollback is still under way counts as running for `skip`; `replace` starts the new one beside it and lets the rollback finish — it is not cancelled half undone. |
 
 At least one of `debounce`, `throttle` or `singleton` is required. Durations are positive ISO-8601 days to
 seconds (`PT30S`, `PT1M`, `P1D`).
@@ -52,8 +52,7 @@ seconds (`PT30S`, `PT1M`, `P1D`).
 | a trigger — in the definition's `triggers`, in an [`events.yaml`](/guides/domain-event-triggers/#eventsyaml-triggers-outside-the-definition), or one created from the UI, REST or MCP | the starts of that trigger; its keys are counted apart (scope `trigger:<workflow>/<trigger>`) |
 | the definition (`startPolicy` at the top level) | `POST /workflow/api/processes`, [synchronous invocation](/guides/synchronous-invocation/), and the triggers that declare no policy of their own (scope `start:<workflow>`) |
 
-Not under flow control: cron schedules (they have deterministic per-occurrence keys and
-`maxConcurrentExecutions`), child processes of a `PROCESS` step (they belong to their parent), a raw
+Not under flow control: cron schedules (they have deterministic per-occurrence keys), child processes of a `PROCESS` step (they belong to their parent), a raw
 `ProcessCreationRequested` on the upstream topic, and the console's **New process** form (an operator's
 deliberate start).
 
@@ -155,11 +154,13 @@ Over the limit the task **waits**: its step stays `PENDING`, its log says so, an
 run — a step's clock starts at dispatch, as it always has. The `RateLimitedDispatchPass`
 (`workflow.workers.rate-limit-interval`, `PT0.2S`) dispatches waiting tasks as permits free up: **higher
 priority first, then one task per process in turn**, oldest first — a process with a thousand items cannot
-starve the others. A new task never jumps the queue of its topic.
+starve the others, however long its queue is: the turn is worked out over the topic's whole queue, not only
+over its oldest rows. A new task never jumps the queue of its topic.
 
 Permits are a fixed window per topic in `rate_limit_window`, taken with a conditional `UPDATE … WHERE used <
 permits` in the dispatch's own transaction (a dispatch that rolls back gives its permit back); waiting tasks are
-rows of `deferred_dispatch`, claimed by exactly one pod. Metric:
+rows of `deferred_dispatch`, claimed by exactly one pod — in the same transaction that dispatches the task, so
+a dispatch that fails or a pod that dies half-way leaves the task waiting instead of losing it. Metric:
 `eventconductor.dispatch.rate_limited{topic, outcome}` (`deferred`, `released`).
 
 ## Task priority

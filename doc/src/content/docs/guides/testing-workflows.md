@@ -139,6 +139,11 @@ and `src/test/resources/workflows/` both, the test copy winning when an id is in
 or directories with `@EventConductorTest(definitions = {"src/test/flows", "classpath:extra/order.json"})`,
 or at run time with `runtime.deploy(...)`.
 
+Every definition is validated as an engine on any persistence validates it — the schema and the
+[invariants](/guides/workflow-definitions/#validation-at-load) — so a definition a production import would
+refuse does not load here either: one on the classpath is logged and skipped (starting it fails, with *no
+workflow definition with id …*), and `deploy` fails the test with the problems.
+
 The Spring context is cached between test classes with the same configuration, like any Spring test
 context. Each test starts with no mocks and an empty record of task invocations; the clock carries
 on from where the last test left it (it never goes backwards); processes started by earlier tests

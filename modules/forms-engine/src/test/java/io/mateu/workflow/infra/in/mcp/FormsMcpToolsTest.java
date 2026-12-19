@@ -40,14 +40,53 @@ class FormsMcpToolsTest {
     private FormExecutionRepository executions;
     private ImportFormsFromGitUseCase gitImport;
     private FormsMcpTools tools;
+    private io.mateu.workflow.application.services.TaskCallers callers;
 
     @BeforeEach
     void setUp() {
         forms = mock(FormRepository.class);
         executions = mock(FormExecutionRepository.class);
         gitImport = mock(ImportFormsFromGitUseCase.class);
-        tools = new FormsMcpTools(forms, executions, gitImport, mock(io.mateu.workflow.application.services.TaskInbox.class),
-                mock(io.mateu.workflow.application.services.TaskCallers.class));
+        // The real inbox rule (what a task names; flow authorization off), asked as alice — who is no admin.
+        callers = mock(io.mateu.workflow.application.services.TaskCallers.class);
+        when(callers.current()).thenReturn(io.mateu.workflow.domain.TaskCaller.of("alice", List.of("reception"), false));
+        tools = new FormsMcpTools(forms, executions, gitImport, new io.mateu.workflow.application.services.TaskInbox(
+                executions, forms, mock(io.mateu.workflow.application.services.TaskAuthorization.class)), callers);
+    }
+
+    /** A task assigned to bob, restricted to him: the task of somebody else. */
+    private static FormExecution bobs(String id) {
+        return FormExecution.builder().id(id).formId("review").processId("process-2").stepExecutionId("exec-2")
+                .status(FormExecutionStatus.ASSIGNED).userId("bob").restricted(true)
+                .variables(List.of(new Variable("salary", "98000"))).values(List.of(new Value("comment", "private")))
+                .build();
+    }
+
+    /**
+     * The two older tools answer as the caller, like searchTasks, the REST API and the pages: a task that is
+     * not offered to them is not listed, and its detail — variables and answers — reads as not found.
+     */
+    @Test
+    void a_task_that_is_not_the_callers_to_see_is_neither_listed_nor_read() {
+        when(executions.findAll()).thenReturn(List.of(
+                execution("fe-1", FormExecutionStatus.PENDING, "alice", "reception"), bobs("fe-9")));
+        when(executions.findById("fe-9")).thenReturn(Optional.of(bobs("fe-9")));
+
+        assertThat(tools.listFormExecutions()).extracting(FormsMcpTools.FormExecutionSummary::id).containsExactly("fe-1");
+        assertThatThrownBy(() -> tools.getFormExecution("fe-9"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("FormExecution not found: fe-9");
+    }
+
+    /** A task admin sees every task, here as everywhere. */
+    @Test
+    void a_task_admin_lists_and_reads_every_task() {
+        when(callers.current()).thenReturn(io.mateu.workflow.domain.TaskCaller.of("root", List.of(), true));
+        when(executions.findAll()).thenReturn(List.of(bobs("fe-9")));
+        when(executions.findById("fe-9")).thenReturn(Optional.of(bobs("fe-9")));
+
+        assertThat(tools.listFormExecutions()).extracting(FormsMcpTools.FormExecutionSummary::id).containsExactly("fe-9");
+        assertThat(tools.getFormExecution("fe-9").variables()).containsExactly("salary=98000");
     }
 
     @Test

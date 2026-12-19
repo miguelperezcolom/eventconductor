@@ -1,0 +1,13 @@
+id: link-guard-runaway
+name: A guard that asks for forty-three million lambda calls
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: guarded
+    type: ACTION
+    name: Guarded
+    topic: work
+    preconditions:
+      - stepId: start
+        expression: "count(map(1..9, a -> map(1..9, b -> map(1..9, c -> map(1..9, d -> map(1..9, e -> map(1..9, f -> map(1..9, g -> map(1..9, h -> 1))))))))) > 0"
+  - { id: end, type: END, name: End, preconditionStepId: guarded }

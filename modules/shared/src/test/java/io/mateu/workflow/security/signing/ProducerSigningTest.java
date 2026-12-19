@@ -109,9 +109,25 @@ class ProducerSigningTest {
                     .satisfies(k -> assertThat(k.getKeyID()).isEqualTo(keys.current().getKeyID()));
             remote.get();
             assertThat(hits).hasValue(1);
-            remote.invalidate();
-            remote.get();
+            // An unknown key id asks for an early fetch, but not more often than the minimum interval.
+            var now = new java.util.concurrent.atomic.AtomicReference<>(java.time.Instant.parse("2026-12-19T10:00:00Z"));
+            var clock = new java.time.Clock() {
+                @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+                @Override public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+                @Override public java.time.Instant instant() { return now.get(); }
+            };
+            var paced = new RemoteJwks(base + "/jwks", Duration.ofMinutes(5), Duration.ofSeconds(10), clock);
+            paced.get();
             assertThat(hits).hasValue(2);
+            for (int i = 0; i < 50; i++) {
+                paced.invalidate();
+                paced.get();
+            }
+            assertThat(hits).hasValue(2);
+            now.set(now.get().plusSeconds(10));
+            paced.invalidate();
+            paced.get();
+            assertThat(hits).hasValue(3);
 
             assertThatThrownBy(() -> new RemoteJwks(base + "/missing", null).get())
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("HTTP 404");

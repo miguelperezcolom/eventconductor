@@ -1,0 +1,8 @@
+id: child-retired
+name: A child workflow taken out of service
+version: 1
+status: DISABLED
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: work, type: ACTION, name: Work, topic: retired-work, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: work }

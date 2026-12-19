@@ -49,6 +49,43 @@ class RuleTaskTrialRunnerTest {
         assertThat(outcome.observed()).containsKey("response");
     }
 
+    /**
+     * A rule that only hands a variable on must hand on the text it was given: an account number came back
+     * as 1.2345678901234567E19, a reference 1E5 as 100000.0, apartment 3F as 3.0 and version 1.10 as 1.1 —
+     * and those were written to the process.
+     */
+    @Test
+    void aValuePassedThroughARuleComesBackUnchanged() {
+        var echo = new Rule("echo", "Echo", null, RuleType.EXPRESSION, 1, 0, List.of(), null,
+                List.of(new Assignment("account", "iban"), new Assignment("ref", "reference"),
+                        new Assignment("apt", "apartment"), new Assignment("ver", "version"),
+                        new Assignment("payload", "order"), new Assignment("title", "ticket"),
+                        new Assignment("gross", "net * 2")),
+                null, null, null, null);
+        var echoing = new RuleTaskTrialRunner(new RuleEvaluator(new RuleSource() {
+            public Optional<Rule> findById(String id) {
+                return Optional.of(echo);
+            }
+
+            public List<Rule> findAll() {
+                return List.of(echo);
+            }
+        }), new FactCoercer());
+
+        var outcome = echoing.run(task(List.of(new Variable("iban", "12345678901234567890"),
+                new Variable("reference", "1E5"), new Variable("apartment", "3F"), new Variable("version", "1.10"),
+                new Variable("order", "{\"lines\":[1,2],\"total\":10.50}"),
+                new Variable("ticket", "[4711] Login fails on Safari"), new Variable("net", "10.25"),
+                new Variable("ruleId", "echo"))));
+
+        assertThat(outcome.variables()).containsExactly(new Variable("account", "12345678901234567890"),
+                new Variable("ref", "1E5"), new Variable("apt", "3F"), new Variable("ver", "1.10"),
+                new Variable("payload", "{\"lines\":[1,2],\"total\":10.50}"),
+                new Variable("title", "[4711] Login fails on Safari"),
+                // what the rule computed is new, and exact
+                new Variable("gross", "20.50"));
+    }
+
     @Test
     void anUnknownRuleOrNoRuleIdIsAFailedOutcome() {
         assertThat(runner.run(task(List.of(new Variable("ruleId", "nope")))).completed()).isFalse();

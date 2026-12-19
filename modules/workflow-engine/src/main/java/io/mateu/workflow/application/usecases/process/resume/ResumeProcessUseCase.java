@@ -77,13 +77,18 @@ public class ResumeProcessUseCase {
         // concurrent scheduler scan cannot fire a timer/timeout in between with the stale
         // (pre-pause) startedAt.
         for (var stepExecution : stepExecutionRepository.findByProcess(process)) {
-            if (!stepExecution.getStatus().isTerminal() && stepExecution.getStartedAt() != null) {
-                stepExecutionRepository.save(
-                        stepExecution.withStartedAt(stepExecution.getStartedAt().plus(pauseDuration)));
+            if (!stepExecution.getStatus().isTerminal()) {
+                var shifted = stepExecution.resumedAfter(pauseDuration);
+                if (shifted != stepExecution) {
+                    stepExecutionRepository.save(shifted);
+                }
             }
         }
 
-        var resumed = process.withStatus(ProcessStatus.RUNNING).withPausedAt(null);
+        // And the clock of every step group with a timeout, which is kept on the process: the steps of
+        // the group still to start take their deadline from it.
+        var resumed = process.withStatus(ProcessStatus.RUNNING).withPausedAt(null)
+                .withVariables(io.mateu.workflow.domain.services.StepGroups.shiftedBy(pauseDuration, process.getVariables()));
         processRepository.save(resumed);
 
         logMessageRepository.save(new LogMessage(

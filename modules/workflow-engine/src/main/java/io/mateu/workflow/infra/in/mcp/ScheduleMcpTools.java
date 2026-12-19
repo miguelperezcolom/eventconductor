@@ -82,13 +82,13 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             @ToolParam(required = false, description = "Only the schedules of this workflow definition id; empty for all")
             String workflowId) {
         log.info("Listing schedules, workflow={}", workflowId);
-        return scheduleService.list(workflowId, null);
+        return scheduleService.list(workflowId, null, callerContext());
     }
 
     @Tool(description = "Get one schedule by id: workflow, cron (and in words), zone, variables, source, editable,"
             + " paused (when and by whom), state and its next five starts.")
     public ScheduleView getSchedule(String scheduleId) {
-        return scheduleService.get(scheduleId);
+        return scheduleService.get(scheduleId, callerContext());
     }
 
     @Tool(description = "Create a schedule (source UI/API) that starts a workflow at every occurrence of a cron."
@@ -116,7 +116,7 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " cron.yaml: remove it from its file instead.")
     public String deleteSchedule(String scheduleId) {
         log.info("Deleting schedule {}", scheduleId);
-        scheduleService.delete(scheduleId);
+        scheduleService.delete(scheduleId, callerContext());
         return "Schedule " + scheduleId + " deleted";
     }
 
@@ -124,14 +124,14 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " The pause is kept by id, so it survives re-imports of the file that declares it.")
     public ScheduleView pauseSchedule(String scheduleId) {
         log.info("Pausing schedule {}", scheduleId);
-        return scheduleService.pause(scheduleId, CALLER);
+        return scheduleService.pause(scheduleId, CALLER, callerContext());
     }
 
     @Tool(description = "Resume a paused schedule. Occurrences missed while paused are not replayed: it fires again"
             + " from its next occurrence.")
     public ScheduleView resumeSchedule(String scheduleId) {
         log.info("Resuming schedule {}", scheduleId);
-        return scheduleService.resume(scheduleId);
+        return scheduleService.resume(scheduleId, callerContext());
     }
 
     @Tool(description = "Start the schedule's workflow once, now, with the schedule's variables — even if the schedule"
@@ -145,7 +145,7 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " cron.yaml next to the workflow definitions. Once that file is imported, the file owns the schedule: it"
             + " replaces the UI/API one with the same id (keeping its pause), and removing it from the file deletes it.")
     public String exportScheduleYaml(String scheduleId) {
-        return scheduleService.exportYaml(scheduleId);
+        return scheduleService.exportYaml(scheduleId, callerContext());
     }
 
     /** Namespaces: only the definitions the caller sees (workflow.security.namespaces.enabled). Optional. */

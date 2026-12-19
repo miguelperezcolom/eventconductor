@@ -1,0 +1,8 @@
+id: key-reuse-plain
+name: A flow with nothing to compensate whose business key a new run may take once the last one failed
+version: 1
+businessKeyPolicy: allowAfterFailed
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pay, type: ACTION, name: Pay, topic: plain-pay, preconditionStepId: start, retries: 0 }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

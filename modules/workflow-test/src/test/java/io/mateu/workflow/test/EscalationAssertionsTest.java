@@ -29,6 +29,18 @@ class EscalationAssertionsTest {
                 .hasMessageContaining("3. after P5D      escalateTo not fired");
     }
 
+    /** The count of escalations fired is the engine's: a process variable called {@code __escalations} does not switch them off. */
+    @Test
+    void aProcessVariableNamedLikeTheEscalationCountDoesNotSwitchTheEscalationsOff(WorkflowTestRuntime runtime) {
+        var expense = runtime.start("expense-approval", "esc-reserved",
+                Map.of("manager", "bob", "region", "emea", "amount", 200, "expenseId", "E-9", "__escalations", "99"));
+        assertThat(expense).isWaitingAt("approve").hasNotEscalated("approve");
+
+        runtime.advanceTime(Duration.ofDays(6));
+
+        assertThat(expense).hasEscalated("approve", 3).isWaitingAt("director-review");
+    }
+
     @Test
     void aTaskThatHasNotEscalatedSaysWhen(WorkflowTestRuntime runtime) {
         var expense = runtime.start("expense-approval", "esc-2",

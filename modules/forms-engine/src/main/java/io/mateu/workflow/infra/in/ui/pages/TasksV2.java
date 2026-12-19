@@ -220,15 +220,16 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
     private Component summary(FormExecution task, Form form, boolean completed, boolean unassigned) {
         var parts = new ArrayList<Component>(List.of(
                 Text.builder()
-                        .text(form.name())
+                        // Data, not a template: escaped for the renderer's interpolation, as a form's text is.
+                        .text(io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(String.valueOf(form.name())))
                         .style("font-weight: 600;")
                         .build(),
                 Text.builder()
-                        .text(task.businessKey() != null ? task.businessKey() : task.processId())
+                        .text(io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(String.valueOf(task.businessKey() != null ? task.businessKey() : task.processId())))
                         .style("color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s);")
                         .build(),
                 Text.builder()
-                        .text(unassigned ? "Unassigned" : task.userId())
+                        .text(unassigned ? "Unassigned" : io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(task.userId()))
                         .style("color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s);")
                         .build(),
                 Text.builder()
@@ -360,6 +361,11 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
             completeTaskUseCase.handle(new CompleteTaskCommand(taskId, values), taskCallers.forUser(username));
         } catch (TaskActionRefusedException | TaskNotFoundException e) {
             log.info("task {} not completable by {}: {}", taskId, username, e.getMessage());
+        } catch (io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException
+                 | io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException
+                 | io.mateu.workflow.application.services.FormSubmission.OversizedValueException e) {
+            // What the form refused is the person's to fix, not a bug: said as it is, the task stays open.
+            throw new io.mateu.uidl.UserFacingException("Not completed", e.getMessage(), e);
         }
     }
 

@@ -75,7 +75,7 @@ public class GreetHandler implements GreetV1Task {
 }
 ```
 
-Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries`. `TaskContext` gives you the ids, `initiator()` (who the process runs for: subject, roles, scopes and allowed claims, or null; see [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator)), `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
+Return normally to complete the step; throw a generated `TaskFailure` subclass (one per `errors` entry) to fail it with that business code; any other exception fails it with the exception's text and the engine retries it per the step's `retries` — an `Error` too (a class that does not load, a stack overflow, a failed `assert`): it is reported as a failure like an exception, on every transport, and a `VirtualMachineError` such as `OutOfMemoryError` is rethrown after the task is answered. `TaskContext` gives you the ids, `initiator()` (who the process runs for: subject, roles, scopes and allowed claims, or null; see [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator)), `isCancelled()`, `progress(...)` and — while the task runs — `log`/`warn`/`error`, `resource(...)` and `variables(...)` (see [Reporting intermediate progress](#reporting-intermediate-progress)).
 
 **Declaring a task obliges you to implement it**: if the handler bean is missing, the application fails to start with a message naming the interface — unless you opt out with `eventconductor.tasks.<id>.enabled=false`.
 
@@ -141,6 +141,7 @@ eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
 | `transport` | `http` | `http`. `sse` is short for `http` + `delivery=sse`, `grpc` for `delivery=grpc`; `websocket` is planned and fails at startup today. |
 | `delivery` | `polling` | How tasks arrive (2.50): `polling` long-polls `/activate`; `sse` holds a [task stream](/guides/http-workers/#task-streams-sse) the engine pushes tasks on (engine 2.50+). Replies, heartbeats and failures are the same HTTP calls either way, with the same `api-key` and `headers.*`. Or `grpc`: one bidirectional stream to `grpc.target` (2.50; add `worker-grpc-api`, see [gRPC workers](/guides/http-workers/#grpc-workers-250)). |
 | `grpc.target` / `grpc.tls` | — / `false` | The engine's gRPC worker port (`host:port`) and whether to use TLS. With `delivery=grpc`, `url` is not needed. |
+| `grpc.max-message-size` | `16MB` | The largest gRPC message the worker takes from the engine, and sends (bytes, or `KB`/`MB`/`GB`). Keep it equal to the engine's `workflow.workers.grpc.max-inbound-message-size`. gRPC's own default (4 MiB) is under what one task may carry (8 MiB of variables). |
 | `api-key` | — | The worker credential: one of the engine's `workflow.workers.http.api-keys` (or its `workflow.message-api.api-key`). |
 | `api-key-header` | `X-Api-Key` | The header the key travels in. |
 | `headers.<name>` | — | Extra headers on every request — a gateway's or proxy's own key in front of the engine, say. |
@@ -178,6 +179,14 @@ Delivery guarantees (the same for every remote transport; see the
   on any node of the engine. Scale by adding instances.
 - **Shutdown never acknowledges unfinished work** (below): a task interrupted past the grace sends nothing,
   not even a failure, and is redelivered when its lease expires.
+- **A result that cannot be reported fails the task; it is not delivered again.** An output over the engine's
+  [input limits](/reference/configuration/#input-limits) (a value over 1 MiB, more than 500 variables, 8 MiB
+  in all) is refused by the engine, which fails the task itself with `WORKER_REPLY_REJECTED` — a final
+  failure, since the handler would return the same output again. A worker whose completion is refused for
+  what it carries by an older engine, a gateway (`400`, `413`) or the gRPC message limit reports that failure
+  itself. A failure reason over 1 MiB is cut to fit.
+- **Redelivery is bounded.** A task leased `workflow.workers.http.max-deliveries` times (default `100`)
+  without an answer is failed with `TASK_DELIVERY_LIMIT` instead of being handed out again.
 
 How it behaves:
 
@@ -496,7 +505,7 @@ level and keeps resources nowhere.
 
 ### By hand
 
-Workers can report `RUNNING` status to indicate they are still working. This resets the timeout clock and updates the step execution status:
+Workers can report `RUNNING` status to indicate they are still working. This resets the timeout clock and updates the step execution status. A report says what became of a task the engine dispatched — `RUNNING`, `COMPLETED`, `ERROR` (or `TIMEOUT`) — and nothing else: any other status, and any report for a step that has not been dispatched, is ignored with a warning in the engine's log.
 
 ```java
 // Kafka mode
