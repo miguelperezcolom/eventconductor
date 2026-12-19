@@ -137,6 +137,21 @@ public class UpdateStepExecutionUseCase {
         }
     }
 
+    /**
+     * Whether {@code reported} is a status a task's outcome can be reported in: running, completed, failed or
+     * timed out — and, for an agent's invocation only, waiting for a review or cancelled.
+     */
+    static boolean isReportable(StepExecutionStatus reported, io.mateu.workflow.domain.aggregates.StepExecution execution) {
+        if (reported == null) {
+            return false;
+        }
+        return switch (reported) {
+            case RUNNING, COMPLETED, ERROR, TIMEOUT -> true;
+            case REVIEW_REQUIRED, CANCELLED -> execution.getInvocationId() != null;
+            case CREATED, PENDING, AWAITING_RETRY, WAITING_ON_LOCK -> false;
+        };
+    }
+
     private io.mateu.workflow.domain.aggregates.ProcessStatus processStatusOf(
             io.mateu.workflow.domain.aggregates.StepExecution execution) {
         return processRepository.findById(execution.getProcessId())
@@ -216,6 +231,23 @@ public class UpdateStepExecutionUseCase {
             // attempt a result it never produced (or complete a step that has not even started).
             log.warn("Ignoring status update {} for step execution {} from attempt {} — the current one is {}",
                     command.status(), execution.id(), command.attempt(), execution.getDispatchCount());
+            return;
+        }
+        if (!isReportable(command.status(), execution)) {
+            // A report says what became of a task: that it runs, that it finished, that it failed. The other
+            // statuses are the engine's own bookkeeping, and applied as reported they were instructions —
+            // CREATED had the step dispatched again on every report, and CANCELLED, from an ordinary worker,
+            // ended the step with nothing after it, so the process completed around it.
+            log.warn("Ignoring status update {} for step execution {}: not a status a task is reported in",
+                    command.status(), execution.id());
+            return;
+        }
+        if (StepExecutionStatus.CREATED.equals(execution.getStatus())) {
+            // Not dispatched yet (its turn has not come, or it went back to wait for a retry's dispatch):
+            // there is no task this could be the outcome of, and taking it would run the flow on from a
+            // step that never ran.
+            log.warn("Ignoring status update {} for step execution {}, which has not been dispatched",
+                    command.status(), execution.id());
             return;
         }
         // Checked after the attempt: a retried HTTP_CALL that re-armed its wait ignores the previous

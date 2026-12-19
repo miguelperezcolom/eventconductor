@@ -323,6 +323,59 @@ class UpdateStepExecutionUseCaseTest {
         }
     }
 
+    /**
+     * A report says what became of a task. CREATED and PENDING are the engine's own states — applied as
+     * reported, CREATED had the step dispatched again on every report — and CANCELLED, from anything but
+     * an agent's invocation, ended the step with nothing after it and the process completed around it.
+     */
+    @Test
+    void aStatusNoTaskIsReportedInIsIgnored() {
+        for (var reported : new StepExecutionStatus[]{StepExecutionStatus.CREATED, StepExecutionStatus.PENDING,
+                StepExecutionStatus.AWAITING_RETRY, StepExecutionStatus.WAITING_ON_LOCK, StepExecutionStatus.CANCELLED}) {
+            var se = StepExecution.builder().id("se-1").processId("p-1")
+                    .status(StepExecutionStatus.RUNNING).dispatchCount(1).build();
+            when(repository.findById("se-1")).thenReturn(Optional.of(se));
+            when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+            useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", reported));
+
+            assertThat(se.getStatus()).as("reported %s", reported).isEqualTo(StepExecutionStatus.RUNNING);
+        }
+        verify(repository, never()).save(any());
+        verify(processRepository, never()).save(any());
+    }
+
+    /** Its turn has not come: there is no task a report could be the outcome of. */
+    @Test
+    void aReportForAStepThatWasNeverDispatchedIsIgnored() {
+        for (var reported : new StepExecutionStatus[]{StepExecutionStatus.COMPLETED, StepExecutionStatus.ERROR,
+                StepExecutionStatus.RUNNING}) {
+            var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.CREATED).build();
+            when(repository.findById("se-1")).thenReturn(Optional.of(se));
+            when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+            useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", reported));
+
+            assertThat(se.getStatus()).as("reported %s", reported).isEqualTo(StepExecutionStatus.CREATED);
+        }
+        verify(repository, never()).save(any());
+        verify(processRepository, never()).save(any());
+    }
+
+    /** An agent's invocation is the one thing that reports a review and a cancellation. */
+    @Test
+    void anAgentsInvocationMayStillReportAReviewAndACancellation() {
+        var agent = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.RUNNING)
+                .invocationId("inv-1").build();
+        var task = StepExecution.builder().id("se-2").processId("p-1").status(StepExecutionStatus.RUNNING).build();
+
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.REVIEW_REQUIRED, agent)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.CANCELLED, agent)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.CANCELLED, task)).isFalse();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.TIMEOUT, task)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(null, task)).isFalse();
+    }
+
     // --- 2.49: a RUNNING report that names its worker records the holder ---
 
     @Test
