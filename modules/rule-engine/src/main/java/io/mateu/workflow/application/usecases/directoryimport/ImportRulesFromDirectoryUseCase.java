@@ -151,16 +151,20 @@ public class ImportRulesFromDirectoryUseCase {
                               Set<String> importedIds) throws IOException {
         var declaredIds = DerivedIds.declaredUnder(repoRoot,
                 ImportRulesFromDirectoryUseCase::isDefinitionFile, this::readTree);
-        try (var stream = io.mateu.workflow.imports.ImportFiles.walk(repoRoot)) {
-            stream.filter(ImportRulesFromDirectoryUseCase::isDefinitionFile)
-                    .forEach(file -> {
-                        try {
-                            importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
-                        } catch (Exception e) {
-                            log.warn("Skipping {}: {}", file, e.getMessage());
-                            errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
-                        }
-                    });
+        // In a fixed order, and never two files for one id: see DerivedIds.
+        var files = DerivedIds.filesUnder(repoRoot, ImportRulesFromDirectoryUseCase::isDefinitionFile);
+        var declaredTwice = DerivedIds.declaredTwice(repoRoot, files, this::readTree,
+                node -> node.has("name") && node.has("type") && RULE_TYPES.contains(node.get("type").asText()));
+        for (var file : files) {
+            try {
+                if (declaredTwice.containsKey(file)) {
+                    throw new IllegalStateException(declaredTwice.get(file));
+                }
+                importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
+            } catch (Exception e) {
+                log.warn("Skipping {}: {}", file, e.getMessage());
+                errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
+            }
         }
     }
 
