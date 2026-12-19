@@ -1,8 +1,5 @@
 package io.mateu.workflow.infra.in.mcp;
 
-import io.mateu.workflow.application.services.CommandDispatcher;
-import io.mateu.workflow.dtos.events.integration.RestartProcessRequested;
-import io.mateu.workflow.dtos.events.integration.RetryProcessRequested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -28,23 +25,29 @@ class WorkflowMcpToolsRerunTest {
     @Mock io.mateu.workflow.application.out.LogMessageRepository logMessageRepository;
     @Mock io.mateu.workflow.application.usecases.process.retry.RetryProcessUseCase retryProcessUseCase;
     @Mock io.mateu.workflow.application.usecases.gitimport.ImportWorkflowDefinitionsFromGitUseCase importWorkflowDefinitionsFromGitUseCase;
-    @Mock CommandDispatcher commandDispatcher;
+    @Mock io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
+
+    @Mock io.mateu.workflow.application.services.ProcessOperationsService operations;
 
     @InjectMocks WorkflowMcpTools tools;
 
     @Test
     void retryPublishesARetryRequestKeyedByTheProcess() {
+        tools.operations = operations;
+
         var result = tools.retryProcess("p-1");
 
-        verify(commandDispatcher).dispatch(new RetryProcessRequested("p-1"));
+        verify(operations).retry("p-1", null);
         assertThat(result).contains("p-1");
     }
 
     @Test
     void restartPublishesARestartRequestKeyedByTheProcess() {
+        tools.operations = operations;
+
         var result = tools.restartProcess("p-1");
 
-        verify(commandDispatcher).dispatch(new RestartProcessRequested("p-1"));
+        verify(operations).restart("p-1", null);
         assertThat(result).contains("p-1");
     }
 }

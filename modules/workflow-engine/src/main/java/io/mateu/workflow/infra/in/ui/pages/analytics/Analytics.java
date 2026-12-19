@@ -71,7 +71,7 @@ public class Analytics implements PostHydrationHandler {
     @Override
     public void onHydrated(HttpRequest httpRequest) {
         var window = ProcessAnalyticsService.TimeWindow.lastDays(WINDOW_DAYS);
-        var analytics = analyticsService.analyzeAll(window);
+        var analytics = analyticsService.analyzeAll(window, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller());
 
         subtitle = Text.builder()
                 .text("Processes created in the last " + WINDOW_DAYS + " days, per workflow definition.")

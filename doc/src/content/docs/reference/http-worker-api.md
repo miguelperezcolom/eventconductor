@@ -53,8 +53,9 @@ Answer `200`, possibly with no tasks when the wait ran out:
 
 `POST /workflow/api/workers/token-exchange` `{assertion, audience, scopes}` → `{accessToken, expiresIn}`: the engine
 gets a token for `audience` on behalf of the user the presented task runs for (`workflow.security.token-exchange.*`).
-401 the assertion does not verify, 403 the audience is not allowed, 422 `NO_INITIATOR`, 502 the identity provider
-refused. Same credentials as the rest of this API.
+401 the assertion does not verify, 403 the audience is not allowed, 409 `TASK_FINISHED` the task has already ended
+(an assertion outlives its task; a token is only given while the task runs), 422 `NO_INITIATOR`, 502 the identity
+provider refused. Same credentials as the rest of this API.
 
 `assertion` is a compact JWS the engine signs when it leases the task (`workflow.security.task-assertions.enabled`,
 on by default): verify it against `GET /workflow/.well-known/jwks.json` to know the task is one the engine

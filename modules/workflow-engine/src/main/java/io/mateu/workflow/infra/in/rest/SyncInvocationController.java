@@ -165,7 +165,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId,
             @RequestParam(value = "follow", defaultValue = "false") boolean follow) {
         verifyApiKey(apiKey);
-        var invocation = service.find(invocationId)
+        var invocation = service.find(invocationId, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No such invocation."));
         acquireOrRefuse(invocation.workflowDefinitionId());
         return stream(invocation, service.waitFor(waitOf(prefer)), follow, lastEventId);
@@ -300,7 +300,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "Prefer", required = false) String prefer) {
         verifyApiKey(apiKey);
-        var invocation = service.find(invocationId)
+        var invocation = service.find(invocationId, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No such invocation."));
         return waitAndAnswer(invocation, prefer);
     }
@@ -312,7 +312,7 @@ public class SyncInvocationController {
             @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "Prefer", required = false) String prefer) {
         verifyApiKey(apiKey);
-        var invocation = service.findByKey(definitionId, idempotencyKey)
+        var invocation = service.findByKey(definitionId, idempotencyKey, caller())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No invocation with that key."));
         return waitAndAnswer(invocation, prefer);
     }

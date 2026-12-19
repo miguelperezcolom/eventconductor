@@ -50,7 +50,7 @@ public class ReceivedEvents extends FilteredAutoCrud<ReceivedEventFilters, Recei
                                                    HttpRequest httpRequest) {
         var needle = searchText == null || searchText.isBlank() ? null : searchText.toLowerCase(Locale.ROOT);
         var rows = eventTriggerService.received(LIMIT, filters == null ? null : filters.workflowId(),
-                        filters == null ? null : filters.flowKey()).stream()
+                        filters == null ? null : filters.flowKey(), io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).stream()
                 .filter(r -> filters == null || filters.outcome() == null || filters.outcome() == r.outcome())
                 .filter(r -> needle == null || Stream.of(r.eventType(), r.eventId(), r.eventSource(), r.receiver(),
                                 r.businessKey(), r.correlationKey(), r.flowKey(), r.destination())
@@ -86,6 +86,6 @@ public class ReceivedEvents extends FilteredAutoCrud<ReceivedEventFilters, Recei
     }
 
     private List<ReceivedEventRow> rows() {
-        return eventTriggerService.received(LIMIT, null).stream().map(ReceivedEventRow::of).toList();
+        return eventTriggerService.received(LIMIT, null, null, io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller()).stream().map(ReceivedEventRow::of).toList();
     }
 }

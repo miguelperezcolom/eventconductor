@@ -82,7 +82,9 @@ businessKeyPolicy: allowAfterFinished   # unique (default) | allowAfterFinished 
 | `terminateRunning` | running: it is cancelled (compensation runs as for any cancel), then a new run takes the key; ended: a new run takes the key |
 
 The policy is applied where every start ends — process creation — so it holds for every door: REST, sync
-invocation, event triggers, cron, the console, upstream records. A key held by **another definition's**
+invocation, event triggers, cron, the console, upstream records. It is applied to a start that goes ahead: one
+that is refused (the caller may not start the workflow, the definition is disabled or unknown) leaves the holder
+exactly as it was, `terminateRunning` included. A key held by **another definition's**
 process is never reused (409 on REST, an `ERROR` receipt for a trigger, as before). `CONTINUE_AS_NEW` always
 reuses its own key, whatever the policy.
 

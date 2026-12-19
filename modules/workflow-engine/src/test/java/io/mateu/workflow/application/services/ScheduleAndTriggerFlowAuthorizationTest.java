@@ -90,7 +90,7 @@ class ScheduleAndTriggerFlowAuthorizationTest {
         scheduleService.create(new ScheduleDraft("p", "payout", "0 0 9 * * *", null, null), HOLDER);
         assertThatThrownBy(() -> scheduleService.update("p", new ScheduleDraft("p", "report", "0 0 9 * * *", null, null), OUTSIDER))
                 .as("taking over a restricted workflow's schedule").isInstanceOf(FlowAuthorizationDeniedException.class);
-        assertThat(scheduleService.get("p").workflowId()).isEqualTo("payout");
+        assertThat(scheduleService.get("p", HOLDER).workflowId()).isEqualTo("payout");
     }
 
     @Test
@@ -114,7 +114,7 @@ class ScheduleAndTriggerFlowAuthorizationTest {
         assertThatThrownBy(() -> triggerService.update("payout", "t",
                 new TriggerDraft("t", "payout", "payments", "com.acme.*", null, null, Map.of()), OUTSIDER))
                 .isInstanceOf(FlowAuthorizationDeniedException.class);
-        assertThat(triggerService.get("payout", "t").type()).isEqualTo("*");
+        assertThat(triggerService.get("payout", "t", HOLDER).type()).isEqualTo("*");
 
         assertThat(triggerService.create(new TriggerDraft("o", "report", "reports", "*", null, null, null), OUTSIDER).triggerId())
                 .as("an open workflow is open to anyone").isEqualTo("o");
@@ -124,5 +124,36 @@ class ScheduleAndTriggerFlowAuthorizationTest {
     void offIsOff() {
         var unchecked = new ScheduleService(definitions, schedules, new InMemorySchedulePauseRepository(), started::add);
         assertThat(unchecked.create(new ScheduleDraft("p", "payout", "0 0 9 * * *", null, null), OUTSIDER).id()).isEqualTo("p");
+    }
+
+    /**
+     * What is refused to start is not shown either: a schedule or a trigger tells what its workflow is started
+     * with, so reading, listing, pausing and deleting one are judged like creating it — also for a caller nobody
+     * identified, which is what the overloads without a caller stand for.
+     */
+    @Test
+    void theSchedulesAndTriggersOfARestrictedWorkflowAreNeitherShownToNorOperatedByAnOutsider() {
+        scheduleService.create(new ScheduleDraft("p", "payout", "0 0 9 * * *", null, null), HOLDER);
+        triggerService.create(new TriggerDraft("t", "payout", "payments", "*", null, null, null), HOLDER);
+
+        assertThat(scheduleService.list(null, null, HOLDER)).anyMatch(s -> "p".equals(s.id()));
+        assertThat(scheduleService.list(null, null, OUTSIDER)).noneMatch(s -> "payout".equals(s.workflowId()));
+        assertThat(scheduleService.list(null, null)).noneMatch(s -> "payout".equals(s.workflowId()));
+        assertThatThrownBy(() -> scheduleService.get("p", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.get("p")).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.pause("p", "bob", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.resume("p", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.exportYaml("p", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> scheduleService.delete("p", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(scheduleService.get("p", HOLDER).id()).isEqualTo("p");
+
+        assertThat(triggerService.list(null, null, HOLDER)).anyMatch(t -> "t".equals(t.triggerId()));
+        assertThat(triggerService.list(null, null, OUTSIDER)).noneMatch(t -> "payout".equals(t.workflowId()));
+        assertThat(triggerService.list(null, null)).noneMatch(t -> "payout".equals(t.workflowId()));
+        assertThatThrownBy(() -> triggerService.get("payout", "t", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> triggerService.pause("payout", "t", "bob", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> triggerService.exportYaml("payout", "t", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> triggerService.delete("payout", "t", OUTSIDER)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(triggerService.get("payout", "t", HOLDER).triggerId()).isEqualTo("t");
     }
 }

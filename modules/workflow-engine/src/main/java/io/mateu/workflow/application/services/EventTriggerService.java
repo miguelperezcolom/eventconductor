@@ -154,6 +154,14 @@ public class EventTriggerService {
      * {@code events.yaml} entries; optionally one workflow's, or those matching {@code text}.
      */
     public List<TriggerView> list(String workflowId, String text) {
+        return list(workflowId, text, null);
+    }
+
+    /**
+     * {@link #list(String, String)} as {@code caller} may see it: only the triggers of the workflows they may
+     * start (namespace isolation and flow authorization — {@link ProcessAccess}).
+     */
+    public List<TriggerView> list(String workflowId, String text, io.mateu.workflow.security.AuthorizationContext caller) {
         var paused = pauses.findAll();
         var views = new ArrayList<TriggerView>();
         for (var entry : catalog()) {
@@ -161,7 +169,7 @@ public class EventTriggerService {
                 continue;
             }
             var view = view(entry, paused.get(entry.key()));
-            if (matchesText(view, text)) {
+            if (matchesText(view, text) && access().permits(view.workflowId(), caller)) {
                 views.add(view);
             }
         }
@@ -178,9 +186,19 @@ public class EventTriggerService {
         return catalog().stream().filter(e -> e.origin() == origin && e.fires()).count();
     }
 
-    /** One trigger. */
+    /** One trigger, for an unidentified caller. */
     public TriggerView get(String workflowId, String triggerId) {
-        return list(workflowId, null).stream().filter(v -> v.triggerId().equals(triggerId)).findFirst()
+        return get(workflowId, triggerId, null);
+    }
+
+    /**
+     * One trigger.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not start its workflow
+     */
+    public TriggerView get(String workflowId, String triggerId, io.mateu.workflow.security.AuthorizationContext caller) {
+        access().authorize(workflowId, caller, "read event trigger '" + triggerId + "' of workflow '" + workflowId + "'");
+        return list(workflowId, null, caller).stream().filter(v -> v.triggerId().equals(triggerId)).findFirst()
                 .orElseThrow(() -> new UnknownTriggerException(workflowId, triggerId));
     }
 
@@ -213,7 +231,7 @@ public class EventTriggerService {
         fileTriggers.save(new EventFileTrigger(EventFileTrigger.API_SOURCE, 0, workflowId, trigger));
         log.info("Event trigger '{}' created for workflow '{}' ({} on {})", id, workflowId, trigger.type(), trigger.destination());
         EventTriggerImporter.warnOfSharedBusinessKeys(catalog());
-        return get(workflowId, id);
+        return get(workflowId, id, caller);
     }
 
     /**
@@ -243,11 +261,17 @@ public class EventTriggerService {
         fileTriggers.save(new EventFileTrigger(EventFileTrigger.API_SOURCE, 0, workflowId, trigger));
         log.info("Event trigger '{}' of workflow '{}' updated ({} on {})", triggerId, workflowId, trigger.type(), trigger.destination());
         EventTriggerImporter.warnOfSharedBusinessKeys(catalog());
-        return get(workflowId, triggerId);
+        return get(workflowId, triggerId, caller);
     }
 
-    /** Deletes a trigger created here, with its pause. */
+    /** Deletes a trigger created here, with its pause, for an unidentified caller. */
     public void delete(String workflowId, String triggerId) {
+        delete(workflowId, triggerId, null);
+    }
+
+    /** Deletes a trigger created here, with its pause. The caller must be allowed to start its workflow. */
+    public void delete(String workflowId, String triggerId, io.mateu.workflow.security.AuthorizationContext caller) {
+        access().authorize(workflowId, caller, "delete event trigger '" + triggerId + "' of workflow '" + workflowId + "'");
         var entry = editableOwner(workflowId, triggerId);
         fileTriggers.deleteApiTriggers(List.of(entry.key()));
         pauses.delete(entry.key());
@@ -259,6 +283,12 @@ public class EventTriggerService {
      * file owns the trigger from the next import on.
      */
     public String exportYaml(String workflowId, String triggerId) {
+        return exportYaml(workflowId, triggerId, null);
+    }
+
+    /** {@link #exportYaml(String, String)}; the caller must be allowed to start the trigger's workflow. */
+    public String exportYaml(String workflowId, String triggerId, io.mateu.workflow.security.AuthorizationContext caller) {
+        access().authorize(workflowId, caller, "read event trigger '" + triggerId + "' of workflow '" + workflowId + "'");
         var entry = EventTriggerCatalog.owner(catalog(), workflowId, triggerId)
                 .orElseThrow(() -> new UnknownTriggerException(workflowId, triggerId));
         var trigger = entry.trigger();
@@ -310,12 +340,19 @@ public class EventTriggerService {
     }
 
     private void authorize(String workflowId, io.mateu.workflow.security.AuthorizationContext caller, String context) {
-        if (!flowAuthorizationEnabled || workflowId == null) {
+        if (workflowId == null) {
             return;
         }
         workflowDefinitionRepository.findById(workflowId).ifPresent(definition ->
-                io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase
-                        .refuseIfCallerMayNotStart(definition, caller, context));
+                access().authorizeStart(definition, caller, context));
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings, with no namespaces. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProcessAccess access;
+
+    private ProcessAccess access() {
+        return access != null ? access : ProcessAccess.of(workflowDefinitionRepository, flowAuthorizationEnabled);
     }
 
     private EventTriggerCatalog.Entry editableOwner(String workflowId, String triggerId) {
@@ -360,16 +397,26 @@ public class EventTriggerService {
 
     /** Pauses a trigger: events that arrive while it is paused start nothing, and are not replayed on resume. */
     public TriggerView pause(String workflowId, String triggerId, String by) {
-        get(workflowId, triggerId);
+        return pause(workflowId, triggerId, by, null);
+    }
+
+    /** {@link #pause(String, String, String)}; the caller must be allowed to start the trigger's workflow. */
+    public TriggerView pause(String workflowId, String triggerId, String by, io.mateu.workflow.security.AuthorizationContext caller) {
+        get(workflowId, triggerId, caller);
         pauses.save(new TriggerPause(TriggerPause.keyOf(workflowId, triggerId), EngineClock.instant(), by));
-        return get(workflowId, triggerId);
+        return get(workflowId, triggerId, caller);
     }
 
     /** Resumes a paused trigger. */
     public TriggerView resume(String workflowId, String triggerId) {
-        get(workflowId, triggerId);
+        return resume(workflowId, triggerId, null);
+    }
+
+    /** {@link #resume(String, String)}; the caller must be allowed to start the trigger's workflow. */
+    public TriggerView resume(String workflowId, String triggerId, io.mateu.workflow.security.AuthorizationContext caller) {
+        get(workflowId, triggerId, caller);
         pauses.delete(TriggerPause.keyOf(workflowId, triggerId));
-        return get(workflowId, triggerId);
+        return get(workflowId, triggerId, caller);
     }
 
     /** The most recent receipts first: what each received event did. */
@@ -379,10 +426,19 @@ public class EventTriggerService {
 
     /** {@link #received(int, String)}, only the receipts of one flow-control key when {@code flowKey} is not blank. */
     public List<EventReceipt> received(int limit, String workflowId, String flowKey) {
+        return received(limit, workflowId, flowKey, null);
+    }
+
+    /**
+     * {@link #received(int, String, String)} as {@code caller} may see it: a receipt that names a workflow (the
+     * one the event started, or whose wait took it) only when the caller may read that workflow's processes.
+     */
+    public List<EventReceipt> received(int limit, String workflowId, String flowKey, io.mateu.workflow.security.AuthorizationContext caller) {
         var max = limit <= 0 ? 100 : Math.min(limit, 1000);
         var workflow = workflowId == null || workflowId.isBlank() ? null : workflowId;
-        return flowKey == null || flowKey.isBlank() ? receipts.recent(max, workflow)
+        var found = flowKey == null || flowKey.isBlank() ? receipts.recent(max, workflow)
                 : receipts.recentOfFlowKey(max, workflow, flowKey);
+        return access().visible(found, EventReceipt::workflowId, caller);
     }
 
     /**

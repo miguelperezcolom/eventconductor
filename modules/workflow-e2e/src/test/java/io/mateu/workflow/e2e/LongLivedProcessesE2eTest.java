@@ -17,6 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LongLivedProcessesE2eTest extends AbstractE2eTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    io.mateu.workflow.application.usecases.lifecycle.DisableWorkflowDefinitionUseCase disableWorkflowDefinition;
+    @org.springframework.beans.factory.annotation.Autowired
+    io.mateu.workflow.application.usecases.lifecycle.EnableWorkflowDefinitionUseCase enableWorkflowDefinition;
+
     static String value(List<Variable> variables, String name, String otherwise) {
         return variables.stream().filter(v -> name.equals(v.name())).map(Variable::value).findFirst().orElse(otherwise);
     }
@@ -116,6 +121,27 @@ class LongLivedProcessesE2eTest extends AbstractE2eTest {
         assertThat(runs.get(0).getStatus()).isEqualTo(ProcessStatus.CANCELLED);
         assertThat(runs.get(1).getStatus()).isEqualTo(ProcessStatus.RUNNING);
         assertThat(process("bkt-1").getId()).isEqualTo(runs.get(1).getId());
+    }
+
+    /** A start that is refused changes nothing: the run holding the key is only cancelled for a run that starts. */
+    @Test
+    void aStartRefusedBecauseTheDefinitionIsDisabledLeavesTheRunningHolderAlone() {
+        worker.on("bkt-work", TestWorker.deferForever());
+        var first = createProcess("bk-terminate", "bkt-off");
+        disableWorkflowDefinition.handle("bk-terminate");
+        try {
+            try {
+                createProcess("bk-terminate", "bkt-off");
+            } catch (RuntimeException refused) {
+                // refused or dropped, as the door decides: either way nothing started
+            }
+            var runs = processRepository.findAllByBusinessKey("bkt-off");
+            assertThat(runs).hasSize(1);
+            assertThat(runs.get(0).getId()).isEqualTo(first.getId());
+            assertThat(runs.get(0).getStatus()).isEqualTo(ProcessStatus.RUNNING);
+        } finally {
+            enableWorkflowDefinition.handle("bk-terminate");
+        }
     }
 
     @Test

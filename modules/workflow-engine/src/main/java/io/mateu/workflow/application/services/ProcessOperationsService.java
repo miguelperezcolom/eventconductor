@@ -231,7 +231,7 @@ public class ProcessOperationsService {
 
         var definition = workflowDefinitionRepository.findById(definitionId)
                 .orElseThrow(() -> new UnknownWorkflowDefinitionException(definitionId));
-        if (namespaceAccess != null) namespaceAccess.refuseIfHidden(definitionId, caller, "start workflow '" + definitionId + "'");
+        access().namespaces().refuseIfHidden(definitionId, caller, "start workflow '" + definitionId + "'");
         if (key != null) {
             var existing = processRepository.findByBusinessKey(key);
             // The existing run answers (200) unless the definition's businessKeyPolicy lets a new run take the
@@ -360,8 +360,7 @@ public class ProcessOperationsService {
 
     /** The filter narrowed to the definitions the caller sees, and to {@code namespace} when one is asked for. */
     public ProcessListingFilter narrowed(ProcessListingFilter filter, AuthorizationContext caller, String namespace) {
-        if (namespaceAccess == null) return filter;
-        var ids = namespaceAccess.narrow(filter.workflowDefinitionIds(), caller, namespace);
+        var ids = access().namespaces().narrow(filter.workflowDefinitionIds(), caller, namespace);
         if (ids == filter.workflowDefinitionIds()) return filter;
         return new ProcessListingFilter(filter.searchText(), filter.onlyErrors(), filter.workflowDefinitionId(),
                 filter.status(), filter.createdFrom(), filter.createdTo(), filter.businessKey(), ids,
@@ -757,35 +756,23 @@ public class ProcessOperationsService {
     }
 
     /**
-     * The definition's flow-authorization gate, applied to an existing process of it. Off unless
-     * {@code workflow.security.flow-authorization.enabled}; a definition that is gone requires nothing.
+     * The gate of every read of and command on a process of {@code definitionId}: its namespace and the
+     * definition's flow authorization — {@link ProcessAccess}, the rule every door of the engine shares.
      */
     private void authorize(String definitionId, AuthorizationContext caller, String what) {
-        if (namespaceAccess != null && definitionId != null) {
-            namespaceAccess.refuseIfHidden(definitionId, caller, what);
+        access().authorize(definitionId, caller, what);
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProcessAccess access;
+
+    public ProcessAccess access() {
+        if (access == null) {
+            access = ProcessAccess.of(namespaceAccess == null ? NamespaceAccess.disabled() : namespaceAccess,
+                    workflowDefinitionRepository, flowAuthorizationEnabled);
         }
-        if (!flowAuthorizationEnabled || definitionId == null) {
-            return;
-        }
-        var definition = workflowDefinitionRepository.findById(definitionId).orElse(null);
-        // A child of a PROCESS step's inline body runs `<workflow>.<step>`, which no repository holds:
-        // it is judged by the workflow it is written in, whose requirements it inherits.
-        var owner = definitionId;
-        while (definition == null && owner.contains(io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.SEPARATOR)) {
-            owner = owner.substring(0, owner.lastIndexOf(io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.SEPARATOR));
-            definition = workflowDefinitionRepository.findById(owner).orElse(null);
-        }
-        if (definition == null) {
-            return;
-        }
-        var decision = FlowAuthorizationService.authorize(caller, definition.requiredScopes(), definition.requiredRoles());
-        if (!decision.allowed()) {
-            log.warn("Refused to {} (workflow '{}'): caller '{}' is missing scopes {} and roles {}", what,
-                    definitionId, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-            throw FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-        }
+        return access;
     }
 
     // ── Refusals ─────────────────────────────────────────────────────────────────────────────────

@@ -124,7 +124,7 @@ public class IncidentRestController {
                              @Parameter(description = "Only this definition's.") @RequestParam(value = "definitionId", required = false) String definitionId) {
         verify(apiKey);
         InputLimits.checkIdentifier(definitionId, "definitionId");
-        var found = incidents.incidents(definitionId);
+        var found = incidents.incidents(definitionId, caller());
         return new IncidentList(found.groups().stream().map(IncidentView::of).toList(), found.scanned(), found.truncated());
     }
 
@@ -141,7 +141,7 @@ public class IncidentRestController {
         if (limit < 1 || limit > MAX_MEMBERS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "limit must be between 1 and " + MAX_MEMBERS + ".");
         }
-        var members = incidents.members(key, limit);
+        var members = incidents.members(key, limit, caller());
         if (members.isEmpty()) {
             throw new IncidentNotFoundException(key);
         }

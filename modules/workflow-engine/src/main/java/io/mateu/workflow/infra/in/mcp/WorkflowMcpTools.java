@@ -15,10 +15,6 @@ import io.mateu.workflow.application.usecases.process.resume.ResumeProcessComman
 import io.mateu.workflow.application.usecases.process.resume.ResumeProcessUseCase;
 import io.mateu.workflow.application.usecases.process.retry.RetryProcessCommand;
 import io.mateu.workflow.application.out.UpstreamEventPublisher;
-import io.mateu.workflow.dtos.events.integration.PauseProcessRequested;
-import io.mateu.workflow.dtos.events.integration.ResumeProcessRequested;
-import io.mateu.workflow.dtos.events.integration.RestartProcessRequested;
-import io.mateu.workflow.dtos.events.integration.RetryProcessRequested;
 import io.mateu.workflow.application.usecases.process.retry.RetryProcessUseCase;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.input.InputLimits;
@@ -157,6 +153,45 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         return resolver == null ? null : resolver.current();
     }
 
+    /**
+     * The door every tool that reads or commands a process goes through — the one the REST API uses — so that a
+     * tool applies the same namespace isolation and flow authorization, for the caller of this MCP session.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    io.mateu.workflow.application.services.ProcessOperationsService operations;
+
+    private io.mateu.workflow.application.services.ProcessOperationsService operations() {
+        if (operations == null) {
+            throw new IllegalStateException("The process operations are not available: no tool can be authorized.");
+        }
+        return operations;
+    }
+
+    /**
+     * The process, for a caller who may read it: one in a namespace the caller is not granted is not found (as
+     * it is missing from the listings), and one whose definition requires a role the caller lacks is refused.
+     */
+    private Process readable(String processId) {
+        Process process = processRepository.findById(processId)
+                .filter(p -> inNamespace(p.getWorkflowDefinitionId(), null))
+                .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
+        operations().authorizeRead(process, caller());
+        return process;
+    }
+
+    /** A command asked of {@link #operations}: what it answers, or the refusal as a sentence the agent can relay. */
+    private String requested(String what, String processId, java.util.function.BiConsumer<String, io.mateu.workflow.security.AuthorizationContext> command) {
+        try {
+            command.accept(processId, caller());
+        } catch (io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException
+                 | io.mateu.workflow.application.services.ProcessOperationsService.ProcessStateConflictException
+                 | io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
+            return "Refused: " + refused.getMessage();
+        }
+        return what + " requested for process " + processId
+                + ". It is carried out by the node that owns the process, so query the process to see the outcome.";
+    }
+
     /** Whether a process of this definition passes the caller's namespaces and the asked-for one. */
     private boolean inNamespace(String definitionId, String namespace) {
         var access = namespaces == null ? null : namespaces.getIfAvailable();
@@ -267,9 +302,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Get full details of a workflow process including variables and step executions")
     public ProcessDetail getProcessDetails(String processId) {
         log.info("Getting process " + processId);
-        Process process = processRepository.findById(processId)
-                .filter(p -> inNamespace(p.getWorkflowDefinitionId(), null))
-                .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
+        Process process = readable(processId);
         var steps = stepExecutionRepository.findByProcess(process).stream()
                 .map(s -> new StepSummary(
                         s.getId(), s.getStepId(), s.getStatus().name(),
@@ -293,6 +326,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     public ProcessDetail findProcessByBusinessKey(String businessKey) {
         log.info("Finding process by business key " + businessKey);
         Process process = processRepository.findByBusinessKey(businessKey)
+                .filter(p -> inNamespace(p.getWorkflowDefinitionId(), null))
                 .orElseThrow(() -> new IllegalArgumentException("No process found for business key: " + businessKey));
         return getProcessDetails(process.getId());
     }
@@ -301,6 +335,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             + " (linked by continuedFrom/continuedAs) or the runs a businessKeyPolicy let reuse the key.")
     public List<ProcessDetail> listRunsOfBusinessKey(String businessKey) {
         return processRepository.findAllByBusinessKey(businessKey).stream()
+                .filter(run -> inNamespace(run.getWorkflowDefinitionId(), null))
                 .map(run -> getProcessDetails(run.getId()))
                 .toList();
     }
@@ -320,7 +355,9 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         var rows = (workflowDefinitionId == null || workflowDefinitionId.isBlank())
                 ? processIndexQueryService.findInFlight()
                 : processIndexQueryService.findInFlightByDefinition(workflowDefinitionId);
-        return rows.stream().map(WorkflowMcpTools::toIndexEntry).toList();
+        // As the listing: only the namespaces the caller is granted.
+        return rows.stream().filter(row -> inNamespace(row.workflowDefinitionId(), null))
+                .map(WorkflowMcpTools::toIndexEntry).toList();
     }
 
     @Tool(description = "Count processes by status across the whole fleet from the CQRS read model —"
@@ -328,7 +365,17 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             + " unless the read model is enabled (workflow.projection.enabled).")
     public Map<String, Long> countProcessesByStatus() {
         log.info("Counting processes by status from the read model");
-        return processIndexQueryService.countByStatus();
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access == null || access.policy().visibleNamespaces(caller()).isEmpty()) {
+            return processIndexQueryService.countByStatus();
+        }
+        // A caller granted only some namespaces counts only what it may list: the fleet's totals would say how
+        // many processes everybody else has.
+        var counts = new java.util.TreeMap<String, Long>();
+        processIndexQueryService.findByStatuses(List.of(io.mateu.workflow.domain.aggregates.ProcessStatus.values())).stream()
+                .filter(row -> inNamespace(row.workflowDefinitionId(), null))
+                .forEach(row -> counts.merge(row.status(), 1L, Long::sum));
+        return counts;
     }
 
     private static ProcessIndexEntry toIndexEntry(io.mateu.workflow.application.readmodel.ProcessIndexRow row) {
@@ -353,8 +400,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             + " reports usage): total input/output tokens and cost per currency, the breakdown per model, and one"
             + " record per step attempt and model. Usage that could not be priced counts in the tokens only.")
     public io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage getProcessAiUsage(String processId) {
-        processRepository.findById(processId)
-                .orElseThrow(() -> new IllegalArgumentException("Process not found: " + processId));
+        readable(processId);
         if (aiUsageService == null) {
             return new io.mateu.workflow.application.aiusage.AiUsageService.ProcessAiUsage(processId,
                     io.mateu.workflow.application.aiusage.AiUsageService.Totals.of(List.of()), List.of(), List.of());
@@ -371,13 +417,18 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         }
         int days = lastDays == null ? 30 : lastDays;
         var from = days <= 0 ? null : io.mateu.workflow.time.EngineClock.now().minusDays(days);
+        var caller = caller();
+        // As GET /ai-usage/summary: without the definitions whose processes the caller may not read.
         return aiUsageService.summary(workflowDefinitionId == null || workflowDefinitionId.isBlank()
-                ? null : workflowDefinitionId, from, null);
+                        ? null : workflowDefinitionId, from, null).stream()
+                .filter(row -> operations().mayRead(row.workflowDefinitionId(), caller))
+                .toList();
     }
 
     @Tool(description = "Get log messages for a workflow process")
     public List<LogEntry> getProcessLogs(String processId) {
         log.info("Getting logs for process " + processId);
+        readable(processId);
         // By process: the log table holds every process's lines, and reading all of it to keep one
         // process's is a full scan per call.
         return logMessageRepository.findByProcessId(processId).stream()
@@ -395,9 +446,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             + " that was down, a downstream service that has since recovered.")
     public String retryProcess(String processId) {
         log.info("Retrying process " + processId);
-        commandDispatcher.dispatch(new RetryProcessRequested(processId));
-        return "Retry requested for process " + processId
-                + ". It is carried out by the node that owns the process, so query the process to see the outcome.";
+        return requested("Retry", processId, operations()::retry);
     }
 
     @Tool(description = "Run a stopped workflow process again from the beginning: every step goes"
@@ -408,30 +457,29 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
             + " re-running successful steps would repeat work that has already had an effect.")
     public String restartProcess(String processId) {
         log.info("Restarting process " + processId + " from the beginning");
-        commandDispatcher.dispatch(new RestartProcessRequested(processId));
-        return "Restart requested for process " + processId
-                + ". It is carried out by the node that owns the process, so query the process to see the outcome.";
+        return requested("Restart", processId, operations()::restart);
     }
 
     @Tool(description = "Pause a PENDING or RUNNING workflow process: no new steps start and timer/timeout clocks freeze until it is resumed. In-flight work is not cancelled — worker reports and messages are still accepted, only successors are held.")
     public String pauseProcess(String processId) {
         log.info("Pausing process " + processId);
-        commandDispatcher.dispatch(new PauseProcessRequested(processId));
-        return "Pause requested for process " + processId
-                + ". It is carried out by the node that owns the process, so query the process to see the outcome.";
+        return requested("Pause", processId, operations()::pause);
     }
 
     @Tool(description = "Resume a PAUSED workflow process: timer/timeout clocks are shifted forward by the pause duration and the flow moves on.")
     public String resumeProcess(String processId) {
         log.info("Resuming process " + processId);
-        commandDispatcher.dispatch(new ResumeProcessRequested(processId));
-        return "Resume requested for process " + processId
-                + ". It is carried out by the node that owns the process, so query the process to see the outcome.";
+        return requested("Resume", processId, operations()::resume);
     }
 
     @Tool(description = "Pause a workflow definition: pauses all its PENDING/RUNNING processes, and new instances (cron included) are still created but born PAUSED until the definition is resumed.")
     public String pauseWorkflow(String workflowDefinitionId) {
         log.info("Pausing workflow definition " + workflowDefinitionId);
+        try {
+            operations().access().authorize(workflowDefinitionId, caller(), "pause workflow '" + workflowDefinitionId + "'");
+        } catch (io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
+            return "Refused: " + refused.getMessage();
+        }
         pauseWorkflowUseCase.handle(workflowDefinitionId);
         return "Pause triggered for workflow definition " + workflowDefinitionId;
     }
@@ -439,6 +487,11 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Resume a paused workflow definition: clears the pause flag and resumes all its PAUSED processes (including the ones born paused).")
     public String resumeWorkflow(String workflowDefinitionId) {
         log.info("Resuming workflow definition " + workflowDefinitionId);
+        try {
+            operations().access().authorize(workflowDefinitionId, caller(), "resume workflow '" + workflowDefinitionId + "'");
+        } catch (io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
+            return "Refused: " + refused.getMessage();
+        }
         resumeWorkflowUseCase.handle(workflowDefinitionId);
         return "Resume triggered for workflow definition " + workflowDefinitionId;
     }
@@ -456,7 +509,11 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         InputLimits.checkIdentifier(messageName, "messageName");
         InputLimits.checkIdentifier(correlationKey, "correlationKey");
         InputLimits.checkVariables(messageVariables, "message '" + messageName + "'");
-        messageDispatcher.dispatch(new MessageReceived(messageName, correlationKey, messageVariables));
+        // Under namespace isolation the message goes as its sender: it completes only waits of processes in a
+        // namespace the caller is granted (see MessageReceived#sender).
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        messageDispatcher.dispatch(new MessageReceived(messageName, correlationKey, messageVariables)
+                .withSender(access == null ? null : access.senderOf(caller())));
         return "Message '" + messageName + "' sent with correlation key '" + correlationKey + "'";
     }
 
@@ -481,11 +538,11 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
         log.info("Getting analytics for " + workflowDefinitionIdOrName + " over last " + lastDays + " days");
         var window = window(lastDays);
         if (workflowDefinitionIdOrName == null || workflowDefinitionIdOrName.isBlank()) {
-            return processAnalyticsService.analyzeAll(window).stream()
+            return processAnalyticsService.analyzeAll(window, caller()).stream()
                     .map(analytics -> toWorkflowAnalytics(analytics, windowDays(lastDays)))
                     .toList();
         }
-        return processAnalyticsService.analyze(workflowDefinitionIdOrName, window)
+        return processAnalyticsService.analyze(workflowDefinitionIdOrName, window, caller())
                 .map(analytics -> List.of(toWorkflowAnalytics(analytics, windowDays(lastDays))))
                 .orElseThrow(() -> new IllegalArgumentException(
                         "No workflow definition found for: " + workflowDefinitionIdOrName));
@@ -494,7 +551,7 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Find where processes of a workflow definition (by id or name) get stuck: the slowest step (bottleneck by average duration), steps with instances currently waiting or running, and steps with failures. lastDays defaults to 30; pass 0 for all time.")
     public BottleneckReport findBottleneck(String workflowDefinitionIdOrName, Integer lastDays) {
         log.info("Finding bottleneck for " + workflowDefinitionIdOrName + " over last " + lastDays + " days");
-        var analytics = processAnalyticsService.analyze(workflowDefinitionIdOrName, window(lastDays))
+        var analytics = processAnalyticsService.analyze(workflowDefinitionIdOrName, window(lastDays), caller())
                 .orElseThrow(() -> new IllegalArgumentException(
                         "No workflow definition found for: " + workflowDefinitionIdOrName));
         var steps = analytics.steps().stream().map(WorkflowMcpTools::toStepStats).toList();
@@ -558,6 +615,12 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Import workflow definitions from configured Git repositories. Scans each repository for JSON files that represent workflow definitions and upserts them into the system.")
     public String importWorkflowDefinitionsFromGit() {
         log.info("Importing workflow definitions from Git repositories");
+        // An import replaces definitions of every namespace: under isolation it is for a caller granted them all.
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null && access.policy().visibleNamespaces(caller()).isPresent()) {
+            return "Refused: importing definitions changes every namespace; it needs the grant '"
+                    + io.mateu.workflow.security.NamespacePolicy.ALL + "'.";
+        }
         var result = importWorkflowDefinitionsFromGitUseCase.handle();
         var sb = new StringBuilder();
         if (!result.imported().isEmpty()) {

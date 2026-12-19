@@ -112,6 +112,9 @@ public class SyncInvocationService {
     public Started start(StartRequest request) {
         var definition = workflowDefinitionRepository.findById(request.workflowDefinitionId())
                 .orElseThrow(() -> new UnknownWorkflowDefinitionException(request.workflowDefinitionId()));
+        // Before anything is looked up or created: a retry with a known key answers with the first call's reply,
+        // so it is a read of that process as much as a start.
+        access().authorizeStart(definition, request.caller(), "invoke workflow '" + definition.id() + "'");
         if (!definition.isSyncInvocable()) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.NOT_SYNC_INVOCABLE,
                     "Workflow '" + definition.id() + "' cannot be invoked synchronously"
@@ -183,12 +186,36 @@ public class SyncInvocationService {
                         .orElseGet(() -> view(invocation)));
     }
 
-    public Optional<Invocation> find(String invocationId) {
-        return invocationRepository.findById(invocationId);
+    /**
+     * The invocation with this id, for a caller who may read its process (the reply is the process's): the
+     * definition's namespace and flow authorization, as for the process itself.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not read it
+     */
+    public Optional<Invocation> find(String invocationId, AuthorizationContext caller) {
+        var invocation = invocationRepository.findById(invocationId);
+        invocation.ifPresent(found -> access().authorize(found.workflowDefinitionId(), caller,
+                "read invocation '" + invocationId + "'"));
+        return invocation;
     }
 
-    public Optional<Invocation> findByKey(String workflowDefinitionId, String idempotencyKey) {
+    /**
+     * The invocation a definition's idempotency key names, for a caller who may read the definition's processes.
+     * Judged before the look-up, so a key that exists and one that does not are refused alike.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not read it
+     */
+    public Optional<Invocation> findByKey(String workflowDefinitionId, String idempotencyKey, AuthorizationContext caller) {
+        access().authorize(workflowDefinitionId, caller, "read the invocations of workflow '" + workflowDefinitionId + "'");
         return invocationRepository.findByKey(workflowDefinitionId, idempotencyKey);
+    }
+
+    /** Who may invoke and read what ({@link io.mateu.workflow.application.services.ProcessAccess}); absent in hand-built instances (tests): everyone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.ProcessAccess access;
+
+    private io.mateu.workflow.application.services.ProcessAccess access() {
+        return access != null ? access : io.mateu.workflow.application.services.ProcessAccess.open();
     }
 
     /** One look at a streamed invocation: what happened since the last look, and where it stands. */

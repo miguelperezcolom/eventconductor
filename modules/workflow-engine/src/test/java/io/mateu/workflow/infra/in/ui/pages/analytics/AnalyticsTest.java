@@ -41,7 +41,7 @@ class AnalyticsTest {
     }
 
     private Analytics page(DefinitionAnalytics... definitions) {
-        when(analyticsService.analyzeAll(any())).thenReturn(List.of(definitions));
+        when(analyticsService.analyzeAll(any(), any())).thenReturn(List.of(definitions));
         var page = new Analytics(analyticsService);
         page.onHydrated(null);
         return page;

@@ -56,7 +56,8 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | T | SQL injection through keys and variables | Values are bound parameters, adversarial tests (TESTING.md §4, §8) | — |
 | R | An operator denies a manual operation (set variables, complete a step, rerun, retry, migrate) | `OperatorAudit` writes who, when, what changed and the mandatory reason into the process log; reveals of sensitive values are audited | Audit rows live in the same database an admin can edit |
 | I | Sensitive variables leak through storage, Kafka, logs or the UI | `sensitiveVariables` sealed with AES-256-GCM end to end, masked in the console, REST and MCP, scrubbed from logs; reveal needs a role and a reason | Variables not declared sensitive are stored in clear |
-| I | A process or task of another team is visible | Namespace isolation (`namespace:<name>` roles or scopes), flow authorization on start and on tasks | Both are opt-in |
+| I | A process or task of another team is visible | Namespace isolation (`namespace:<name>` roles or scopes), flow authorization on start and on tasks; both decided by one component (`ProcessAccess`) that every door asks — processes, synchronous invocations, updates, schedules, triggers, incidents, batches, analytics, on writes and on reads | Both are opt-in. Process *listings* are narrowed by namespace, not by `requiredRoles` |
+| E | A caller completes a wait, or cancels the run holding a business key, in a process it may not operate | Under isolation a message is delivered only to waits in a namespace its sender is granted; a start is authorized before `terminateRunning` touches the holder; a creation record's `parentStepExecutionId` exempts from `requiredRoles` only when it is the PROCESS step of a live parent | A message is not judged against `requiredRoles`; with isolation off anyone who may post a message completes any wait; events published to a destination are not judged per namespace |
 | D | Oversized or deeply nested bodies exhaust memory | `InputLimits`, `workflow.rest.max-body-bytes`, PROCESS nesting cap | No request rate limiting in the engine: put it at the gateway |
 | E | A definition reaches a secret or host it should not | `${secret:}` only from `workflow.http.secrets`; credentials bound to hosts (2.28); internal addresses refused for absolute URLs (`HTTP_FORBIDDEN_HOST`) | Whoever may deploy definitions may still call any public host without credentials |
 
@@ -84,7 +85,7 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | | Threat | Mitigation | Open |
 |---|---|---|---|
 | S | An anonymous MCP client | Same rule as the consoles; MCP is opt-in (dependency plus a `ToolCallbackProvider`) | — |
-| I | Tools leak data across namespaces or sensitive values | Tools apply namespace visibility and masking | — |
+| I | Tools leak data across namespaces or sensitive values | Tools that read or command a process go through the same authorized operations as REST, for the caller of the MCP session: namespace isolation, flow authorization and masking | — |
 | E | Prompt injection through process data drives an AI client to call destructive tools | The engine authorizes every tool call as the caller | The client's tool-approval policy decides what runs: keep destructive tools behind approval |
 
 ### Connectors, credentials, HTTP, LLM and agents

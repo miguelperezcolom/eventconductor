@@ -77,6 +77,48 @@ namespace by `namespace:*`. It sees:
 The engine's own work (timers, schedules, triggers, the outbox) runs as the system caller and sees everything. A
 task admin (`forms.tasks.admin-roles`) is an admin *within* the namespaces it is granted: isolation applies to it too.
 
+### Every door, not only the process API
+
+The rule is one, and every way in asks it — REST, the MCP tools and the admin console alike:
+
+| What | Outside the caller's namespaces |
+|---|---|
+| Processes: read, logs, steps, variables, AI usage, start, cancel, retry, restart, pause, resume, migrate, set variables | refused (`403`); missing from listings. An MCP read answers *Process not found* |
+| Synchronous invocations: `POST …/invocations`, and reading one by id or by `Idempotency-Key` | refused (`403`): an invocation carries its reply |
+| Process updates, by id or business key, and update-with-start | refused (`403`) |
+| Schedules and event triggers: create, edit, pause, resume, run now, delete, read, export | refused (`403`); missing from listings, and so are the received events they produced |
+| Incidents | the groups, their members and their sample errors only count what the caller may read; retrying a group is refused |
+| Batch operations | a batch only matches — and counts — processes of the caller's namespaces; another caller's batch is `404` unless they may operate on the definition it is over |
+| Analytics and AI-usage summaries | only the definitions the caller may read |
+| Messages (`POST /workflow/api/messages`, the `sendMessage` tool) | accepted, but the message completes only waits of processes in a namespace its **sender** is granted (see below) |
+| Deploying or archiving a definition over the API | refused unless the caller is granted the namespace the definition is in *and* the one it declares; the `importWorkflowDefinitionsFromGit` tool needs `namespace:*` |
+| Running a workflow's tests from the IDE | refused (`403`) |
+
+A call that carries no caller the engine can identify — the API key alone, with no `CallerResolver` — holds no
+grant: with isolation on it reaches the global definitions and nothing else. The deployment API is the
+exception: a deployment key (`workflow.deployment.api-keys`) is a credential for publishing definitions, not
+somebody with grants, and publishes to any namespace — as does `workflow.deployment.allow-unidentified`.
+
+### Messages
+
+A message is addressed by name and correlation key, not to a process, so it cannot be refused outright: the same
+message may be for a wait the sender may reach and for one it may not. With isolation on, the door that takes a
+message in records who sent it, and correlation delivers it only to waits of processes in a namespace that sender
+is granted — the others stay waiting, exactly as if the message had matched nothing (messages are not buffered).
+A webhook that authenticates with the API key alone is a sender with no grant: it completes waits of global
+definitions only, so either give the integration an identity that is granted the namespace (a token your
+`CallerResolver` reads) or leave the definitions it talks to global. With isolation off nobody is judged: a
+message completes whatever waits for it.
+
+Events are different, and are **not** judged per namespace: an event published to a destination
+(`POST /workflow/api/events/{destination}`, a Kafka topic, a file drop) is a fact on a bus, and the triggers and
+waits that react to it were set up by someone who was allowed to. Who may publish to a destination is decided by
+the API's credentials and by [message authenticity](/guides/security-defaults/), not by namespaces — do not route
+one team's private signal through a destination another team can publish to.
+
+What a namespace does **not** decide is what the definition's `requiredScopes`/`requiredRoles` do: a message is
+judged by namespace only, since a wait is the definition's own way of taking input from outside.
+
 Isolation is in addition to a definition's `requiredScopes`/`requiredRoles`, not instead of them: a caller needs both
 the namespace and every role the definition requires.
 

@@ -69,7 +69,7 @@ public class Schedules extends Crud<Object, ScheduleForm, ScheduleForm, Schedule
     @Override
     public ListingData<ScheduleListRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         var filters = searchRequest.filters() instanceof ScheduleFilters f ? f : null;
-        var all = scheduleService.list(filters == null ? null : filters.workflowId(), searchRequest.searchText()).stream()
+        var all = scheduleService.list(filters == null ? null : filters.workflowId(), searchRequest.searchText(), callerContext()).stream()
                 .filter(v -> filters == null || filters.origin() == null || filters.origin().name().equals(v.origin()))
                 .filter(v -> filters == null || filters.state() == null || filters.state() == v.state())
                 .map(ScheduleListRow::of)
@@ -101,7 +101,7 @@ public class Schedules extends Crud<Object, ScheduleForm, ScheduleForm, Schedule
     /** Only a schedule created here is edited here; the detail hides Edit for the others. */
     @Override
     public ScheduleForm edit(String id, HttpRequest httpRequest) {
-        return ScheduleForm.of(scheduleService.get(id));
+        return ScheduleForm.of(scheduleService.get(id, callerContext()));
     }
 
     @Override
@@ -148,14 +148,14 @@ public class Schedules extends Crud<Object, ScheduleForm, ScheduleForm, Schedule
     @Label("Pause")
     public void pauseSelected(List<ScheduleListRow> selectedRows) {
         var by = caller();
-        selectedRows.forEach(row -> scheduleService.pause(row.id(), by));
+        selectedRows.forEach(row -> scheduleService.pause(row.id(), by, callerContext()));
     }
 
     /** Resumes the selected schedules; occurrences missed while paused are not replayed. */
     @ListToolbarButton(rowsSelectedRequired = true)
     @Label("Resume")
     public void resumeSelected(List<ScheduleListRow> selectedRows) {
-        selectedRows.forEach(row -> scheduleService.resume(row.id()));
+        selectedRows.forEach(row -> scheduleService.resume(row.id(), callerContext()));
     }
 
     /** The caller as resolved at this request, for the flow-authorization check. */

@@ -114,18 +114,16 @@ public class CreateProcessUseCase {
                 return;
             }
         }
-        // A key held by a run that may hand it over (businessKeyPolicy, CONTINUE_AS_NEW) is released here, before
-        // the new run is created: the key stays UNIQUE in the store, held by one run at a time.
+        // A key held by a run that may hand it over (businessKeyPolicy, CONTINUE_AS_NEW) is only looked at here:
+        // the holder is cancelled and its key released further down, once nothing can refuse this creation any
+        // more — a start that is refused must leave the run that holds the key exactly as it was.
+        Process keyHolder = null;
         if (command.businessKey() != null && !command.businessKey().isBlank()) {
-            var holder = processRepository.findByBusinessKey(command.businessKey()).orElse(null);
-            if (holder != null) {
-                var reusable = reusableKeyHolder(command, holder);
-                if (reusable == null) {
-                    log.warn("Process with business key '{}' already exists, ignoring duplicate creation request",
-                            command.businessKey());
-                    return;
-                }
-                processRepository.releaseBusinessKey(reusable);
+            keyHolder = processRepository.findByBusinessKey(command.businessKey()).orElse(null);
+            if (keyHolder != null && !mayTakeKeyFrom(command, keyHolder)) {
+                log.warn("Process with business key '{}' already exists, ignoring duplicate creation request",
+                        command.businessKey());
+                return;
             }
         }
 
@@ -174,6 +172,11 @@ public class CreateProcessUseCase {
         // the UI, an upstream record, an MCP call, the cron scheduler — and a rule enforced in four
         // places is a rule that holds in three of them after the fifth door is added.
         refuseIfCallerMayNotStart(workflowDefinition, command);
+        // Nothing refuses past this point: the key passes to the new run, which is created next. The key stays
+        // UNIQUE in the store, held by one run at a time.
+        if (keyHolder != null) {
+            takeKeyFrom(command, keyHolder);
+        }
         AtomicInteger position = new AtomicInteger(1);
         var stepExecutions = workflowDefinition.steps().stream()
                 .map(step -> StepExecution.create(workflowDefinition.runtimeStep(step), command.processId(), position.getAndIncrement())).toList();
@@ -261,46 +264,53 @@ public class CreateProcessUseCase {
     }
 
     /**
-     * Whether {@code holder}'s business key may be reused by this creation, and so which run the new one
-     * takes it over from (null: it may not — the creation collapses into the holder, as it always did).
+     * Whether {@code holder}'s business key may be reused by this creation (false: it may not — the creation
+     * collapses into the holder, as it always did). Decides only; {@link #takeKeyFrom} acts.
      *
      * <ul>
      *   <li>A CONTINUE_AS_NEW continues its own run: always reused.</li>
      *   <li>A key held by another definition's process is never reused.</li>
-     *   <li>Otherwise the definition's {@code businessKeyPolicy} decides (see {@link BusinessKeyPolicy});
-     *       {@code terminateRunning} cancels a running holder first, here, before the new run is created.</li>
+     *   <li>Otherwise the definition's {@code businessKeyPolicy} decides (see {@link BusinessKeyPolicy}).</li>
      * </ul>
      */
-    private String reusableKeyHolder(CreateProcessCommand command, Process holder) {
+    private boolean mayTakeKeyFrom(CreateProcessCommand command, Process holder) {
         if (command.continuedFromProcessId() != null) {
-            return holder.getId().equals(command.continuedFromProcessId()) ? holder.getId() : null;
+            return holder.getId().equals(command.continuedFromProcessId());
         }
         if (!java.util.Objects.equals(holder.getWorkflowDefinitionId(), command.workflowDefinitionId())) {
-            return null;
+            return false;
         }
-        var definition = command.definition() != null ? command.definition()
-                : workflowDefinitionRepository.findById(command.workflowDefinitionId()).orElse(null);
-        if (definition == null) {
-            return null;
-        }
-        var policy = definition.keyPolicy();
-        switch (policy.decide(holder.getStatus())) {
-            case KEEP:
-                return null;
-            case TERMINATE_AND_REUSE:
+        var definition = keyPolicyDefinition(command);
+        return definition != null
+                && definition.keyPolicy().decide(holder.getStatus()) != BusinessKeyPolicy.Decision.KEEP;
+    }
+
+    /**
+     * Hands {@code holder}'s business key over to the run about to be created: {@code terminateRunning} cancels
+     * a running holder first. Called only after every check that can refuse the creation has passed.
+     */
+    private void takeKeyFrom(CreateProcessCommand command, Process holder) {
+        var definition = command.continuedFromProcessId() != null ? null : keyPolicyDefinition(command);
+        if (definition != null) {
+            var policy = definition.keyPolicy();
+            if (policy.decide(holder.getStatus()) == BusinessKeyPolicy.Decision.TERMINATE_AND_REUSE) {
                 log.info("Business key '{}' of workflow '{}' is held by running process {}: cancelled for a new run"
                         + " (businessKeyPolicy terminateRunning)", command.businessKey(), definition.id(), holder.getId());
                 cancelProcessUseCase.getObject().handle(
                         new io.mateu.workflow.application.usecases.process.cancel.CancelProcessCommand(holder.getId()));
-                workflowMetrics.businessKeyReused(definition.id(), policy.text());
-                return holder.getId();
-            default:
+            } else {
                 log.info("Business key '{}' of workflow '{}' passes from {} process {} to a new run"
                                 + " (businessKeyPolicy {})", command.businessKey(), definition.id(), holder.getStatus(),
                         holder.getId(), policy.text());
-                workflowMetrics.businessKeyReused(definition.id(), policy.text());
-                return holder.getId();
+            }
+            workflowMetrics.businessKeyReused(definition.id(), policy.text());
         }
+        processRepository.releaseBusinessKey(holder.getId());
+    }
+
+    private io.mateu.workflow.domain.aggregates.WorkflowDefinition keyPolicyDefinition(CreateProcessCommand command) {
+        return command.definition() != null ? command.definition()
+                : workflowDefinitionRepository.findById(command.workflowDefinitionId()).orElse(null);
     }
 
     /**
@@ -322,17 +332,63 @@ public class CreateProcessUseCase {
      */
     private void refuseIfCallerMayNotStart(
             io.mateu.workflow.domain.aggregates.WorkflowDefinition definition, CreateProcessCommand command) {
-        if (!flowAuthorizationEnabled) {
+        boolean namespaces = namespaceAccess != null && namespaceAccess.policy().enabled();
+        if (!flowAuthorizationEnabled && !namespaces) {
             return;
         }
-        var engineOriginated = (command.parentStepExecutionId() != null && !command.parentStepExecutionId().isBlank())
-                // By identity: a resolved caller whose subject is "system" is not the engine.
-                || AuthorizationContext.isSystem(command.caller());
+        // By identity: a resolved caller whose subject is "system" is not the engine.
+        var engineOriginated = AuthorizationContext.isSystem(command.caller()) || isTheChildOfItsParentStep(command);
         if (engineOriginated) {
             return;
         }
-        refuseIfCallerMayNotStart(definition, command.caller(), command.businessKey());
+        if (namespaces) {
+            namespaceAccess.refuseIfHidden(definition, command.caller(), "start workflow '" + definition.id() + "'");
+        }
+        if (flowAuthorizationEnabled) {
+            refuseIfCallerMayNotStart(definition, command.caller(), command.businessKey());
+        }
     }
+
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.NamespaceAccess namespaceAccess;
+
+    /**
+     * Whether this creation is the child a PROCESS step asked for — the only thing a
+     * {@code parentStepExecutionId} exempts from the gate. The field arrives in a record anybody able to write
+     * to the upstream topic can fill in, so it is believed only when it checks out: the step execution exists,
+     * is a PROCESS step of a process that has not ended, the key is one of that step's child keys, and the
+     * workflow is the one the step runs. Anything else is a caller's start and is judged as one.
+     */
+    private boolean isTheChildOfItsParentStep(CreateProcessCommand command) {
+        var parentStepExecutionId = command.parentStepExecutionId();
+        if (parentStepExecutionId == null || parentStepExecutionId.isBlank() || command.businessKey() == null) {
+            return false;
+        }
+        var firstKey = ChildProcesses.firstKey(parentStepExecutionId);
+        if (!command.businessKey().equals(firstKey) && !command.businessKey().startsWith(firstKey + "#")) {
+            return false;
+        }
+        var parentExecution = stepExecutionRepository.findById(parentStepExecutionId).orElse(null);
+        if (parentExecution == null) {
+            return false;
+        }
+        var step = parentStep(parentExecution);
+        if (step == null || !io.mateu.workflow.domain.aggregates.StepType.PROCESS.equals(step.type())) {
+            return false;
+        }
+        var parent = processRepository.findById(parentExecution.getProcessId()).orElse(null);
+        if (parent == null || ENDED.contains(parent.getStatus())) {
+            return false;
+        }
+        return java.util.Objects.equals(command.workflowDefinitionId(),
+                io.mateu.workflow.domain.services.EmbeddedProcessDefinitions
+                        .childDefinitionIdOf(parent.getWorkflowDefinitionId(), step));
+    }
+
+    /** A process in one of these starts no child any more. */
+    private static final java.util.Set<ProcessStatus> ENDED = java.util.EnumSet.of(ProcessStatus.COMPLETED,
+            ProcessStatus.CANCELLED, ProcessStatus.COMPENSATED, ProcessStatus.COMPENSATION_FAILED);
 
     /**
      * The check itself, shared with every door that sets up a start the engine will later make on its

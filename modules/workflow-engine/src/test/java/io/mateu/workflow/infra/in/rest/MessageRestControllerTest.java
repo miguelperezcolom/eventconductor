@@ -202,4 +202,32 @@ class MessageRestControllerTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string("message published"));
         verify(messageDispatcher).dispatch(new MessageReceived("paid", "bk-1", List.of(new Variable("a", "1"))));
     }
+
+    /**
+     * Under namespace isolation a message goes as whoever sent it, for correlation to judge which waits it may
+     * complete; with isolation off nobody is judged and the record is the one it always was.
+     */
+    @Test
+    void underNamespaceIsolationTheMessageCarriesItsSender() {
+        var ana = new io.mateu.workflow.security.AuthorizationContext("ana", List.of(), List.of("namespace:billing"));
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("caller", (io.mateu.workflow.security.CallerResolver) () -> ana);
+        controller.callerResolver = beans.getBeanProvider(io.mateu.workflow.security.CallerResolver.class);
+        var definitions = beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class);
+
+        controller.namespaces = new io.mateu.workflow.application.services.NamespaceAccess(false, definitions);
+        controller.sendMessage(null, new SendMessageRequest("paid", "res-1", Map.of()));
+        verify(messageDispatcher).dispatch(new MessageReceived("paid", "res-1", List.of()));
+
+        controller.namespaces = new io.mateu.workflow.application.services.NamespaceAccess(true, definitions);
+        controller.sendMessage(null, new SendMessageRequest("paid", "res-2", Map.of()));
+        verify(messageDispatcher).dispatch(new MessageReceived("paid", "res-2", List.of()).withSender(ana));
+
+        controller.callerResolver = null;
+        controller.sendMessage(null, new SendMessageRequest("paid", "res-3", Map.of()));
+        var sent = org.mockito.ArgumentCaptor.forClass(MessageReceived.class);
+        verify(messageDispatcher, org.mockito.Mockito.times(3)).dispatch(sent.capture());
+        assertThat(sent.getValue().sender()).as("an api key alone is a sender granted no namespace").isNotNull()
+                .satisfies(sender -> assertThat(sender.roles()).isEmpty());
+    }
 }

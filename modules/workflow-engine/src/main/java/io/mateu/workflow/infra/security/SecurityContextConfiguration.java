@@ -60,10 +60,17 @@ public class SecurityContextConfiguration {
     WorkerTokenExchange workerTokenExchange(SecurityContextProperties.TokenExchange exchange,
                                             SecurityContextProperties.InitiatorTokens initiatorTokens, SigningKeys keys,
                                             ProducerSigningAutoConfiguration.SigningProperties signing,
-                                            @Value("${spring.application.name:eventconductor}") String appName) {
+                                            @Value("${spring.application.name:eventconductor}") String appName,
+                                            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.StepExecutionRepository> stepExecutions) {
         return new WorkerTokenExchange(new io.mateu.workflow.security.signing.TokenExchanger(exchange.getTokenUri(),
                 exchange.getClientId(), exchange.getClientSecret()), keys, signing.issuerOr(appName),
-                initiatorTokens.getAudience(), java.time.Duration.ofMinutes(5), exchange.getAllowedAudiences());
+                initiatorTokens.getAudience(), java.time.Duration.ofMinutes(5), exchange.getAllowedAudiences())
+                // Ended as this node's store has it. A step it does not hold (another shard's) is not judged here.
+                .withFinishedTasks(taskId -> {
+                    var repository = stepExecutions.getIfAvailable();
+                    return repository != null && repository.findById(taskId)
+                            .map(step -> step.getStatus() != null && step.getStatus().isTerminal()).orElse(false);
+                });
     }
 
     @Bean
