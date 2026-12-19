@@ -226,7 +226,9 @@ public class BatchOperationService {
                 if (v.name().isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
                 }
+                ProcessOperationsService.refuseReserved(v.name());
             });
+            remove.forEach(ProcessOperationsService::refuseReserved);
             io.mateu.workflow.input.InputLimits.checkNamedValues(set, io.mateu.workflow.domain.aggregates.Variable::name,
                     io.mateu.workflow.domain.aggregates.Variable::value, "a change of process variables");
             remove.forEach(name -> io.mateu.workflow.input.InputLimits.checkIdentifier(name, "a variable to remove"));
@@ -244,6 +246,7 @@ public class BatchOperationService {
                 if (name.isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
                 }
+                ProcessOperationsService.refuseReserved(name);
             });
         }
         if (type == BatchOperationType.RETRY_FROM_STEP) {

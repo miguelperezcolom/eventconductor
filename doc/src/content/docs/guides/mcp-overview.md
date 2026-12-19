@@ -70,8 +70,8 @@ The process tools have REST twins on the same application services — start, re
 | Tool | Description |
 |---|---|
 | `listForms` | All form definitions with field count |
-| `listFormExecutions` | All pending/completed user tasks |
-| `getFormExecution` | Full detail of a form execution including submitted values |
+| `listFormExecutions` | The user tasks the caller may see, whatever their status (a task admin sees all) |
+| `getFormExecution` | Full detail of a form execution including submitted values — not found when the caller may not see the task |
 | `importFormsFromGit` | Pull and upsert form JSON files from Git |
 
 ### Rule engine (`rules`, port 8107)

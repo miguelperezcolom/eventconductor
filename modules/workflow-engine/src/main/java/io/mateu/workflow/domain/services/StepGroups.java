@@ -38,6 +38,11 @@ public final class StepGroups {
         return "__group." + groupId + ".startedAt";
     }
 
+    /** Whether the name is a group's clock ({@link #startedAtVariable}) — the one engine variable kept on the process. */
+    public static boolean isStartedAtVariable(String name) {
+        return name != null && name.startsWith("__group.") && name.endsWith(".startedAt");
+    }
+
     /** The execution variable marking a TIMEOUT that the group's deadline, not the step's own limit, caused. */
     public static final String TIMED_OUT_BY_GROUP_VARIABLE = "__timedOutByGroup";
 

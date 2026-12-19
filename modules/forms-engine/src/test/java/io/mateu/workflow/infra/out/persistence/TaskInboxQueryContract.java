@@ -233,6 +233,44 @@ abstract class TaskInboxQueryContract {
         assertThat(db.search(TaskQuery.open(), ADMIN, Set.of()).total()).isZero();
     }
 
+    /**
+     * A transition decides on the task as it is stored when it writes: told to leave it alone, nothing is
+     * written; a task that is not there is left out; and of two writers at once neither loses the other's
+     * change — which is what keeps an escalation from reopening a task completed at the same moment.
+     */
+    @Test
+    void anUpdateIsAppliedToTheTaskAsStoredAndTwoAtOnceDoNotOverwriteEachOther() throws Exception {
+        for (var store : List.of(db, memory)) {
+            assertThat(store.update("missing", task -> task.withPriority(1))).isEmpty();
+            assertThat(store.update("t-done", task -> task.isOpen() ? task.withUserId("mallory") : null)).isEmpty();
+            assertThat(store.findById("t-done").orElseThrow().userId()).isEqualTo("alice");
+            assertThat(store.update("t-open", task -> task.withStatus(FormExecutionStatus.CANCELLED)))
+                    .get().extracting(FormExecution::status).isEqualTo(FormExecutionStatus.CANCELLED);
+            assertThat(store.findById("t-open").orElseThrow().status()).isEqualTo(FormExecutionStatus.CANCELLED);
+
+            var rounds = 25;
+            var writers = java.util.concurrent.Executors.newFixedThreadPool(4);
+            try {
+                var done = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+                for (int writer = 0; writer < 4; writer++) {
+                    done.add(writers.submit(() -> {
+                        for (int i = 0; i < rounds; i++) {
+                            store.update("t-cand-group", task -> task.withEscalationLevel(task.escalations() + 1));
+                        }
+                    }));
+                }
+                for (var writer : done) {
+                    writer.get(60, java.util.concurrent.TimeUnit.SECONDS);
+                }
+            } finally {
+                writers.shutdownNow();
+            }
+            var counted = store.findById("t-cand-group").orElseThrow();
+            assertThat(counted.escalations()).isEqualTo(4 * rounds);
+            assertThat(counted.candidateGroups()).as("the rest of the task is kept").containsExactly("finance");
+        }
+    }
+
     @Test
     void aClaimIsAtomicAndAssignsTheTask() {
         assertThat(db.claim("t-cand-group", "carol")).isTrue();

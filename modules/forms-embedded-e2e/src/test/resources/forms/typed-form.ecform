@@ -1,0 +1,19 @@
+id: typed-form
+name: Typed answers
+description: A select, an integer and a date - what the server holds a submission to.
+fields:
+  - id: decision
+    label: Decision
+    dataType: string
+    stereotype: select
+    required: true
+    options:
+      - value: APPROVE
+      - value: REJECT
+  - id: amount
+    label: Amount
+    dataType: integer
+    required: true
+  - id: when
+    label: When
+    dataType: date

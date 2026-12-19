@@ -76,7 +76,22 @@ class TaskLifecycleUseCasesTest {
 
     @BeforeEach
     void setUp() {
-        repository = new InMemoryFormExecutionRepository();
+        meanwhile = null;
+        repository = new InMemoryFormExecutionRepository() {
+            @Override
+            public Optional<FormExecution> findById(String id) {
+                var read = super.findById(id);
+                happenMeanwhile();
+                return read;
+            }
+
+            @Override
+            public List<FormExecution> findByStepExecutionId(String stepExecutionId) {
+                var read = super.findByStepExecutionId(stepExecutionId);
+                happenMeanwhile();
+                return read;
+            }
+        };
         formRepository = mock(FormRepository.class);
         when(formRepository.findById("approve")).thenReturn(Optional.of(new Form("approve", "Approve", "",
                 List.of(new Field("decision", "Decision", FieldDataType.string, FieldStereotype.regular, false, "")))));
@@ -92,6 +107,20 @@ class TaskLifecycleUseCasesTest {
         escalate = new EscalateTaskUseCase(repository, events);
         complete = new CompleteTaskUseCase(repository, formRepository, streamBridge, mock(FormsMetrics.class),
                 taskAuthorization, events, inbox);
+    }
+
+    /**
+     * What another writer does right after the next read of a task, once: the interleaving of two
+     * transitions of one task — the first has read it, the second runs whole, the first writes.
+     */
+    Runnable meanwhile;
+
+    private void happenMeanwhile() {
+        var then = meanwhile;
+        meanwhile = null;
+        if (then != null) {
+            then.run();
+        }
     }
 
     private FormExecution save(FormExecution.FormExecutionBuilder task) {
@@ -306,6 +335,89 @@ class TaskLifecycleUseCasesTest {
         assertThat(done.status()).isEqualTo(FormExecutionStatus.COMPLETED);
         assertThat(done.values()).containsExactly(new Value("decision", "OK"));
         verify(events).changed(done, HumanTaskChanged.COMPLETED);
+    }
+
+    // ------------------------------------------------------------------ two transitions at once
+
+    /**
+     * An escalation that reassigns, applied while the holder completes the task: the task stays completed,
+     * with its answers and its holder — it used to go back to PENDING for the new candidates, answers gone,
+     * although the engine had been told it was done.
+     */
+    @Test
+    void anEscalationArrivingWhileTheTaskIsCompletedDoesNotReopenIt() {
+        save(task("t1").userId("alice").status(FormExecutionStatus.ASSIGNED));
+        meanwhile = () -> complete.handle(new CompleteTaskCommand("t1", List.of(new Value("decision", "OK"))), ALICE);
+
+        escalate.handle(new HumanTaskEscalationRequested("se-t1", "p-1", "approve", 1, "reassign",
+                new HumanTaskAssignment(null, List.of(), List.of("managers"), null, null, null, null), null,
+                "2026-10-19T10:00:00Z"));
+
+        var task = stored("t1");
+        assertThat(task.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        assertThat(task.userId()).isEqualTo("alice");
+        assertThat(task.values()).containsExactly(new Value("decision", "OK"));
+        assertThat(task.candidateGroups()).isEmpty();
+        assertThat(task.escalations()).as("recorded, as on any closed task").isEqualTo(1);
+    }
+
+    /** The other way round: the completion keeps the escalation that was recorded while it was being submitted. */
+    @Test
+    void aCompletionKeepsTheEscalationRecordedWhileItWasSubmitted() {
+        save(task("t1").userId("alice").status(FormExecutionStatus.ASSIGNED));
+        meanwhile = () -> escalate.handle(new HumanTaskEscalationRequested("se-t1", "p-1", "approve", 1, "notify",
+                null, null, "2026-10-19T10:00:00Z"));
+
+        complete.handle(new CompleteTaskCommand("t1", List.of(new Value("decision", "OK"))), ALICE);
+
+        var task = stored("t1");
+        assertThat(task.status()).isEqualTo(FormExecutionStatus.COMPLETED);
+        assertThat(task.escalations()).isEqualTo(1);
+    }
+
+    /** A release, a reassignment or a cancellation that read the task open and writes after its completion changes nothing. */
+    @Test
+    void aTaskCompletedMeanwhileIsNotReleasedReassignedOrCancelled() {
+        var metrics = mock(FormsMetrics.class);
+        var cancel = new io.mateu.workflow.application.usecases.canceltask.CancelTaskUseCase(repository, metrics, events);
+        for (var id : List.of("t1", "t2", "t3")) {
+            save(task(id).userId("alice").status(FormExecutionStatus.ASSIGNED));
+        }
+
+        meanwhile = () -> complete.handle(new CompleteTaskCommand("t1", List.of(new Value("decision", "OK"))), ALICE);
+        assertThatThrownBy(() -> release.handle("t1", ALICE)).isInstanceOf(TaskActionRefusedException.class);
+        meanwhile = () -> complete.handle(new CompleteTaskCommand("t2", List.of(new Value("decision", "OK"))), ALICE);
+        assertThatThrownBy(() -> reassign.handle("t2", ADMIN, "bob", List.of(), List.of()))
+                .isInstanceOf(TaskActionRefusedException.class);
+        meanwhile = () -> complete.handle(new CompleteTaskCommand("t3", List.of(new Value("decision", "OK"))), ALICE);
+        cancel.handle(new io.mateu.workflow.application.usecases.canceltask.CancelTaskCommand("se-t3"));
+
+        for (var id : List.of("t1", "t2", "t3")) {
+            var task = stored(id);
+            assertThat(task.status()).as(id).isEqualTo(FormExecutionStatus.COMPLETED);
+            assertThat(task.userId()).as(id).isEqualTo("alice");
+            assertThat(task.values()).as(id).containsExactly(new Value("decision", "OK"));
+        }
+        verify(events, never()).changed(any(), eq(HumanTaskChanged.RELEASED));
+        verify(events, never()).changed(any(), eq(HumanTaskChanged.ASSIGNED));
+        verify(events, never()).changed(any(), eq(HumanTaskChanged.CANCELLED));
+        org.mockito.Mockito.verifyNoInteractions(metrics);
+    }
+
+    /** And a cancellation that gets in first stays: the completion that read the task open does not write over it. */
+    @Test
+    void aTaskCancelledMeanwhileIsNotWrittenOverByItsCompletion() {
+        var cancel = new io.mateu.workflow.application.usecases.canceltask.CancelTaskUseCase(repository,
+                mock(FormsMetrics.class), events);
+        save(task("t1").userId("alice").status(FormExecutionStatus.ASSIGNED));
+        // complete reads the task twice (the inbox, then nothing else): the cancellation lands after the read.
+        meanwhile = () -> cancel.handle(new io.mateu.workflow.application.usecases.canceltask.CancelTaskCommand("se-t1"));
+
+        complete.handle(new CompleteTaskCommand("t1", List.of(new Value("decision", "OK"))), ALICE);
+
+        assertThat(stored("t1").status()).isEqualTo(FormExecutionStatus.CANCELLED);
+        assertThat(stored("t1").values()).isEmpty();
+        verify(events, never()).changed(any(), eq(HumanTaskChanged.COMPLETED));
     }
 
     // ------------------------------------------------------------------ timeline

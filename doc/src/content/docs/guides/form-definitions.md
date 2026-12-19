@@ -114,6 +114,8 @@ Keeping the two apart is the point: the definition can say `REFUND` to the engin
 reservation" to the person filling the form, so the workflow's guards
 (`preconditions[].expression`) stay written against stable codes while the wording changes freely.
 
+The list is enforced **on the server**, not only by the widget: an answer that is not one of the field's option values is refused, in the console and over REST (400) alike. (A `multiSelect`, or a field of `dataType: array`, carries several values in one answer and is not checked against the list.)
+
 A field that declares no options takes free input; declaring them on a stereotype that does not
 pick from a list is accepted and ignored.
 
@@ -252,11 +254,13 @@ be `required` or an `output`. It still needs an `id`, unique within the form.
 | `image` | `src` (relative to this server, or http(s)), `label` (alt text) | A picture |
 | `component` | `tag`, `attributes`, `answer` | A web component the operator registered (below) |
 
+**What the server checks in an answer.** Whatever the browser did, completing a task checks every answer against its field: a `required` one must be there, the value must read as the field's `dataType` (`integer`, `number`, `money`, `bool`, `date`, `time`, `dateTime` — an `integer` that reads `five` is refused) and, when the field declares `options`, be one of them. A refused answer leaves the task open: the console shows the message, REST answers 400.
+
 **Process variables in the text.** `${name}` in a `text` (or in a component's attribute value) is
 replaced by the task's process variable of that name, empty when there is none. It is always shown
 **as text**: a variable never becomes markup, a script or an expression, whatever it contains — in a
 `markdown` element its value is escaped, so `<b>` in a guest's name reads as `<b>`. A variable that is
-still encrypted is not shown.
+still encrypted is not shown. `$${name}` is the literal text `${name}`, and stays literal text: neither it nor a variable's value written right after a `$` is ever evaluated by the page.
 
 **Process variables in an image's url.** `${name}` in an `image`'s `src` is replaced by the variable
 too, **URL-encoded** (so a `/` or a `?` in it cannot change the path or add a query), and the address
@@ -397,6 +401,8 @@ Forms reach the engine two ways: from **directories on disk**, and from **Git re
 run at startup, and both work the same in memory and in JPA mode. (There is no classpath loading
 for forms — a `src/main/resources/forms/` directory is not read, unlike `classpath:/workflows/` on
 the engine side.)
+
+Every form is **validated when it is stored**, whichever store holds it (memory, JPA or MongoDB) and however it arrives (directory, Git, the editor, MCP): against the form schema — at least one field, known `dataType`s and stereotypes — and for duplicate field ids. An import skips an invalid file and reports why; the others are imported.
 
 A Git import can also be re-run on demand with the MCP tool `importFormsFromGit` ("Import the
 latest form definitions from Git") or by a webhook.

@@ -67,11 +67,15 @@ public class CreateTaskUseCase {
         }
     }
 
-    /** The task's assignment, from its {@code __task} variable; nobody when it has none or it is unreadable. */
+    /**
+     * The task's assignment, from its {@code __task} variable; nobody when it has none or it is unreadable.
+     * The last one of that name: the engine adds its own after the process's variables, so that one is the
+     * engine's whatever the process holds ({@link io.mateu.workflow.dtos.ReservedVariables}).
+     */
     static HumanTaskAssignment assignmentOf(List<Variable> variables) {
         return variables.stream()
                 .filter(variable -> HumanTaskAssignment.VARIABLE.equals(variable.name()))
-                .findFirst()
+                .reduce((first, last) -> last)
                 .map(variable -> HumanTaskAssignment.fromJson(variable.value()))
                 .orElse(HumanTaskAssignment.none());
     }

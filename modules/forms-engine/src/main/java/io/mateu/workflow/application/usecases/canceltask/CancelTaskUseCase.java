@@ -24,12 +24,12 @@ public class CancelTaskUseCase {
     public void handle(CancelTaskCommand command) {
         formExecutionRepository.findByStepExecutionId(command.taskId()).stream()
                 .filter(io.mateu.workflow.domain.FormExecution::isOpen)
-                .forEach(execution -> {
-                    var cancelled = execution.withStatus(FormExecutionStatus.CANCELLED);
-                    formExecutionRepository.save(cancelled);
-                    formsMetrics.taskCancelled(execution.formId(), FormsMetrics.durationOf(execution));
+                // Open when it is written, not only when it was found: a completion that got there first stays.
+                .forEach(execution -> formExecutionRepository.update(execution.id(), current -> current.isOpen()
+                        ? current.withStatus(FormExecutionStatus.CANCELLED) : null).ifPresent(cancelled -> {
+                    formsMetrics.taskCancelled(cancelled.formId(), FormsMetrics.durationOf(cancelled));
                     humanTaskEvents.changed(cancelled, io.mateu.workflow.dtos.events.integration.HumanTaskChanged.CANCELLED);
-                });
+                }));
     }
 
 }

@@ -77,8 +77,9 @@ marks a risk that is not mitigated in the engine and is left to the deployment, 
 | S | Anonymous access to the consoles | 403 without a Spring Security chain or `allow-anonymous`; `workflow.ui.enabled=false` removes them | — |
 | T/I | Clickjacking, MIME sniffing, script injection amplified by missing browser headers | `SecurityHeadersFilter` (module `shared`, `workflow.security.headers.*`) sends a `Content-Security-Policy` without inline or `eval`'d scripts (script origins: `'self'` plus the `https://` modules of `forms.web-components`), `frame-ancestors 'self'`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`, with or without Spring Security; the ZAP baseline fails if one goes missing | Inline styles are still allowed (the UI components need them). No `Cross-Origin-Embedder-Policy` (it would block forms' `https:` images) |
 | T | Stored XSS through values or form definitions | Values stored as sent and rendered inert; journeys tested in a real Chromium (TESTING.md §8d) | Any new renderer (markdown, HTML, web components) must keep that property, with its own browser test |
-| T | A form submission overwrites variables it should not | Forms accept only declared fields, enforce `required`, and drop `output: true` fields (2.52) | — |
-| E | Someone claims or completes a task of a form they may not see | `requiredScopes`/`requiredRoles` on forms, checked on claim and complete, not only in listings | — |
+| T | A form submission overwrites variables it should not | Forms accept only declared fields, enforce `required`, each field's `dataType` and `options` on the server, and drop `output: true` fields (2.52) | — |
+| E | Process data names who a task is for, or which form or rule it runs (`__task`, `formId`, `ruleId`, `__escalations`) | Names starting with `__` are reserved: dropped from everything a process is given, refused to operators; the engine's value is the one every consumer reads | — |
+| E | Someone claims or completes a task of a form they may not see | `requiredScopes`/`requiredRoles` on forms, checked on claim and complete, not only in listings; the task page, Form Executions and the MCP tools show a task only to who may see it | — |
 
 ### MCP
 

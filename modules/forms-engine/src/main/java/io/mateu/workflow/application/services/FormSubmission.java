@@ -66,7 +66,8 @@ public final class FormSubmission {
         var values = submitted == null ? List.<Value>of() : submitted;
         if (form == null) {
             // No form to check against — the task names one that is not there. Nothing can be said
-            // about which names are legitimate, so nothing is accepted rather than everything.
+            // about which names are legitimate, so nothing is accepted rather than everything. (A
+            // completion never gets this far: CompleteTaskUseCase refuses a task without its form.)
             log.warn("Task {} names a form that is not in the catalogue; its {} submitted value(s)"
                     + " cannot be checked and are not accepted", taskId, values.size());
             return List.of();
@@ -109,22 +110,26 @@ public final class FormSubmission {
             throw new IncompleteSubmissionException(
                     "Form '" + form.name() + "' cannot be completed without " + missing);
         }
-        checkComponentAnswers(form, accepted);
+        checkAnswers(form, accepted);
         return accepted;
     }
 
     /**
-     * What a web component that answers reported, checked against what the entry declares: its data type
-     * (string when it declares none) and, when it offers options, one of them. A component is third-party
-     * code running in the browser, and its value arrives like any other posted value — so it is held to the
-     * entry's declaration rather than trusted because the page produced it.
+     * Every answer, checked against what its entry declares: its data type (string when it declares none)
+     * and, when it offers a fixed list of options, one of them. The page renders a select with two choices
+     * and a date picker, but what arrives is whatever was posted — by a browser, a REST client or a web
+     * component, which is third-party code — and it becomes a process variable that guards and later steps
+     * read. So a value is held to the entry's declaration rather than trusted because a page produced it.
+     *
+     * <p>Not checked: the choices of a field that fetches them ({@code optionsSource} — the engine never
+     * sees that list), and those of a field that takes several ({@code array}, {@code multiSelect}).
      */
-    static void checkComponentAnswers(Form form, List<Value> accepted) {
+    static void checkAnswers(Form form, List<Value> accepted) {
         if (form.fields() == null) {
             return;
         }
         for (var field : form.fields()) {
-            if (!field.answers()) {
+            if (!field.asks()) {
                 continue;
             }
             for (var value : accepted) {
@@ -136,13 +141,19 @@ public final class FormSubmission {
                     throw new InvalidSubmissionException("Field '" + field.id() + "' of form '" + form.name()
                             + "' was submitted with a value that is not a " + field.dataType() + ": " + abbreviate(text));
                 }
-                if (field.options() != null && !field.options().isEmpty()
+                if (field.options() != null && !field.options().isEmpty() && !takesSeveral(field)
                         && field.options().stream().noneMatch(option -> text.equals(option.value()))) {
                     throw new InvalidSubmissionException("Field '" + field.id() + "' of form '" + form.name()
                             + "' was submitted with a value it does not offer: " + abbreviate(text));
                 }
             }
         }
+    }
+
+    /** A field whose value is a list of choices rather than one of them. */
+    private static boolean takesSeveral(Field field) {
+        return io.mateu.uidl.data.FieldDataType.array.equals(field.dataType())
+                || io.mateu.uidl.data.FieldStereotype.multiSelect.equals(field.stereotype());
     }
 
     private static boolean conforms(io.mateu.uidl.data.FieldDataType type, String text) {
@@ -158,7 +169,14 @@ public final class FormSubmission {
                 }
                 case date -> java.time.LocalDate.parse(text);
                 case time -> java.time.LocalTime.parse(text);
-                case dateTime -> java.time.LocalDateTime.parse(text);
+                case dateTime -> {
+                    // A date-time picker's local value, or an instant / offset date-time from a client.
+                    try {
+                        java.time.LocalDateTime.parse(text);
+                    } catch (java.time.format.DateTimeParseException e) {
+                        java.time.OffsetDateTime.parse(text);
+                    }
+                }
                 default -> {
                 }
             }

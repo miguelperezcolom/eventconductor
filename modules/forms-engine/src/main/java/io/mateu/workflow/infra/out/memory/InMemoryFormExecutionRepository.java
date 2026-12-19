@@ -68,6 +68,17 @@ public class InMemoryFormExecutionRepository implements FormExecutionRepository 
     }
 
     @Override
+    public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
+        var written = new FormExecution[1];
+        store.computeIfPresent(taskId, (id, task) -> {
+            var changed = change.apply(task);
+            written[0] = changed;
+            return changed == null ? task : changed;
+        });
+        return Optional.ofNullable(written[0]);
+    }
+
+    @Override
     public boolean claim(String taskId, String userId) {
         var claimed = new boolean[1];
         store.computeIfPresent(taskId, (id, task) -> {

@@ -80,10 +80,12 @@ public class RuleTaskKafkaConsumerConfig {
         MessageType logType;
         String logMessage;
         try {
-            var ruleId = variables.stream()
-                    .filter(variable -> "ruleId".equals(variable.name()))
-                    .findAny().orElseThrow(() -> new IllegalArgumentException("Missing ruleId variable"))
-                    .value();
+            // The engine's ruleId — the last of that name, never a process variable called the same.
+            var ruleId = io.mateu.workflow.dtos.ReservedVariables.engineValue(variables,
+                    io.mateu.workflow.dtos.ReservedVariables.RULE_ID);
+            if (ruleId == null) {
+                throw new IllegalArgumentException("Missing ruleId variable");
+            }
             var facts = factCoercer.toFacts(variables);
             var result = ruleEvaluator.evaluate(ruleId, facts);
             result.outputs().forEach((name, value) ->

@@ -1,0 +1,10 @@
+{
+  "id": "typed-approval",
+  "name": "Typed approval",
+  "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "approve", "type": "USER_TASK", "name": "Approve", "formId": "typed-form", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "approve" }
+  ]
+}

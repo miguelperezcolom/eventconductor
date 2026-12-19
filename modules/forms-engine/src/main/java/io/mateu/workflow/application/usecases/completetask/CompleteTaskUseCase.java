@@ -44,6 +44,9 @@ public class CompleteTaskUseCase {
      * and re-submittable — a refused reply saves nothing, and a save that fails after a delivered
      * reply leaves a task the user can submit again. The second reply is harmless: the engine
      * ignores a status update for a step that already reached a terminal state.
+     *
+     * @throws io.mateu.workflow.application.services.TaskActionRefusedException when the task's form is
+     *         not in the catalogue: there is nothing to check the answers, or the person, against
      */
     public void handle(CompleteTaskCommand command) {
         var task = formExecutionRepository.findById(command.taskId()).orElseThrow();
@@ -86,6 +89,17 @@ public class CompleteTaskUseCase {
         }
 
         var form = formRepository.findById(open.formId()).orElse(null);
+        if (form == null) {
+            // The task names a form that is not in the catalogue — never imported, or removed while the
+            // task was open. Nothing says what it asks or who may answer it, so it is not completed with
+            // no answers and no role check: it waits until the form is back (or an operator completes or
+            // cancels the step).
+            log.warn("Task {} names form '{}', which is not in the catalogue — not completed", command.taskId(),
+                    open.formId());
+            throw new io.mateu.workflow.application.services.TaskActionRefusedException("Task " + command.taskId()
+                    + " cannot be completed: its form '" + open.formId() + "' is not in the catalogue. Import the"
+                    + " form and submit it again.", false);
+        }
 
         // May this person do this work at all. Here rather than only in the page, because completion
         // also arrives from the MCP tool and from anything else that holds this use case — and a
@@ -110,11 +124,20 @@ public class CompleteTaskUseCase {
                 execution.values().stream().map(v -> new Variable(v.name(), v.value())).toList(),
                 execution.processId()).withActor(actorOf(completedBy)));
 
-        formExecutionRepository.save(execution);
+        // Written over the task as it is stored now, and only while it is still open: an escalation or a
+        // release that came in since it was read is kept (not overwritten with what was read), and a task
+        // the engine cancelled meanwhile stays cancelled — its step is over, and the engine ignored the reply.
+        var completed = formExecutionRepository.update(execution.id(), current -> current.isOpen()
+                ? current.withValues(values).withUserId(execution.userId()).withStatus(FormExecutionStatus.COMPLETED)
+                : null);
+        if (completed.isEmpty()) {
+            log.warn("Task {} was closed while it was being completed — its record is left as it is", command.taskId());
+            return;
+        }
 
         formsMetrics.taskCompleted(execution.formId(), FormsMetrics.durationOf(execution));
 
-        humanTaskEvents.changed(execution, io.mateu.workflow.dtos.events.integration.HumanTaskChanged.COMPLETED);
+        humanTaskEvents.changed(completed.get(), io.mateu.workflow.dtos.events.integration.HumanTaskChanged.COMPLETED);
     }
 
     /**

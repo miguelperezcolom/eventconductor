@@ -333,7 +333,7 @@ so keep a change to one by committing it where the definition lives (the editor 
 
 Navigate via **Forms → Executions**.
 
-Form executions are instances of a form linked to a specific process and step — created whenever a `USER_TASK` step is reached in a workflow. This view shows all executions with their linked process, step, status, assigned user, and user group.
+Form executions are instances of a form linked to a specific process and step — created whenever a `USER_TASK` step is reached in a workflow. This view shows the executions the signed-in user may see — all of them for a task admin (`forms.tasks.admin-roles`), otherwise the ones [offered to them or held by them](/guides/human-tasks-assignment-and-escalation/#who-sees-and-claims-a-task) — with their linked process, step, status, assigned user, and user group.
 
 ![Form executions list](/screenshots/08-form-executions.png)
 

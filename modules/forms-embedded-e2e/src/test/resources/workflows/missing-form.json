@@ -1,0 +1,10 @@
+{
+  "id": "missing-form",
+  "name": "A task whose form is not in the catalogue",
+  "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "approve", "type": "USER_TASK", "name": "Approve", "formId": "no-such-form", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "approve" }
+  ]
+}
