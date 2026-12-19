@@ -13,7 +13,28 @@ permissions:
   contents: read
 
 jobs:
+  chaos-gate:
+    # An engine release only goes out when the latest nightly chaos campaign on main passed (chaos-nightly.yml:
+    # the full DB x mode x worker-transport matrix under faults). Run it by hand (Actions > Chaos nightly > Run
+    # workflow) when the last one is stale or red for a reason since fixed.
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: The latest nightly chaos run on main is green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN=$(gh run list --workflow chaos-nightly.yml --branch main --status completed --limit 1 \
+            --json conclusion,url,createdAt,headSha --jq '.[0]')
+          [ -n "$RUN" ] && [ "$RUN" != null ] || { echo "::error::No completed Chaos nightly run on main yet: run it (Actions > Chaos nightly > Run workflow) and release once it is green."; exit 1; }
+          echo "Latest Chaos nightly: $RUN"
+          [ "$(jq -r .conclusion <<<"$RUN")" = success ] || { echo "::error::The latest Chaos nightly on main did not pass: $(jq -r .url <<<"$RUN"). Fix it (the chaos issue has the seed) or rerun it, then release."; exit 1; }
+
   release:
+    needs: chaos-gate
     # Engine releases only. The version comes from the tag, so a release tagged anything else gets
     # published under that name: the IDE plugins are released from this repository as
     # `plugins-v0.1.x`, and each of those put a full set of engine artifacts on Maven Central

@@ -1,0 +1,9 @@
+# Waits for payment-received correlated by business key. The driver sends it, or does not (timeout path).
+id: c-message
+name: Chaos - wait for a message
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait, type: WAIT_FOR_MESSAGE, name: Wait for payment, messageName: payment-received, correlationExpression: businessKey, timeout: 120000, retries: 0, preconditionStepId: start }
+  - { id: confirm, type: ACTION, name: Confirm, topic: hwork, retries: 2, preconditionStepId: wait }
+  - { id: end, type: END, name: End, preconditionStepId: confirm }

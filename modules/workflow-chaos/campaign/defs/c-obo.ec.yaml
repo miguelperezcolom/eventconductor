@@ -1,0 +1,20 @@
+# Security cells only: an HTTP call on behalf of the user the process runs for. The engine exchanges its initiator
+# token for an orders-api token at Keycloak (RFC 8693); the target records the token it receives.
+id: c-obo
+name: Chaos - HTTP call on behalf of the user
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: lookup
+    type: HTTP_CALL
+    name: Look the order up as the user
+    retries: 3
+    preconditionStepId: start
+    http:
+      connection: target
+      method: POST
+      path: /orders/${process.businessKey}
+      body: { amount: "${amount * 1}" }
+      auth: { type: on-behalf-of, audience: orders-api }
+      output: { orderId: "body.id" }
+  - { id: end, type: END, name: End, preconditionStepId: lookup }

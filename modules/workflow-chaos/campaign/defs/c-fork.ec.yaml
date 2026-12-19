@@ -1,0 +1,12 @@
+id: c-fork
+name: Chaos - fork and join
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fork, type: FORK, name: Fork, preconditionStepId: start }
+  - { id: flight, type: ACTION, name: Flight, retries: 2, preconditionStepId: fork, timeout: 300000 }
+  - { id: hotel, type: ACTION, name: Hotel, topic: hwork, retries: 2, preconditionStepId: fork }
+  - { id: car, type: ACTION, name: Car, retries: 2, preconditionStepId: fork, timeout: 300000 }
+  - { id: join, type: JOIN, name: Join, preconditionStepIds: [flight, hotel, car] }
+  - { id: itinerary, type: ACTION, name: Itinerary, topic: hwork, retries: 2, preconditionStepId: join }
+  - { id: end, type: END, name: End, preconditionStepId: itinerary }

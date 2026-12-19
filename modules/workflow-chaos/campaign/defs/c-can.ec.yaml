@@ -1,0 +1,15 @@
+# CONTINUE_AS_NEW: tick (HTTP worker) increments count; three runs, the last one ends.
+id: c-can
+name: Chaos - continue as new
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: tick, type: ACTION, name: Tick, topic: hwork, retries: 2, preconditionStepId: start }
+  - { id: more, type: CHOICE, name: More, preconditionStepId: tick }
+  - id: again
+    type: CONTINUE_AS_NEW
+    name: Next run
+    preconditions: [ { stepId: more, expression: "count < 3" } ]
+    continueAsNew:
+      variables: { count: "${count}", TEST_CONFIG: "${TEST_CONFIG}" }
+  - { id: done, type: END, name: Done, preconditions: [ { stepId: more } ] }

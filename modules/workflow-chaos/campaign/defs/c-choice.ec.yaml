@@ -1,0 +1,22 @@
+# CHOICE on a start variable; both branches meet at an XOR join.
+id: c-choice
+name: Chaos - choice and xor join
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: route, type: CHOICE, name: Which room type, preconditionStepId: start }
+  - id: suite
+    type: ACTION
+    name: Book a suite
+    topic: hwork
+    retries: 2
+    preconditions: [ { stepId: route, expression: "roomType == 'suite'" } ]
+  - id: standard
+    type: ACTION
+    name: Book a standard room
+    retries: 2
+    timeout: 300000
+    preconditions: [ { stepId: route } ]
+  - { id: booked, type: JOIN, name: Booked, joinType: XOR, preconditionStepIds: [suite, standard] }
+  - { id: confirm, type: ACTION, name: Confirm, retries: 2, preconditionStepId: booked, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: confirm }
