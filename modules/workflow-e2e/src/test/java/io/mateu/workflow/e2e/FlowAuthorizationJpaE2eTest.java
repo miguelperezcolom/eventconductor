@@ -63,4 +63,26 @@ class FlowAuthorizationJpaE2eTest extends AbstractJpaE2eTest {
                 .isInstanceOf(FlowAuthorizationDeniedException.class);
         assertThat(processOpt("pay-evt")).isEmpty();
     }
+
+    /**
+     * {@code businessKeyPolicy: terminateRunning} cancels the run holding the key for the one that replaces it —
+     * so a start that is refused must not: a caller who may not start the workflow could otherwise cancel anyone's
+     * run of it by naming its key.
+     */
+    @Test
+    void aRefusedStartLeavesTheRunningHolderOfTheKeyAlone() throws Exception {
+        worker.on("pay-work", io.mateu.workflow.e2e.support.TestWorker.deferForever());
+        var id = operations.start("payroll-replaceable", "pay-held", List.of(), ADMIN, null).process().getId();
+        awaitStatus("pay-held", io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING);
+
+        var nobody = new AuthorizationContext("mallory", List.of(), List.of());
+        assertThatThrownBy(() -> operations.start("payroll-replaceable", "pay-held", List.of(), nobody, null))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        Thread.sleep(1000);   // a cancellation would travel the outbox
+        var runs = processRepository.findAllByBusinessKey("pay-held");
+        assertThat(runs).hasSize(1);
+        assertThat(runs.get(0).getId()).isEqualTo(id);
+        assertThat(runs.get(0).getStatus()).isEqualTo(io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING);
+    }
 }
