@@ -264,9 +264,11 @@ public class ProcessUpdateService {
         }
         checkIdentifiers(request.updateName(), request.idempotencyKey(), request.payload());
         InputLimits.checkIdentifier(request.businessKey(), "businessKey");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(request.businessKey());
         var initial = request.variables() == null ? List.<Variable>of() : request.variables().entrySet().stream()
                 .map(entry -> new Variable(entry.getKey(), entry.getValue())).toList();
         InputLimits.checkNamedValues(initial, Variable::name, Variable::value, "an update-with-start");
+        InputLimits.checkNames(initial, Variable::name, "A variable of an update-with-start");
         var definition = workflowDefinitionRepository.findById(request.workflowDefinitionId())
                 .orElseThrow(() -> new ProcessUpdateRejectedException(ProcessUpdateRejectedException.Reason.NO_SUCH_UPDATE,
                         "No workflow definition '" + request.workflowDefinitionId() + "'."));

@@ -456,6 +456,9 @@ Semantics:
 - The child process is created with the deterministic business key
   **`parent:<stepExecutionId>`**, which makes creation **idempotent** — a redelivered creation
   event is deduplicated by business key, so at-least-once delivery never spawns a second child.
+  The `parent:` keys are the engine's: a start from outside under one — REST, MCP, the console, a
+  synchronous invocation, an update-with-start, an event trigger's rendered key — is refused, since
+  whoever held the key would be taken for the child.
 - When the child process reaches `COMPLETED`, the parent step completes and only the child
   variables named in `outputVariables` are copied into the parent process.
 - When the child ends `ERROR` or `CANCELLED`, the parent step transitions to `ERROR` and the

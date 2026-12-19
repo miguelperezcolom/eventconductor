@@ -426,10 +426,13 @@ public class SyncInvocationController {
             InputLimits.checkIdentifier(idempotencyKey, "Idempotency-Key");
             if (businessKey != null) {
                 InputLimits.checkIdentifier(businessKey, "businessKey");
+                io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(businessKey);
             }
-            InputLimits.checkVariables(variables.entrySet().stream()
+            var named = variables.entrySet().stream()
                     .map(entry -> new io.mateu.workflow.dtos.Variable(entry.getKey(), entry.getValue()))
-                    .toList(), "invocation");
+                    .toList();
+            InputLimits.checkVariables(named, "invocation");
+            InputLimits.checkNames(named, io.mateu.workflow.dtos.Variable::name, "A variable of an invocation");
         } catch (InputLimits.InputRejectedException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
