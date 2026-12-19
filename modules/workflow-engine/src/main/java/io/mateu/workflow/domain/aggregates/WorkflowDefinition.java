@@ -611,6 +611,16 @@ public record WorkflowDefinition(
                 newSteps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
+    /**
+     * Returns a copy whose steps each name this definition ({@code workflowDefinitionId}) — how every store
+     * keeps them. A dispatched task takes its definition, and so its default topic, from its step: a step
+     * stored without it reaches the worker as a task of no workflow.
+     */
+    public WorkflowDefinition withStepsStamped() {
+        return steps == null ? this
+                : withSteps(steps.stream().map(step -> step == null ? null : step.withWorkflowDefinitionId(id)).toList());
+    }
+
     /** Returns a copy carrying the given per-process step cap ({@code maxSteps}). */
     public WorkflowDefinition withMaxSteps(int newMaxSteps) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,

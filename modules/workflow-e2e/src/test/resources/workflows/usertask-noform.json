@@ -12,6 +12,7 @@
       "id": "broken",
       "type": "USER_TASK",
       "name": "Broken",
+      "formId": "",
       "retries": 0,
       "preconditionStepId": "start"
     },
