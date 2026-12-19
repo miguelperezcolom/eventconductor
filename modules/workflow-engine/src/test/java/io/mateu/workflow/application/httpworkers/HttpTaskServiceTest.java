@@ -10,6 +10,7 @@ import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
 import io.mateu.workflow.dtos.events.integration.TaskStatus;
 import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
 import io.mateu.workflow.infra.out.memory.InMemoryHttpTaskQueue;
+import io.mateu.workflow.input.InputLimits;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
@@ -250,6 +251,160 @@ class HttpTaskServiceTest {
         engineDown = false;
         service.complete("se-1", 1, null);
         assertThat(((TaskStatusChanged) published.get(0)).variables()).isEmpty();
+    }
+
+    /**
+     * A completion over the engine's input limits used to be answered 503 "retry it": refused the same way every
+     * time, the worker gave up, the lease expired and the handler ran again, for ever. The engine fails the task
+     * itself and says so.
+     */
+    @Test
+    void aCompletionOverTheInputLimitsFailsTheTaskInsteadOfBeingAnsweredRetry() {
+        dispatch("se-1", 1);
+        lease("w1");
+        var blob = "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1);
+
+        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of("blob", blob)))
+                .isInstanceOfSatisfying(HttpTaskException.class, e -> {
+                    assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.REJECTED);
+                    assertThat(e.getMessage()).contains("variable 'blob'").contains("failed the task")
+                            .hasSizeLessThan(1_000);
+                });
+
+        assertThat(published).hasSize(2);
+        var log = (TaskLogEmitted) published.get(0);
+        assertThat(log.messageType()).isEqualTo(MessageType.Error);
+        assertThat(log.message()).startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").contains("variable 'blob'");
+        var failure = (TaskStatusChanged) published.get(1);
+        assertThat(failure.status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(failure.nonRetryable()).isTrue();
+        assertThat(failure.attempt()).isEqualTo(1);
+        assertThat(failure.variables()).isEmpty();
+        assertThat(queue.find("se-1")).as("nothing left to redeliver").isEmpty();
+        assertThat(counter("replies", "outcome", "rejected")).isEqualTo(1);
+    }
+
+    @Test
+    void aCompletionWithTooManyVariablesFailsTheTaskToo() {
+        dispatch("se-1", 1);
+        lease("w1");
+        var many = new LinkedHashMap<String, Object>();
+        for (int i = 0; i <= InputLimits.MAX_VARIABLES; i++) {
+            many.put("v" + i, "1");
+        }
+
+        assertThatThrownBy(() -> service.complete("se-1", 1, many))
+                .isInstanceOfSatisfying(HttpTaskException.class,
+                        e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.REJECTED));
+
+        assertThat(((TaskStatusChanged) published.get(1)).status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(queue.find("se-1")).isEmpty();
+    }
+
+    /** While the engine is down the refusal cannot fail the task: 503, the task stays, the worker retries. */
+    @Test
+    void aRefusedCompletionTheEngineCannotFailRightNowIsRetried() {
+        dispatch("se-1", 1);
+        lease("w1");
+        engineDown = true;
+
+        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))))
+                .isInstanceOfSatisfying(HttpTaskException.class,
+                        e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.UNAVAILABLE));
+        assertThat(queue.find("se-1")).isPresent();
+    }
+
+    /** A failure whose message is over the limit could not be reported either: the reason is cut, the failure kept. */
+    @Test
+    void aFailureReasonOverTheInputLimitsIsCutNotRefused() {
+        dispatch("se-1", 1);
+        lease("w1");
+
+        service.fail("se-1", 1, "BOOM", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 500), false);
+
+        var log = (TaskLogEmitted) published.get(0);
+        assertThat(log.message()).startsWith("[non-retryable] BOOM: xxx").endsWith("… [truncated]")
+                .hasSize(InputLimits.MAX_VALUE_LENGTH);
+        assertThat(((TaskStatusChanged) published.get(1)).status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(queue.find("se-1")).isEmpty();
+    }
+
+    /** A mid-task report or an injection over the limits is the worker's mistake (400), never "retry" (503). */
+    @Test
+    void anInjectionOverTheInputLimitsIsInvalidAndTheTaskGoesOn() {
+        dispatch("se-1", 1);
+        lease("w1");
+
+        assertThatThrownBy(() -> service.inject("se-1", 1, "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1)))
+                .isInstanceOfSatisfying(HttpTaskException.class,
+                        e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.INVALID));
+        assertThat(published).isEmpty();
+        assertThat(queue.find("se-1")).isPresent();
+    }
+
+    /**
+     * A task every worker takes and none answers — each one crashes, or cannot report — used to be redelivered
+     * at every lease expiry without end. Past the delivery limit it is failed instead of handed out.
+     */
+    @Test
+    void aTaskDeliveredTooManyTimesWithoutAnAnswerIsFailedInsteadOfDeliveredAgain() {
+        service.maxDeliveries(3);
+        dispatch("se-1", 1);
+        for (int delivery = 1; delivery <= 3; delivery++) {
+            assertThat(lease("w" + delivery).deliveries()).isEqualTo(delivery);
+            clock.advance(Duration.ofSeconds(61));
+        }
+
+        assertThat(service.claim("w4", List.of("payments"), 1, Duration.ofSeconds(60))).isEmpty();
+
+        assertThat(published).hasSize(2);
+        assertThat(((TaskLogEmitted) published.get(0)).message())
+                .startsWith("[non-retryable] TASK_DELIVERY_LIMIT: the task was delivered to a worker 3 times")
+                .contains("workflow.workers.http.max-deliveries=3");
+        var failure = (TaskStatusChanged) published.get(1);
+        assertThat(failure.status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(failure.nonRetryable()).isTrue();
+        assertThat(failure.attempt()).isEqualTo(1);
+        assertThat(queue.find("se-1")).isEmpty();
+        assertThat(reports).as("the fourth delivery was never reported running")
+                .filteredOn(e -> e instanceof TaskStatusChanged).hasSize(3);
+    }
+
+    @Test
+    void aRetryOfTheStepStartsTheDeliveryCountAgainAndZeroMeansNoLimit() {
+        service.maxDeliveries(1);
+        dispatch("se-1", 1);
+        lease("w1");
+        clock.advance(Duration.ofSeconds(61));
+        dispatch("se-1", 2);   // the step was retried: a new dispatch
+
+        assertThat(lease("w2").attempt()).isEqualTo(2);
+        assertThat(published).isEmpty();
+
+        service.maxDeliveries(0);
+        for (int delivery = 2; delivery <= 5; delivery++) {
+            clock.advance(Duration.ofSeconds(61));
+            assertThat(lease("w").deliveries()).isEqualTo(delivery);
+        }
+        assertThat(published).isEmpty();
+    }
+
+    /** The engine is down when the limit is met: the task is given back and failed at a later claim, not lost. */
+    @Test
+    void aTaskPastItsDeliveryLimitThatCannotBeFailedRightNowIsFailedLater() {
+        service.maxDeliveries(1);
+        dispatch("se-1", 1);
+        lease("w1");
+        clock.advance(Duration.ofSeconds(61));
+        engineDown = true;
+
+        assertThat(service.claim("w2", List.of("payments"), 1, Duration.ofSeconds(60))).isEmpty();
+        assertThat(queue.find("se-1")).isPresent();
+
+        engineDown = false;
+        assertThat(service.claim("w2", List.of("payments"), 1, Duration.ofSeconds(60))).isEmpty();
+        assertThat(queue.find("se-1")).isEmpty();
+        assertThat(((TaskStatusChanged) published.get(1)).status()).isEqualTo(TaskStatus.ERROR);
     }
 
     @Test

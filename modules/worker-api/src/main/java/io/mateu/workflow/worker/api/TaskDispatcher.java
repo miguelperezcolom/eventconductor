@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.input.InputLimits;
 import io.mateu.workflow.input.TaskReportLimits;
+import io.mateu.workflow.worker.FailureMarkers;
 
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>{@link TaskFailure} (a declared business error) → {@code failed} with its code as reason;</li>
  *   <li>a binding error, or any other exception → {@code failed} with a clear reason (the engine
  *       then retries per the step's {@code retries});</li>
+ *   <li>a {@link java.lang.Error} from the handler — a class that does not load, a stack overflow, a failed
+ *       {@code assert} — → {@code failed} the same way, as the embedded worker does. Left unreported, the
+ *       task had no answer at all: over a leased queue it came back at every lease expiry and the handler
+ *       ran again, for ever. It is an ordinary failure (the step's {@code retries} apply): a
+ *       {@code NoClassDefFoundError} is often one badly built worker among good ones, and the retry may land
+ *       on another. A {@link VirtualMachineError} other than a stack overflow (out of memory, an internal
+ *       error) is reported and then rethrown: the JVM is not well, and whoever runs the worker should
+ *       know;</li>
  *   <li>{@link ReplyNotAcceptedException} from the sink → propagated, so the caller can have the
  *       task redelivered rather than lost.</li>
  * </ul>
@@ -200,12 +209,21 @@ public final class TaskDispatcher {
             } catch (VariableBinding.BindingException e) {
                 reported = List.of();
             }
-            sink.failed(task, reported, failure.reason());
+            sink.failed(task, reported, FailureMarkers.fitting(failure.reason()));
             return;
         } catch (ReplyNotAcceptedException redelivery) {
             throw redelivery;
         } catch (Exception e) {
-            sink.failed(task, List.of(), e.toString());
+            sink.failed(task, List.of(), FailureMarkers.fitting(e.toString()));
+            return;
+        } catch (Throwable error) {
+            // An Error is the handler's failure too. Not reporting it leaves the task without an answer.
+            log.error("The handler of task {} (step '{}' of process {}) threw an Error; the task is reported "
+                    + "failed", task.taskExecutionId(), task.stepId(), task.processId(), error);
+            sink.failed(task, List.of(), FailureMarkers.fitting(error.toString()));
+            if (error instanceof VirtualMachineError fatal && !(error instanceof StackOverflowError)) {
+                throw fatal;
+            }
             return;
         }
 

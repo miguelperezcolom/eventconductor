@@ -280,6 +280,7 @@ stream timeouts above the life of a worker.
 eventconductor.worker.remote.delivery=grpc         # polling (default) | sse | grpc
 eventconductor.worker.remote.grpc.target=engine.example.com:9095
 eventconductor.worker.remote.grpc.tls=true         # default false
+# eventconductor.worker.remote.grpc.max-message-size=16MB   # default; the engine's max-inbound-message-size
 eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
 ```
 

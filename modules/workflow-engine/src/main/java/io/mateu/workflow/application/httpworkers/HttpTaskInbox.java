@@ -55,12 +55,22 @@ public class HttpTaskInbox {
     }
 
     /**
-     * The engine cancelled the task.
+     * The engine cancelled whatever dispatch of the task is queued.
      *
      * @return whether the queue held it
      */
     public boolean cancelled(String taskExecutionId) {
-        var outcome = queue.cancel(taskExecutionId, LocalDateTime.now(clock));
+        return cancelled(taskExecutionId, null);
+    }
+
+    /**
+     * The engine cancelled dispatch {@code attempt} of the task (null: whichever is queued). A later
+     * dispatch — the step was retried since — is left alone: this cancellation is not about it.
+     *
+     * @return whether the queue held that dispatch, or an earlier one
+     */
+    public boolean cancelled(String taskExecutionId, Integer attempt) {
+        var outcome = queue.cancel(taskExecutionId, attempt, LocalDateTime.now(clock));
         switch (outcome) {
             case REMOVED -> metrics.cancelled("removed");
             case FLAGGED -> metrics.cancelled("flagged");

@@ -42,6 +42,10 @@ and a step with `"type": "ACTION", "topic": "payments"`.
   structured one). Also `task.id`, `task.process_id`, `task.step_id`, `task.task_id`, `task.attempt`,
   `task.delivery` (above 1: a redelivery).
 - Return a `dict` of output variables (any JSON value; non-strings are stored as their JSON text), or `None`.
+  Anything else — a bare string, a value `json` cannot write such as a `datetime` or a `Decimal` straight
+  from a database row — fails the task with `INVALID_OUTPUT`, finally (`retryable=False`): convert it
+  first (`.isoformat()`, `str(...)`). So does an output the engine refuses for its size
+  (`WORKER_REPLY_REJECTED`). The handler is not run again for a result that cannot be sent.
 - Raise `TaskError(code, message, retryable=True)` for a declared failure. `retryable=False` fails
   the step at once instead of spending its `retries`.
 - Any other exception fails the task **retryably**, with the exception as the reason.

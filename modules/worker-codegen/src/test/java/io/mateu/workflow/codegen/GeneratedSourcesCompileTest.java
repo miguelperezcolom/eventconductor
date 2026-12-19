@@ -9,6 +9,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import javax.tools.Diagnostic;
@@ -84,22 +85,9 @@ class GeneratedSourcesCompileTest {
         }
     }
 
-    @Test
-    void the_generated_sources_compile(@TempDir Path out) throws IOException {
-        var generated = new TaskSourceGenerator("com.acme.tasks").generate(List.of(
-                contract("""
-                    {"id": "confirm-booking", "version": 1, "group": "booking", "topic": "booking-ops",
-                     "input": {"bookingId": {"type": "string"}, "nights": {"type": "integer"},
-                               "guests": {"type": "array", "items": {"type": "string"}},
-                               "meta": {"type": "object"}, "order-id": {"type": "string"}},
-                     "output": {"confirmationCode": {"type": "string"}},
-                     "errors": [{"code": "SOLD_OUT"}, {"code": "ALREADY_CONFIRMED"}]}"""),
-                contract("""
-                    {"id": "confirm-booking", "version": 2, "group": "booking",
-                     "output": {"code": {"type": "string"}}}"""),
-                contract("""
-                    {"id": "ping", "version": 1, "group": "ops"}""")));
-
+    private static List<String> compileErrors(Path out, String... contracts) throws IOException {
+        var generated = new TaskSourceGenerator("com.acme.tasks").generate(
+                Arrays.stream(contracts).map(GeneratedSourcesCompileTest::contract).toList());
         var units = new ArrayList<JavaFileObject>();
         STUBS.forEach((fqcn, code) -> units.add(new StringSource(fqcn, code)));
         for (var file : generated.javaFiles()) {
@@ -109,16 +97,48 @@ class GeneratedSourcesCompileTest {
         var compiler = ToolProvider.getSystemJavaCompiler();
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
         try (var fileManager = compiler.getStandardFileManager(diagnostics, null, null)) {
-            var classes = Files.createDirectory(out.resolve("classes"));
+            var classes = Files.createDirectories(out.resolve("classes"));
             var ok = compiler.getTask(null, fileManager, diagnostics,
                     List.of("-d", classes.toString()), null, units).call();
-
-            var errors = diagnostics.getDiagnostics().stream()
+            var errors = new ArrayList<>(diagnostics.getDiagnostics().stream()
                     .filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
                     .map(d -> d.getMessage(null))
-                    .toList();
-            assertThat(errors).isEmpty();
-            assertThat(ok).isTrue();
+                    .toList());
+            if (!ok && errors.isEmpty()) {
+                errors.add("javac failed without a diagnostic");
+            }
+            return errors;
         }
+    }
+
+    @Test
+    void the_generated_sources_compile(@TempDir Path out) throws IOException {
+        assertThat(compileErrors(out, """
+                    {"id": "confirm-booking", "version": 1, "group": "booking", "topic": "booking-ops",
+                     "input": {"bookingId": {"type": "string"}, "nights": {"type": "integer"},
+                               "guests": {"type": "array", "items": {"type": "string"}},
+                               "meta": {"type": "object"}, "order-id": {"type": "string"}},
+                     "output": {"confirmationCode": {"type": "string"}},
+                     "errors": [{"code": "SOLD_OUT"}, {"code": "ALREADY_CONFIRMED"}]}""", """
+                    {"id": "confirm-booking", "version": 2, "group": "booking",
+                     "output": {"code": {"type": "string"}}}""", """
+                    {"id": "ping", "version": 1, "group": "ops"}""")).isEmpty();
+    }
+
+    /** Names and texts a contract may legitimately carry and Java gives another meaning to. */
+    @Test
+    void names_and_texts_java_reserves_still_compile(@TempDir Path out) throws IOException {
+        assertThat(compileErrors(out, """
+                    {"id": "send", "version": 1, "group": "g",
+                     "description": "Lists the files under /inbox/*/ of a tenant, as in C:\\\\users\\\\export.csv /* sic */",
+                     "input": {"notify": {"type": "boolean"}, "wait": {"type": "integer"}, "_": {"type": "string"},
+                               "hashCode": {"type": "string"}, "toString": {"type": "string"},
+                               "getClass": {"type": "string"}, "notifyAll": {"type": "string"},
+                               "clone": {"type": "string"}, "finalize": {"type": "string"},
+                               "Class": {"type": "string"}, "class": {"type": "string"}},
+                     "output": {"wait": {"type": "integer"}, "path": {"type": "string"}},
+                     "errors": [{"code": "String", "description": "glob */ did not match C:\\\\users"},
+                                {"code": "Object"}, {"code": "BAD\\\\u"}]}""", """
+                    {"id": "send\\\\u*/", "version": 2, "group": "g"}""")).isEmpty();
     }
 }

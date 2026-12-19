@@ -226,4 +226,54 @@ class GrpcWorkerE2eTest extends AbstractE2eTest {
         assertThat(shipped.variables()).contains(new Variable("chargeId", "ch-42"), new Variable("cents", "4200"));
         assertThat(worker.invocationsOf("charge")).isZero();
     }
+
+    /**
+     * gRPC's own inbound limit is 4 MiB; a task may carry 8 MiB of variables. Such a task never reached a
+     * worker-remote worker and broke its stream at every redelivery; the client's limit now matches the engine's.
+     */
+    @Test
+    void workerRemoteWithGrpcDeliveryTakesATaskOverGrpcsDefaultFourMegabytes() {
+        worker.on("ship", TestWorker.succeed());
+        ConfigurableApplicationContext context = new SpringApplicationBuilder(RemoteWorkerApplication.class)
+                .web(WebApplicationType.NONE)
+                .properties(
+                        "spring.config.name=remote-worker-grpc-e2e",
+                        "eventconductor.worker.remote.delivery=grpc",
+                        "eventconductor.worker.remote.grpc.target=localhost:" + server.port(),
+                        "eventconductor.worker.remote.api-key=grpc-key",
+                        "eventconductor.worker.remote.wait=2s",
+                        "eventconductor.worker.remote.lease=10s",
+                        "eventconductor.worker.remote.backoff-initial=100ms",
+                        "eventconductor.worker.remote.backoff-max=500ms",
+                        "eventconductor.worker.remote.shutdown-grace=2s")
+                .run();
+        closing.add(context);
+
+        // Within the engine's input limits: five variables of a megabyte each, five megabytes in all.
+        var big = "x".repeat(1_000_000);
+        createProcess("http-worker", "grpc-big", new Variable("amount", "7"), new Variable("d1", big),
+                new Variable("d2", big), new Variable("d3", big), new Variable("d4", big), new Variable("d5", big));
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> process("grpc-big").getStatus() == ProcessStatus.COMPLETED);
+        assertThat(logsOf("grpc-big")).noneMatch(line -> line.contains("redelivered"));
+    }
+
+    /** A completion over the engine's input limits is answered REJECTED, and the engine fails the task itself. */
+    @Test
+    void aCompletionOverTheInputLimitsIsRejectedOnTheStreamAndFailsTheStep() {
+        var stream = hello(1);
+        createProcess("http-worker", "grpc-oversized", new Variable("amount", "9"));
+        await().atMost(Duration.ofSeconds(10)).until(() -> stream.tasks().size() == 1);
+        var task = stream.tasks().getFirst();
+
+        stream.send(WorkerMessage.newBuilder().setComplete(Complete.newBuilder().setTaskId(task.getId())
+                .setAttempt(task.getAttempt()).setVariablesJson("{\"blob\":\"" + "x".repeat(1_100_000) + "\"}")));
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> stream.received.stream().anyMatch(EngineMessage::hasError));
+        var error = stream.received.stream().filter(EngineMessage::hasError).findFirst().orElseThrow().getError();
+        assertThat(error.getCode()).isEqualTo("REJECTED");
+        assertThat(error.getMessage()).contains("variable 'blob'");
+        await().atMost(Duration.ofSeconds(10)).until(() -> process("grpc-oversized").getStatus() == ProcessStatus.ERROR);
+        assertThat(errorsOf("grpc-oversized")).anySatisfy(line -> assertThat(line).contains("WORKER_REPLY_REJECTED"));
+    }
 }

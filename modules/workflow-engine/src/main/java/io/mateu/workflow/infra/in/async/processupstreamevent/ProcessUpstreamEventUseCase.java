@@ -1,7 +1,11 @@
 package io.mateu.workflow.infra.in.async.processupstreamevent;
 
+import io.mateu.workflow.application.services.RefusedWorkerReply;
 import io.mateu.workflow.application.services.UpstreamInputGuard;
+import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.ddd.DomainEventHandler;
+import io.mateu.workflow.dtos.events.integration.TaskStatusChanged;
+import io.mateu.workflow.input.InputLimits;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -37,7 +41,37 @@ public class ProcessUpstreamEventUseCase {
         // gets in" is enforced — once, before any handler has allocated anything on the event's
         // behalf. A refusal is thrown for the same reason a handler failure is: what to do about it
         // depends on how the event arrived, and only the caller knows. See UpstreamInputGuard.
-        UpstreamInputGuard.check(event);
+        try {
+            UpstreamInputGuard.check(event);
+        } catch (InputLimits.InputRejectedException refused) {
+            // A worker's final answer is the one refusal that is not only the caller's business: the step it
+            // answers would wait for ever for an answer that cannot be accepted (see RefusedWorkerReply).
+            if (!(event instanceof TaskStatusChanged reply) || !failed(reply, refused)) {
+                throw refused;
+            }
+            return;
+        }
+        dispatch(event);
+    }
+
+    /** Fails the task of a refused final answer instead; false when that cannot be done either. */
+    private boolean failed(TaskStatusChanged reply, InputLimits.InputRejectedException refused) {
+        if (!RefusedWorkerReply.endsTheTask(reply)) {
+            return false;
+        }
+        var failure = RefusedWorkerReply.failureOf(reply, refused.getMessage());
+        try {
+            failure.forEach(UpstreamInputGuard::check);
+        } catch (InputLimits.InputRejectedException e) {
+            return false; // it is the reply's identifiers that are refused: there is no task to fail
+        }
+        log.warn("A worker's answer for task {} was refused ({}); the task is failed with that reason",
+                reply.taskExecutionId(), refused.getMessage());
+        failure.forEach(this::dispatch);
+        return true;
+    }
+
+    private void dispatch(DomainEvent event) {
         handlers.stream()
                 .filter(h -> h.canHandle(event))
                 // Failures are not caught here. Swallowing them was how an event the engine

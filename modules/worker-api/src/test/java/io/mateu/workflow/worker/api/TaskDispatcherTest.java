@@ -136,6 +136,59 @@ class TaskDispatcherTest {
         assertThat(sink.failed.get(0)).contains("boom");
     }
 
+    /**
+     * An Error is not an Exception, and was not caught: the task had no answer at all, so over a leased queue it
+     * came back at every lease expiry and the handler ran again, for ever. It fails the task like any exception.
+     */
+    @Test
+    void an_error_thrown_by_the_handler_is_reported_as_a_failure() {
+        for (Error error : List.of(new NoClassDefFoundError("com/acme/Missing"), new StackOverflowError(),
+                new AssertionError("total must be positive"), new ExceptionInInitializerError("static init"))) {
+            TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+                throw error;
+            };
+            var sink = new RecordingSink();
+
+            dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                    .dispatch(request("place-order@1", List.of()));
+
+            assertThat(sink.completed).isEmpty();
+            assertThat(sink.failed).containsExactly(error.toString());
+        }
+    }
+
+    /** The JVM is not well: the task is still answered — or it would be delivered again — and the error is not hidden. */
+    @Test
+    void a_fatal_virtual_machine_error_is_reported_and_then_rethrown() {
+        var error = new OutOfMemoryError("Java heap space");
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            throw error;
+        };
+        var sink = new RecordingSink();
+        var dispatcher = dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false);
+
+        assertThatThrownBy(() -> dispatcher.dispatch(request("place-order@1", List.of()))).isSameAs(error);
+
+        assertThat(sink.failed).containsExactly("java.lang.OutOfMemoryError: Java heap space");
+    }
+
+    /** A megabyte of response body in an exception message must not make the failure itself unreportable. */
+    @Test
+    void a_failure_reason_longer_than_the_engine_takes_is_cut_to_fit() {
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            throw new IllegalStateException("x".repeat(io.mateu.workflow.input.InputLimits.MAX_VALUE_LENGTH + 1));
+        };
+        var sink = new RecordingSink();
+
+        dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of()));
+
+        assertThat(sink.failed).hasSize(1);
+        assertThat(io.mateu.workflow.worker.FailureMarkers.nonRetryable(sink.failed.get(0)).length())
+                .isLessThanOrEqualTo(io.mateu.workflow.input.InputLimits.MAX_VALUE_LENGTH);
+        assertThat(sink.failed.get(0)).startsWith("java.lang.IllegalStateException: xxx").endsWith("… [truncated]");
+    }
+
     @Test
     void an_input_that_cannot_be_bound_fails_the_task() {
         TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> new OrderOutput("ok", 0);

@@ -98,6 +98,12 @@ after `sse.max-duration`; reconnect. See [Workers over HTTP → Task streams](/g
 Output variables may be any JSON: strings are kept as they are, anything else is stored as its JSON
 text (what a Java worker's output becomes). `204`.
 
+An output over the engine's [input limits](/reference/configuration/#input-limits) — a value over
+1 MiB, more than 500 variables, more than 8 MiB in all — can never be accepted, so it is not answered
+"retry": the engine **fails the task itself** with the reason (`WORKER_REPLY_REJECTED: …`, a final
+failure: the step's `retries` are not spent, since the handler would produce the same output), removes it
+from the queue and answers `422 REJECTED`. Do not send it again; there is nothing left to report.
+
 ## `POST /tasks/{id}/fail`
 
 ```json
@@ -105,7 +111,8 @@ text (what a Java worker's output becomes). `204`.
 ```
 
 The reason `CARD_DECLINED: insufficient funds` is logged on the process. `retryable` (default
-`true`) spends the step's `retries`; `false` fails the step at once. `204`.
+`true`) spends the step's `retries`; `false` fails the step at once. `204`. A reason longer than the
+engine keeps in one value (1 MiB) is cut, not refused.
 
 ## `POST /deactivate` (2.51)
 
@@ -216,21 +223,31 @@ Errors are RFC 9457 problem details with a `reason`:
 
 | Status | `reason` | Meaning | Worker should |
 |---|---|---|---|
-| `400` | `INVALID` | Malformed request (missing `attempt`, `leaseToken`, `steps`, …), a resource URL that is not http(s), or a reporting limit reached. | Fix the call. |
+| `400` | `INVALID` | Malformed request (missing `attempt`, `leaseToken`, `steps`, …), a resource URL that is not http(s), a reporting limit reached, or a mid-task report or injected document over the input limits. | Fix the call. Never retry it as it is; if you cannot complete the task, `fail` it. |
 | `401` | — | Missing or wrong `X-Api-Key`. | Fix the credential. |
 | `404` | `NOT_FOUND` | No such task waiting for a reply: answered already (by another worker after a redelivery), cancelled and dropped, or never served over HTTP. | Drop the task. |
 | `409` | `STALE_ATTEMPT` | The step ran again; this reply is for an attempt the engine abandoned. | Drop the task. |
 | `409` | `LEASE_LOST` | Heartbeat: the lease expired and the task was given to another worker. | Stop; drop the task. |
 | `409` | `CANCELLED` | The engine cancelled the task; the reply is not wanted. | Drop the task. |
+| `422` | `REJECTED` | `complete`: the output is over the engine's input limits. The engine failed the task with that reason and removed it. | Drop the task. |
 | `429` | `OVERLOADED` | Too many activations waiting on this node. `Retry-After: 1`. | Retry after a second. |
 | `503` | `UNAVAILABLE` | The engine could not take the reply right now. `Retry-After: 1`. | Retry with back-off — the task stays yours. |
 
 ## Guarantees
 
 - **At least once.** A task is redelivered when its lease expires; a worker must be idempotent.
+- **Not for ever.** A task leased `workflow.workers.http.max-deliveries` times (default `100`) and never
+  answered — every worker that took it crashed, lost the engine or could not report — is failed with
+  `TASK_DELIVERY_LIMIT` (a final failure) instead of being handed out again. A step `timeout` bounds
+  it sooner. Answer every task you take: a result you cannot send is a `fail`, not silence.
 - **Visible.** A leased task's step is `RUNNING` on the worker that holds it; a redelivery names the
   new holder and is logged on the process.
-- **No lost replies.** A reply the engine does not take answers `503` and the task stays queued.
+- **No lost replies.** A reply the engine cannot take right now answers `503` and the task stays queued.
+  A reply it will never take is not answered `503`: see `422` and `400` above.
 - **No late replies.** A reply for an abandoned attempt never reaches the process.
+- **No lost tasks.** A task stays queued until it is answered, cancelled, or its step no longer waits for
+  it — never for its age alone: a step may wait as long as it takes for a worker, and a worker may hold a
+  task, heartbeating, as long as it needs. A cancellation takes the dispatch it names (or an earlier one),
+  so one that arrives after the step was retried leaves the retry queued.
 - **No duplicate leases.** Concurrent activations — on any number of nodes — never get the same
   task while its lease runs (`SELECT … FOR UPDATE SKIP LOCKED` on the shared queue).

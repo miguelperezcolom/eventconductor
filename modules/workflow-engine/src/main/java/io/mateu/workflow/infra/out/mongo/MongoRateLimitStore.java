@@ -3,7 +3,6 @@ package io.mateu.workflow.infra.out.mongo;
 import io.mateu.workflow.application.ratelimit.RateLimitStore;
 import org.bson.Document;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -94,10 +93,11 @@ public class MongoRateLimitStore implements RateLimitStore {
         if (max <= 0) {
             return List.of();
         }
-        return mongo.find(Query.query(Criteria.where("topic").is(topic))
-                        .with(Sort.by(Sort.Order.desc("priority"), Sort.Order.asc("deferredAt"), Sort.Order.asc("_id")))
-                        .limit(max), Document.class, DEFERRED)
+        // Fair over all the topic's waiting tasks (see RateLimitStore#deferred): read whole, ordered in the heap.
+        // The limiter only asks when the topic has a permit to give, about once per window.
+        var waiting = mongo.find(Query.query(Criteria.where("topic").is(topic)), Document.class, DEFERRED)
                 .stream().map(d -> MongoDocuments.read(d, Deferred.class)).toList();
+        return RateLimitStore.fairOrder(waiting).stream().limit(max).toList();
     }
 
     @Override

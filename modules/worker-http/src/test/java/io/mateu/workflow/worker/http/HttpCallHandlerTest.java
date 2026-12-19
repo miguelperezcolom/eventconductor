@@ -566,6 +566,28 @@ class HttpCallHandlerTest {
                 .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("HTTP_REQUEST"));
     }
 
+    @Test
+    void aHeaderOrMethodThatCannotBeSentIsNotWorthARetryAndItsValueStaysOutOfTheReason() {
+        // A line break in a value (a variable interpolated into a header), a name that is not a token, a
+        // header the client sets itself, a method with a space: refused the same way on every attempt.
+        for (var request : List.of(
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Note\":\"s3cret\\r\\nX-Injected: 1\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X Bad Name\":\"s3cret\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"Content-Length\":\"s3cret\"}}",
+                "{\"connection\":\"local\",\"path\":\"/x\",\"method\":\"GET s3cret\\r\\n\"}")) {
+            assertThatThrownBy(() -> call(request))
+                    .as(request)
+                    .isInstanceOfSatisfying(TaskFailure.class, f -> {
+                        assertThat(f.code()).isEqualTo("HTTP_REQUEST");
+                        assertThat(f.retryable()).isFalse();
+                        assertThat(f.getMessage()).doesNotContain("\r").doesNotContain("\n");
+                    });
+        }
+        assertThatThrownBy(() -> call("{\"connection\":\"local\",\"path\":\"/x\",\"headers\":{\"X-Note\":\"s3cret\\nmore\"}}"))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.getMessage()).contains("X-Note")
+                        .doesNotContain("s3cret"));
+    }
+
     /**
      * A one-shot raw HTTP/1.1 server: reads the request head, writes {@code head} and {@code partialBody},
      * then either closes (a truncated body) or keeps the connection open until the client drops it. The
