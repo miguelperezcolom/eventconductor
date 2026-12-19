@@ -27,7 +27,8 @@ public class ProcessDomainEventUseCase {
     public void handle(ProcessDomainEventCommand command) {
         // Described, not printed: the event may carry sensitive values in clear (it is in the engine).
         if (log.isInfoEnabled()) {
-            log.info("Processing domain event: {}", protection.describe(command.event()));
+            log.info("Processing domain event: {}", io.mateu.workflow.infra.in.async.processupstreamevent
+                    .ProcessUpstreamEventUseCase.abbreviated(protection.describe(command.event())));
         }
         handlers.stream()
                 .filter(h -> h.canHandle(command.event()))
