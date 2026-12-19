@@ -126,4 +126,28 @@ class DynamicInjectionE2eTest extends AbstractE2eTest {
         // …and the saga rolled back cleanly to COMPENSATED, not left in ERROR.
         assertThat(process("dyn-comp-1").getStatus()).isEqualTo(ProcessStatus.COMPENSATED);
     }
+
+    @Test
+    void anInjectionThatArrivesAfterItsProcessEndedInjectsNothing() {
+        // The worker holds the DYNAMIC step; the process is cancelled; the worker's injection arrives late.
+        var held = new java.util.concurrent.atomic.AtomicReference<String>();
+        worker.on("plan", (req, cb, invocation) -> held.set(req.taskExecutionId()));
+        worker.on("task-a", TestWorker.succeed());
+        createProcess("dynamic-inject", "dyn-late-1");
+        var process = process("dyn-late-1");
+        cancelProcessUseCase.handle(new io.mateu.workflow.application.usecases.process.cancel.CancelProcessCommand(process.getId()));
+        assertThat(process("dyn-late-1").getStatus()).isEqualTo(ProcessStatus.CANCELLED);
+
+        processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new StepsInjected(held.get(), process.getId(), """
+                [
+                  {"id":"task-a","type":"ACTION","name":"Task A","topic":"work","preconditionStepId":"plan"}
+                ]
+                """)));
+
+        // Nothing is added to a finished process, and nothing of it runs.
+        assertThat(steps("dyn-late-1")).noneMatch(s -> "task-a".equals(s.getStepId()));
+        assertThat(worker.invocationsOf("task-a")).isZero();
+        assertThat(process("dyn-late-1").getStatus()).isEqualTo(ProcessStatus.CANCELLED);
+        assertThat(step("dyn-late-1", "plan").getStatus()).isEqualTo(io.mateu.workflow.domain.aggregates.StepExecutionStatus.CANCELLED);
+    }
 }

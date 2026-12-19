@@ -46,6 +46,9 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  * is a visible programming error in the graph, not something to paper over by auto-attaching it to
  * the entry point.
  *
+ * <p>Only a step that is still at its worker (PENDING or RUNNING, in a process that has not ended) injects:
+ * a reply that arrives after the step or its process ended is ignored.
+ *
  * <p>Idempotency is exact: every injected step execution is stamped with the injecting DYNAMIC
  * step's id ({@code injectedByStepExecutionId}), and a re-delivered {@code StepsInjected} for a
  * step that already has such children injects nothing more.
@@ -93,6 +96,20 @@ public class InjectStepsUseCase {
         if (process == null) {
             log.warn("Ignoring StepsInjected for step {}: its process {} no longer exists",
                     command.taskExecutionId(), processId);
+            return;
+        }
+
+        // Only the step that is at its worker now may inject. A reply that arrives after the step ended —
+        // it completed, timed out, was cancelled with its process — or after a later pass of a loop
+        // replaced it, is late: materialising its steps would add work to a flow that has moved on, and
+        // in a finished process the step-over below would even run it. Ignored, not rejected: there is
+        // no step left to fail.
+        if (!injectingStep.getStatus().isInFlightAtAWorker() || injectingStep.isSuperseded()
+                || io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.ended(process.getStatus())) {
+            log.warn("Ignoring StepsInjected for step execution {} of process {}: the step is {}{} and the process"
+                            + " is {} — only a DYNAMIC step that is running injects steps",
+                    command.taskExecutionId(), processId, injectingStep.getStatus(),
+                    injectingStep.isSuperseded() ? " (superseded)" : "", process.getStatus());
             return;
         }
 
