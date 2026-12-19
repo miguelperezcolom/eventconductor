@@ -542,6 +542,18 @@ public class SpecValidator {
             if (isSet(fallback)) {
                 compensationTargets.add(fallback);
             }
+            // And a step's on-timeout branch: its onTimeoutStepId, a USER_TASK's escalateTo.
+            String onTimeout = text(step, "onTimeoutStepId");
+            if (isSet(onTimeout)) {
+                compensationTargets.add(onTimeout);
+            }
+            JsonNode escalation = step.get("escalation");
+            if (escalation != null && escalation.isArray()) {
+                for (JsonNode entry : escalation) {
+                    String escalateTo = entry.isObject() ? text(entry, "escalateTo") : null;
+                    if (isSet(escalateTo)) compensationTargets.add(escalateTo);
+                }
+            }
         }
         JsonNode declaredGroups = wf.get("groups");
         if (declaredGroups != null && declaredGroups.isArray()) {
@@ -598,8 +610,9 @@ public class SpecValidator {
             if (!"START".equals(type) && !"WAIT_FOR_MESSAGE".equals(type) && preconditions.isEmpty()
                     && !compensationTargets.contains(id)) {
                 violations.add("Step '" + id + "' has no preconditions and is not a START, a"
-                        + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback"
-                        + " or a step group's route — nothing would ever start it.");
+                        + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback,"
+                        + " a step group's route or another step's on-timeout branch — nothing would"
+                        + " ever start it.");
             }
             JsonNode inlineBody = step.get("steps");
             boolean inline = inlineBody != null && inlineBody.isArray() && !inlineBody.isEmpty();
@@ -822,8 +835,32 @@ public class SpecValidator {
         if (violations.size() == violationsBeforeCycles) {
             violations.addAll(loopAnalysis(wf).errors());
             violations.addAll(groupProblems(wf));
+            violations.addAll(routeProblems(wf));
             violations.addAll(replyAnalysis(wf).errors());
         }
+    }
+
+    /** The shared on-timeout branch and compensation target rules (definition-analysis {@code RouteRules}). */
+    private static List<String> routeProblems(JsonNode wf) {
+        JsonNode steps = wf.get("steps");
+        List<io.mateu.workflow.analysis.RouteRules.Node> nodes = new ArrayList<>();
+        if (steps != null && steps.isArray()) {
+            for (JsonNode step : steps) {
+                String id = text(step, "id");
+                if (id == null) continue;
+                List<String> escalateTos = new ArrayList<>();
+                JsonNode escalation = step.get("escalation");
+                if (escalation != null && escalation.isArray()) {
+                    for (JsonNode entry : escalation) {
+                        String escalateTo = entry.isObject() ? text(entry, "escalateTo") : null;
+                        if (isSet(escalateTo)) escalateTos.add(escalateTo);
+                    }
+                }
+                nodes.add(new io.mateu.workflow.analysis.RouteRules.Node(id, text(step, "type"), preconditions(step),
+                        text(step, "onTimeoutStepId"), escalateTos, text(step, "compensationStepId")));
+            }
+        }
+        return io.mateu.workflow.analysis.RouteRules.check(nodes);
     }
 
     /**

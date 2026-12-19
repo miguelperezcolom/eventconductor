@@ -126,6 +126,15 @@ ways — a human rejection (its precondition guard) or the timeout (`onTimeoutSt
 converge on the same step. The pending task is cancelled when the process moves on (it disappears from
 the worker/forms inbox).
 
+The on-timeout step needs **no precondition of its own**: the engine starts it when the step that
+names it times out, whatever its preconditions say. A step reached *only* through the timeout can
+therefore be written without any (a link under an `expression: "false"` guard, the older way of
+writing it, still works). The step named must be one that can still run at that moment: it must
+exist, and it cannot be the timed-out step itself, the `START`, or a step the timed-out one waits
+for — that one has already run. Such a definition is refused on import and by the
+[Maven plugin](/reference/maven-plugin/); it used to be accepted, and the timeout then ran nothing
+and the process ended `COMPLETED`.
+
 **On-timeout vs compensation.** They are duals. Compensation runs the undo of steps that already
 *succeeded*, in reverse, when a process fails — it rolls **backward**. On-timeout routes **forward**
 to a step of your choosing, because a step that timed out never succeeded, so there is nothing of *its*

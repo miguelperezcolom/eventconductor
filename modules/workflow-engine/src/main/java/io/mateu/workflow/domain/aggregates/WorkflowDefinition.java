@@ -1310,8 +1310,9 @@ public record WorkflowDefinition(
                     && step.preconditionIds().isEmpty() && !engineStarted.contains(step.id())) {
                 throw new IllegalStateException(
                         "Step '" + step.id() + "' has no preconditions and is not a START, a"
-                                + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback"
-                                + " or a step group's route — nothing would ever start it.");
+                                + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback,"
+                                + " a step group's route or another step's on-timeout branch — nothing would"
+                                + " ever start it.");
             }
             if (StepType.PROCESS.equals(step.type())) {
                 boolean named = step.childWorkflowDefinitionId() != null && !step.childWorkflowDefinitionId().isBlank();
@@ -1540,6 +1541,11 @@ public record WorkflowDefinition(
         if (!groupProblems.isEmpty()) {
             throw new IllegalStateException(String.join(" ", groupProblems));
         }
+        // On-timeout branches and compensation targets (shared with the Maven plugin).
+        var routeProblems = routeProblems();
+        if (!routeProblems.isEmpty()) {
+            throw new IllegalStateException(String.join(" ", routeProblems));
+        }
         if (namespace != null && !io.mateu.workflow.security.NamespacePolicy.isValidName(namespace)) {
             throw new IllegalStateException("Namespace '" + namespace + "' is not a valid name: lower case letters,"
                     + " digits, '.', '_' and '-', starting with a letter or a digit, at most 63 characters.");
@@ -1669,6 +1675,20 @@ public record WorkflowDefinition(
         return io.mateu.workflow.analysis.ReplyPathAnalyzer.analyze(nodes, isSyncInvocable());
     }
 
+    /** The on-timeout branch and compensation target rules — shared, as code, with the Maven plugin (RouteRules). */
+    private List<String> routeProblems() {
+        return io.mateu.workflow.analysis.RouteRules.check(steps.stream()
+                .filter(step -> step.id() != null)
+                .map(step -> new io.mateu.workflow.analysis.RouteRules.Node(step.id(),
+                        step.type() == null ? null : step.type().name(), step.preconditionIds(),
+                        step.onTimeoutStepId(),
+                        step.escalation() == null ? List.of() : step.escalation().stream()
+                                .filter(level -> level != null && level.escalateTo() != null)
+                                .map(Escalation::escalateTo).toList(),
+                        step.compensationStepId()))
+                .toList());
+    }
+
     /** The step-group and compensation-fallback rules — shared, as code, with the Maven plugin (GroupRules). */
     private List<String> groupProblems() {
         var nodes = steps.stream()
@@ -1747,8 +1767,11 @@ public record WorkflowDefinition(
 
     /**
      * The steps the engine itself starts, besides compensations: a step group's onError/onTimeout routes
-     * (started once the group is recovered) and a compensation's fallback ({@code onErrorStepId}). Like a
-     * compensation, they need no precondition of their own.
+     * (started once the group is recovered), a compensation's fallback ({@code onErrorStepId}) and a step's
+     * on-timeout branch ({@code onTimeoutStepId}, a USER_TASK's {@code escalateTo}), which runs when the step
+     * times out whatever its own preconditions say. Like a compensation, they need no precondition of their
+     * own — and one that had to be given a link with a permanently false guard, only to pass this check, still
+     * works as it did.
      */
     private java.util.Set<String> engineStartedSteps() {
         var started = compensationTargets();
@@ -1760,6 +1783,7 @@ public record WorkflowDefinition(
         for (var step : steps) {
             if (step.onErrorStepId() != null && !step.onErrorStepId().isBlank()) started.add(step.onErrorStepId());
         }
+        timeoutRoutes().values().forEach(started::addAll);
         return started;
     }
 

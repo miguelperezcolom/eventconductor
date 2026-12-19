@@ -112,6 +112,44 @@ class SpecValidatorTest {
                   - after: P1D""")).anyMatch(v -> v.contains("deadline"));
     }
 
+    private static final String TIMEOUT_ROUTE_WORKFLOW = """
+            name: Charge with a deadline
+            steps:
+              - {id: start, type: START, name: Start}
+              - {id: quote, type: ACTION, name: Quote, topic: t, preconditionStepId: start}
+              - {id: charge, type: ACTION, name: Charge, topic: t, timeout: 60, onTimeoutStepId: %s,
+                 compensable: true, compensationStepId: %s, preconditionStepId: quote}
+              - {id: done, type: END, name: Done, preconditionStepId: charge}
+              - {id: cancel-booking, type: ACTION, name: Cancel, topic: t, preconditions: [{stepId: charge, expression: "false"}]}
+              - {id: refund, type: ACTION, name: Refund, topic: t, preconditions: [{stepId: charge, expression: "false"}]}
+            """;
+
+    private List<String> timeoutRoute(String onTimeoutStepId, String compensationStepId) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW,
+                new YAMLMapper().readTree(TIMEOUT_ROUTE_WORKFLOW.formatted(onTimeoutStepId, compensationStepId)));
+    }
+
+    /** The engine's own RouteRules: an on-timeout branch that cannot run swallows the timeout. */
+    @Test
+    void onTimeoutBranchesAndCompensationTargetsAreValidatedAsTheEngineDoes() throws Exception {
+        assertThat(timeoutRoute("cancel-booking", "refund")).isEmpty();
+        // The engine starts an on-timeout branch itself: it needs no precondition of its own.
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree(
+                TIMEOUT_ROUTE_WORKFLOW.formatted("cancel-booking", "refund")
+                        .replace("topic: t, preconditions: [{stepId: charge, expression: \"false\"}]}", "topic: t}"))))
+                .isEmpty();
+        assertThat(timeoutRoute("cancel-bookng", "refund"))
+                .anyMatch(v -> v.contains("Step 'charge' references unknown on-timeout step 'cancel-bookng'"));
+        assertThat(timeoutRoute("charge", "refund")).anyMatch(v -> v.contains("cannot have itself as its on-timeout step"));
+        assertThat(timeoutRoute("start", "refund")).anyMatch(v -> v.contains("is step 'start', the START"));
+        assertThat(timeoutRoute("quote", "refund")).anyMatch(v -> v.contains("which 'charge' waits for"));
+        assertThat(timeoutRoute("cancel-booking", "done")).anyMatch(v -> v.contains("compensationStepId is step 'done', a END"));
+        assertThat(userTask("""
+                escalation:
+                  - after: P5D
+                    escalateTo: start""")).anyMatch(v -> v.contains("escalateTo is step 'start', the START"));
+    }
+
     @Test
     void eventTriggersAndOnEventAreValidated() throws Exception {
         var doc = new YAMLMapper().readTree("""
