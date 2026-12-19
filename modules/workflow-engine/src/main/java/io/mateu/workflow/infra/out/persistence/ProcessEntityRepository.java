@@ -90,7 +90,8 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
      * {@code workflow_definition_json}, {@code variables} or {@code log}, which together are all but
      * a rounding error away from the whole table — and filters, orders and pages in the database.
      *
-     * <p>{@code :pattern} is a pre-lowercased LIKE pattern (wildcards included) or null for "no
+     * <p>{@code :pattern} is a pre-lowercased LIKE pattern from {@code LikePattern} (the
+     * text escaped, hence {@code escape '!'}) or null for "no
      * text filter"; it is matched against the same {@code name + " " + businessKey} text the
      * in-memory store searches.
      *
@@ -107,8 +108,8 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
             from ProcessEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern)
-              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern escape '!')
+              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey escape '!')
               and (:definitionId is null or p.workflowDefinitionId = :definitionId)
               and (:anyDefinition = true or p.workflowDefinitionId in :definitionIds)
               and (:anyStatus = true or p.status in :statuses)
@@ -139,8 +140,8 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
             from ProcessEntity p
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
-                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern)
-              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey)
+                   or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern escape '!')
+              and (:businessKey is null or lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey escape '!')
               and (:definitionId is null or p.workflowDefinitionId = :definitionId)
               and (:anyDefinition = true or p.workflowDefinitionId in :definitionIds)
               and (:anyStatus = true or p.status in :statuses)
