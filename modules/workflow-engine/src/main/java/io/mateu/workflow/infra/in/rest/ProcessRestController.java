@@ -338,7 +338,9 @@ public class ProcessRestController {
 
     @PostMapping("/{id}/retry")
     @Operation(operationId = "retryProcess", summary = "Retry a stopped process from where it stopped",
-            description = "ERROR or CANCELLED: the failed (or cancelled) steps run again; the ones that succeeded are left alone.")
+            description = "ERROR or CANCELLED: the failed (or cancelled) steps run again; the ones that succeeded are left alone."
+                    + " Refused with 409 while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),"
+                    + " and for a run whose business key a later run has taken.")
     @ApiResponses({@ApiResponse(responseCode = "202", description = "Accepted."),
             @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "409", description = "The process's status does not allow it.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
@@ -351,7 +353,9 @@ public class ProcessRestController {
 
     @PostMapping("/{id}/restart")
     @Operation(operationId = "restartProcess", summary = "Restart a stopped process from the beginning",
-            description = "ERROR or CANCELLED: every step runs again, including the ones that succeeded, with the variables it was created with.")
+            description = "ERROR or CANCELLED: every step runs again, including the ones that succeeded, with the variables it was created with."
+                    + " Refused with 409 while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),"
+                    + " and for a run whose business key a later run has taken.")
     @ApiResponses({@ApiResponse(responseCode = "202", description = "Accepted."),
             @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "409", description = "The process's status does not allow it.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})

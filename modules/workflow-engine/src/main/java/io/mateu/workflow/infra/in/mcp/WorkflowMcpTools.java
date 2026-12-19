@@ -442,7 +442,8 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Pick a stopped workflow process up where it stopped: the steps that failed"
             + " (or, in a CANCELLED process, that were cancelled) run again, while the steps that"
             + " already succeeded are left alone. Works on a process in ERROR or CANCELLED; any"
-            + " other status is refused. Use this when the failure was the environment — a worker"
+            + " other status is refused, and so is a process whose saga is rolling back or has rolled"
+            + " back: its work is being, or has been, undone. Use this when the failure was the environment — a worker"
             + " that was down, a downstream service that has since recovered.")
     public String retryProcess(String processId) {
         log.info("Retrying process " + processId);
@@ -452,7 +453,8 @@ public class WorkflowMcpTools implements McpTools, McpSystemContext {
     @Tool(description = "Run a stopped workflow process again from the beginning: every step goes"
             + " back to the state it was created in and runs again, including the ones that already"
             + " succeeded, and the process variables are put back to the ones it was created with."
-            + " Works on a process in ERROR or CANCELLED; any other status is refused. Use this when"
+            + " Works on a process in ERROR or CANCELLED; any other status is refused, and so is a process"
+            + " whose saga is rolling back or has rolled back. Use this when"
             + " the run itself was wrong rather than its surroundings — and prefer retryProcess when"
             + " re-running successful steps would repeat work that has already had an effect.")
     public String restartProcess(String processId) {
