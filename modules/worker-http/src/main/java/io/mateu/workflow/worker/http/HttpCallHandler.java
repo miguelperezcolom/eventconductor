@@ -260,7 +260,18 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (auth != null) {
             target = auth.apply(headers, uri);
         }
-        headers.forEach(builder::header);
+        for (var header : headers.entrySet()) {
+            try {
+                builder.header(header.getKey(), header.getValue());
+            } catch (IllegalArgumentException refused) {
+                // A line break or control character in the value, a name that is not a token, or one the
+                // client sets itself (Host, Content-Length…): the same request is refused every time, so
+                // it is not worth a retry. The name only — the value may be a credential.
+                throw new TaskFailure("HTTP_REQUEST", "the request header '" + printable(header.getKey())
+                        + "' cannot be sent: its name or its value is not a legal HTTP header (a line break or"
+                        + " control character, or a header the HTTP client sets itself)", false);
+            }
+        }
         sent.clear();
         sent.put("method", method);
         // Query values may carry personal data, and an api-key profile may have put a key there.
@@ -273,9 +284,19 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             sent.put("body", body);
         }
         builder.uri(target);
-        builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        try {
+            builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException refused) {
+            throw new TaskFailure("HTTP_REQUEST", "'" + printable(method) + "' is not an HTTP method", false);
+        }
         return builder.build();
+    }
+
+    /** A name from the definition, safe in a failure reason: bounded, and without control characters. */
+    private static String printable(String name) {
+        var cut = name.length() > 80 ? name.substring(0, 80) + "…" : name;
+        return cut.replaceAll("\\p{Cntrl}", "?");
     }
 
     private URI uriOf(JsonNode request, HttpWorkerProperties.Connection connection) {
