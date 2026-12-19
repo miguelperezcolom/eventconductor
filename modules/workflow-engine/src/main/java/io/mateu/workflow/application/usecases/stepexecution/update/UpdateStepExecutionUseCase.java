@@ -201,7 +201,7 @@ public class UpdateStepExecutionUseCase {
                     command.status(), execution.id(), execution.getStatus());
             return;
         }
-        if (StepExecutionStatus.AWAITING_RETRY.equals(execution.getStatus())) {
+        if (StepExecutionStatus.AWAITING_RETRY.equals(execution.getStatus()) && !isItsChildCompleting(execution, command)) {
             // Parked waiting out its backoff: no attempt is running, so whatever this reports is
             // about the attempt that already failed — typically the same failure redelivered.
             // Applying it again would park the step a second time and burn another attempt.
@@ -292,6 +292,7 @@ public class UpdateStepExecutionUseCase {
                     + "(compensateLosers): its variables are kept on this run, not written to the process.");
         } else {
             process.updateVariables(resultVariables);
+            execution.keepOutputForCompensation(resultVariables);
         }
 
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED) {
@@ -361,6 +362,23 @@ public class UpdateStepExecutionUseCase {
         }
 
         recordWhatHappened(command, execution);
+    }
+
+    /**
+     * A PROCESS step waiting out its backoff, told that its child COMPLETED. Unlike a worker's attempt,
+     * the child outlives the step's timeout — the retry re-attaches to it — so its completion during the
+     * backoff is the step's outcome, not a stale report about the attempt that timed out.
+     */
+    private static boolean isItsChildCompleting(StepExecution execution, UpdateStepExecutionCommand command) {
+        if (command.status() != StepExecutionStatus.COMPLETED || command.attempt() != null) {
+            return false;
+        }
+        try {
+            return io.mateu.workflow.domain.aggregates.StepType.PROCESS.equals(io.mateu.core.infra.JsonSerializer
+                    .pojoFromJson(execution.getStepJson(), io.mateu.workflow.domain.aggregates.Step.class).type());
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** What an output mapping made of a reply: the variables to write, or why it could not. */

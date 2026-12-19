@@ -389,7 +389,8 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /**
      * Undoes runs that completed after the compensation of their step was decided — forEach iterations,
      * or steps on a parallel branch, that the engine had cancelled and whose work won the race (see
-     * {@code UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun}). The compensation's
+     * {@code UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun}) — and the runs of a step whose
+     * compensation it shares with another step, which that compensation has undone first. The compensation's
      * execution is history now: a new pass of it runs once per such run, newest first, exactly like
      * the first run did for the others. A process the rollback had already left COMPENSATED is
      * rolling back again until that pass is done, so it goes back to ERROR; the pass ends it
@@ -411,8 +412,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
             processRepository.save(process.withStatus(ProcessStatus.ERROR));
         }
-        log.info("Process {}: {} run(s) of step {} completed after they had been cancelled; compensating them too.",
-                process.getId(), units.size(), units.get(0).getStepId());
+        log.info("Process {}: {} run(s) of step {} are not undone by the runs of {} so far (they completed after"
+                        + " being cancelled, or the compensation is shared with another step); compensating them too.",
+                process.getId(), units.size(), units.get(0).getStepId(), again.getStepId());
         workflowMetrics.compensationTriggered(again.getWorkflowDefinitionId());
     }
 
@@ -505,7 +507,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /**
      * What one run of a compensation over several units sees laid over the process: for a forEach
      * iteration, its item and index and everything it reported (the reservation id to release); for a
-     * loop's pass, {@code iteration}, the 1-based number of that pass.
+     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass.
      */
     private static java.util.Map<String, String> compensationScope(StepExecution unit) {
         var scope = new java.util.LinkedHashMap<String, String>();
@@ -513,10 +515,10 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             scope.putAll(unit.scope());
             scope.putAll(unit.output());
         } else {
-            // What an ordinary run reported went to the process variables — except for a run that
-            // completed after the rollback had cancelled it, whose report was kept on the run itself
-            // (see StepExecution#completeAfterCancellation): its compensation needs it (the booking id
-            // to cancel). Empty for every other run.
+            // What an ordinary run reported went to the process variables, which describe the last pass
+            // by now; the run of a compensable step keeps its own report too (see
+            // StepExecution#keepOutputForCompensation, #completeAfterCancellation), and that is what its
+            // compensation needs (the booking id to cancel). Empty for a run that reported nothing.
             scope.putAll(unit.output());
             scope.put("iteration", String.valueOf(unit.getIteration() + 1));
         }
