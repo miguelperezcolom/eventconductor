@@ -140,12 +140,25 @@ public final class Templates {
                     throw new TemplateException("${" + segment.text() + "} could not be used in a path: its value is '"
                             + text + "', which is not a name but a way to another path", null);
                 } else {
-                    out.append(io.mateu.workflow.template.functions.TemplateFunctions.percentEncode(text));
+                    var encoded = io.mateu.workflow.template.functions.TemplateFunctions.percentEncode(text);
+                    // ':' and '@' are ordinary characters of a path or a query (RFC 3986 pchar) and ids are made
+                    // of them ("19:abc@thread.tacv2", "parent:7eb7…"); before the path begins they would name a
+                    // port or a user, so there they stay encoded. Every '%' of the value is "%25" by now, so
+                    // these two sequences can only be what the encoder made of those characters.
+                    out.append(pastTheAuthority(out) ? encoded.replace("%3A", ":").replace("%40", "@") : encoded);
                 }
             }
             first = false;
         }
         return out.toString();
+    }
+
+    /** Whether what has been written so far already reached the path (or the query) of the address. */
+    private static boolean pastTheAuthority(CharSequence written) {
+        var text = written.toString();
+        int scheme = text.indexOf("://");
+        var rest = scheme >= 0 ? text.substring(scheme + 3) : text.startsWith("//") ? text.substring(2) : text;
+        return rest.indexOf('/') >= 0 || rest.indexOf('?') >= 0;
     }
 
     /** The rendered structured template as JSON text. */

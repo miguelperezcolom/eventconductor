@@ -68,6 +68,15 @@ class TemplatesTest {
         assertThat(Templates.renderPath("/charges/${missing}/x", hostile)).isEqualTo("/charges//x");
         assertThat(Templates.renderPath("/static/path", hostile)).isEqualTo("/static/path");
         assertThat(Templates.renderPath(null, hostile)).isNull();
+        // ':' and '@' are ordinary characters of a path and a query, and ids are made of them; before the path
+        // begins they would name a port or a user, and stay encoded.
+        var ids = Map.<String, Object>of("channel", "19:4a95f7d8@thread.tacv2", "key", "parent:7eb7", "host", "api@evil.example:8443");
+        assertThat(Templates.renderPath("/channels/${channel}/messages?ref=${key}", ids))
+                .isEqualTo("/channels/19:4a95f7d8@thread.tacv2/messages?ref=parent:7eb7");
+        assertThat(Templates.renderPath("${host}/x", ids)).isEqualTo("api%40evil.example%3A8443/x");
+        assertThat(Templates.renderUrl("https://${host}/x/${key}", ids)).isEqualTo("https://api%40evil.example%3A8443/x/parent:7eb7");
+        assertThat(Templates.renderUrl("https://api.example${host}/x", ids)).isEqualTo("https://api.exampleapi%40evil.example%3A8443/x");
+        assertThat(Templates.renderPath("/x/${v}", Map.of("v", "a%3Ab:c"))).isEqualTo("/x/a%253Ab:c");
         // The author encoding is the author's call, and is not done twice.
         assertThat(Templates.renderPath("/values/${urlEncode(range)}:append", hostile)).isEqualTo("/values/Bookings%202026%21A%3AF:append");
         assertThat(Templates.renderPath("/${urlEncode(plain) + '/' + urlEncode(room)}", hostile)).isEqualTo("/B-1_x.y~z/12%20B%231");

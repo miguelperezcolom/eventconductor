@@ -49,7 +49,7 @@ For a known API, a [connector](/guides/connectors/) writes the request for you: 
 
 ### Values in the path and the url
 
-A `${…}` in `path` or `url` is a **value**, and a value cannot change where the request goes: it is percent-encoded as one path segment (or one query value), so with `path: "/charges/${bookingId}"` a `bookingId` of `../admin/refunds?confirm=true` asks for the charge named `..%2Fadmin%2Frefunds%3Fconfirm%3Dtrue` — a 404 — and not for another resource under the connection's credential. The text you write around the expressions is yours and is sent as written, a literal `?lang=en` included.
+A `${…}` in `path` or `url` is a **value**, and a value cannot change where the request goes: it is percent-encoded as one path segment (or one query value), so with `path: "/charges/${bookingId}"` a `bookingId` of `../admin/refunds?confirm=true` asks for the charge named `..%2Fadmin%2Frefunds%3Fconfirm%3Dtrue` — a 404 — and not for another resource under the connection's credential. The text you write around the expressions is yours and is sent as written, a literal `?lang=en` included. Letters, digits and `-._~` are left as they are, and so are `:` and `@` once the path has begun (ids such as `19:4a95f7d8@thread.tacv2` are made of them and they separate nothing there); everything else is encoded.
 
 - A value that is exactly `.` or `..` fails the step: no encoding makes a dot segment a name.
 - An expression that calls `urlEncode` is you doing the encoding, and is used as written rather than encoded twice: `/values/${urlEncode(range)}:append`, `/${urlEncode(base) + '/' + urlEncode(table)}`.
