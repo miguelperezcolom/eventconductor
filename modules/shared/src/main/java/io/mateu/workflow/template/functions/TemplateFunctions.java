@@ -451,8 +451,13 @@ public final class TemplateFunctions {
         if (value == null) {
             return null;
         }
-        return ExpressionBudget.produced(java.net.URLEncoder.encode(text(value), java.nio.charset.StandardCharsets.UTF_8)
-                .replace("+", "%20").replace("*", "%2A").replace("%7E", "~"));
+        return ExpressionBudget.produced(percentEncode(text(value)));
+    }
+
+    /** {@link #urlEncode} for text already in hand: everything but RFC 3986's unreserved characters is encoded. */
+    public static String percentEncode(String text) {
+        return java.net.URLEncoder.encode(text, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20").replace("*", "%2A").replace("%7E", "~");
     }
 
     /**

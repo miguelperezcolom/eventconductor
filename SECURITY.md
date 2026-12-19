@@ -70,6 +70,9 @@ test by test in [TESTING.md §8](TESTING.md) and run in CI on every change:
   allocate or compute without bound (`format`, `indent`, `pow`, a list's `addAll`, …) are refused. An
   expression that spends its budget fails closed like one that does not parse. What is *not* bounded
   is how many expressions a definition contains.
+- **Outbound addresses** — a value interpolated into the `path` or `url` of an HTTP call is
+  percent-encoded as one segment, so a variable cannot redirect a request made with a connection's
+  credential; the worker refuses a path that leaves the connection's base URL.
 - **Definitions** — graph invariants (duplicate ids, dangling references, cycles, unreachable
   steps), the document validated as written so a misspelled key cannot be silently ignored, and a
   runtime cap on how deeply PROCESS steps may nest, so two workflows that start each other cannot

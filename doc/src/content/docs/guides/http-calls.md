@@ -47,6 +47,18 @@ Or with an absolute URL:
 
 For a known API, a [connector](/guides/connectors/) writes the request for you: `http: { operation: slack/chat.postMessage, input: {...} }`.
 
+### Values in the path and the url
+
+A `${…}` in `path` or `url` is a **value**, and a value cannot change where the request goes: it is percent-encoded as one path segment (or one query value), so with `path: "/charges/${bookingId}"` a `bookingId` of `../admin/refunds?confirm=true` asks for the charge named `..%2Fadmin%2Frefunds%3Fconfirm%3Dtrue` — a 404 — and not for another resource under the connection's credential. The text you write around the expressions is yours and is sent as written, a literal `?lang=en` included.
+
+- A value that is exactly `.` or `..` fails the step: no encoding makes a dot segment a name.
+- An expression that calls `urlEncode` is you doing the encoding, and is used as written rather than encoded twice: `/values/${urlEncode(range)}:append`, `/${urlEncode(base) + '/' + urlEncode(table)}`.
+- The expression an absolute `url` **begins with** is the address itself and is used as written — `url: "${callbackUrl}"`, `url: "${pmsBaseUrl}/bookings/${bookingId}"` (there, `bookingId` is still encoded). It is subject to the host rules below like any absolute URL. This is also how to call an address another system handed you whole (a `next` link, a callback URL).
+- Query parameters belong in `query:`, where each value is encoded for you.
+- Whatever reaches it, the worker refuses (`HTTP_REQUEST`, not retried) a request on a connection whose path has a `.` or `..` segment — `%2e%2e` included — or does not stay under the connection's base URL.
+
+Connector operations and polling triggers render their `path` and `url` the same way.
+
 ## How it runs
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:

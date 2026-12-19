@@ -92,6 +92,62 @@ public final class Templates {
         return out.toString();
     }
 
+    /**
+     * Renders the {@code path} of a request: text interpolation, with every value percent-encoded as <b>one path
+     * segment</b>. A value is data, and data must not be able to change where a request goes: rendered as it
+     * is, a {@code bookingId} of {@code ../admin/refunds?confirm=true&x=} turns {@code /charges/${bookingId}}
+     * into another resource with a query of its own, called with the connection's credential. Encoded,
+     * {@code /}, {@code ?}, {@code #} and the rest are characters of the id ({@code %2F}, {@code %3F}, …).
+     *
+     * <p>Two things are left alone. The template's own text is the author's and is not touched. And an
+     * expression that calls {@code urlEncode} is the author doing the encoding — and deciding what sits between
+     * the encoded parts — so its value is used as written rather than encoded twice.
+     *
+     * <p>A value that is exactly {@code .} or {@code ..} is refused: encoding cannot make a dot segment mean
+     * anything but "this directory" or "the one above".
+     */
+    public static String renderPath(String template, Map<String, ?> context) {
+        return renderAddress(template, context, false);
+    }
+
+    /**
+     * Renders an absolute {@code url} the same way as {@link #renderPath}, except for an expression the template
+     * <em>begins</em> with: that one is the address itself ({@code ${callbackUrl}},
+     * {@code ${pmsBaseUrl}/bookings/${bookingId}}) and is used as written; every later value is a value
+     * inside it and is encoded.
+     */
+    public static String renderUrl(String template, Map<String, ?> context) {
+        return renderAddress(template, context, true);
+    }
+
+    private static final java.util.regex.Pattern ENCODED_BY_AUTHOR = java.util.regex.Pattern.compile("\\burlEncode\\s*\\(");
+
+    private static String renderAddress(String template, Map<String, ?> context, boolean leadingExpressionIsTheAddress) {
+        if (template == null || !TemplateSyntax.isTemplate(template)) {
+            return template;
+        }
+        var out = new StringBuilder();
+        boolean first = true;
+        for (var segment : parse(template)) {
+            if (!segment.expression()) {
+                out.append(segment.text());
+            } else {
+                var value = evaluate(segment.text(), context);
+                var text = value == null ? "" : textOf(value);
+                if ((first && leadingExpressionIsTheAddress) || ENCODED_BY_AUTHOR.matcher(segment.text()).find()) {
+                    out.append(text);
+                } else if (text.equals(".") || text.equals("..")) {
+                    throw new TemplateException("${" + segment.text() + "} could not be used in a path: its value is '"
+                            + text + "', which is not a name but a way to another path", null);
+                } else {
+                    out.append(io.mateu.workflow.template.functions.TemplateFunctions.percentEncode(text));
+                }
+            }
+            first = false;
+        }
+        return out.toString();
+    }
+
     /** The rendered structured template as JSON text. */
     public static String renderJson(Object template, Map<String, ?> context) {
         try {

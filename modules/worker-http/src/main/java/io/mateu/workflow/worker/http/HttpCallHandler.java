@@ -298,11 +298,56 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     .append(URLEncoder.encode(entry.getValue().asText(), StandardCharsets.UTF_8));
         });
         var full = query.isEmpty() ? base : base + (base.contains("?") ? "&" : "?") + query;
+        URI uri;
         try {
-            return URI.create(full);
+            uri = URI.create(full);
         } catch (IllegalArgumentException e) {
             throw new TaskFailure("HTTP_REQUEST", "not a valid URL: " + full, false);
         }
+        if (connection != null && connection.getBaseUrl() != null && !connection.getBaseUrl().isBlank()) {
+            confine(uri, connection.getBaseUrl());
+        }
+        return uri;
+    }
+
+    /**
+     * Refuses a request whose path does not stay under its connection's base URL. A connection is an address and
+     * the credential that goes with it; a step adds a path <em>under</em> it. The engine percent-encodes the
+     * values a definition interpolates into a path, so this is the second line, for a path that still arrives
+     * with a way out in it — a literal {@code ..} in a definition, a value an expression encoded itself, a
+     * request rendered by an engine older than that rule: {@code /charges/../admin/refunds} is not a charge.
+     * A dot segment is refused however it is spelled ({@code %2e%2e} is the same segment to the server).
+     */
+    private static void confine(URI uri, String baseUrl) {
+        URI base;
+        try {
+            base = URI.create(baseUrl);
+        } catch (IllegalArgumentException e) {
+            return; // not ours to report: the request itself fails on it
+        }
+        var path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        for (var segment : path.split("/", -1)) {
+            var plain = segment.replace("%2e", ".").replace("%2E", ".");
+            if (plain.equals(".") || plain.equals("..")) {
+                throw new TaskFailure("HTTP_REQUEST", "the path " + path + " has a '" + plain
+                        + "' segment: a request stays under its connection's base URL", false);
+            }
+        }
+        var basePath = base.getRawPath() == null ? "" : base.getRawPath();
+        if (basePath.endsWith("/")) {
+            basePath = basePath.substring(0, basePath.length() - 1);
+        }
+        boolean sameServer = java.util.Objects.equals(lower(base.getScheme()), lower(uri.getScheme()))
+                && java.util.Objects.equals(lower(base.getRawAuthority()), lower(uri.getRawAuthority()));
+        boolean under = path.equals(basePath) || path.startsWith(basePath + "/");
+        if (!sameServer || !under) {
+            throw new TaskFailure("HTTP_REQUEST", "the request would go to " + uri.getScheme() + "://"
+                    + uri.getRawAuthority() + path + ", which is not under its connection's base URL", false);
+        }
+    }
+
+    private static String lower(String text) {
+        return text == null ? null : text.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** The auth to apply: the step's (profile name or inline block), else the connection's default. */
