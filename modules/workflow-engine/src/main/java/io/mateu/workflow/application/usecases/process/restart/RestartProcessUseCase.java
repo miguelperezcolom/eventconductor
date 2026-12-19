@@ -131,7 +131,8 @@ public class RestartProcessUseCase {
                 .withFinished(null)
                 .withCompletionPercentage(0);
         if (initialVariables != null) {
-            restarted = restarted.withVariables(initialVariables);
+            // What a restart is given is data, like what a start is: the engine's own names are not its to write.
+            restarted = restarted.withVariables(io.mateu.workflow.domain.aggregates.Process.withoutReserved(initialVariables));
         }
         processRepository.save(restarted);
 

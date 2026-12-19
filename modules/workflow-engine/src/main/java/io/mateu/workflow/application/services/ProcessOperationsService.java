@@ -495,8 +495,10 @@ public class ProcessOperationsService {
             if (variable.name() == null || variable.name().isBlank()) {
                 throw new IllegalArgumentException("A variable to set needs a name.");
             }
+            refuseReserved(variable.name());
         });
         toRemove.forEach(name -> InputLimits.checkIdentifier(name, "a variable to remove"));
+        toRemove.forEach(ProcessOperationsService::refuseReserved);
         var process = ref(processId);
         authorizeOperation(process.workflowDefinitionId(), caller, "change the variables of process '" + processId + "'");
         authorizeExistingTest(process, caller);
@@ -511,6 +513,17 @@ public class ProcessOperationsService {
     }
 
     /**
+     * Refuses a variable name reserved for the engine ({@code __task}, {@code __escalations}, a group's
+     * clock …): an operator names the variables they change, so one that would be ignored is said so.
+     */
+    public static void refuseReserved(String name) {
+        if (io.mateu.workflow.dtos.ReservedVariables.isReserved(name)) {
+            throw new IllegalArgumentException("Variable '" + name + "' cannot be changed: names starting with '"
+                    + io.mateu.workflow.dtos.ReservedVariables.PREFIX + "' are reserved for the engine.");
+        }
+    }
+
+    /**
      * Completes one step execution of a live process by hand, as if its worker had answered COMPLETED
      * with {@code outputVariables}. Carried out by {@code CompleteStepManuallyUseCase}.
      *
@@ -522,6 +535,7 @@ public class ProcessOperationsService {
         requireReason(reason);
         var outputs = outputVariables == null ? List.<Variable>of() : outputVariables;
         InputLimits.checkNamedValues(outputs, Variable::name, Variable::value, "a manual step completion");
+        outputs.forEach(variable -> refuseReserved(variable.name()));
         InputLimits.checkIdentifier(stepExecutionId, "stepExecutionId");
         var process = ref(processId);
         authorizeOperation(process.workflowDefinitionId(), caller, "complete a step of process '" + processId + "'");

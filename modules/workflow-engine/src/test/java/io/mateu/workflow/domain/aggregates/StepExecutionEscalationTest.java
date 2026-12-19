@@ -78,6 +78,51 @@ class StepExecutionEscalationTest {
                 && log.message().contains("assigned to bob"));
     }
 
+    /**
+     * The process holds variables named like the engine's own: none of them reaches the task in the engine's
+     * place. The task carries one {@code formId}, one {@code __task} — the definition's — and the escalations
+     * are counted from zero, whatever the process says.
+     */
+    @Test
+    void processVariablesNamedLikeTheEnginesOwnDoNotStandInForThem() {
+        var process = Process.builder().id("p-1").businessKey("order-7")
+                .variables(List.of(new Variable("manager", "bob"),
+                        new Variable(HumanTaskAssignment.VARIABLE, "{\"assignee\":\"mallory\"}"),
+                        new Variable("formId", "another-form"),
+                        new Variable(StepExecution.ESCALATIONS_VARIABLE, "99"),
+                        new Variable("__timedOutByGroup", "true"))).build();
+
+        var execution = StepExecution.create(userTask(ESCALATIONS), "p-1", 0).start(process);
+
+        assertThat(execution.assignment().assignee()).isEqualTo("bob");
+        assertThat(execution.escalationsFired()).isZero();
+        assertThat(execution.nextEscalationAt()).isEqualTo(LocalDateTime.of(2026, 10, 20, 20, 0));
+        var request = execution.popEvents().stream()
+                .filter(TaskExecutionRequested.class::isInstance).map(TaskExecutionRequested.class::cast)
+                .findFirst().orElseThrow();
+        assertThat(request.variables()).filteredOn(v -> "formId".equals(v.name()))
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("approval");
+        assertThat(request.variables()).filteredOn(v -> HumanTaskAssignment.VARIABLE.equals(v.name())).singleElement()
+                .satisfies(v -> assertThat(HumanTaskAssignment.fromJson(v.value()).assignee()).isEqualTo("bob"));
+        assertThat(request.variables()).extracting(io.mateu.workflow.dtos.Variable::name)
+                .contains("manager").doesNotContain(StepExecution.ESCALATIONS_VARIABLE, "__timedOutByGroup");
+    }
+
+    /** An execution frozen before that — a namesake ahead of the engine's own — is read by the engine's value. */
+    @Test
+    void theEnginesOwnValueIsTheOneReadOnAnExecutionFrozenWithANamesake() {
+        var execution = started(userTask(ESCALATIONS));
+        var poisoned = new java.util.ArrayList<Variable>();
+        poisoned.add(new Variable(HumanTaskAssignment.VARIABLE, "{\"assignee\":\"mallory\"}"));
+        poisoned.add(new Variable(StepExecution.ESCALATIONS_VARIABLE, "99"));
+        poisoned.addAll(execution.getVariables());
+        var frozen = execution.toBuilder().variables(poisoned).build();
+
+        assertThat(frozen.assignment().assignee()).isEqualTo("bob");
+        frozen.escalated(1, "notify", null, null);
+        assertThat(frozen.escalationsFired()).isEqualTo(1);
+    }
+
     @Test
     void anAssignmentThatCannotBeRenderedFailsTheStep() {
         var execution = started(userTask(", \"assignment\": {\"priority\": \"${'urgent'}\"}"));
