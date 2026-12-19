@@ -47,7 +47,7 @@ public final class RuleTaskTrialRunner implements TaskTrialRunner {
             var facts = coercer.toFacts(variables);
             var result = evaluator.evaluate(ruleId, facts);
             var outputs = new ArrayList<Variable>();
-            result.outputs().forEach((name, value) -> outputs.add(new Variable(name, value == null ? null : String.valueOf(value))));
+            result.outputs().forEach((name, value) -> outputs.add(new Variable(name, FactCoercer.asVariableValue(value))));
             var observed = new LinkedHashMap<String, Object>();
             observed.put("facts", facts);
             observed.put("matched", result.matched());

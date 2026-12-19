@@ -26,7 +26,19 @@ class CellConditionCompilerTest {
     @Test
     void numericCellsCompileToNumericEquality() {
         assertThat(compiler.compile("order.total", "100")).isEqualTo("order.total == 100");
-        assertThat(compiler.compile("order.total", "99.5")).isEqualTo("order.total == 99.5");
+        // B: an exact (BigDecimal) literal, as a fact with a fraction is held
+        assertThat(compiler.compile("order.total", "99.5")).isEqualTo("order.total == 99.5B");
+        assertThat(compiler.compile("order.total", "-3")).isEqualTo("order.total == -3");
+    }
+
+    /** The same test a fact goes through, so a cell and a variable holding the same text are the same kind of value. */
+    @Test
+    void whatIsNotAPlainDecimalLiteralIsText() {
+        assertThat(compiler.compile("seat", "12F")).isEqualTo("seat == '12F'");
+        assertThat(compiler.compile("seat", "12D")).isEqualTo("seat == '12D'");
+        assertThat(compiler.compile("code", "0123")).isEqualTo("code == '0123'");
+        assertThat(compiler.compile("ref", "1E5")).isEqualTo("ref == '1E5'");
+        assertThat(compiler.compile("x", "NaN")).isEqualTo("x == 'NaN'");
     }
 
     @Test

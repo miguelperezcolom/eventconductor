@@ -1,7 +1,6 @@
 package io.mateu.workflow.application.services;
 
 import io.mateu.workflow.expression.ExpressionGuard;
-import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
 import org.apache.commons.jexl3.JexlBuilder;
 import org.apache.commons.jexl3.JexlContext;
 import org.apache.commons.jexl3.JexlEngine;
@@ -40,8 +39,10 @@ public class RuleExpressionEvaluator {
     // The arithmetic is the same one the workflow guards run with, and for the same reason: it is
     // what stops `facts =~ '(a+)+$'` from pinning the thread this rule evaluates on. A rule
     // catalogue is written by the same git import and the same editor a workflow definition is.
+    // RuleArithmetic adds the one thing typed facts need: a text is not equal to a number it only
+    // resembles.
     private final JexlEngine jexl = new JexlBuilder()
-            .arithmetic(new LinearTimeRegexArithmetic(true))
+            .arithmetic(new RuleArithmetic())
             .permissions(JexlPermissions.RESTRICTED)
             .features(RULE_FEATURES)
             .cache(512)
