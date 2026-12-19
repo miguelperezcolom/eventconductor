@@ -92,11 +92,16 @@ public class SecurityContextConfiguration {
         return new EngineSigning(own);
     }
 
+    /**
+     * Where the engine verifies a bearer token itself: its REST API and every MCP endpoint — a Spring AI MCP
+     * server's ({@code /mcp}, {@code /sse}) and Mateu's ({@code /mateu/mcp}), which drives the consoles.
+     */
+    static final List<String> VERIFIED_PATHS = List.of("/workflow/api", "/mcp", "/workflow/mcp", "/sse", "/mateu/mcp");
+
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
     FilterRegistrationBean<BearerTokenVerificationFilter> bearerTokenVerificationFilter(EngineBearerTokens tokens) {
-        var registration = new FilterRegistrationBean<>(new BearerTokenVerificationFilter(tokens,
-                List.of("/workflow/api", "/mcp", "/workflow/mcp", "/sse")));
+        var registration = new FilterRegistrationBean<>(new BearerTokenVerificationFilter(tokens, VERIFIED_PATHS));
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 20);
         registration.setEnabled(tokens.configured());
         return registration;
