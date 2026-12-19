@@ -16,7 +16,8 @@ import java.util.Set;
  * engine-mediated): a worker presents the task's assertion, the engine checks it is its own and still valid, that
  * the process runs for a user and that the audience is one it may obtain, then exchanges an initiator token it signs
  * with its own client ({@code workflow.security.token-exchange.*}). Workers embedded in the engine use it in
- * process (worker-embedded adapts it).
+ * process (worker-embedded adapts it). A task this node knows has ended (completed, failed, timed out, cancelled)
+ * gets no token, however long its assertion is still valid.
  */
 public class WorkerTokenExchange {
 
@@ -60,6 +61,19 @@ public class WorkerTokenExchange {
         this.allowedAudiences = allowedAudiences == null ? Set.of() : Set.copyOf(allowedAudiences);
     }
 
+    /** Whether a task has ended (by its step execution id); nothing has, until {@link #withFinishedTasks} says how to tell. */
+    private java.util.function.Predicate<String> finished = taskId -> false;
+
+    /**
+     * The same exchange, refusing a task {@code finished} says has ended: an assertion lives as long as a task
+     * may take (24 h by default), which is far longer than most tasks do, and a token for the initiator is for
+     * the work in hand — not for whoever still holds the assertion once the step is answered or cancelled.
+     */
+    public WorkerTokenExchange withFinishedTasks(java.util.function.Predicate<String> finished) {
+        this.finished = finished == null ? taskId -> false : finished;
+        return this;
+    }
+
     /** A token for {@code audience} on behalf of the initiator of the task {@code assertion} proves. */
     public Token exchange(String assertion, String audience, List<String> scopes) {
         if (audience == null || audience.isBlank()) throw new Refused(400, "BAD_REQUEST", "audience is required");
@@ -72,6 +86,10 @@ public class WorkerTokenExchange {
             proof = TaskAssertionVerifier.proofOf(assertion, keys::publicJwks, issuer, Duration.ofSeconds(30));
         } catch (IllegalArgumentException e) {
             throw new Refused(401, "TASK_ASSERTION_INVALID", "The task's assertion was refused: " + e.getMessage());
+        }
+        if (proof.taskId() != null && finished.test(proof.taskId())) {
+            throw new Refused(409, "TASK_FINISHED", "Task " + proof.taskId() + " has ended: a token on behalf of its"
+                    + " initiator is only given while the task is running");
         }
         var initiator = proof.initiator();
         if (initiator == null || !initiator.isUser()) {
