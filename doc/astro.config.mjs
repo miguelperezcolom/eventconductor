@@ -61,6 +61,14 @@ export default defineConfig({
 						{ label: 'Architecture', slug: 'guides/architecture' },
 						{ label: 'Performance', slug: 'guides/performance' },
 						{ label: 'Reliability', slug: 'guides/reliability' },
+						{
+							label: 'Quality and Testing',
+							items: [
+								{ label: 'How EventConductor Is Tested', slug: 'guides/quality/how-eventconductor-is-tested' },
+								{ label: 'Running the Chaos Campaign', slug: 'guides/quality/running-the-chaos-campaign' },
+								{ label: 'Campaign Report: 2.53', slug: 'guides/quality/campaign-2-53' },
+							],
+						},
 						{ label: 'Demo Applications', slug: 'guides/demos' },
 						{ label: 'UI Manual', slug: 'guides/ui-manual' },
 					],

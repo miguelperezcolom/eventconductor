@@ -1,0 +1,8 @@
+id: c-parent
+name: Chaos - parent with a child process
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: spawn, type: PROCESS, name: Child, preconditionStepId: start, childWorkflowDefinitionId: c-child, outputVariables: [ childResult ] }
+  - { id: after, type: ACTION, name: After the child, topic: hwork, retries: 2, preconditionStepId: spawn }
+  - { id: end, type: END, name: End, preconditionStepId: after }

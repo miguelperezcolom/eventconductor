@@ -1,0 +1,29 @@
+# Nightly: the full chaos matrix, one parallel job per cell (8 base cells plus the 2 security cells, every worker transport and fault type, each
+# well inside the 6 h job limit). A failure opens or updates the `chaos` issue with the seed. A release is gated on
+# the latest nightly run on main being green (build-and-publish.yml).
+name: Chaos nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: seed (empty = from the run id)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/chaos-run.yml
+    with:
+      cells: '["embedded-h2","embedded-postgres","embedded-mariadb","embedded-oracle","embedded-mongo","kafka-postgres","kafka-mariadb","kafka-oracle","embedded-postgres-secure","kafka-postgres-secure"]'
+      minutes: "12"
+      drain: "12"
+      seed: ${{ inputs.seed || '' }}
+      report-issue: ${{ github.event_name == 'schedule' }}

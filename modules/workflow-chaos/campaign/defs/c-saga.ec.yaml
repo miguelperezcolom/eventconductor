@@ -1,0 +1,12 @@
+# A saga: charge and hold are compensable; ship fails (TEST_CONFIG) to roll back. refund may fail too.
+id: c-saga
+name: Chaos - saga
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: charge, type: ACTION, name: Charge, retries: 1, preconditionStepId: start, compensable: true, compensationStepId: refund, timeout: 300000 }
+  - { id: hold, type: ACTION, name: Hold, topic: hwork, retries: 1, preconditionStepId: charge, compensable: true, compensationStepId: release }
+  - { id: ship, type: ACTION, name: Ship, retries: 1, preconditionStepId: hold, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: ship }
+  - { id: refund, type: ACTION, name: Refund, retries: 1, timeout: 300000 }
+  - { id: release, type: ACTION, name: Release, topic: hwork, retries: 1 }

@@ -1,0 +1,18 @@
+# A step group: a failure inside compensates the group and routes to offer-alternatives; the process completes.
+id: c-group
+name: Chaos - step group
+version: 1
+groups:
+  - id: reserve
+    name: Reserve the stay
+    onError: offer-alternatives
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold-room, type: ACTION, name: Hold the room, retries: 1, preconditionStepId: start, group: reserve, compensable: true, compensationStepId: release-room, timeout: 300000 }
+  - { id: charge-deposit, type: ACTION, name: Charge the deposit, topic: hwork, retries: 0, preconditionStepId: hold-room, group: reserve, compensable: true, compensationStepId: refund-deposit }
+  - { id: confirm, type: ACTION, name: Confirm with the hotel, retries: 1, preconditionStepId: charge-deposit, group: reserve, timeout: 300000 }
+  - { id: done, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer-alternatives, type: ACTION, name: Offer alternatives, topic: hwork, retries: 0 }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: release-room, type: ACTION, name: Release the room, retries: 1, timeout: 300000 }
+  - { id: refund-deposit, type: ACTION, name: Refund the deposit, topic: hwork, retries: 0 }

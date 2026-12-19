@@ -46,3 +46,4 @@ test-results/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+modules/workflow-chaos/reports/
