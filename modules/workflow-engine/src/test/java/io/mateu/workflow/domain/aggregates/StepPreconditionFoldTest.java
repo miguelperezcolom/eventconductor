@@ -47,6 +47,20 @@ class StepPreconditionFoldTest {
     }
 
     @Test
+    void aStepGuardAndedOntoALinkThatDiscardsStillDiscards() {
+        // Each guard alone means "not this way, carry on"; together they used to be read as a
+        // wait, and a process whose guards were false stayed RUNNING for ever.
+        var links = step(null, List.of(new Precondition("a", "q == 'yes'", GuardMode.DISCARD)), "p == 'yes'")
+                .resolvedPreconditions();
+
+        assertThat(links).singleElement().satisfies(link -> {
+            assertThat(link.expression()).isEqualTo("(p == 'yes') && (q == 'yes')");
+            assertThat(link.onFalse()).isEqualTo(GuardMode.DISCARD);
+            assertThat(link.holdsWhenFalse()).isFalse();
+        });
+    }
+
+    @Test
     void aStepWithNoStepGuardKeepsItsLinksExactlyAsWritten() {
         var declared = new Precondition("a", "amount > 100");
 
@@ -71,9 +85,8 @@ class StepPreconditionFoldTest {
 
     @Test
     void theModeIsNotWrittenIntoDefinitions() {
-        // DISCARD only ever appears on a folded link, which is computed and never written; the
-        // definition schema does not allow the property, so serializing the default would put an
-        // illegal property into every exported workflow.
+        // WAIT is the default and is left out: a definition that never said onFalse is exported
+        // as it was written. (A link that says onFalse: DISCARD keeps it; the schema allows it.)
         var json = JsonSerializer.toJson(step(null, List.of(new Precondition("a", "amount > 100")), null));
 
         assertThat(json).contains("\"stepId\"").doesNotContain("onFalse");
