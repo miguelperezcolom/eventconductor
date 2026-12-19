@@ -326,4 +326,12 @@ class TryStepServiceTest {
 
         assertThat(rendered.rendered()).containsEntry("url", "https://pms.example.com/v2/bookings/B-42");
     }
+
+    /** What a trial shows is what the process holds: text that starts with a JSON value is shown whole. */
+    @Test
+    void aValueIsShownAsStructureOnlyWhenAllOfItIsJson() {
+        assertThat(TryStepService.parsedOrText("{\"a\": [1, 2]}")).isEqualTo(Map.of("a", List.of(1, 2)));
+        assertThat(TryStepService.parsedOrText("[4711] Login fails on Safari")).isEqualTo("[4711] Login fails on Safari");
+        assertThat(TryStepService.parsedOrText("{\"a\":1} <- sample")).isEqualTo("{\"a\":1} <- sample");
+    }
 }

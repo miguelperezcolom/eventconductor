@@ -100,14 +100,25 @@ public final class ExpressionSandbox {
      * features and namespaces.
      */
     public static JexlBuilder builder(JexlPermissions permissions) {
+        return builder(permissions, new LinearTimeRegexArithmetic(true));
+    }
+
+    /**
+     * {@link #builder(JexlPermissions)} with an arithmetic of the caller's: a subclass of the shared one that
+     * adds its own reading of an operator (the rule engine's typed equality). It is given here rather than set
+     * on the builder afterwards because the fallback to the arithmetic's functions has to be allowed to see
+     * that very class.
+     */
+    public static JexlBuilder builder(JexlPermissions permissions, LinearTimeRegexArithmetic ownArithmetic) {
         var reflective = new JexlBuilder().permissions(permissions).create().getUberspect();
         // RESTRICTED allows no class of ours, the arithmetic included — which left the fallback above resolving
         // to nothing, and `['ES', 'PT'].contains(country)` evaluating to null without a word.
         var arithmetic = new JexlBuilder()
-                .permissions(new JexlPermissions.ClassPermissions(permissions, LinearTimeRegexArithmetic.class))
+                .permissions(new JexlPermissions.ClassPermissions(permissions,
+                        LinearTimeRegexArithmetic.class, ownArithmetic.getClass()))
                 .create().getUberspect();
         return new JexlBuilder()
-                .arithmetic(new LinearTimeRegexArithmetic(true))
+                .arithmetic(ownArithmetic)
                 .uberspect(new Methods(reflective, arithmetic))
                 .permissions(permissions)
                 .cache(512)

@@ -121,4 +121,19 @@ class TemplatesTest {
         assertThatThrownBy(() -> Templates.renderText("${a +}", CONTEXT)).isInstanceOf(Templates.TemplateException.class);
         assertThatThrownBy(() -> Templates.renderText("${unclosed", CONTEXT)).isInstanceOf(Templates.TemplateException.class);
     }
+
+    /** A leaf is structure when the whole text is one JSON value — not when it starts with one and ends in a bracket. */
+    @Test
+    void textThatStartsWithAJsonValueIsNotCutToIt() {
+        var context = Map.<String, Object>of(
+                "title", "[4711] Login fails on Safari [P1]",
+                "sample", "{\"a\":1} or {\"b\":2}",
+                "items", "[1, 2]");
+        var rendered = (Map<?, ?>) Templates.render(
+                Map.of("title", "${title}", "sample", "${sample}", "items", "${items}"), context);
+
+        assertThat(rendered.get("title")).isEqualTo("[4711] Login fails on Safari [P1]");
+        assertThat(rendered.get("sample")).isEqualTo("{\"a\":1} or {\"b\":2}");
+        assertThat(rendered.get("items")).isEqualTo(List.of(1, 2));
+    }
 }

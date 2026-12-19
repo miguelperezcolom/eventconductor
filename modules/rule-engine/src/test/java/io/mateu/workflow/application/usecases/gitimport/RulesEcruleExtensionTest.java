@@ -35,7 +35,8 @@ class RulesEcruleExtensionTest {
     private final ImportRulesFromDirectoryUseCase directoryImport = new ImportRulesFromDirectoryUseCase(
             new RuleDirectoryImportProperties(), saveRule,
             new io.mateu.workflow.application.services.RuleValidator(), mock(RuleRepository.class),
-            mock(RuleCatalogMetrics.class), registry);
+            mock(RuleCatalogMetrics.class), registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class));
     private final ImportRulesFromGitUseCase gitImport = new ImportRulesFromGitUseCase(
             new RuleGitImportProperties(), mock(RuleCatalogMetrics.class), directoryImport);
 

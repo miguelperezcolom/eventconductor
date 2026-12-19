@@ -19,7 +19,20 @@ result.outputs();   // {discount=20.0, approvalRequired=true}
 - `evaluate(ruleId, facts)` — fetch from the configured `RuleSource` and evaluate.
 - `evaluateByTag(tag, facts)` — evaluate every rule with the tag, highest `salience` first; each rule sees the outputs accumulated so far (lightweight forward chaining).
 
-Facts are plain maps. When facts arrive as workflow variables (`String`/`String`), `FactCoercer` turns them into typed facts: numbers, booleans and JSON payloads are coerced, and dotted names (`order.total`) become nested maps.
+### Facts
+
+Facts are plain maps. When facts arrive as workflow variables (`String`/`String`), `FactCoercer` turns them into typed facts, and dotted names (`order.total`) become nested maps:
+
+| The variable's text | The fact |
+|---|---|
+| `true`, `false` | a boolean |
+| a plain decimal literal — optional minus, no leading zero, optional fraction: `100`, `-3`, `99.5`, `1.10` | an exact number: a `Long`, a `BigInteger` beyond its range, a `BigDecimal` when there is a fraction (`1.10` keeps its scale) |
+| text that is one JSON object or array, from its first character to its last | a map or a list (fractions inside it are `BigDecimal` too) |
+| anything else — `VIP`, `12D`, `0123`, `1E5`, `+34 600 000 000`, `[4711] Login fails` | the text, unchanged |
+
+Only the plain form is a number on purpose: a seat (`12D`), a code with leading zeros, a reference that happens to read as an exponent or a twenty-digit account number must compare as what they are. For the same reason `==` between a text fact and a number holds only when the text is that number written plainly; ordering (`>`, `<=`, …) still reads a text numerically, as workflow guards do.
+
+The way back is the inverse: a RULE step writes each output as a process variable — text as is, a number in plain notation, a map or a list as JSON — so a variable a rule only passes on (`then: [{ name: account, expression: iban }]`) comes back as the text it was. What the rule computes is exact decimal arithmetic when a fact with a fraction takes part: `net * 2` for `10.25` is `20.50`.
 
 ## Where rules come from: `rules.source`
 
@@ -30,9 +43,9 @@ Facts are plain maps. When facts arrive as workflow variables (`String`/`String`
 | `rest` | Pulls from the catalog's REST API, cached. | `rules.catalog.url` |
 | `grpc` | Pulls from the catalog's gRPC API, cached. | `rules.catalog.grpc-target` (e.g. `localhost:9090`) |
 
-Remote sources (`rest`, `grpc`) are wrapped in a cache with `rules.cache.ttl` (default `PT5M`; `PT0S` = never expires). For gRPC the embedder must add the gRPC stack (`grpc-netty-shaded`, `grpc-stub`, `grpc-protobuf`) — the runtime declares it optional.
+Remote sources (`rest`, `grpc`) are wrapped in a cache with `rules.cache.ttl` (default `PT5M`; `PT0S` = never expires). A reload replaces the cached catalog in one step once the catalog has answered; when the catalog cannot be reached, the rules already cached keep answering (a warning is logged and the reload is retried after 10 seconds, or the TTL if shorter) — only a runtime that never loaded the catalog fails its RULE steps. For gRPC the embedder must add the gRPC stack (`grpc-netty-shaded`, `grpc-stub`, `grpc-protobuf`) — the runtime declares it optional.
 
-**Kafka cache refresh:** set `rules.kafka-refresh=true` and bind `consumeRuleCatalogEvent-in-0` to the `rules` destination. The catalog's `RulePublished` events carry the rule's canonical JSON, so caches update without a fetch; `RuleDeleted` evicts.
+**Kafka cache refresh:** set `rules.kafka-refresh=true` and bind `consumeRuleCatalogEvent-in-0` to the `rules` destination. The catalog's `RulePublished` events carry the rule's canonical JSON, so caches update without a fetch; `RuleDeleted` evicts — whether the rule was deleted by hand or pruned by a git or directory import because its file is gone.
 
 ```yaml
 rules:

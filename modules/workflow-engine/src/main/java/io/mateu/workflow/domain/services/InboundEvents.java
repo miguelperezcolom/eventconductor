@@ -81,7 +81,7 @@ public final class InboundEvents {
         if (first == '{' || first == '[' || first == '"' || Character.isDigit(first) || first == '-'
                 || trimmed.equals("true") || trimmed.equals("false") || trimmed.equals("null")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return io.mateu.workflow.json.WholeJson.read(trimmed);
             } catch (Exception notJson) {
                 return data;
             }

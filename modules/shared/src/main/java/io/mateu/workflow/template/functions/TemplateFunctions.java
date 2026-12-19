@@ -664,7 +664,7 @@ public final class TemplateFunctions {
             // Parsed again on every call: inside a lambda that is the variable's length, once per item.
             ExpressionBudget.text(trimmed.length());
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return io.mateu.workflow.json.WholeJson.read(trimmed);
             } catch (JsonProcessingException notJson) {
                 return text;
             }

@@ -179,6 +179,42 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
         };
     }
 
+    /**
+     * What a string has to look like to be read as a number when the other operand is one: decimal notation,
+     * with an optional sign, fraction and exponent.
+     *
+     * <p>JEXL reads such a string with {@code Double.parseDouble}, which is Java's own literal syntax and so
+     * also takes the float suffixes ({@code 12D}, {@code 12F}), hexadecimal floats, {@code NaN} and
+     * {@code Infinity}. A seat called {@code 12D} then equalled 12, and equalled seat {@code 12F}. None of
+     * those is a number anybody wrote as one: here they are text, exactly as {@code VIP} is.
+     */
+    private static final java.util.regex.Pattern DECIMAL_NOTATION =
+            java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+
+    private static void requireDecimalNotation(Object val) {
+        if (val instanceof String text && !text.isEmpty() && !DECIMAL_NOTATION.matcher(text.trim()).matches()) {
+            throw new CoercionException("Not a number: (" + text + ")");
+        }
+    }
+
+    @Override
+    public double toDouble(Object val) {
+        requireDecimalNotation(val);
+        return super.toDouble(val);
+    }
+
+    @Override
+    public long toLong(Object val) {
+        requireDecimalNotation(val);
+        return super.toLong(val);
+    }
+
+    @Override
+    public int toInteger(Object val) {
+        requireDecimalNotation(val);
+        return super.toInteger(val);
+    }
+
     public static class UnsupportedRegexException extends RuntimeException {
 
         UnsupportedRegexException(String pattern, Throwable cause) {

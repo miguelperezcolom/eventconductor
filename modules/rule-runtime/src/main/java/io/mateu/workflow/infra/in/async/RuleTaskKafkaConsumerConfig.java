@@ -89,7 +89,7 @@ public class RuleTaskKafkaConsumerConfig {
             var facts = factCoercer.toFacts(variables);
             var result = ruleEvaluator.evaluate(ruleId, facts);
             result.outputs().forEach((name, value) ->
-                    outputs.add(new Variable(name, value != null ? String.valueOf(value) : null)));
+                    outputs.add(new Variable(name, FactCoercer.asVariableValue(value))));
             status = TaskStatus.COMPLETED;
             logType = MessageType.Info;
             logMessage = "Rule " + ruleId

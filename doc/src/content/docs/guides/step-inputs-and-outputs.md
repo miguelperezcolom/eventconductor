@@ -46,7 +46,7 @@ A map of variable name → [structured template](/guides/payload-templates/#stru
 - Text around expressions makes a string: `"Booking ${businessKey}"`.
 - Anything that is not a string is a constant, and may be structure: `limits: { daily: 500, currency: EUR }`.
 - `$${` is a literal `${`.
-- **Fields of a JSON variable** are read directly: if `booking` holds `{"total": 120, "guest": "Ada"}`, `${booking.total}` is `120`. (Elsewhere in a definition, a variable holding JSON is read as structure only in a whole-value leaf; use `json:parse(booking).total` there.)
+- **Fields of a JSON variable** are read directly: if `booking` holds `{"total": 120, "guest": "Ada"}`, `${booking.total}` is `120`. (Elsewhere in a definition, a variable holding JSON is read as structure only in a whole-value leaf; use `json:parse(booking).total` there.) A variable is JSON when **all** of its text is one object or array: `[4711] Login fails on Safari` and `[ ] buy milk` are text, and reach the step as they are.
 - Inside a `forEach`, each iteration's input reads its own item and index: `number: "${room.number}"`.
 
 The step receives these variables **and no other**. What is sent is stored as any variable is: text as is, numbers and booleans as their text, structure as JSON. A value that renders to `null` fails the step before anything is dispatched — write `"${note ?? ''}"` for an optional one.

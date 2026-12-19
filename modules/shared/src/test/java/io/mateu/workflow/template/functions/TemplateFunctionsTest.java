@@ -193,4 +193,14 @@ class TemplateFunctionsTest {
         assertThat(eval("map(nothing, i -> i.x)")).isEqualTo(List.of());
         assertThat(eval("upper(nothing)")).isNull();
     }
+
+    /** Text is a list when all of it is a JSON array: "[1] and [2]" used to count as the one-element list [1]. */
+    @Test
+    void textThatOnlyStartsWithAJsonArrayIsNotAList() {
+        var vars = Map.<String, Object>of("notes", "[1] and [2]", "numbers", "[1, 2]");
+
+        assertThat(Templates.render("${count(numbers)}", vars)).isEqualTo(2);
+        assertThatThrownBy(() -> Templates.render("${count(notes)}", vars))
+                .hasMessageContaining("expected a list");
+    }
 }

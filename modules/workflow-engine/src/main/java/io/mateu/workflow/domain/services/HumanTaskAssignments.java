@@ -1,5 +1,6 @@
 package io.mateu.workflow.domain.services;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.analysis.UserTaskRules;
 import io.mateu.workflow.domain.aggregates.Process;
@@ -103,7 +104,8 @@ public final class HumanTaskAssignments {
         var text = value.toString().trim();
         if (text.startsWith("[")) {
             try {
-                collect(JSON.readValue(text, List.class), names, field);
+                collect(JSON.readerFor(List.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readValue(text), names, field);
                 return;
             } catch (java.io.IOException e) {
                 throw new IllegalArgumentException("assignment " + field + " is not a list of names: " + text, e);

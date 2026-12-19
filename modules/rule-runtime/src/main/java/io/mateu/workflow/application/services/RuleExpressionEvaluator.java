@@ -42,7 +42,8 @@ public class RuleExpressionEvaluator {
     //
     // ExpressionSandbox carries that arithmetic and the rules for the methods of text, numbers, lists and maps
     // (no `'x'.repeat(2147483647)`, no backtracking `matches`), exactly as for a workflow guard.
-    private final JexlEngine jexl = ExpressionSandbox.builder(JexlPermissions.RESTRICTED)
+    // RuleArithmetic adds the one thing typed facts need: a text is not equal to a number it only resembles.
+    private final JexlEngine jexl = ExpressionSandbox.builder(JexlPermissions.RESTRICTED, new RuleArithmetic())
             .features(RULE_FEATURES)
             // Falsy, like the workflow guards and through the same shared arithmetic: a fact
             // that is not in the map reads as false rather than throwing, so a rule that mentions

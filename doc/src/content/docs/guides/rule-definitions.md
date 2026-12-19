@@ -66,6 +66,8 @@ Each row's `when` has one cell per input, and its `then` one JEXL expression per
 | `'express'` | equality, as written |
 | `VIP` | string equality |
 
+A cell is a **number** when it is a plain decimal literal — an optional minus, digits without a leading zero, an optional fraction: `100`, `-3`, `99.5`, `0.50`. Anything else is text: `12F` and `12D` (two seats, not the Java float 12.0 twice), `0123` (a code keeps its zeros), `1E5`, `NaN`. Process variables are typed by the same test before the rule sees them (see [Rule evaluation](/guides/rule-evaluation/#facts)), so a cell and a variable holding the same text are always the same kind of value, and a text equals a number only when it is that number written plainly: the row for `0123` does not answer `123`, nor the other way round. An operator cell asks for a number and still reads one leniently: `> 5000` matches the zip code `08001`.
+
 **Hit policies:**
 
 - `FIRST` (default): the first matching row wins; its outputs are the result.

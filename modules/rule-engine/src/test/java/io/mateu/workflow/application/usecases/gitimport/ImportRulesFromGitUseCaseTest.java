@@ -57,7 +57,8 @@ class ImportRulesFromGitUseCaseTest {
         useCase = new ImportRulesFromGitUseCase(new RuleGitImportProperties(), metrics,
                 new ImportRulesFromDirectoryUseCase(new RuleDirectoryImportProperties(), saveRule,
                         new io.mateu.workflow.application.services.RuleValidator(),
-                        rules, metrics, registry));
+                        rules, metrics, registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class)));
         // The save use case is what assigns and returns the id; here it echoes what it was given.
         when(saveRule.handle(any())).thenAnswer(call ->
                 ((SaveRuleCommand) call.getArgument(0)).rule().id());
@@ -166,7 +167,8 @@ class ImportRulesFromGitUseCaseTest {
         properties.setRepositories(List.of(configured));
         var configuredUseCase = new ImportRulesFromGitUseCase(properties, metrics,
                 new ImportRulesFromDirectoryUseCase(new RuleDirectoryImportProperties(), saveRule,
-                        new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry));
+                        new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class)));
 
         var result = configuredUseCase.handle();
 
@@ -190,7 +192,8 @@ class ImportRulesFromGitUseCaseTest {
     @Test
     void a_directory_that_does_not_exist_is_an_error_naming_it(@TempDir Path nowhere) {
         var directoryImport = new ImportRulesFromDirectoryUseCase(new RuleDirectoryImportProperties(), saveRule,
-                new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry);
+                new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class));
         var missing = nowhere.resolve("no-such-dir").toString();
 
         var result = directoryImport.handle(List.of(missing));
@@ -206,7 +209,8 @@ class ImportRulesFromGitUseCaseTest {
         var properties = new RuleDirectoryImportProperties();
         properties.setDirectories(List.of(dir.toString()));
         var directoryImport = new ImportRulesFromDirectoryUseCase(properties, saveRule,
-                new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry);
+                new io.mateu.workflow.application.services.RuleValidator(), rules, metrics, registry,
+                    mock(io.mateu.workflow.application.out.RuleCatalogEventPublisher.class));
 
         assertThat(directoryImport.handle().imported()).containsExactly("Discount [discount]");
     }
