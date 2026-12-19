@@ -151,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`'12D' == 12` was true in a guard.** JEXL read a string operand with Java's literal syntax, so the float suffixes (`12D`, `12F`), hexadecimal floats, `NaN` and `Infinity` compared as numbers. Only decimal notation does now.
 - **A rule removed by a git or directory import kept being evaluated by remote runtimes.** Pruning deleted the rule from the catalog without publishing `RuleDeleted`, so a runtime with `rules.kafka-refresh` used it until restart. The event is now published for every pruned rule.
 - **A rule catalog that could not be reached emptied the rule cache.** A reload cleared the cache before asking the catalog, so every RULE step failed while the catalog was down, and a concurrent evaluation could see a partly loaded catalog. The cache is now replaced in one step once the catalog has answered. The rules already cached keep answering meanwhile, and the reload is retried after 10 seconds (or the TTL, if shorter).
+- **An inbound event carrying a huge variable was written whole to the log.** The upstream door logs each event before judging its size, so a megabyte reply was a megabyte line, once per delivery. The line is now cut to 4,000 characters and says how long the event was.
 
 ## [2.52.0] - 2026-12-17
 
