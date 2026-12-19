@@ -44,8 +44,19 @@ class CreateProcessFlowAuthorizationTest {
     @Mock WorkflowDefinitionRepository workflowDefinitionRepository;
     @Mock StepExecutionRepository stepExecutionRepository;
     @Mock WorkflowMetrics workflowMetrics;
+    @Mock io.mateu.workflow.application.out.ProcessLockService processLockService;
 
     @InjectMocks CreateProcessUseCase useCase;
+
+    /** A child is started under its parent's lock: here it is always free. */
+    @org.junit.jupiter.api.BeforeEach
+    void theLockIsFree() {
+        lenient().when(processLockService.runExclusively(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            call.<Runnable>getArgument(1).run();
+            return true;
+        });
+    }
 
     private static final String DEFINITION_ID = "wd-1";
 
@@ -182,6 +193,8 @@ class CreateProcessFlowAuthorizationTest {
                 .status(parentStatus).build();
         var execution = io.mateu.workflow.domain.aggregates.StepExecution.builder().id(stepExecutionId)
                 .processId("parent-1").stepId("spawn").workflowDefinitionId("parent-wd")
+                // still waiting for its child: a step that has left its wait starts none, whoever asks
+                .status(io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING)
                 .stepJson(io.mateu.core.infra.JsonSerializer.toJson(step)).build();
         lenient().when(stepExecutionRepository.findById(stepExecutionId)).thenReturn(Optional.of(execution));
         lenient().when(processRepository.findById("parent-1")).thenReturn(Optional.of(parent));
