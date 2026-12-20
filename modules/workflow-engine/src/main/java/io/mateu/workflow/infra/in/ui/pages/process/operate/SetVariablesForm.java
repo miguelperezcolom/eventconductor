@@ -6,7 +6,7 @@ import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.Hidden;
 import io.mateu.uidl.annotations.Label;
 import io.mateu.uidl.annotations.Section;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
 import io.mateu.uidl.annotations.Stereotype;
 import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.workflow.application.services.ProcessOperationsService;
@@ -39,7 +39,8 @@ public class SetVariablesForm {
 
     @Section(value = "", frameless = true, style = OperationForms.SCROLLING_SECTION)
     @Label("Variables to set")
-    @MasterDetail(minHeightWhenDetailVisible = "12rem;")
+    @InlineEditing
+    @Stereotype(FieldStereotype.grid)
     List<Variable> set = new ArrayList<>();
 
     public SetVariablesForm forProcess(String processId) {

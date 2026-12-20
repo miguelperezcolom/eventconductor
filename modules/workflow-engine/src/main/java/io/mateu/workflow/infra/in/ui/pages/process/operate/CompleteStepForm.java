@@ -6,7 +6,7 @@ import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.Hidden;
 import io.mateu.uidl.annotations.Label;
 import io.mateu.uidl.annotations.Section;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
 import io.mateu.uidl.annotations.Stereotype;
 import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.uidl.data.Option;
@@ -48,7 +48,8 @@ public class CompleteStepForm implements OptionsSupplier {
     @Section(value = "", frameless = true, style = OperationForms.SCROLLING_SECTION)
     @Label("Output variables")
     @Help("Written onto the process, as the step's worker would have")
-    @MasterDetail(minHeightWhenDetailVisible = "12rem;")
+    @InlineEditing
+    @Stereotype(FieldStereotype.grid)
     List<Variable> variables = new ArrayList<>();
 
     public CompleteStepForm forProcess(String processId) {

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Embedded mode: an operator's command that met the engine working on the same process failed.** Completing a step by hand, cancelling, retrying, pausing… ran on the caller's thread, and a lost race for the process came back as an error. It is now tried again a few times, as Kafka mode does by redelivering it.
 - **Graph: a TIMER declared in milliseconds shows its duration as a time** (`10m`, not `600000`).
+### Changed
+
+- **Console: variables are typed in the grid's own rows.** In New process, schedules, event triggers, Set variables and Complete step, "+" adds a row to fill in instead of opening a form beside the grid, which did not fit a phone. Empty rows are left out, and a value with no name is refused instead of dropped.
 
 ## [2.53.0] - 2026-12-19
 
