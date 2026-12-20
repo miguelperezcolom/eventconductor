@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Embedded mode: an update the caller was told was accepted (202) could be lost to a database fault.** It is applied off the request thread, and a dropped connection or a restarting database while it was applied left it `REQUESTED` for good: only a busy process was tried again, three times at once. Any failure is now tried again with growing waits, about 90 s in all; applying stays idempotent. Found by the nightly chaos campaign on embedded MariaDB and MongoDB.
 - **An embedded app with `rule-runtime` did not run its RULE steps.** Nothing served the `evaluate-rule` task, and the documented way out, an `EmbeddedTaskExecutor` of the application's own, stopped every other `TaskRegistration`. `rule-runtime` now registers the task on `worker-embedded`. An application's own `evaluate-rule` registration wins over it, and `rules.embedded-worker.enabled=false` turns it off.
 - **A TRANSFORM read a variable holding a JSON object as text.** `${booking.guest}` rendered null and the step went to ERROR, while the same expression worked in a step's input mapping. Both now read it as structure.
 - **Embedded mode: an operator's command that met the engine working on the same process failed.** Completing a step by hand, cancelling, retrying, pausing… ran on the caller's thread, and a lost race for the process came back as an error. It is now tried again a few times, as Kafka mode does by redelivering it.
