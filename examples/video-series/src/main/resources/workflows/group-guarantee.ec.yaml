@@ -1,0 +1,24 @@
+# Deep dive 7 — incidents. A tour group's booking is guaranteed by a child run of card-guarantee. When the child
+# fails, so does the step that started it, and the group's Errors tab shows the child's reason.
+id: group-guarantee
+name: Guarantee a tour group
+steps:
+  - id: start
+    type: START
+    name: Group booking received
+
+  - id: guarantee-group
+    type: PROCESS
+    name: Guarantee the group
+    childWorkflowDefinitionId: card-guarantee
+    preconditionStepId: start
+
+  - id: confirm-group
+    type: ACTION
+    name: Confirm the group
+    preconditionStepId: guarantee-group
+
+  - id: group-guaranteed
+    type: END
+    name: Group guaranteed
+    preconditionStepId: confirm-group

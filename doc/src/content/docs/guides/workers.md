@@ -7,6 +7,11 @@ A worker performs the business logic of an `ACTION` step: it is handed the proce
 
 Workers run embedded in the engine, consume a Kafka topic, or — in Java with `worker-remote`, or in any language — [long-poll the engine over HTTP](/guides/http-workers/). There are two ways to write a Java one. The **recommended** way is to declare a *task contract* and let EventConductor generate the typed interface you implement — you write only the business logic, and the same handler runs unchanged embedded in the engine, over Kafka, or as a remote worker over HTTP. Underneath it sits a **low-level protocol** (`WorkerReply`, `EmbeddedTaskExecutor`) that you can still use directly when you need to; it is documented in full further down.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/CYCEKhOBE7c" title="EventConductor deep dive · Workers I: writing one" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 8 (2:16) · English, with English and Spanish subtitles</p>
+</div>
+
 ## Generating a worker from a task contract
 
 ### 1. Declare the contract
@@ -91,7 +96,12 @@ The host decides the transport; the handler does not change:
 
 #### Choosing a transport
 
-| | Embedded (`worker-embedded`) | Kafka (`worker-kafka`) | Remote over HTTP (`worker-remote`) | SSE / WebSocket / gRPC |
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/zqTyLljHum4" title="EventConductor deep dive · Workers II: connecting one" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 9 (2:23) · English, with English and Spanish subtitles</p>
+</div>
+
+| | Embedded (`worker-embedded`) | Kafka (`worker-kafka`) | Remote over HTTP (`worker-remote`) | WebSocket |
 |---|---|---|---|---|
 | Where the handler runs | In the engine's JVM | A separate service | A separate service, anywhere that can reach the engine's URL | A separate service |
 | What it needs | Nothing | A Kafka cluster shared with the engine | The engine's URL and a worker key (`workflow.workers.http.*` on the engine) | — |
@@ -99,7 +109,7 @@ The host decides the transport; the handler does not change:
 | Scaling | With the engine | Partitions of the task topic | Add instances; each asks for as many tasks as it has free slots | — |
 | Long tasks | The step's `timeout` | Within `max.poll.interval.ms`, or asynchronous | Heartbeats extend the lease while the handler runs | — |
 | Cancellation | Engine-side | Over the task topic | On the next heartbeat | — |
-| Status | Available | Available | **Available (2.49)**; over gRPC (`delivery=grpc`) since 2.50 | SSE / WebSocket **planned** — see `WORKER-TRANSPORTS-PLAN.md` |
+| Status | Available | Available | **Available (2.49)**; tasks pushed over SSE (`delivery=sse`) or gRPC (`delivery=grpc`) since 2.50 | **Planned** — see `WORKER-TRANSPORTS-PLAN.md` |
 
 The same `TaskHandler`s, `TaskFailure`s (retryable or not) and `TaskContext` work identically on all three: the
 transports share one dispatcher (`TaskDispatcher` in `worker-api`), so a handler that throws is retried per the
@@ -217,8 +227,8 @@ through the same `TaskDispatcher`. So a handler written against `worker-api` alo
 `TaskHandler` plus its `TaskRegistration` in a configuration of its own) moves from the engine's application to a
 worker service as is: copy the class (and its registration, or the contract) into a service with **`worker-kafka`**
 instead of `worker-embedded`, and route the step's topic there. The IDE plugins' *Create implementation…* writes
-handlers this way. (Workers over HTTP long-poll the engine with their own SDK — Python today — and do not run Java
-`TaskHandler`s.)
+handlers this way. The same holds for a service with **`worker-remote`**, which runs those `TaskHandler`s over
+HTTP (long-poll, SSE or gRPC delivery); non-Java workers use their own SDK — [Python](/guides/http-workers/) today.
 
 ### What the runtime adds to your application
 

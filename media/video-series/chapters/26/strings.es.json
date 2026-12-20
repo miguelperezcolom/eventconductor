@@ -1,0 +1,74 @@
+{
+  "eyebrow": "EventConductor a fondo · 9",
+  "title": "Workers II: **conectar uno**",
+  "sub": "embebido · Kafka · HTTP · SSE · gRPC · Python · integrados",
+  "handler.n1": "solo **`worker-api`**: nada aquí dice cómo llega la tarea",
+  "handler.n2": "`programmedBy`: **el proceso** que lo ejecutó",
+  "switch.n1": "topic `doors`: **en cola para workers por HTTP**",
+  "switch.n2": "una clave de worker: **solo la API de workers**",
+  "switch.n3": "los demás topics: **sin cambios**",
+  "worker.n1": "pom: **`worker-remote`** + la misma carpeta de fuentes, `../door-tasks`",
+  "worker.n2": "la URL del motor y la clave: **solo hacia fuera**",
+  "worker.n3": "`enforce`: solo tareas **que firmó el motor**",
+  "transports.head": "Dónde corre el handler",
+  "transports.items": [
+    [
+      "embebido",
+      "worker-embedded",
+      "en la JVM del motor · nada que desplegar · escala con el motor",
+      "c0"
+    ],
+    [
+      "Kafka",
+      "worker-kafka",
+      "un servicio aparte · los dos lados en un broker compartido · escala con las particiones del topic",
+      "c1"
+    ],
+    [
+      "HTTP long-poll",
+      "worker-remote",
+      "una URL y una clave · el worker llama hacia fuera, tras NAT · añade instancias",
+      "c2"
+    ],
+    [
+      "SSE · gRPC",
+      "delivery=sse | grpc",
+      "el mismo worker remoto: tareas empujadas por un stream, o un único stream gRPC",
+      "c3"
+    ],
+    [
+      "Python",
+      "sdks/python",
+      "la API HTTP de workers · solo la biblioteca estándar, sin JVM",
+      "c4"
+    ],
+    [
+      "integrados",
+      "HTTP · LLM · eventos",
+      "ningún worker tuyo: en la app embebida, en el orquestador con Kafka",
+      "c5"
+    ]
+  ],
+  "security.head": "En breve: ¿es real esta tarea, y en nombre de quién?",
+  "security.items": [
+    [
+      "tareas firmadas",
+      "aserción de tarea",
+      "un JWS por tarea · `aud` el topic · `sub` la tarea · un resumen de sus variables y su iniciador · `eventconductor.worker.task-assertions.mode=enforce` rechaza lo demás",
+      "c0"
+    ],
+    [
+      "como el usuario",
+      "RFC 8693",
+      "`ctx.tokenFor(\"orders-api\")` · un token para esa audiencia, en nombre del usuario del proceso · `token-exchange.mode=direct` o `engine`",
+      "c1"
+    ]
+  ],
+  "close.line": "Un handler. **El anfitrión elige el transporte.**",
+  "close.next": "Próximos a fondo · TIMER, WAIT_FOR_MESSAGE, TRANSFORM",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Workers",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**Workers II**",
+  "thumb.sub": "Conectar uno: embebido, HTTP, Kafka, gRPC"
+}

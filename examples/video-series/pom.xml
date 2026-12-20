@@ -143,6 +143,8 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
+            <!-- Deep dive 9: the door-card handler lives in door-tasks/, a source folder this app compiles in and
+                 door-worker/ (a separate process with worker-remote) compiles too: one handler, two hosts. -->
             <!-- Mateu's annotation processor builds the console's UI classes -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -161,6 +163,17 @@
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <compileSourceRoots>
+                                <source>${project.basedir}/src/main/java</source>
+                                <source>${project.basedir}/door-tasks/src/main/java</source>
+                            </compileSourceRoots>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <!-- Every EventConductor check, in `mvn verify`:
                  - validate (process-resources): every definition under src/main/resources/workflows, cron.yaml and

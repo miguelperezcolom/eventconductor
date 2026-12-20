@@ -116,6 +116,11 @@ stop it: the cancellation holds the invocation until the runtime confirms. Once 
 
 An **incident** is a failure an operator can act on: a step execution in `ERROR` (or in a `TIMEOUT` with no on-timeout route) of a process that is `ERROR`. The **Incidents** page groups them by **workflow, step and error family**, most failures first, with how many steps and processes each group holds and when it was first and last seen.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/ALT07Mw9DuU" title="EventConductor deep dive · Incidents: when a run needs you" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 7 (2:18) · English, with English and Spanish subtitles</p>
+</div>
+
 The error family is the step's last error line with what varies between occurrences taken out — ids and UUIDs become `<id>`, numbers `#`, quoted values `'…'` — so *Payment 4711 declined for 'ACME'* and *Payment 4712 declined for 'Initech'* are one incident, while a timeout of the same step is another. Opening a group lists its processes (each a link to the process) and offers **Retry all**, which asks for a reason and retries every failed step of the group, each exactly like a step retry from the console and each recorded in its process's audit trail.
 
 ```http
