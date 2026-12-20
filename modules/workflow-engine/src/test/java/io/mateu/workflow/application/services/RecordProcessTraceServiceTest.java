@@ -206,4 +206,40 @@ class RecordProcessTraceServiceTest {
 
         assertThat(emitted).extracting(Span::name).containsExactly("Order fulfilment");
     }
+
+    /**
+     * Reading the steps flushes the transaction's pending writes, so a deadlock can surface here. It took the
+     * caller's work with it: the event has to come round again, not carry on (chaos nightly, seed 38812).
+     */
+    @Test
+    void aDeadlockWhileReadingTheStepsIsNotAbsorbedInsideATransaction() {
+        var deadlock = new org.springframework.dao.CannotAcquireLockException("deadlock",
+                new java.sql.SQLException("Deadlock found", "40001", 1213));
+        when(stepExecutionRepository.findByProcess(any())).thenThrow(deadlock);
+
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.processReachedTerminalStatus(process()))
+                    .isSameAs(deadlock);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    /** With no transaction to lose, or a failure that is only the trace's, the process is not disturbed. */
+    @Test
+    void aFailureThatIsOnlyTheTracesIsStillAbsorbed() {
+        when(stepExecutionRepository.findByProcess(any()))
+                .thenThrow(new org.springframework.dao.CannotAcquireLockException("deadlock"));
+        service.processReachedTerminalStatus(process());
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("unreadable step"))
+                .when(stepExecutionRepository).findByProcess(any());
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            service.processReachedTerminalStatus(process());
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
 }

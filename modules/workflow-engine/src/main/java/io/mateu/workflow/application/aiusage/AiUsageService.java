@@ -115,6 +115,7 @@ public class AiUsageService {
                     }
                 }
             } catch (RuntimeException e) {
+                io.mateu.workflow.application.services.EventFailures.rethrowIfTransactionLost(e);
                 // Accounting must never fail the step it accounts for.
                 log.warn("Could not record the AI usage of step execution {}: {}", execution.id(), e.toString());
             }

@@ -50,6 +50,7 @@ public class ProcessInitiators {
         try {
             found = processes.findInitiator(processId);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             // Never the reason a task is not dispatched: it goes without, and is not cached.
             return null;
         }

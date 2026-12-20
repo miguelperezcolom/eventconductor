@@ -142,6 +142,25 @@ public final class EventFailures {
         return false;
     }
 
+    /**
+     * For the places that log a failure and carry on because what they do is secondary (a trace, a lookup, a
+     * ledger row): rethrows the failures that are not theirs to absorb, those that lost the caller's transaction.
+     *
+     * <p>A JPA read flushes the writes pending in its transaction, so a best-effort read can be where the database
+     * rolls the caller's work back. Absorbed there, the handler went on in a transaction that no longer held its
+     * earlier writes: the first chaos nightly (kafka-mariadb, seed 38812) saw the trace of a continued process
+     * take the deadlock, the next statement fail with "Duplicate entry" on the business key whose release had been
+     * rolled back, and the event be parked as defective with the process left RUNNING.
+     *
+     * <p>Outside a transaction there is nothing to lose, and the failure stays the caller's to absorb.
+     */
+    public static void rethrowIfTransactionLost(RuntimeException failure) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                && isRetryable(failure)) {
+            throw failure;
+        }
+    }
+
     private EventFailures() {
     }
 
