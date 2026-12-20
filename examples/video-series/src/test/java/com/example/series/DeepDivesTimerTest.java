@@ -5,6 +5,8 @@ import io.mateu.workflow.test.WorkflowTestRuntime;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Map;
 
 import static io.mateu.workflow.test.WorkflowAssertions.assertThat;
@@ -21,10 +23,15 @@ class DeepDivesTimerTest {
         runtime.whenStep("check-balance").thenComplete(Map.of("balance", "paid"));
     }
 
+    /** The arrival `days` from now, on the hotel's clock (the definition's `zone`), whatever zone the test runs in. */
+    private static LocalDateTime arrivalIn(WorkflowTestRuntime runtime, int days) {
+        return LocalDateTime.ofInstant(runtime.clock().instant(), ZoneId.of("Europe/Madrid")).plusDays(days).withNano(0);
+    }
+
     @Test
     void theReminderWaitsForThreeDaysBeforeArrivalThenADayToPay(WorkflowTestRuntime runtime) {
         workers(runtime);
-        var arrival = runtime.now().plusDays(10).withNano(0);
+        var arrival = arrivalIn(runtime, 10);
         var p = runtime.start("pre-arrival", "ARR-T1", Map.of("guest", "Marta Ruiz", "arrival", arrival.toString()));
         assertThat(p).isWaitingAt("three-days-before").hasNotPassedSteps("remind-balance");
 
@@ -41,7 +48,7 @@ class DeepDivesTimerTest {
     @Test
     void aBookingMadeTooLateIsRemindedAtOnce(WorkflowTestRuntime runtime) {
         workers(runtime);
-        var arrival = runtime.now().plusDays(2).withNano(0);
+        var arrival = arrivalIn(runtime, 2);
         var p = runtime.start("pre-arrival", "ARR-T2", Map.of("guest", "Jonas Berg", "arrival", arrival.toString()));
         runtime.advanceTime(Duration.ofSeconds(1));              // the scheduler's next tick: no three days to wait
         assertThat(p).isWaitingAt("day-to-pay").hasPassedSteps("three-days-before", "remind-balance");
