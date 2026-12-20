@@ -1114,7 +1114,7 @@ run of the same definition with the same business key and the variables it carri
 
 ```json
 { "id": "next-month", "type": "CONTINUE_AS_NEW", "name": "Next month", "preconditionStepId": "bill",
-  "continueAsNew": { "version": "latest", "variables": { "customerId": "${customerId}", "month": "${month + 1}" } } }
+  "continueAsNew": { "version": "latest", "variables": { "customerId": "${customerId}", "month": "${month * 1 + 1}" } } }
 ```
 
 **Optional:** `continueAsNew.version` — `same` (default: the snapshot this run runs) or `latest`;

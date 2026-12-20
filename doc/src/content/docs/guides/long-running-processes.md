@@ -29,7 +29,7 @@ steps:
       version: latest                 # same (default) | latest
       variables:                      # absent: every variable; a list: these names; a map: name → template
         customerId: "${customerId}"
-        month: "${month + 1}"
+        month: "${month * 1 + 1}"
         active: "${active}"
   - { id: done, type: END, name: Done, preconditions: [ { stepId: bill, expression: "active != 'true'" } ] }
 ```
@@ -43,6 +43,9 @@ When a `CONTINUE_AS_NEW` step is reached, in one transaction:
    is cancelled;
 3. a **new run** is created: the same definition — the snapshot this run ran (`version: same`, the default) or
    the definition as the engine has it now (`latest`) — the same business key, the carried variables.
+
+Process variables are text, so a counter is written `${month * 1 + 1}`: `* 1` makes it a number, while
+`${month + 1}` would join the two texts (`1` → `11`).
 
 The two are linked: the old run's `continuedAs` is the new run's id, the new run's `continuedFrom` the old
 one's. The REST [process view](/reference/processes-rest-api/) carries `continuedFrom`, `continuedAs` and

@@ -2073,7 +2073,7 @@
               "description": "same: the definition snapshot this run runs; latest: the definition as the engine has it now."
             },
             "variables": {
-              "description": "Absent: every variable. A list of names: those. A map: name → template over the process (${month + 1}).",
+              "description": "Absent: every variable. A list of names: those. A map: name → template over the process (${month * 1 + 1}).",
               "oneOf": [
                 {
                   "type": "array",

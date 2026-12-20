@@ -1,0 +1,329 @@
+{
+ "chapter": 38,
+ "badge": "21",
+ "recordedOn": "2.53",
+ "codeRef": "main",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "code": "examples/video-series",
+ "slug": "continue-as-new-step",
+ "docs": "guides/long-running-processes/",
+ "title": {
+  "en": "CONTINUE_AS_NEW: a process that never gets heavy",
+  "es": "CONTINUE_AS_NEW: un proceso que nunca pesa"
+ },
+ "hook": {
+  "en": "A loyalty account lives for years. Its history should not.",
+  "es": "Una cuenta de fidelidad dura años. Su historial, no debería."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 21: the CONTINUE_AS_NEW step. In the VS Code graph editor's palette (Flow) and its panel: the next run's version and the variables it carries. Real runs on the series app (examples/video-series, member-account.ec.yaml): a loyalty account where every month is a run of its own, under the same business key, the runs linked to each other in the REST API and the console; what crosses to the next run and what stays behind; why a counter is written month * 1 + 1; and the last run, when the member leaves. Loops, CONTINUE_AS_NEW or businessKeyPolicy: which one to use.",
+  "es": "EventConductor a fondo, 21: el paso CONTINUE_AS_NEW. En la paleta del editor del grafo de VS Code (Flow) y su panel: la versión de la siguiente ejecución y las variables que se lleva. Ejecuciones reales en la app de la serie (examples/video-series, member-account.ec.yaml): una cuenta de fidelidad en la que cada mes es una ejecución propia, con la misma clave de negocio, y enlazadas entre sí en la API REST y en la consola; qué pasa a la siguiente y qué se queda; por qué un contador se escribe month * 1 + 1; y la última ejecución, cuando el socio se va. Bucles, CONTINUE_AS_NEW o businessKeyPolicy: cuál usar."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "What crosses",
+   "es": "Qué pasa a la siguiente"
+  },
+  {
+   "at": "run",
+   "en": "Three months",
+   "es": "Tres meses"
+  },
+  {
+   "at": "last",
+   "en": "The last run",
+   "es": "La última ejecución"
+  },
+  {
+   "at": "which",
+   "en": "Which one to use",
+   "es": "Cuál usar"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A loyalty account lives for years. Month after month, one process would pile up steps, logs and data.",
+     "So let each month be a run of its own, and pass the baton. That is CONTINUE_AS_NEW."
+    ],
+    "es": [
+     "Una cuenta de fidelidad dura años. Mes tras mes, un solo proceso acumularía pasos, logs y datos.",
+     "Así que deja que cada mes sea una ejecución propia, y que pase el testigo. Eso es CONTINUE_AS_NEW."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "It is in the palette's Flow section, next to START and END, because it is both.",
+     "The month's points are added, accounting closes the month, and if the member is still with us, on to the next one.",
+     "The panel asks which version the next run starts from, and which variables it takes."
+    ],
+    "es": [
+     "Está en la sección Flow de la paleta, junto a START y END, porque es las dos cosas.",
+     "Se suman los puntos del mes, contabilidad cierra el mes, y si el socio sigue con nosotros, al siguiente.",
+     "El panel pregunta de qué versión sale la siguiente ejecución, y qué variables se lleva."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/member-account.ec.yaml",
+    "from": "- id: next-month$",
+    "to": "active: \""
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: CONTINUE_AS_NEW"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "version: latest"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "variables:",
+       "member: \"",
+       "points: \"",
+       "active: \""
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "month: \""
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "It ends this run and starts the next one, in a single transaction, under the same business key.",
+     "Version latest: next month runs the newest definition. By default it keeps the one this run had.",
+     "Only what you name here crosses. Leave variables out, and everything does.",
+     "One detail: variables are text. So a counter is month, times one, plus one. Without the times one, one plus one is eleven."
+    ],
+    "es": [
+     "Termina esta ejecución y arranca la siguiente, en una sola transacción, con la misma clave de negocio.",
+     "Version latest: el mes que viene usa la definición más nueva. Por defecto, sigue con la de esta ejecución.",
+     "Solo pasa lo que nombras aquí. Sin variables, pasa todo.",
+     "Un detalle: las variables son texto. Por eso un contador es mes, por uno, más uno. Sin el por uno, uno más uno son once."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "run-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "run-msgs",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "run-runs",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "A member joins in January.",
+     "Accounting closes January, and then February.",
+     "One business key, three runs. Each one has six steps, however long the account lives. And each one knows which came next."
+    ],
+    "es": [
+     "Un socio se da de alta en enero.",
+     "Contabilidad cierra enero, y después febrero.",
+     "Una clave de negocio, tres ejecuciones. Cada una tiene seis pasos, dure lo que dure la cuenta. Y cada una sabe cuál vino después."
+    ]
+   }
+  },
+  {
+   "id": "links",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console, February's run: completed, with a link to the run it came from, and another to the one it became."
+    ],
+    "es": [
+     "En la consola, la ejecución de febrero: completada, con un enlace a la ejecución de la que viene, y otro a la que le siguió."
+    ]
+   }
+  },
+  {
+   "id": "last",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "last-vars",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "last-msg",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "last-runs",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Search by business key, and you get the run that is alive. The welcome mail stayed in January.",
+     "In March, the member leaves.",
+     "So this run ends for real, with no next one."
+    ],
+    "es": [
+     "Si buscas por la clave de negocio, te da la ejecución que está viva. El correo de bienvenida se quedó en enero.",
+     "En marzo, el socio se va.",
+     "Así que esta ejecución termina de verdad, sin una siguiente."
+    ]
+   }
+  },
+  {
+   "id": "which",
+   "view": "cards",
+   "spec": {
+    "head": "which.head",
+    "items": "which.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "A few passes that end soon? Loop back, inside the same run.",
+     "No end in sight? Continue as new, and every run stays small.",
+     "And if someone outside starts it again, that is the business key policy: whether a key may be used twice."
+    ],
+    "es": [
+     "¿Unas pocas vueltas que acaban pronto? Loop back, dentro de la misma ejecución.",
+     "¿Sin final a la vista? Continue as new, y cada ejecución sigue siendo pequeña.",
+     "Y si es alguien de fuera quien lo vuelve a arrancar, eso es la business key policy: si una clave se puede usar dos veces."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Years of business, one month at a time. The guide to long-running processes is linked below."
+    ],
+    "es": [
+     "Años de negocio, de mes en mes. La guía de procesos de larga duración está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the hotel's workers are local stand-ins",
+  "es": "los workers del hotel son sustitutos locales"
+ }
+}

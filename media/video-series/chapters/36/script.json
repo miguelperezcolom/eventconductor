@@ -1,0 +1,426 @@
+{
+ "chapter": 36,
+ "badge": "19",
+ "recordedOn": "2.53",
+ "codeRef": "main",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "code": "examples/video-series",
+ "slug": "dynamic-step",
+ "docs": "reference/step-types/#dynamic",
+ "title": {
+  "en": "DYNAMIC: steps decided at run time",
+  "es": "DYNAMIC: pasos que se deciden al ejecutar"
+ },
+ "hook": {
+  "en": "A guest asks for a cot, flowers and a cake. Nobody knew that when the workflow was written, so a worker writes the steps for this one room.",
+  "es": "Un huésped pide una cuna, flores y una tarta. Nadie lo sabía cuando se escribió el workflow, así que un worker escribe los pasos para esa habitación."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 19: the DYNAMIC step. In the VS Code graph editor's palette (Composition); a definition of two steps (examples/video-series, room-setup.ec.yaml) whose worker answers with the steps that get this room ready; the Java that builds the plan and hands it over before completing the step; a real run on the series app: six steps added to one process, each with its own preconditions, marked as added at run time in the console's diagram; and the guard: a plan past maxSteps is refused as a whole and the step fails, with nothing half added. When to use a forEach or a FORK instead.",
+  "es": "EventConductor a fondo, 19: el paso DYNAMIC. En la paleta del editor del grafo de VS Code (Composition); una definición de dos pasos (examples/video-series, room-setup.ec.yaml) cuyo worker responde con los pasos que dejan lista esa habitación; el Java que construye el plan y lo entrega antes de completar el paso; una ejecución real en la app de la serie: seis pasos añadidos a un proceso, cada uno con sus precondiciones, marcados en el diagrama de la consola como añadidos al ejecutar; y el límite: un plan que pasa de maxSteps se rechaza entero y el paso falla, sin dejar nada a medias. Cuándo usar mejor un forEach o un FORK."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "The definition",
+   "es": "La definición"
+  },
+  {
+   "at": "plan",
+   "en": "The plan, in Java",
+   "es": "El plan, en Java"
+  },
+  {
+   "at": "run",
+   "en": "A room with three extras",
+   "es": "Una habitación con tres extras"
+  },
+  {
+   "at": "guard",
+   "en": "A plan that is too long",
+   "es": "Un plan demasiado largo"
+  },
+  {
+   "at": "which",
+   "en": "When to use it",
+   "es": "Cuándo usarlo"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "One guest wants a cot, flowers and a cake. The next one wants nothing.",
+     "You cannot draw that workflow in advance. So let a worker decide its steps, while it runs. That is the DYNAMIC step."
+    ],
+    "es": [
+     "Una huésped quiere una cuna, flores y una tarta. El siguiente no quiere nada.",
+     "Ese workflow no se puede dibujar por adelantado. Así que deja que un worker decida sus pasos mientras se ejecuta. Eso es el paso DYNAMIC."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "DYNAMIC is in the palette's Composition section.",
+     "And this is the whole definition: a start, and a step that plans the room. Everything else is added later."
+    ],
+    "es": [
+     "DYNAMIC está en la sección Composition de la paleta.",
+     "Y esta es la definición entera: un inicio, y un paso que planifica la habitación. Todo lo demás se añade después."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/room-setup.ec.yaml",
+    "from": "^maxSteps:",
+    "to": "retries: 0"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 24,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: DYNAMIC",
+       "topic: hotel"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "maxSteps: 12"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "To the engine it is a task for a worker, like an ACTION. What changes is what the worker may answer.",
+     "Max steps is the limit: however long the plan is, this process never holds more than twelve steps. Leave it out, and the limit is five hundred."
+    ],
+    "es": [
+     "Para el motor es una tarea para un worker, como un ACTION. Lo que cambia es lo que el worker puede responder.",
+     "Max steps es el límite: por largo que sea el plan, este proceso nunca tiene más de doce pasos. Si no lo pones, el límite es quinientos."
+    ]
+   }
+  },
+  {
+   "id": "plan",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/java/com/example/series/workers/RoomSetupHandlers.java",
+    "from": "static List<Map<String, Object>> plan\\(",
+    "to": "return steps;"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 18,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "\"bring-extra\", \"plan-room\""
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "check-cot",
+       "Check the cot"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "all-set",
+       "tell-reception"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "plan.n1"
+     },
+     {
+      "at": "c1",
+      "key": "plan.n2"
+     },
+     {
+      "at": "c2",
+      "key": "plan.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The worker writes steps just as you would in YAML. One per extra, and each one says what it waits for: here, the plan.",
+     "A cot takes two: it is put in, and then it is checked. So the plan decides the shape, not just how many.",
+     "And at the end, a join, and a step that tells reception. Nothing is connected for you: a step with no precondition is never reached."
+    ],
+    "es": [
+     "El worker escribe pasos igual que tú en YAML. Uno por extra, y cada uno dice a qué espera: aquí, al plan.",
+     "Una cuna lleva dos: se pone, y luego se revisa. Así que el plan decide la forma, no solo cuántos son.",
+     "Y al final, un join, y un paso que avisa a recepción. Nadie los conecta por ti: a un paso sin precondición no se llega nunca."
+    ]
+   }
+  },
+  {
+   "id": "hand",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/java/com/example/series/workers/RoomSetupHandlers.java",
+    "from": "TaskRegistration<Map<String, Object>, Plan> planRoom",
+    "to": "^    }$"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 18,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "engine.getObject"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "return new Plan"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "hand.n1"
+     },
+     {
+      "at": "c1",
+      "key": "hand.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "First it hands the steps to the engine.",
+     "Then it returns, and the DYNAMIC step is done. Keep that order: the new steps must be there before the process moves on. Over Kafka, worker reply, inject and complete, does both."
+    ],
+    "es": [
+     "Primero entrega los pasos al motor.",
+     "Después termina, y el paso DYNAMIC queda hecho. Mantén ese orden: los pasos nuevos tienen que estar antes de que el proceso avance. En Kafka, WorkerReply, inject and complete, hace las dos cosas."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "run-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "run-steps",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "run-vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Ana asks for a cot, flowers and a cake.",
+     "Two steps were written in the definition. Her process has eight.",
+     "And reception knows that her room is ready."
+    ],
+    "es": [
+     "Ana pide una cuna, flores y una tarta.",
+     "En la definición había dos pasos escritos. Su proceso tiene ocho.",
+     "Y recepción sabe que su habitación está lista."
+    ]
+   }
+  },
+  {
+   "id": "diagram",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "The console draws the process as it really was. The steps with a dashed border and a bolt were added at run time.",
+     "They are steps like any other: they retry, they time out, they can be compensated. And only this process has them."
+    ],
+    "es": [
+     "La consola dibuja el proceso tal como fue. Los pasos con borde discontinuo y un rayo se añadieron al ejecutar.",
+     "Son pasos como los demás: se reintentan, tienen timeout, se pueden compensar. Y solo los tiene este proceso."
+    ]
+   }
+  },
+  {
+   "id": "guard",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "guard-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "guard-steps",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "guard-logs",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Now a list that is far too long.",
+     "The step fails, and none of its steps were added.",
+     "The engine checks the plan as a whole: unique ids, preconditions that exist, no cycles, and the limit. If something is wrong, it takes nothing."
+    ],
+    "es": [
+     "Ahora, una lista demasiado larga.",
+     "El paso falla, y no se ha añadido ninguno de sus pasos.",
+     "El motor revisa el plan entero: ids únicos, precondiciones que existen, sin ciclos, y el límite. Si algo está mal, no acepta nada."
+    ]
+   }
+  },
+  {
+   "id": "which",
+   "view": "cards",
+   "spec": {
+    "head": "which.head",
+    "items": "which.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "If you know the steps, write them: a fork, a join, a choice.",
+     "If you know the steps but not how many times, use a for each.",
+     "Keep DYNAMIC for when only the data can tell you which steps there are."
+    ],
+    "es": [
+     "Si conoces los pasos, escríbelos: un fork, un join, un choice.",
+     "Si conoces los pasos pero no cuántas veces, usa un for each.",
+     "Guarda DYNAMIC para cuando solo los datos te dicen qué pasos hay."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "A graph you can still read, even when nobody drew it. The guide is linked below."
+    ],
+    "es": [
+     "Un grafo que se sigue pudiendo leer, aunque nadie lo haya dibujado. La guía está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the hotel's workers are local stand-ins",
+  "es": "los workers del hotel son sustitutos locales"
+ }
+}

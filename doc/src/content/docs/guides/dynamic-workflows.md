@@ -66,7 +66,22 @@ file. See [Implementing Workers](/guides/workers/) for the reply contract these 
   **first** on purpose: the new steps must exist before the `DYNAMIC` step's completion advances the
   process, or the very steps just added would not yet be there for the engine to consider.
 
-Both go through the same synchronous, retry-or-throw path as every other reply, so a broker that
+Other transports inject the same message:
+
+- **A worker over HTTP** posts the steps — `POST /workflow/api/workers/tasks/{id}/inject` with `{attempt, steps}` —
+  and then completes the task ([HTTP worker API](/reference/http-worker-api/)).
+- **A `TaskHandler` in the engine's own JVM** hands it to the engine and returns, which completes the step
+  (`examples/video-series`, `RoomSetupHandlers`):
+
+  ```java
+  engine.handle(new ProcessUpstreamEventCommand(
+          new StepsInjected(context.taskExecutionId(), context.processId(), stepsJson)));
+  ```
+
+An injected step was not there when the definition was imported, so its `task:` is not pinned to a version and takes
+no topic from the contract: write the step's `topic`, and `task: name@1` where the version matters.
+
+The two helpers go through the same synchronous, retry-or-throw path as every other reply, so a broker that
 will not accept the injection fails the listener and the task is redelivered rather than the
 injection lost.
 

@@ -1,0 +1,18 @@
+# Deep dive 19 — DYNAMIC. A guest asks for extras (a cot, flowers, a cake…) and nobody knows how many, or what each
+# one takes, until the booking is read. The worker of plan-room decides: it answers with the steps that get this room
+# ready — a cot is put in and then checked, the rest is one step each — and the engine adds them to this process only.
+# The definition stays three lines long; maxSteps bounds what any plan may add.
+id: room-setup
+name: Room setup
+maxSteps: 12                       # past this, the plan is refused
+steps:
+  - id: start
+    type: START
+    name: Extras asked
+
+  - id: plan-room
+    type: DYNAMIC
+    name: Plan the room
+    preconditionStepId: start
+    topic: hotel
+    retries: 0                     # the plan would be refused again

@@ -1,0 +1,43 @@
+{
+  "eyebrow": "EventConductor a fondo · 22",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Relaciones: **las cuatro líneas de un workflow**",
+  "sub": "Sequence · Loop back · On timeout · Compensation",
+  "yaml.n1": "**Sequence** · en el paso que espera",
+  "yaml.n2": "**Loop back** · en el paso que vuelve atrás · con un **máximo**",
+  "yaml.n3": "**On timeout** · en el paso que puede agotar su tiempo",
+  "yaml.n4": "**Compensation** · en el paso que se deshace",
+  "lines.head": "Las cuatro líneas",
+  "lines.items": [
+    [
+      "Sequence",
+      "preconditionStepId",
+      "¿qué viene **después**?",
+      "c0"
+    ],
+    [
+      "Loop back",
+      "loopBack",
+      "¿lo hacemos **otra vez**?",
+      "c1"
+    ],
+    [
+      "On timeout",
+      "onTimeoutStepId",
+      "¿y si **nadie contesta**?",
+      "c2"
+    ],
+    [
+      "Compensation",
+      "compensationStepId",
+      "¿y si falla más adelante, **qué deshacemos**?",
+      "c3"
+    ]
+  ],
+  "close.line": "Cuatro líneas, **y todo lo que puede pasar.**",
+  "close.next": "Próximo a fondo · Cómo se prueba EventConductor",
+  "close.guide": "Guías · Plugins de IDE · Reintentos, timeouts, compensación",
+  "thumb.title": "**Relations**",
+  "thumb.sub": "Las cuatro líneas de un workflow"
+}

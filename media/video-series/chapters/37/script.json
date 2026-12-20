@@ -1,0 +1,370 @@
+{
+ "chapter": 37,
+ "badge": "20",
+ "recordedOn": "2.53",
+ "codeRef": "main",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "code": "examples/video-series",
+ "slug": "lock-unlock-steps",
+ "docs": "reference/step-types/#lock",
+ "title": {
+  "en": "LOCK and UNLOCK: one at a time",
+  "es": "LOCK y UNLOCK: de uno en uno"
+ },
+ "hook": {
+  "en": "One suite is left, and two guests want it in the same second. Both processes read “one left”.",
+  "es": "Queda una suite, y dos huéspedes la quieren en el mismo segundo. Los dos procesos leen «queda una»."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 20: the LOCK and UNLOCK steps. In the VS Code graph editor's palette (Concurrency) and the LOCK's panel: a lock name and a lock key. Real runs on the series app (examples/video-series, last-suite.ec.yaml): two guests want the last suite, so the second one waits at the LOCK (WAITING_ON_LOCK) while a guest who wants a double goes ahead; the bank holds the first guest's card, the room is taken, UNLOCK lets the next one in, and the second guest reads zero and is offered another room. What releases a lock: UNLOCK, the end of the process however it ends, or the lease if a pod dies. And processLock, to serialize whole processes.",
+  "es": "EventConductor a fondo, 20: los pasos LOCK y UNLOCK. En la paleta del editor del grafo de VS Code (Concurrency) y el panel del LOCK: un nombre y una clave. Ejecuciones reales en la app de la serie (examples/video-series, last-suite.ec.yaml): dos huéspedes quieren la última suite, así que el segundo espera en el LOCK (WAITING_ON_LOCK) mientras quien quiere una doble sigue adelante; el banco retiene el importe en la tarjeta del primero, se coge la habitación, UNLOCK deja pasar al siguiente, y el segundo lee cero y recibe otra oferta. Qué libera un lock: UNLOCK, el final del proceso termine como termine, o el lease si muere un pod. Y processLock, para serializar procesos enteros."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "lock",
+   "en": "Taking the lock",
+   "es": "Coger el lock"
+  },
+  {
+   "at": "wait",
+   "en": "Two guests, one suite",
+   "es": "Dos huéspedes, una suite"
+  },
+  {
+   "at": "next",
+   "en": "The next one",
+   "es": "El siguiente"
+  },
+  {
+   "at": "unlock",
+   "en": "Releasing it",
+   "es": "Soltarlo"
+  },
+  {
+   "at": "free",
+   "en": "What releases a lock",
+   "es": "Qué libera un lock"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "One suite is left, and two guests want it in the same second. Both processes read: one left.",
+     "And both sell it. Between reading a number and changing it, someone else must wait. That is what LOCK and UNLOCK are for."
+    ],
+    "es": [
+     "Queda una suite, y dos huéspedes la quieren en el mismo segundo. Los dos procesos leen: queda una.",
+     "Y los dos la venden. Entre leer un número y cambiarlo, los demás tienen que esperar. Para eso están LOCK y UNLOCK."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "LOCK and UNLOCK have their own section in the palette: Concurrency.",
+     "Here, everything from counting the rooms to taking one happens between the two.",
+     "The panel asks for two things: a name for the lock, and a key."
+    ],
+    "es": [
+     "LOCK y UNLOCK tienen su propia sección en la paleta: Concurrency.",
+     "Aquí, todo lo que va de contar las habitaciones a coger una ocurre entre los dos.",
+     "El panel pide dos cosas: un nombre para el lock, y una clave."
+    ]
+   }
+  },
+  {
+   "id": "lock",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/last-suite.ec.yaml",
+    "from": "- id: lock-type$",
+    "to": "preconditionStepId: lock-type"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 24,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "lockKey: roomType"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "lockName: room-type"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "id: count-rooms",
+       "preconditionStepId: lock-type"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "lock.n1"
+     },
+     {
+      "at": "c1",
+      "key": "lock.n2"
+     },
+     {
+      "at": "c2",
+      "key": "lock.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The key is an expression over the process. Here, the room type: suites wait for suites, and nobody else does.",
+     "The name is the domain. Any workflow that uses the same name and the same key joins the same queue.",
+     "And the count comes after the lock, never before. A number you read outside is already old."
+    ],
+    "es": [
+     "La clave es una expresión sobre el proceso. Aquí, el tipo de habitación: las suites esperan a las suites, y nadie más espera.",
+     "El nombre es el ámbito. Cualquier workflow que use el mismo nombre y la misma clave entra en la misma cola.",
+     "Y la cuenta va después del lock, nunca antes. Un número leído fuera ya es viejo."
+    ]
+   }
+  },
+  {
+   "id": "wait",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "wait-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "wait-steps",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Ana and Leo both want the suite. Eva wants a double.",
+     "Ana has the lock, and waits for her bank to hold the card. Leo waits for his turn: waiting on lock. And Eva is already further on, because a double is another key."
+    ],
+    "es": [
+     "Ana y Leo quieren la suite. Eva quiere una doble.",
+     "Ana tiene el lock, y espera a que su banco retenga el importe. Leo espera su turno: waiting on lock. Y Eva ya va más adelante, porque una doble es otra clave."
+    ]
+   }
+  },
+  {
+   "id": "diagram",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "This is Leo's process in the console. Nothing is blocked while it waits: no thread, no transaction, just a step that has not been let in."
+    ],
+    "es": [
+     "Este es el proceso de Leo en la consola. Mientras espera no hay nada bloqueado: ni un hilo, ni una transacción, solo un paso al que aún no han dejado pasar."
+    ]
+   }
+  },
+  {
+   "id": "next",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "next-msg",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "next-ana",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "next-leo",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The bank answers for Ana.",
+     "She takes the suite, and her process reaches the UNLOCK.",
+     "That lets Leo in, and he reads zero, the real number. So he is offered another room. Nobody sold the suite twice."
+    ],
+    "es": [
+     "El banco responde por Ana.",
+     "Ella se lleva la suite, y su proceso llega al UNLOCK.",
+     "Eso deja pasar a Leo, y él lee cero, el número de verdad. Así que le ofrecen otra habitación. Nadie ha vendido la suite dos veces."
+    ]
+   }
+  },
+  {
+   "id": "unlock",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/last-suite.ec.yaml",
+    "from": "- id: unlock-type$",
+    "to": "name: Offered another"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: UNLOCK",
+       "lockName: room-type",
+       "lockKey: roomType"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "id: offer-another",
+       "no UNLOCK here"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "unlock.n1"
+     },
+     {
+      "at": "c1",
+      "key": "unlock.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "UNLOCK names the same pair. Put it as early as you can: the voucher is sent afterwards, with the next guest already in.",
+     "The other branch has no UNLOCK, and that is fine: a process that ends releases everything it holds."
+    ],
+    "es": [
+     "UNLOCK nombra la misma pareja. Ponlo lo antes que puedas: el bono se envía después, con el siguiente huésped ya dentro.",
+     "La otra rama no tiene UNLOCK, y no pasa nada: un proceso que termina suelta todo lo que tiene."
+    ]
+   }
+  },
+  {
+   "id": "free",
+   "view": "cards",
+   "spec": {
+    "head": "free.head",
+    "items": "free.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "An UNLOCK releases it, and the next in line goes in, in order of arrival.",
+     "So does the end of the process, however it ends: completed, failed or cancelled. If it has to compensate, it keeps the lock until it has finished.",
+     "A lease covers the pod that dies while it holds one.",
+     "And if the whole process must run alone, you need no steps at all: declare a process lock on the definition."
+    ],
+    "es": [
+     "Un UNLOCK lo suelta, y entra el siguiente de la cola, por orden de llegada.",
+     "También el final del proceso, termine como termine: completado, con error o cancelado. Si tiene que compensar, se queda el lock hasta que acaba.",
+     "Un lease cubre el caso de un pod que muere mientras lo tiene.",
+     "Y si es el proceso entero el que debe ir solo, no te hacen falta estos pasos: declara un process lock en la definición."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "One at a time, and only where it matters. The LOCK reference is linked below."
+    ],
+    "es": [
+     "De uno en uno, y solo donde importa. La referencia de LOCK está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the hotel's workers are local stand-ins",
+  "es": "los workers del hotel son sustitutos locales"
+ }
+}

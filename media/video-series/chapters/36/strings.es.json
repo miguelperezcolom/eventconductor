@@ -1,0 +1,40 @@
+{
+  "eyebrow": "EventConductor a fondo · 19",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "DYNAMIC: **pasos que se deciden al ejecutar**",
+  "sub": "paleta · StepsInjected · maxSteps · el diagrama",
+  "yaml.n1": "una **tarea para un worker**, como un ACTION",
+  "yaml.n2": "`maxSteps`: los **pasos que puede tener** este proceso · por defecto **500**",
+  "plan.n1": "un paso como en YAML, **con su precondición**",
+  "plan.n2": "el plan decide la **forma**, no solo el número",
+  "plan.n3": "un JOIN y un último paso · **nadie los conecta por ti**",
+  "hand.n1": "**primero**, los pasos",
+  "hand.n2": "**después**, el paso queda hecho · en Kafka, `injectAndComplete`",
+  "which.head": "¿Cuál uso?",
+  "which.items": [
+    [
+      "FORK",
+      "fijos",
+      "escritos en la definición, **dibujados de antemano**",
+      "c0"
+    ],
+    [
+      "forEach",
+      "¿cuántos?",
+      "los **mismos pasos** para cada elemento de una lista",
+      "c1"
+    ],
+    [
+      "DYNAMIC",
+      "¿cuáles?",
+      "un worker lee los datos y **escribe los pasos**",
+      "c2"
+    ]
+  ],
+  "close.line": "Decidido al ejecutar, **y sigue siendo un grafo.**",
+  "close.next": "Próximos a fondo · LOCK y UNLOCK, CONTINUE_AS_NEW",
+  "close.guide": "Guías · Workflows dinámicos",
+  "thumb.title": "**DYNAMIC**",
+  "thumb.sub": "Pasos que se deciden al ejecutar"
+}

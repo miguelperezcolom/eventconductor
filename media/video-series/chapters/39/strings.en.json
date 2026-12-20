@@ -1,0 +1,43 @@
+{
+  "eyebrow": "EventConductor deep dive · 22",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "Relations: **the four lines of a workflow**",
+  "sub": "Sequence · Loop back · On timeout · Compensation",
+  "yaml.n1": "**Sequence** · on the step that waits",
+  "yaml.n2": "**Loop back** · on the step that goes back · with a **maximum**",
+  "yaml.n3": "**On timeout** · on the step that may run out of time",
+  "yaml.n4": "**Compensation** · on the step that is undone",
+  "lines.head": "The four lines",
+  "lines.items": [
+    [
+      "Sequence",
+      "preconditionStepId",
+      "what comes **next**?",
+      "c0"
+    ],
+    [
+      "Loop back",
+      "loopBack",
+      "do we do it **again**?",
+      "c1"
+    ],
+    [
+      "On timeout",
+      "onTimeoutStepId",
+      "and if **nobody answers**?",
+      "c2"
+    ],
+    [
+      "Compensation",
+      "compensationStepId",
+      "and if it fails later, **what do we undo**?",
+      "c3"
+    ]
+  ],
+  "close.line": "Four lines, **and everything that can happen.**",
+  "close.next": "Next deep dive · How EventConductor is tested",
+  "close.guide": "Guides · IDE plugins · Retries, timeouts, compensation",
+  "thumb.title": "**Relations**",
+  "thumb.sub": "The four lines of a workflow"
+}

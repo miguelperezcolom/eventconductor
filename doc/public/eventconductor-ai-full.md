@@ -536,7 +536,7 @@ The precondition graph stays acyclic (a cycle is still an error); repetition is 
   type: CONTINUE_AS_NEW
   name: Next month
   preconditionStepId: bill
-  continueAsNew: { version: latest, variables: { customerId: "${customerId}", month: "${month + 1}" } }
+  continueAsNew: { version: latest, variables: { customerId: "${customerId}", month: "${month * 1 + 1}" } }
 ```
 Ends the run as END does (COMPLETED, outcome `continued`, other branches cancelled) and, in the same transaction, creates a new run of the same definition (`version: same` = this run's snapshot, default; `latest`) with the same business key and the carried variables (absent = all; list of names; map of templates). Linked `continuedFrom`/`continuedAs` (REST, MCP, console). A child continuing keeps the parent step waiting until the last run ends. Nothing may follow it; no forEach/repeat/loopBack. Keeps history bounded (with loops).
 
