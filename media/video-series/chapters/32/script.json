@@ -1,0 +1,327 @@
+{
+ "chapter": 32,
+ "badge": "15",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "publish-event-and-send-message",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/publishing-events/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "PUBLISH_EVENT and SEND_MESSAGE: tell the world",
+  "es": "PUBLISH_EVENT y SEND_MESSAGE: contárselo al mundo"
+ },
+ "hook": {
+  "en": "The deposit is paid and the booking confirmed. Now the rest of the hotel needs to know: other services that may care, and the one process that is waiting for exactly this booking.",
+  "es": "El depósito está pagado y la reserva confirmada. Ahora el resto del hotel tiene que saberlo: otros servicios a los que puede interesarles, y el proceso que espera justo esta reserva."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 15: the PUBLISH_EVENT and SEND_MESSAGE steps. In the VS Code graph editor's palette (Integrations & messages) and their panels; in the YAML, an event with a logical destination (configuration maps it to a topic), a type, a key and a payload template, sent by the built-in publish-event worker at least once, the step completing after it was sent; a message with a name, a correlation key and only the variables it lists, for the processes waiting on a WAIT_FOR_MESSAGE with the same name and key. Real runs on the series app (examples/video-series, booking-confirmed.ec.yaml and spa-hold.ec.yaml): the event reaches its subscriber, the message wakes the spa's waiting process, and a message nobody waits for is not kept. Which one to pick, and where the two meet (onEvent, awaitReply).",
+  "es": "EventConductor a fondo, 15: los pasos PUBLISH_EVENT y SEND_MESSAGE. En la paleta del editor del grafo de VS Code (Integrations & messages) y sus paneles; en el YAML, un evento con un destino lógico (la configuración lo lleva a un topic), un tipo, una clave y una plantilla de payload, que envía el worker incorporado publish-event al menos una vez, y el paso termina después de enviarlo; un mensaje con un nombre, una clave de correlación y solo las variables que lista, para los procesos que esperan en un WAIT_FOR_MESSAGE con el mismo nombre y clave. Ejecuciones reales en la app de la serie (examples/video-series, booking-confirmed.ec.yaml y spa-hold.ec.yaml): el evento llega a su suscriptor, el mensaje despierta el proceso que espera en el spa, y un mensaje que nadie espera no se guarda. Cuál elegir, y dónde se encuentran (onEvent, awaitReply)."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "An event, a message",
+   "es": "Un evento, un mensaje"
+  },
+  {
+   "at": "lena",
+   "en": "Announced, and the spa told",
+   "es": "Anunciada, y el spa avisado"
+  },
+  {
+   "at": "omar",
+   "en": "Nobody waiting",
+   "es": "Nadie esperando"
+  },
+  {
+   "at": "kin",
+   "en": "Which one?",
+   "es": "¿Cuál?"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "The deposit is paid and the booking confirmed. Now the rest of the hotel needs to know.",
+     "There are two ways to tell it: publish an event, or send a message."
+    ],
+    "es": [
+     "El depósito está pagado y la reserva confirmada. Ahora el resto del hotel tiene que saberlo.",
+     "Hay dos maneras de contárselo: publicar un evento, o enviar un mensaje."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Both are in the palette's Integrations and messages section, beside HTTP_CALL.",
+     "The PUBLISH_EVENT's panel shows its event: a type, and the destination it goes to.",
+     "The SEND_MESSAGE's shows who the message is for, a name and a correlation key, and what it carries: the variables it lists, nothing else."
+    ],
+    "es": [
+     "Los dos están en la sección Integrations & messages de la paleta, junto a HTTP_CALL.",
+     "El panel del PUBLISH_EVENT muestra su evento: un tipo, y el destino al que va.",
+     "El del SEND_MESSAGE muestra para quién es el mensaje, un nombre y una clave de correlación, y lo que lleva: las variables que lista, nada más."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/booking-confirmed.ec.yaml",
+    "from": "- id: announce-confirmed$",
+    "to": "messageVariables: \\[confirmation\\]"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1240,
+     "h": 960
+    },
+    "fontSize": 19,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: PUBLISH_EVENT",
+       "destination: bookings",
+       "type: com\\.example\\.booking\\.confirmed"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "key: \"\\$\\{bookingRef\\}\"",
+       "payload:"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "type: SEND_MESSAGE",
+       "messageName: booking-confirmed",
+       "correlationExpression: bookingRef"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "messageVariables: \\[confirmation\\]"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "A PUBLISH_EVENT names a destination, never a topic: configuration maps bookings to one. The type is the event's CloudEvents type.",
+     "The key and the payload are templates over the process's variables. A built-in worker sends the event, at least once, and the step completes once it was sent.",
+     "A SEND_MESSAGE is for processes waiting in this engine: the ones whose WAIT_FOR_MESSAGE has the same name and the same key, here the booking reference.",
+     "And it carries only the variables it lists. Nothing else of the process goes with it."
+    ],
+    "es": [
+     "Un PUBLISH_EVENT nombra un destino, nunca un topic: la configuración lleva bookings a uno. El tipo es el tipo CloudEvents del evento.",
+     "La clave y el payload son plantillas sobre las variables del proceso. Un worker incorporado envía el evento, al menos una vez, y el paso termina cuando se ha enviado.",
+     "Un SEND_MESSAGE es para procesos que esperan en este motor: aquellos cuyo WAIT_FOR_MESSAGE tiene el mismo nombre y la misma clave, aquí la referencia de la reserva.",
+     "Y solo lleva las variables que lista. Nada más del proceso viaja con él."
+    ]
+   }
+  },
+  {
+   "id": "lena",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "lena-spa",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "lena-confirm",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "lena-event",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "lena-spa-vars",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Lena Fischer asked for a hot stone massage before her booking was confirmed. The spa holds it, waiting for the message.",
+     "Her deposit arrives: the booking is confirmed, announced, and the spa told, in one run.",
+     "The event reached its subscriber, a local stand-in here; with a broker, it would be on the bookings topic. It has an id to deduplicate on, the type, the key and the payload.",
+     "And the spa's process woke up with the confirmation, and booked the treatment. The deposit stayed behind: it was not on the list."
+    ],
+    "es": [
+     "Lena Fischer pidió un masaje con piedras calientes antes de que se confirmara su reserva. El spa lo retiene, esperando el mensaje.",
+     "Llega su depósito: la reserva se confirma, se anuncia, y se avisa al spa, en una sola ejecución.",
+     "El evento llegó a su suscriptor, aquí un sustituto local; con un broker, estaría en el topic de bookings. Tiene un id para deduplicar, el tipo, la clave y el payload.",
+     "Y el proceso del spa se despertó con la confirmación, y reservó el tratamiento. El depósito se quedó atrás: no estaba en la lista."
+    ]
+   }
+  },
+  {
+   "id": "omar",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "omar-confirm",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "omar-spa",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "omar-resend",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Omar Haddad's booking is confirmed first. The message goes out, and nobody is waiting for it.",
+     "When he asks for a facial a minute later, the spa waits, and keeps waiting. A message that matches no waiting process is dropped: messages are not kept for later.",
+     "So put the two in order, or have the sender send it again. Here it comes in over the message API, and the spa books it."
+    ],
+    "es": [
+     "La reserva de Omar Haddad se confirma primero. El mensaje sale, y nadie lo está esperando.",
+     "Cuando pide un tratamiento facial un minuto después, el spa espera, y sigue esperando. Un mensaje que no coincide con ningún proceso en espera se descarta: los mensajes no se guardan para después.",
+     "Así que ordena los dos, o haz que el emisor lo envíe otra vez. Aquí llega por la API de mensajes, y el spa lo reserva."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": {
+    "head": "kin.head",
+    "items": "kin.items",
+    "cols": 2,
+    "cardH": 300
+   },
+   "narration": {
+    "en": [
+     "Publish an event when other services may care, and you need not know which.",
+     "Send a message when a process here waits for exactly this: it is matched, delivered, and gone.",
+     "The two meet: a WAIT_FOR_MESSAGE can listen for an event instead of a message.",
+     "And a PUBLISH_EVENT can wait for its answer: that is request and response, in one step."
+    ],
+    "es": [
+     "Publica un evento cuando puede interesar a otros servicios, y no necesitas saber a cuáles.",
+     "Envía un mensaje cuando un proceso de aquí espera justo eso: se empareja, se entrega, y ya no está.",
+     "Los dos se encuentran: un WAIT_FOR_MESSAGE puede escuchar un evento en vez de un mensaje.",
+     "Y un PUBLISH_EVENT puede esperar su respuesta: eso es petición y respuesta, en un solo paso."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Events for whoever listens; messages for whoever waits. The publishing domain events guide is linked below."
+    ],
+    "es": [
+     "Eventos para quien escucha; mensajes para quien espera. La guía de publicar eventos de dominio está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the event's subscriber and the hotel's workers are local stand-ins",
+  "es": "el suscriptor del evento y los workers del hotel son sustitutos locales"
+ }
+}

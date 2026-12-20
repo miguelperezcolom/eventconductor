@@ -1,0 +1,16 @@
+{
+  "eyebrow": "EventConductor deep dive · 12",
+  "title": "TRANSFORM: **shape data, no worker**",
+  "sub": "palette · Work · set and unset · the function library · all or nothing",
+  "yaml.n1": "`set`: each variable ← a **template**, JEXL in `${…}`",
+  "yaml.n2": "the **function library**: `split`, `formatDate`, `sum`…",
+  "yaml.n3": "lambdas **only as a library argument**: no loops",
+  "yaml.n4": "`unset`: drop what **no later step reads**",
+  "close.line": "Shape it in the engine. **Reach for a worker for the outside world.**",
+  "close.next": "Next deep dives · RULE, HTTP_CALL",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Transforming data",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**TRANSFORM**",
+  "thumb.sub": "Shape data without a worker"
+}

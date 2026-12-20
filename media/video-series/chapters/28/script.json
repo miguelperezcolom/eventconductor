@@ -1,0 +1,356 @@
+{
+ "chapter": 28,
+ "badge": "11",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "wait-for-message",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "reference/step-types/#wait_for_message",
+ "code": "examples/video-series",
+ "title": {
+  "en": "WAIT_FOR_MESSAGE: wait for the world",
+  "es": "WAIT_FOR_MESSAGE: esperar al mundo"
+ },
+ "hook": {
+  "en": "A guest lands this afternoon and a driver will meet them, but only once the flight is down. The process waits for the airline to say so, and does not wait forever.",
+  "es": "Un huésped aterriza esta tarde y un conductor irá a buscarle, pero solo cuando el vuelo haya aterrizado. El proceso espera a que la aerolínea lo diga, y no espera para siempre."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 11: WAIT_FOR_MESSAGE. In the VS Code graph editor's palette (Waiting & time) and its panel; the message name and the correlation expression (here the flight number); a deadline computed from the process's data with an on-timeout route that calls the guest instead of cancelling; and real runs on the series app (examples/video-series, flight-pickup.ec.yaml): one landing message resumes both guests on the flight and brings the gate, a message that arrives before anyone waits is not kept, and a flight that never lands reaches the deadline.",
+  "es": "EventConductor a fondo, 11: WAIT_FOR_MESSAGE. En la paleta del editor del grafo en VS Code (Waiting & time) y su panel; el nombre del mensaje y la expresión de correlación (aquí, el número de vuelo); una fecha límite calculada con los datos del proceso, con una ruta de timeout que llama al huésped en vez de cancelar; y ejecuciones reales en la app de la serie (examples/video-series, flight-pickup.ec.yaml): un mensaje de aterrizaje reanuda a los dos huéspedes del vuelo y trae la puerta, un mensaje que llega antes de que nadie espere no se guarda, y un vuelo que no aterriza llega a la fecha límite."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Name, key, deadline",
+   "es": "Nombre, clave, fecha límite"
+  },
+  {
+   "at": "run",
+   "en": "Two guests, one flight",
+   "es": "Dos huéspedes, un vuelo"
+  },
+  {
+   "at": "early",
+   "en": "Not buffered",
+   "es": "Sin búfer"
+  },
+  {
+   "at": "timeout",
+   "en": "The deadline",
+   "es": "La fecha límite"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A guest lands this afternoon, and a driver will meet them at arrivals. But only once the flight is down: flights are late, and nobody wants a driver waiting for hours.",
+     "So the process waits for the world to tell it. That is a WAIT_FOR_MESSAGE."
+    ],
+    "es": [
+     "Un huésped aterriza esta tarde, y un conductor le esperará en llegadas. Pero solo cuando el vuelo haya aterrizado: los vuelos se retrasan, y nadie quiere un conductor esperando horas.",
+     "Así que el proceso espera a que el mundo se lo diga. Eso es un WAIT_FOR_MESSAGE."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's Waiting and time section, beside TIMER.",
+     "Here it waits after the booking. When the landing comes, the driver is sent; on its timeout route, someone calls the guest.",
+     "Its panel has the message name, the correlation expression, and this one has a deadline."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección Waiting and time de la paleta, junto a TIMER.",
+     "Aquí espera después de la reserva. Cuando llega el aterrizaje, sale el conductor; por su ruta de timeout, alguien llama al huésped.",
+     "Su panel tiene el nombre del mensaje, la expresión de correlación, y este tiene una fecha límite."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/flight-pickup.ec.yaml",
+    "from": "- id: wait-landing$",
+    "to": "reached only through onTimeoutStepId"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 21,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "messageName: flight-landed",
+       "correlationExpression: flight"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "deadline:",
+       "date: \"${scheduledLanding}\"",
+       "offset: PT2H"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "onTimeoutStepId: call-guest",
+       "expression: \"false\""
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "A message matches when its name is flight-landed and its key equals what the correlation expression gives: here, the guest's flight number.",
+     "The deadline comes from the process's data: two hours after the scheduled landing. If that time changes, the deadline moves with it.",
+     "When it is reached, the step times out and takes its on-timeout route: the guest gets a call, and the pickup stays booked."
+    ],
+    "es": [
+     "Un mensaje encaja cuando su nombre es flight-landed y su clave es igual a lo que da la expresión de correlación: aquí, el número de vuelo del huésped.",
+     "La fecha límite sale de los datos del proceso: dos horas después del aterrizaje previsto. Si esa hora cambia, la fecha límite se mueve con ella.",
+     "Cuando se alcanza, el paso hace timeout y toma su ruta de timeout: se llama al huésped, y la recogida sigue reservada."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "pick1",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "pick2",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "steps1",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Ana Silva is on flight IB3170.",
+     "So is Leo Marin.",
+     "Both pickups are waiting for the landing."
+    ],
+    "es": [
+     "Ana Silva viene en el vuelo IB3170.",
+     "Leo Marin también.",
+     "Las dos recogidas esperan el aterrizaje."
+    ]
+   }
+  },
+  {
+   "id": "waiting",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console, the waiting step says what it is waiting for: the message flight-landed, with the key IB3170."
+    ],
+    "es": [
+     "En la consola, el paso que espera dice qué espera: el mensaje flight-landed, con la clave IB3170."
+    ]
+   }
+  },
+  {
+   "id": "landed",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "landed",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "vars",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The airline's feed reports the landing. Here it goes through the REST API; a Kafka message, the MCP tool, a SEND_MESSAGE step or a domain event do the same.",
+     "One message, both guests: every process waiting on that name and key resumes, and the gate it carried is now a process variable."
+    ],
+    "es": [
+     "El feed de la aerolínea avisa del aterrizaje. Aquí entra por la API REST; un mensaje de Kafka, la herramienta MCP, un paso SEND_MESSAGE o un evento de dominio hacen lo mismo.",
+     "Un mensaje, los dos huéspedes: cada proceso que espera ese nombre y esa clave sigue, y la puerta que traía es ahora una variable del proceso."
+    ]
+   }
+  },
+  {
+   "id": "early",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "early",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "pick4",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "steps4",
+      "at": "c1+3.2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Messages are not buffered. Eva Klein's flight landed before her pickup was booked.",
+     "Her step waits anyway: the message matched no one and was dropped. The sender sends it again once she is waiting; a duplicate completes nothing twice."
+    ],
+    "es": [
+     "Los mensajes no se guardan. El vuelo de Eva Klein aterrizó antes de que se reservara su recogida.",
+     "Su paso espera de todos modos: el mensaje no encajó con nadie y se descartó. Quien envía lo manda otra vez cuando ella ya espera; un duplicado no completa nada dos veces."
+    ]
+   }
+  },
+  {
+   "id": "timeout",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Tom Weber's flight was due two hours ago, and no landing came.",
+     "At the deadline the step timed out and took its route: the front desk was asked to call him. Nothing was cancelled."
+    ],
+    "es": [
+     "El vuelo de Tom Weber tenía que llegar hace dos horas, y no llegó ningún aterrizaje.",
+     "En la fecha límite el paso hizo timeout y tomó su ruta: se pidió a recepción que le llamara. No se canceló nada."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Rules of thumb: correlate by something the sender knows, give every wait a timeout or a deadline with a route a person can act on, and never count on a message arriving early.",
+     "WAIT_FOR_MESSAGE: the step types reference is linked below."
+    ],
+    "es": [
+     "Reglas: correlaciona por algo que sepa quien envía, dale a cada espera un timeout o una fecha límite con una ruta sobre la que una persona pueda actuar, y no cuentes con que un mensaje llegue antes de tiempo.",
+     "WAIT_FOR_MESSAGE: la referencia de tipos de paso está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the airline's landing feed is a curl to the message API; the driver and front-desk workers are local stand-ins",
+  "es": "el feed de aterrizajes de la aerolínea es un curl a la API de mensajes; los workers del conductor y de recepción son sustitutos locales"
+ }
+}

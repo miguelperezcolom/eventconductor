@@ -1,0 +1,26 @@
+# Deep dive 15 — the receiving end of booking-confirmed's SEND_MESSAGE. The guest asked for a spa treatment
+# before the booking was confirmed; the spa holds it until the message for that booking arrives (matched by
+# name and booking reference), then books it.
+id: spa-hold
+name: Spa treatment on hold
+steps:
+  - id: start
+    type: START
+    name: Treatment requested
+
+  - id: wait-booking
+    type: WAIT_FOR_MESSAGE
+    name: Wait for the booking
+    preconditionStepId: start
+    messageName: booking-confirmed
+    correlationExpression: bookingRef
+
+  - id: spa-book-treatment
+    type: ACTION
+    name: Book the treatment
+    preconditionStepId: wait-booking
+
+  - id: done
+    type: END
+    name: Treatment booked
+    preconditionStepId: spa-book-treatment

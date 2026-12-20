@@ -59,6 +59,11 @@ A `${…}` in `path` or `url` is a **value**, and a value cannot change where th
 
 Connector operations and polling triggers render their `path` and `url` the same way.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/pLSz4Hd6sS0" title="EventConductor deep dive · HTTP_CALL: call an API without a worker" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 14 (2:36) · English, with English and Spanish subtitles</p>
+</div>
+
 ## How it runs
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:

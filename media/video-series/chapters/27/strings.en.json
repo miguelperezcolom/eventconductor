@@ -1,0 +1,23 @@
+{
+  "eyebrow": "EventConductor deep dive · 10",
+  "title": "TIMER: **wait for the moment**",
+  "sub": "palette · Waiting & time · until · duration · ifPast",
+  "yaml.n1": "`until`: a **moment** from the data — date, offset, zone · it **follows** the arrival if it changes",
+  "yaml.n2": "booked too late? `ifPast`: **fire** (default) or `timeout` → the on-timeout route",
+  "yaml.n3": "`duration`: counted from when the step **starts** · `P1D` at the hotel, `PT20S` on camera",
+  "yaml.n4": "a TIMER **ignores** `timeout` · its moment is kept with the step: it **survives restarts**",
+  "kin.head": "Not to be confused with",
+  "kin.items": [
+    ["TIMER", "a step", "the process waits **for** a moment · no worker", "c0"],
+    ["timeout", "any step", "a budget **per attempt** · starts again with each retry", "c1"],
+    ["deadline", "steps that wait", "a moment to **finish by** · retries do not move it · then the on-timeout route", "c2"],
+    ["escalation", "USER_TASK", "while nobody acts: reassign, notify, `escalateTo` · deep dive 6", "c3"]
+  ],
+  "close.line": "Wait for the moment. **Nothing runs meanwhile.**",
+  "close.next": "Next deep dives · WAIT_FOR_MESSAGE, TRANSFORM",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Scheduling and deadlines",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**TIMER**",
+  "thumb.sub": "Wait for the moment, durably"
+}

@@ -1,0 +1,43 @@
+# Deep dive 15 — PUBLISH_EVENT and SEND_MESSAGE. The deposit is paid and the booking confirmed; the process then
+# tells the world twice: a domain event for whichever service listens (PUBLISH_EVENT, destination "bookings",
+# through the built-in publish-event worker), and a message for the process that waits for this booking
+# (SEND_MESSAGE: correlated by the booking reference, carrying only the variables it lists).
+id: booking-confirmed
+name: Booking confirmed
+steps:
+  - id: start
+    type: START
+    name: Deposit paid
+
+  - id: confirm-booking
+    type: ACTION
+    name: Confirm booking
+    preconditionStepId: start
+
+  - id: announce-confirmed
+    type: PUBLISH_EVENT
+    name: Announce it
+    preconditionStepId: confirm-booking
+    retries: 2
+    event:
+      destination: bookings                   # a logical name, not a topic
+      type: com.example.booking.confirmed
+      key: "${bookingRef}"
+      payload:
+        bookingRef: "${bookingRef}"
+        guest: "${guest}"
+        checkIn: "${checkIn}"
+        confirmation: "${confirmation}"
+
+  - id: tell-spa
+    type: SEND_MESSAGE
+    name: Tell the spa
+    preconditionStepId: announce-confirmed
+    messageName: booking-confirmed
+    correlationExpression: bookingRef         # for whoever waits on it
+    messageVariables: [confirmation]          # all it carries
+
+  - id: done
+    type: END
+    name: Confirmed
+    preconditionStepId: tell-spa

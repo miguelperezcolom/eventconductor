@@ -1,0 +1,15 @@
+{
+  "eyebrow": "EventConductor deep dive · 11",
+  "title": "WAIT_FOR_MESSAGE: **wait for the world**",
+  "sub": "palette · Waiting & time · correlation · deadline",
+  "yaml.n1": "the **name** and the **key**: here, the flight number",
+  "yaml.n2": "a **deadline** from the process's data",
+  "yaml.n3": "reached: the **on-timeout route** · nothing is cancelled",
+  "close.line": "Correlate by what the sender knows. **Give every wait a way out.**",
+  "close.next": "Next deep dives · TRANSFORM, RULE",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · WAIT_FOR_MESSAGE",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**WAIT_FOR_MESSAGE**",
+  "thumb.sub": "Wait for the world, by name and key"
+}

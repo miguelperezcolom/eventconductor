@@ -1,0 +1,17 @@
+{
+ "eyebrow": "EventConductor deep dive · 14",
+ "title": "HTTP_CALL: **call an API, no worker**",
+ "sub": "palette · connections · secrets · output · retries",
+ "yaml.n1": "a **connection** and a path: the base URL is **configuration**",
+ "yaml.n2": "credentials only as `${secret:NAME}`: **a literal is refused**",
+ "yaml.n3": "the **body**: a template over the variables",
+ "yaml.n4": "`output`: variable ← JEXL over `status`, `headers`, `body`",
+ "yaml.n5": "`retries`: **5xx and I/O** by default, never a 4xx",
+ "close.line": "A request, an answer, a mapping. **A worker when it needs code.**",
+ "close.next": "Next deep dives · PUBLISH_EVENT, REPLY",
+ "close.docs": "eventconductor.mateu.io",
+ "close.guide": "Guides · HTTP calls",
+ "close.license": "Open source · MIT",
+ "thumb.title": "**HTTP_CALL**",
+ "thumb.sub": "Call an API without a worker"
+}

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/miguelperezcolom/eventconductor/main/modules/rule-engine/src/main/resources/rule-schema.json
+# Deep dive 13 — RULE. Who is offered an upgrade, decided by the business, not in code: first matching row wins.
+id: room-upgrade
+name: Room upgrade eligibility
+type: decision-table
+hitPolicy: FIRST
+inputs: [tier, nights, occupancy]
+outputs: [upgradeTo, price]
+rows:
+  - when: [gold,   "*",    "< 90"]
+    then: ["'suite'",    "0"]
+  - when: [silver, ">= 3", "< 80"]
+    then: ["'sea view'", "25"]
+  - when: ["*",    "*",    "*"]
+    then: ["'none'",     "0"]

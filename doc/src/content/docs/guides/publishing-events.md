@@ -22,6 +22,11 @@ description: The PUBLISH_EVENT step — publish a domain event from the process'
 
 The payload is a [payload template](/guides/payload-templates/); `payloadVariables` makes an object of the listed variables; none of the three publishes `{}`.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/k-fpw_5kLcs" title="EventConductor deep dive · PUBLISH_EVENT and SEND_MESSAGE: tell the world" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 15 (2:27) · English, with English and Spanish subtitles</p>
+</div>
+
 ## Guarantees
 
 The engine renders and checks the event when the step starts — an unknown destination, a template that does not render or an oversized payload fails the step at once — and dispatches it as a task: the task request rides the **outbox in the same transaction as the step's state**, with the event in task variable `__event`, so it survives a crash or a broker outage like every transition. The built-in worker sends the event to its destination and then completes the step — the step completes **after** the event was sent. Delivery is at-least-once; the event's `id` is the step execution id — stable across redeliveries of the task — so consumers deduplicate on it.

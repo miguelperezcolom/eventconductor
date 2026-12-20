@@ -1,0 +1,16 @@
+{
+  "eyebrow": "EventConductor a fondo · 12",
+  "title": "TRANSFORM: **dar forma a los datos, sin worker**",
+  "sub": "paleta · Work · set y unset · la biblioteca de funciones · todo o nada",
+  "yaml.n1": "`set`: cada variable ← una **plantilla**, JEXL en `${…}`",
+  "yaml.n2": "la **biblioteca de funciones**: `split`, `formatDate`, `sum`…",
+  "yaml.n3": "lambdas **solo como argumento** de la biblioteca: sin bucles",
+  "yaml.n4": "`unset`: quita lo que **ningún paso posterior lee**",
+  "close.line": "Dale forma en el motor. **Para el mundo exterior, un worker.**",
+  "close.next": "Siguientes a fondo · RULE, HTTP_CALL",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Transformar datos",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**TRANSFORM**",
+  "thumb.sub": "Datos con forma, sin worker"
+}
