@@ -1,0 +1,354 @@
+{
+ "chapter": 33,
+ "badge": "16",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "reply-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/synchronous-invocation/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "REPLY: answer whoever is waiting",
+  "es": "REPLY: responder a quien espera"
+ },
+ "hook": {
+  "en": "A guest asks the hotel's app for a table at the restaurant, and looks at the screen. They need an answer now, even if the hotel still has work to do.",
+  "es": "Un huésped pide en la app del hotel una mesa en el restaurante, y mira la pantalla. Necesita una respuesta ahora, aunque al hotel aún le quede trabajo."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 16: the REPLY step. In the VS Code graph editor's palette (Flow) and its panel; in the YAML, a definition that accepts synchronous invocations and one REPLY per way out of a CHOICE, the answer made of variables or of an expression; real runs on the series app (examples/video-series, restaurant-table.ec.yaml) over POST /workflow/api/definitions/{id}/invocations: the answer arrives while the process is still running and the kitchen is told afterwards; a business no is an answer (200), a failure before the REPLY is a 502 that names the step; and the same Idempotency-Key gets the same answer, not a second table.",
+  "es": "EventConductor a fondo, 16: el paso REPLY. En la paleta del editor del grafo de VS Code (Flow) y su panel; en el YAML, una definición que acepta invocaciones síncronas y un REPLY por cada salida de un CHOICE, con la respuesta hecha de variables o de una expresión; ejecuciones reales en la app de la serie (examples/video-series, restaurant-table.ec.yaml) sobre POST /workflow/api/definitions/{id}/invocations: la respuesta llega con el proceso aún en marcha y a la cocina se la avisa después; un no de negocio es una respuesta (200), un fallo antes del REPLY es un 502 que nombra el paso; y la misma Idempotency-Key recibe la misma respuesta, no una segunda mesa."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Who may ask, what is answered",
+   "es": "Quién puede preguntar, qué se responde"
+  },
+  {
+   "at": "yes",
+   "en": "The answer comes first",
+   "es": "La respuesta llega primero"
+  },
+  {
+   "at": "no",
+   "en": "A no, and a failure",
+   "es": "Un no, y un fallo"
+  },
+  {
+   "at": "again",
+   "en": "The same question twice",
+   "es": "La misma pregunta dos veces"
+  },
+  {
+   "at": "kin",
+   "en": "How long to wait",
+   "es": "Cuánto esperar"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A guest asks the hotel's app for a table tonight, and looks at the screen, waiting.",
+     "A process can answer them, and still have work to do afterwards. That is the REPLY step."
+    ],
+    "es": [
+     "Un huésped pide una mesa para esta noche en la app del hotel, y mira la pantalla, esperando.",
+     "Un proceso puede responderle, y tener todavía trabajo que hacer después. Eso es el paso REPLY."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "REPLY is in the palette's Flow section, with START and END.",
+     "Here there are two, one on each way out of the CHOICE: confirm the table, or offer other times.",
+     "Its panel asks what to answer: a list of variables, or an expression."
+    ],
+    "es": [
+     "REPLY está en la sección Flow de la paleta, con START y END.",
+     "Aquí hay dos, uno en cada salida del CHOICE: confirmar la mesa, u ofrecer otras horas.",
+     "Su panel pregunta qué responder: una lista de variables, o una expresión."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/restaurant-table.ec.yaml",
+    "from": "^syncInvocation:",
+    "to": "replyExpression:"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1240,
+     "h": 960
+    },
+    "fontSize": 17,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "^syncInvocation:",
+       "enabled: true"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "id: confirm-table",
+       "replyVariables:"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "id: offer-times",
+       "replyExpression:"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "type: REPLY"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "First the definition says it can be asked: sync invocation, enabled. Without it, the call is refused.",
+     "The first REPLY answers with two of the process's variables, the table and the time, as JSON.",
+     "The second builds its answer with an expression: no table, and the other times.",
+     "Two replies are fine here because only one can run. A process answers at most once, and a definition that could answer twice is rejected on import."
+    ],
+    "es": [
+     "Primero la definición dice que se le puede preguntar: invocación síncrona, activada. Sin ella, la llamada se rechaza.",
+     "El primer REPLY responde con dos de las variables del proceso, la mesa y la hora, en JSON.",
+     "El segundo construye su respuesta con una expresión: ninguna mesa, y las otras horas.",
+     "Dos respuestas están bien aquí porque solo puede ejecutarse una. Un proceso responde como mucho una vez, y una definición que pudiera responder dos veces se rechaza al importarla."
+    ]
+   }
+  },
+  {
+   "id": "yes",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "yes-ask",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "yes-steps",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "yes-later",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Lena asks for nine o'clock. A normal HTTP call, answered at once: table seven. And look at the process status: still running.",
+     "The REPLY is done, and the kitchen is being told, which takes a few seconds. Lena did not wait for that.",
+     "A moment later, the kitchen knows, and the process has ended."
+    ],
+    "es": [
+     "Lena pide las nueve. Una llamada HTTP normal, respondida al momento: mesa siete. Y mira el estado del proceso: sigue en marcha.",
+     "El REPLY está hecho, y se está avisando a la cocina, que tarda unos segundos. Lena no ha esperado por eso.",
+     "Un momento después, la cocina lo sabe, y el proceso ha terminado."
+    ]
+   }
+  },
+  {
+   "id": "no",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "no-ask",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "fail-ask",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Marco wants half past eight, and it is full. That is not an error: it is an answer, a two hundred, with other times.",
+     "A failure is something else. This restaurant does not exist, so the step fails before any REPLY, and the caller still hears about it: a five oh two that names the step and the reason."
+    ],
+    "es": [
+     "Marco quiere las ocho y media, y está completo. Eso no es un error: es una respuesta, un doscientos, con otras horas.",
+     "Un fallo es otra cosa. Este restaurante no existe, así que el paso falla antes de ningún REPLY, y quien llama también se entera: un quinientos dos que nombra el paso y el motivo."
+    ]
+   }
+  },
+  {
+   "id": "again",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "again-ask",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "again-count",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Lena's phone lost the connection, and asks again with the same idempotency key. Same table, same answer.",
+     "And one process, not two: the key joins the call to the one that already ran."
+    ],
+    "es": [
+     "El teléfono de Lena perdió la conexión, y pregunta otra vez con la misma clave de idempotencia. La misma mesa, la misma respuesta.",
+     "Y un proceso, no dos: la clave une la llamada con el que ya se ejecutó."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": {
+    "head": "kin.head",
+    "items": "kin.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "So put the REPLY as early as the answer is known, not at the end.",
+     "If the process takes longer than the deadline, the caller gets a two oh two and a link to collect the answer later. The process carries on.",
+     "And when a person or another company has to decide, do not hold the line: start the process, and tell the caller when it is done."
+    ],
+    "es": [
+     "Así que pon el REPLY en cuanto se sepa la respuesta, no al final.",
+     "Si el proceso tarda más que el plazo, quien llama recibe un doscientos dos y un enlace para recoger la respuesta después. El proceso sigue.",
+     "Y cuando tiene que decidir una persona u otra empresa, no dejes la línea abierta: arranca el proceso, y avisa cuando termine."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Answer first, finish after. The synchronous invocation guide is linked below."
+    ],
+    "es": [
+     "Responde primero, termina después. La guía de invocación síncrona está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the restaurant's workers are local stand-ins",
+  "es": "los workers del restaurante son sustitutos locales"
+ }
+}
