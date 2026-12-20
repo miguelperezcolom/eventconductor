@@ -69,6 +69,11 @@ public class MongoPersistenceConfiguration {
         steps.createIndex(Indexes.ascending("processId", "order"));
         steps.createIndex(Indexes.ascending("status", "deadlineAt"));
         steps.createIndex(Indexes.ascending("awaitingMessageName", "awaitingCorrelationKey"));
+        // The relay's search for events a save staged and could not move to the outbox (MongoOutbox.STAGED).
+        for (var staging : MongoOutbox.STAGING_COLLECTIONS) {
+            mongo.getCollection(staging).createIndex(Indexes.ascending(MongoOutbox.STAGED + ".createdAt"),
+                    new IndexOptions().sparse(true).name("ix_outbox_staged"));
+        }
 
         mongo.getCollection(MongoOutbox.COLLECTION).createIndex(Indexes.ascending("status", "claimUntil", "createdAt"));
         mongo.getCollection(MongoLogMessageRepository.COLLECTION).createIndex(Indexes.ascending("processId", "timestamp"));

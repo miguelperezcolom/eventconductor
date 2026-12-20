@@ -76,12 +76,20 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         document.put("deadlineAt", MongoDocuments.bson(stepExecution.getDeadlineAt()));
         document.put("awaitingMessageName", stepExecution.getAwaitingMessageName());
         document.put("awaitingCorrelationKey", stepExecution.getAwaitingCorrelationKey());
+        var staged = outbox.stage(events, sensitive);
         identities.saving(stepExecution.id(), stepExecution, document);
-        mongo.save(document, COLLECTION);
+        try {
+            outbox.write(COLLECTION, document, staged);
+        } catch (RuntimeException e) {
+            // Not written, or not known to be: the instance in hand may carry changes the database does not have,
+            // and must not be handed out as if it were stored. The next read takes what the database holds.
+            identities.forget(List.of(stepExecution.id()));
+            throw e;
+        }
         if (saves.incrementAndGet() % 1000 == 0) {
             identities.sweep();
         }
-        outbox.raise(events, sensitive);
+        outbox.release(COLLECTION, stepExecution.id(), staged, events);
         return stepExecution.id();
     }
 
