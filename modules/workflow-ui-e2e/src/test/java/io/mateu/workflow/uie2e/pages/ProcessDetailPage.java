@@ -232,6 +232,50 @@ public class ProcessDetailPage {
     }
 
     /**
+     * Every task-card title that runs into its card's top-right corner — the type glyph, or the code badge
+     * left of it — as "node ↔ corner" entries. Same boxes-in-viewport reasoning as the guard chips.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> titlesRunningIntoTheCorner() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const hits = [];
+                    if (!el.shadowRoot) return hits;
+                    el.shadowRoot.querySelectorAll('.node[data-node]').forEach(node => {
+                        const title = node.querySelector(':scope > .node-inner > .node-title');
+                        if (!title) return;
+                        const box = title.getBoundingClientRect();
+                        node.querySelectorAll(':scope > .node-inner > .node-symbol, :scope > .impl-badge').forEach(corner => {
+                            const c = corner.getBoundingClientRect();
+                            const overlap = box.left < c.right && box.right > c.left
+                                && box.top < c.bottom && box.bottom > c.top;
+                            if (overlap) hits.push(node.getAttribute('data-node') + ' ↔ ' + corner.getAttribute('class'));
+                        });
+                    });
+                    return hits;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /** The title each task card shows, by step id. */
+    @SuppressWarnings("unchecked")
+    public java.util.Map<String, String> cardTitles() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const out = {};
+                    if (!el.shadowRoot) return out;
+                    el.shadowRoot.querySelectorAll('.node[data-node]').forEach(node => {
+                        const title = node.querySelector(':scope > .node-inner > .node-title');
+                        if (title) out[node.getAttribute('data-node')] = title.textContent.trim();
+                    });
+                    return out;
+                }""");
+        var titles = new java.util.LinkedHashMap<String, String>();
+        ((java.util.Map<String, Object>) raw).forEach((k, v) -> titles.put(k, String.valueOf(v)));
+        return titles;
+    }
+
+    /**
      * What the diagram draws for loops and multi-instance, as "kind:stepId[:text]" entries — the
      * stacked cards of a forEach, the chips under a forEach or a repeat, the back-edge of a loopBack
      * and its chip, and the iterations/runs badge a running process shows.
