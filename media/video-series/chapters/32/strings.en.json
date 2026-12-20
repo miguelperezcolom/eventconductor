@@ -1,0 +1,23 @@
+{
+  "eyebrow": "EventConductor deep dive · 15",
+  "title": "PUBLISH_EVENT and SEND_MESSAGE: **tell the world**",
+  "sub": "palette · Integrations & messages · destination · correlation · not kept",
+  "yaml.n1": "`destination`: a **logical name** · configuration maps it to a topic",
+  "yaml.n2": "`key`, `payload`: **templates** · sent by a built-in worker, **at least once**",
+  "yaml.n3": "`SEND_MESSAGE`: for processes **waiting here** · same name, same key",
+  "yaml.n4": "`messageVariables`: **all it carries**",
+  "kin.head": "Which one?",
+  "kin.items": [
+    ["PUBLISH_EVENT", "other services", "to a **destination**: anyone may listen · at least once, deduplicate on its `id`", "c0"],
+    ["SEND_MESSAGE", "a waiting process", "to processes waiting on the **same name and key** · only `messageVariables` · **not kept**", "c1"],
+    ["onEvent", "WAIT_FOR_MESSAGE", "a wait can listen for an **event** instead of a message", "c2"],
+    ["awaitReply", "PUBLISH_EVENT", "an event that is a **request**: the step waits for its answer", "c3"]
+  ],
+  "close.line": "Events for whoever listens. **Messages for whoever waits.**",
+  "close.next": "Next deep dives · REPLY, PROCESS",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Publishing domain events",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**Tell the world**",
+  "thumb.sub": "PUBLISH_EVENT and SEND_MESSAGE"
+}
