@@ -1,0 +1,13 @@
+{
+  "id": "ui-long-names",
+  "name": "UI Long Names",
+  "version": 1,
+  "description": "Task cards whose names are as long as a card shows — where the title must stop short of the corner glyph.",
+  "steps": [
+    { "id": "start", "type": "START", "name": "Guest checked in" },
+    { "id": "welcome", "type": "ACTION", "name": "Send the welcome email", "topic": "work", "preconditionStepId": "start" },
+    { "id": "warm", "type": "ACTION", "name": "WARM UP THE ROOM NOW!", "topic": "work", "preconditionStepId": "welcome" },
+    { "id": "greet", "type": "ACTION", "name": "Greet", "topic": "work", "preconditionStepId": "warm" },
+    { "id": "done", "type": "END", "name": "Settled in", "preconditionStepId": "greet" }
+  ]
+}
