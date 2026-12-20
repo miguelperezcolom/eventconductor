@@ -1,0 +1,17 @@
+{
+ "eyebrow": "EventConductor a fondo · 14",
+ "title": "HTTP_CALL: **llamar a una API, sin worker**",
+ "sub": "paleta · conexiones · secretos · output · reintentos",
+ "yaml.n1": "una **conexión** y una ruta: la URL base es **configuración**",
+ "yaml.n2": "credenciales solo como `${secret:NOMBRE}`: **un literal se rechaza**",
+ "yaml.n3": "el **cuerpo**: una plantilla sobre las variables",
+ "yaml.n4": "`output`: variable ← JEXL sobre `status`, `headers`, `body`",
+ "yaml.n5": "`retries`: **5xx y E/S** por defecto, nunca un 4xx",
+ "close.line": "Una petición, una respuesta, un mapeo. **Un worker cuando hace falta código.**",
+ "close.next": "Próximos a fondo · PUBLISH_EVENT, REPLY",
+ "close.docs": "eventconductor.mateu.io",
+ "close.guide": "Guías · Llamadas HTTP",
+ "close.license": "Código abierto · MIT",
+ "thumb.title": "**HTTP_CALL**",
+ "thumb.sub": "Llamar a una API sin worker"
+}

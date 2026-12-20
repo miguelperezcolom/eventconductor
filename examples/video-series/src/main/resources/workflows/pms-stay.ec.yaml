@@ -1,0 +1,34 @@
+# Season 2, deep dive 14 — HTTP_CALL. A confirmed booking is registered at the hotel's property-management system
+# (the app's local stand-in under /fake/pms) with no worker: the engine renders the request, the built-in HTTP
+# worker sends it with the API key from workflow.http.secrets, and the response is mapped into variables.
+id: pms-stay
+name: Register the stay at the PMS
+steps:
+  - id: start
+    type: START
+    name: Booking confirmed
+
+  - id: pms-register
+    type: HTTP_CALL
+    name: Register at the PMS
+    preconditionStepId: start
+    retries: 3                     # 5xx and I/O errors (retryOn: [5xx, io])
+    timeout: PT10S
+    http:
+      connection: pms              # base URL, timeouts: in configuration
+      method: POST
+      path: /stays
+      auth: { type: api-key, header: X-Api-Key, value: "${secret:PMS_API_KEY}" }
+      body:
+        guest: "${guest}"
+        arrival: "${arrival}"
+        nights: "${nights * 1}"
+      output:                      # variable ← JEXL over {status, headers, body}
+        pmsStayId: "body.id"
+        roomNumber: "body.room.number"
+        floor: "body.room.floor"
+
+  - id: pms-registered
+    type: END
+    name: Stay registered
+    preconditionStepId: pms-register

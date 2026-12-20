@@ -1,0 +1,411 @@
+{
+ "chapter": 31,
+ "badge": "14",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "http-call-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "appArgs": "--workflow.timeout-scan-interval-ms=1000",
+ "prompt": "~/video-series $",
+ "docs": "guides/http-calls/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "HTTP_CALL: call an API without a worker",
+  "es": "HTTP_CALL: llamar a una API sin worker"
+ },
+ "hook": {
+  "en": "Once a booking is confirmed, the hotel's property-management system has to know: who arrives, when, for how many nights, and which room it gives them. That is one call to its API, with an API key.",
+  "es": "Cuando se confirma una reserva, el sistema de gestión del hotel tiene que saberlo: quién llega, cuándo, cuántas noches y qué habitación le da. Es una llamada a su API, con una clave."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 14: the HTTP_CALL step. In the VS Code graph editor's palette (Integrations & messages) and its panel; in the YAML, a named connection and a path, an inline API key that can only be a ${secret:NAME} reference, a body template and the output mapping (variable ← JEXL over status, headers and body); the connection and the secret in the app's configuration, where a definition reaches only what workflow.http.secrets lists. The request is rendered by the engine and sent by the built-in HTTP worker (in the app here, on the http-calls topic in distributed mode). Real runs on the series app against a local PMS stand-in: a 503 retried with the same Idempotency-Key, a 422 that fails at once (a 4xx is not retried), and trying the step without a process: the key masked, a secret that is not listed refused, a literal key refused.",
+  "es": "EventConductor a fondo, 14: el paso HTTP_CALL. En la paleta del editor del grafo de VS Code (Integrations & messages) y su panel; en el YAML, una conexión con nombre y una ruta, una clave de API en línea que solo puede ser una referencia ${secret:NOMBRE}, una plantilla de cuerpo y el mapeo de salida (variable ← JEXL sobre status, headers y body); la conexión y el secreto en la configuración de la app, donde una definición solo alcanza lo que lista workflow.http.secrets. El motor construye la petición y la envía el worker HTTP incorporado (aquí dentro de la app, en el topic http-calls en modo distribuido). Ejecuciones reales en la app de la serie contra un sustituto local del PMS: un 503 reintentado con la misma Idempotency-Key, un 422 que falla al momento (un 4xx no se reintenta), y probar el paso sin proceso: la clave oculta, un secreto no listado rechazado, una clave literal rechazada."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Connection, key, body, output",
+   "es": "Conexión, clave, cuerpo, salida"
+  },
+  {
+   "at": "config",
+   "en": "Connections and secrets",
+   "es": "Conexiones y secretos"
+  },
+  {
+   "at": "lena",
+   "en": "A stay, registered",
+   "es": "Una estancia, registrada"
+  },
+  {
+   "at": "retry",
+   "en": "503 retried, 422 not",
+   "es": "503 se reintenta, 422 no"
+  },
+  {
+   "at": "secrets",
+   "en": "Try it: the key stays secret",
+   "es": "Probarlo: la clave sigue secreta"
+  },
+  {
+   "at": "close",
+   "en": "HTTP_CALL or a worker",
+   "es": "HTTP_CALL o un worker"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "When a booking is confirmed, the hotel's property-management system has to know: who arrives, for how long, and which room it gives them.",
+     "That is one call to its API. No worker needed: that is an HTTP_CALL."
+    ],
+    "es": [
+     "Cuando se confirma una reserva, el sistema de gestión del hotel tiene que saberlo: quién llega, cuánto tiempo, y qué habitación le da.",
+     "Es una llamada a su API. Sin worker: eso es un HTTP_CALL."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's Integrations and messages section.",
+     "The engine renders the request, and the built-in HTTP worker sends it: inside this app, or on the http-calls topic in a distributed engine.",
+     "Its panel holds the request: the connection, the method, the path, the body, and what to keep from the answer."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección Integrations and messages de la paleta.",
+     "El motor construye la petición, y el worker HTTP incorporado la envía: dentro de esta app, o en el topic http-calls en un motor distribuido.",
+     "Su panel contiene la petición: la conexión, el método, la ruta, el cuerpo, y qué guardar de la respuesta."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/pms-stay.ec.yaml",
+    "from": "- id: pms-register$",
+    "to": "floor: \"body\\.room\\.floor\""
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1240,
+     "h": 960
+    },
+    "fontSize": 19,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "connection: pms",
+       "path: /stays"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "auth: \\{ type: api-key"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "guest: \"\\$\\{guest\\}\"",
+       "nights: \"\\$\\{nights \\* 1\\}\""
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "pmsStayId: \"body\\.id\"",
+       "roomNumber: \"body\\.room\\.number\"",
+       "floor: \"body\\.room\\.floor\""
+      ]
+     },
+     {
+      "at": "c4",
+      "match": [
+       "retries: 3"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     },
+     {
+      "at": "c4",
+      "key": "yaml.n5"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the step names a connection and a path. The base URL is not here.",
+     "The API key is an inline auth block, and its value can only be a reference to a secret. A literal key is refused.",
+     "The body is a template over the process's variables.",
+     "And output maps the answer into variables: each one a JEXL expression over the status, the headers and the body.",
+     "Three retries, for what is worth retrying."
+    ],
+    "es": [
+     "En el fichero, el paso nombra una conexión y una ruta. La URL base no está aquí.",
+     "La clave de API es un bloque auth en línea, y su valor solo puede ser una referencia a un secreto. Una clave literal se rechaza.",
+     "El cuerpo es una plantilla sobre las variables del proceso.",
+     "Y output pasa la respuesta a variables: cada una, una expresión JEXL sobre el estado, las cabeceras y el cuerpo.",
+     "Tres reintentos, para lo que merece reintentarse."
+    ]
+   }
+  },
+  {
+   "id": "config",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/application.properties",
+    "from": "connections\\.pms\\.base-url",
+    "to": "secrets\\.PMS_API_KEY"
+   },
+   "spec": {
+    "geom": {
+     "x": 70,
+     "y": 330,
+     "w": 1780,
+     "h": 300
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "connections\\.pms\\.base-url",
+       "connections\\.pms\\.read-timeout"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "workflow\\.http\\.secrets\\.PMS_API_KEY"
+      ]
+     }
+    ]
+   },
+   "extra": 0.4,
+   "narration": {
+    "en": [
+     "The connection is configuration: its base URL and its timeouts. Here, a stand-in PMS served by the app itself.",
+     "And the key comes from workflow dot http dot secrets. Since 2.27, that list is all a definition can reach: never the server's whole environment."
+    ],
+    "es": [
+     "La conexión es configuración: su URL base y sus tiempos de espera. Aquí, un PMS sustituto servido por la propia app.",
+     "Y la clave sale de workflow punto http punto secrets. Desde la 2.27, esa lista es todo lo que una definición puede alcanzar: nunca todo el entorno del servidor."
+    ]
+   }
+  },
+  {
+   "id": "lena",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "lena-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "lena-vars",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Lena Fischer arrives on the twenty-second, for three nights.",
+     "The PMS registers her stay and gives her room three eleven, on the third floor: three variables, straight from its answer."
+    ],
+    "es": [
+     "Lena Fischer llega el día veintidós, tres noches.",
+     "El PMS registra su estancia y le da la habitación trescientos once, en la tercera planta: tres variables, directas de su respuesta."
+    ]
+   }
+  },
+  {
+   "id": "retry",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "marco-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "marco-log",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "ines-start",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "ines-log",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Now the PMS is restarting, and Marco's booking comes in.",
+     "It answers 503. That is worth retrying: the second try, with the same idempotency key, registers him.",
+     "Inés's arrival date is already past.",
+     "The PMS answers 422. A 4xx is not retried, because asking again will not fix it: the step fails at once, and the log says why."
+    ],
+    "es": [
+     "Ahora el PMS se está reiniciando, y llega la reserva de Marco.",
+     "Responde 503. Eso merece reintentarse: el segundo intento, con la misma clave de idempotencia, lo registra.",
+     "La fecha de llegada de Inés ya ha pasado.",
+     "El PMS responde 422. Un 4xx no se reintenta, porque volver a pedirlo no lo arregla: el paso falla al momento, y el log dice por qué."
+    ]
+   }
+  },
+  {
+   "id": "secrets",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "try-ok",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "try-home",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "try-literal",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "A step can be tried alone, with no process: here, over REST. The request went out with the key, and the key is never shown.",
+     "Point it at a secret that is not listed, like the server's HOME variable, and it is refused: the environment is not consulted.",
+     "And a literal key never gets that far: the definition itself is refused."
+    ],
+    "es": [
+     "Un paso se puede probar solo, sin proceso: aquí, por REST. La petición salió con la clave, y la clave nunca se muestra.",
+     "Apúntalo a un secreto que no está en la lista, como la variable HOME del servidor, y se rechaza: el entorno no se consulta.",
+     "Y una clave literal ni siquiera llega ahí: se rechaza la propia definición."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "A request and an answer to map: an HTTP_CALL, with no code to deploy.",
+     "When the call needs logic of its own, or a client library, write a worker. The HTTP calls guide is linked below."
+    ],
+    "es": [
+     "Una petición y una respuesta que mapear: un HTTP_CALL, sin código que desplegar.",
+     "Cuando la llamada necesita lógica propia, o una librería cliente, escribe un worker. La guía de llamadas HTTP está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the PMS is a local stand-in served by the app",
+  "es": "el PMS es un sustituto local servido por la app"
+ }
+}
