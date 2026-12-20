@@ -1,0 +1,23 @@
+# Deep dive 17 — the child of group-checkin: one room. A definition like any other: it has its own version, its own
+# history, and can be started on its own.
+id: room-checkin
+name: Room check-in
+steps:
+  - id: start
+    type: START
+    name: Room to check in
+
+  - id: register-occupant
+    type: ACTION
+    name: Register guest
+    preconditionStepId: start
+
+  - id: cut-key
+    type: ACTION
+    name: Cut the key
+    preconditionStepId: register-occupant
+
+  - id: done
+    type: END
+    name: Room checked in
+    preconditionStepId: cut-key

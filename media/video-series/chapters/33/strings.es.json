@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor a fondo · 16",
+  "title": "REPLY: **responder a quien espera**",
+  "sub": "paleta · syncInvocation · respuesta temprana · no ≠ fallo · idempotencia",
+  "yaml.n1": "`syncInvocation.enabled`: **se le puede preguntar**",
+  "yaml.n2": "`replyVariables`: estas variables, **en JSON**",
+  "yaml.n3": "`replyExpression`: **la forma** que necesites",
+  "yaml.n4": "**como mucho una** respuesta por ejecución · comprobado al importar",
+  "kin.head": "¿Cuánto debe esperar quien llama?",
+  "kin.items": [
+    [
+      "Pronto",
+      "REPLY",
+      "en cuanto se **sabe** la respuesta · el resto va después",
+      "c0"
+    ],
+    [
+      "Tarde",
+      "202",
+      "pasado el plazo: un **enlace** a la respuesta · el proceso sigue",
+      "c1"
+    ],
+    [
+      "Días",
+      "start",
+      "decide una persona o un socio: **arráncalo**, y avisa después",
+      "c2"
+    ]
+  ],
+  "close.line": "Responde primero. **Termina después.**",
+  "close.next": "Próximos a fondo · PROCESS, LLM_CALL y AGENT",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Invocación síncrona",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**REPLY**",
+  "thumb.sub": "Responder a quien espera"
+}

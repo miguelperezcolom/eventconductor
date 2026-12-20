@@ -1,0 +1,54 @@
+# Deep dive 16 — REPLY. A guest asks the hotel's app for a table at the restaurant and waits for the answer
+# (synchronous invocation: POST /workflow/api/definitions/restaurant-table/invocations). Each way out of the CHOICE
+# has a REPLY of its own: the table, or other times. The kitchen is told after the guest has the answer.
+id: restaurant-table
+name: Restaurant table
+syncInvocation:
+  enabled: true                               # without it, the invocation is refused
+  defaultDeadlineMs: 5000                     # longer than this: 202, and the process carries on
+steps:
+  - id: start
+    type: START
+    name: Table requested
+
+  - id: find-table
+    type: ACTION
+    name: Find a table
+    preconditionStepId: start
+    timeout: PT3S
+
+  - id: table-free
+    type: CHOICE
+    name: Table free?
+    preconditionStepId: find-table
+
+  - id: confirm-table
+    type: REPLY
+    name: Confirm the table
+    preconditions:
+      - stepId: table-free
+        expression: "free == 'true'"
+    replyVariables: [tableId, time]           # the answer: these variables, as JSON
+
+  - id: offer-times
+    type: REPLY
+    name: Offer other times
+    preconditions:
+      - stepId: table-free                    # the default branch
+    replyExpression: "{'tableId': null, 'otherTimes': otherTimes}"
+
+  - id: tell-kitchen
+    type: ACTION
+    name: Tell the kitchen
+    preconditionStepId: confirm-table         # after the answer: the guest does not wait for it
+
+  - id: handled
+    type: JOIN
+    name: Handled
+    joinType: XOR
+    preconditionStepIds: [tell-kitchen, offer-times]
+
+  - id: done
+    type: END
+    name: Done
+    preconditionStepId: handled

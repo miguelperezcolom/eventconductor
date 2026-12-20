@@ -1,0 +1,34 @@
+# Deep dive 17 — PROCESS. A group checks in: one child process per room (forEach over a named child, room-checkin).
+# Each child gets two variables of its own (input) and gives back one (outputVariables), collected in room order.
+id: group-checkin
+name: Group check-in
+steps:
+  - id: start
+    type: START
+    name: Group at reception
+
+  - id: check-in-rooms
+    type: PROCESS
+    name: Check in rooms
+    preconditionStepId: start
+    childWorkflowDefinitionId: room-checkin
+    input:                                    # in: only these; without it, everything
+      number: "${room.number}"
+      guest: "${room.guest}"
+    outputVariables: [keyId]                  # out: only these; without it, nothing
+    forEach:
+      items: rooms
+      as: room
+      label: "'Room ' + room.number"
+      output: keys                            # one entry per room, in order
+      outputElement: keyId
+
+  - id: welcome-group
+    type: ACTION
+    name: Welcome them
+    preconditionStepId: check-in-rooms
+
+  - id: done
+    type: END
+    name: Checked in
+    preconditionStepId: welcome-group

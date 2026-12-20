@@ -7,6 +7,11 @@ An `AGENT` step invokes an agent already published from the IA catalogue's Git r
 catalogue owns its system prompt, model, allowed MCP/RAG/peer references and JSON output schema.
 The workflow chooses the task and explicit input. Credentials never belong in a definition file.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/M_0_xOZ9Bug" title="EventConductor deep dive · LLM_CALL and AGENT: AI inside a process" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 18 (2:15) · English, with English and Spanish subtitles</p>
+</div>
+
 ```yaml
 - id: assess-case
   type: AGENT

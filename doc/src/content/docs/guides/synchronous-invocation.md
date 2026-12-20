@@ -7,6 +7,11 @@ A client can start a process over HTTP, **wait** for a bounded time, and receive
 
 The process stays **fully durable**. Every transition is persisted exactly as for an asynchronously started process; the caller is only *watching* for the reply. If the caller hangs up, times out, or the pod holding its connection dies, nothing about the process changes — and a retry with the same idempotency key finds the same process and its reply.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/KhqBHysoJR0" title="EventConductor deep dive · REPLY: answer whoever is waiting" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 16 (2:14) · English, with English and Spanish subtitles</p>
+</div>
+
 ## 1. Say where the process answers: the `REPLY` step
 
 ```json

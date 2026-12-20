@@ -337,3 +337,6 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 30 RULE | https://youtu.be/y2pPNqhBfaY |
 | 31 HTTP_CALL | https://youtu.be/pLSz4Hd6sS0 |
 | 32 PUBLISH_EVENT, SEND_MESSAGE | https://youtu.be/k-fpw_5kLcs |
+| 33 REPLY | https://youtu.be/KhqBHysoJR0 |
+| 34 PROCESS | https://youtu.be/1zAy-O_B9zk |
+| 35 LLM_CALL, AGENT | https://youtu.be/M_0_xOZ9Bug |

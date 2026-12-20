@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor deep dive · 16",
+  "title": "REPLY: **answer whoever is waiting**",
+  "sub": "palette · syncInvocation · an early answer · no ≠ failure · idempotency",
+  "yaml.n1": "`syncInvocation.enabled`: **it may be asked**",
+  "yaml.n2": "`replyVariables`: these variables, **as JSON**",
+  "yaml.n3": "`replyExpression`: **any shape** you need",
+  "yaml.n4": "**at most one** answer per run · checked on import",
+  "kin.head": "How long should the caller wait?",
+  "kin.items": [
+    [
+      "Early",
+      "REPLY",
+      "as soon as the answer is **known** · the rest runs after it",
+      "c0"
+    ],
+    [
+      "Late",
+      "202",
+      "past the deadline: a **link** to the answer · the process carries on",
+      "c1"
+    ],
+    [
+      "Days",
+      "start",
+      "a person or a partner decides: **start it**, and tell the caller later",
+      "c2"
+    ]
+  ],
+  "close.line": "Answer first. **Finish after.**",
+  "close.next": "Next deep dives · PROCESS, LLM_CALL and AGENT",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Synchronous invocation",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**REPLY**",
+  "thumb.sub": "Answer whoever is waiting"
+}
