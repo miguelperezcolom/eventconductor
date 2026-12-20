@@ -340,3 +340,7 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 33 REPLY | https://youtu.be/KhqBHysoJR0 |
 | 34 PROCESS | https://youtu.be/1zAy-O_B9zk |
 | 35 LLM_CALL, AGENT | https://youtu.be/M_0_xOZ9Bug |
+| 36 DYNAMIC | https://youtu.be/PAhXOaMcdRg |
+| 37 LOCK, UNLOCK | https://youtu.be/_VVlBSlAqD0 |
+| 38 CONTINUE_AS_NEW | https://youtu.be/J2l3WAtAdjs |
+| 39 Relations | https://youtu.be/IUhtabaMrwA |

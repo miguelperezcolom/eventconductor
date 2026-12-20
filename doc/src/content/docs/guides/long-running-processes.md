@@ -13,6 +13,11 @@ loop is a step execution, every month a few more rows. Two features (2.33) keep 
 
 They are Temporal's Continue-As-New and `WorkflowIdReusePolicy`, declared in the definition.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/J2l3WAtAdjs" title="EventConductor deep dive · CONTINUE_AS_NEW: a process that never gets heavy" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 21 (1:52) · English, with English and Spanish subtitles</p>
+</div>
+
 ## `CONTINUE_AS_NEW`
 
 ```yaml

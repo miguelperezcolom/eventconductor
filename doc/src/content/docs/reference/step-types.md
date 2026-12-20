@@ -862,6 +862,11 @@ The worker injects with `WorkerReply.inject(...)` / `injectAndComplete(...)` (me
 
 ## LOCK
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/_VVlBSlAqD0" title="EventConductor deep dive · LOCK and UNLOCK: one at a time" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 20 (2:09) · English, with English and Spanish subtitles</p>
+</div>
+
 Acquire a named per-key lock, serializing every process — or every critical section — that targets the same key: for example, all the processes touching one reservation. No worker is involved. The step completes the moment the process holds the lock; if another process holds it, this one parks the step in `WAITING_ON_LOCK` and is admitted **FIFO**, in arrival order, when the lock frees.
 
 ```json
