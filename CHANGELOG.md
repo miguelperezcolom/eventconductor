@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.53.1] - 2026-12-20
+
+### Changed
+
+- **Console: variables are typed in the grid's own rows.** In New process, schedules, event triggers, Set variables and Complete step, "+" adds a row to fill in instead of opening a form beside the grid, which did not fit a phone. Empty rows are left out, and a value with no name is refused instead of dropped.
+
 ### Fixed
 
+- **An embedded app with `rule-runtime` did not run its RULE steps.** Nothing served the `evaluate-rule` task, and the documented way out, an `EmbeddedTaskExecutor` of the application's own, stopped every other `TaskRegistration`. `rule-runtime` now registers the task on `worker-embedded`. An application's own `evaluate-rule` registration wins over it, and `rules.embedded-worker.enabled=false` turns it off.
+- **A TRANSFORM read a variable holding a JSON object as text.** `${booking.guest}` rendered null and the step went to ERROR, while the same expression worked in a step's input mapping. Both now read it as structure.
 - **Embedded mode: an operator's command that met the engine working on the same process failed.** Completing a step by hand, cancelling, retrying, pausing… ran on the caller's thread, and a lost race for the process came back as an error. It is now tried again a few times, as Kafka mode does by redelivering it.
+- **Graph: a TIMER declared in milliseconds shows its duration as a time** (`10m`, not `600000`).
+- **Graph: a task card's title no longer runs under the glyph in its corner.** A title that does not fit ends in "…"; the hover card shows it whole.
+- **Editor: drawing an "On timeout" connection keeps the step's deadline, and a drawn "Loop back" is valid.**
 
 ## [2.53.0] - 2026-12-19
 

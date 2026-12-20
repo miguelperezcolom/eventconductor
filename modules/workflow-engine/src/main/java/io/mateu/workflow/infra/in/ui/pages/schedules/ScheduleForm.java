@@ -5,10 +5,13 @@ import io.mateu.uidl.annotations.FormLayout;
 import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.Label;
 import io.mateu.uidl.annotations.Lookup;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
+import io.mateu.uidl.annotations.Stereotype;
+import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.workflow.application.services.ScheduleService.ScheduleDraft;
 import io.mateu.workflow.application.services.ScheduleService.ScheduleView;
 import io.mateu.workflow.domain.aggregates.Variable;
+import io.mateu.workflow.infra.in.ui.VariableRows;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdLabelSupplier;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdOptionsSupplier;
 import jakarta.validation.constraints.NotNull;
@@ -56,7 +59,8 @@ public class ScheduleForm {
     @Help("An IANA zone such as Europe/Madrid. Empty: the engine's workflow.time.zone.")
     String zone;
 
-    @MasterDetail(minHeightWhenDetailVisible = "16rem;")
+    @InlineEditing
+    @Stereotype(FieldStereotype.grid)
     @Label("Variables")
     List<Variable> variables;
 
@@ -76,9 +80,7 @@ public class ScheduleForm {
     /** What the form says, for the service. */
     ScheduleDraft draft() {
         var map = new LinkedHashMap<String, String>();
-        if (variables != null) {
-            variables.forEach(v -> map.put(v.name(), v.value()));
-        }
+        VariableRows.listed(variables).forEach(v -> map.put(v.name(), v.value()));
         return new ScheduleDraft(id, workflowId, cron, zone, map);
     }
 }

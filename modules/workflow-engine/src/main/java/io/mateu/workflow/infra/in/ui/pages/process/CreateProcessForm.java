@@ -3,7 +3,10 @@ package io.mateu.workflow.infra.in.ui.pages.process;
 import io.mateu.uidl.annotations.FormLayout;
 import io.mateu.uidl.annotations.Label;
 import io.mateu.uidl.annotations.Lookup;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
+import io.mateu.uidl.annotations.Stereotype;
+import io.mateu.uidl.annotations.Title;
+import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdLabelSupplier;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdOptionsSupplier;
@@ -28,6 +31,7 @@ import java.util.List;
 @Service
 @Scope("prototype")
 @FormLayout(columns = 1)
+@Title("New process")
 public class CreateProcessForm {
 
     @Lookup(search = WorkflowDefinitionIdOptionsSupplier.class, label = WorkflowDefinitionIdLabelSupplier.class)
@@ -37,7 +41,8 @@ public class CreateProcessForm {
 
     String businessKey;
 
-    @MasterDetail(minHeightWhenDetailVisible = "16rem;")
+    @InlineEditing
+    @Stereotype(FieldStereotype.grid)
     List<Variable> variables;
 
 }
