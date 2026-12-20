@@ -1,0 +1,45 @@
+# Deep dive 21 — CONTINUE_AS_NEW. A loyalty account lives for years, and its history would grow every month. So each
+# month is a run of its own: the points are added, the run waits for accounting to close the month, and CONTINUE_AS_NEW
+# ends it and starts the next one — same business key, only the variables named here, the two runs linked.
+id: member-account
+name: Member account
+steps:
+  - id: start
+    type: START
+    name: Month opens
+
+  - id: add-points
+    type: ACTION
+    name: Add the points
+    preconditionStepId: start
+
+  - id: month-closed
+    type: WAIT_FOR_MESSAGE
+    name: Month closed
+    preconditionStepId: add-points
+    messageName: month-closed
+    correlationExpression: member
+
+  - id: still-member
+    type: CHOICE
+    name: Still a member?
+    preconditionStepId: month-closed
+
+  - id: next-month
+    type: CONTINUE_AS_NEW
+    name: Next month
+    preconditions:
+      - { stepId: still-member, expression: "active == true" }
+    continueAsNew:
+      version: latest              # next month runs the newest definition
+      variables:                   # what crosses; nothing else does
+        member: "${member}"
+        month: "${month * 1 + 1}"  # variables are text: * 1 makes a number
+        points: "${points}"
+        active: "${active}"
+
+  - id: account-closed
+    type: END
+    name: Account closed
+    preconditions:
+      - stepId: still-member

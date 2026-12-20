@@ -1,0 +1,67 @@
+# Deep dive 22 — Relations, the four lines that join steps. Sequence: a step waits for another. Loop back: the guest
+# wants another time, so another one is offered. On timeout: no answer by the agreed moment, so a person calls —
+# nothing is decided for the guest. Compensation: if the visit cannot be confirmed, the therapist held for it is freed.
+id: spa-visit
+name: Spa visit
+steps:
+  - id: start
+    type: START
+    name: Visit asked
+
+  - id: offer-time
+    type: ACTION
+    name: Offer a time
+    preconditionStepId: start
+
+  - id: guest-answer
+    type: WAIT_FOR_MESSAGE
+    name: Guest's answer
+    preconditionStepId: offer-time
+    messageName: spa-answer
+    correlationExpression: businessKey
+    deadline:
+      date: "${answerBy}"
+    onTimeoutStepId: phone-guest          # on timeout: no answer
+
+  - id: suits
+    type: CHOICE
+    name: Does it suit?
+    preconditionStepId: guest-answer
+
+  - id: note-change
+    type: ACTION
+    name: Note the change
+    preconditions:
+      - { stepId: suits, expression: "answer == 'another'" }
+    loopBack:                            # loop back: offer another one
+      to: offer-time
+      maxIterations: 3
+
+  - id: hold-therapist
+    type: ACTION
+    name: Hold a therapist
+    preconditions:
+      - stepId: suits
+    compensable: true
+    compensationStepId: free-therapist   # compensation: how it is undone
+
+  - id: confirm-visit
+    type: ACTION
+    name: Confirm
+    preconditionStepId: hold-therapist   # sequence: after that one
+    retries: 0
+
+  - id: confirmed
+    type: END
+    name: Confirmed
+    preconditionStepId: confirm-visit
+
+  - id: free-therapist
+    type: ACTION
+    name: Free the therapist
+
+  - id: phone-guest
+    type: ACTION
+    name: Call the guest
+    preconditions:
+      - { stepId: guest-answer, expression: "false" }   # reached only on timeout

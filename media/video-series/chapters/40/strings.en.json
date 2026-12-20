@@ -1,0 +1,156 @@
+{
+  "eyebrow": "EventConductor deep dive · 23",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "How EventConductor **is tested**",
+  "sub": "the layers · the matrix · the faults · the verdict",
+  "layers.head": "The layers",
+  "layers.items": [
+    [
+      "Modules",
+      "every build",
+      "unit tests · a **coverage floor** per module",
+      "c0"
+    ],
+    [
+      "Databases",
+      "each of them",
+      "the **same suite**, its own migrations",
+      "c1"
+    ],
+    [
+      "Distributed",
+      "Kafka",
+      "orchestrator and workers, **separate processes**",
+      "c2"
+    ],
+    [
+      "The docs",
+      "every example",
+      "checked **against the schema**",
+      "c3"
+    ]
+  ],
+  "matrix.head": "The chaos campaign · one cell",
+  "matrix.items": [
+    [
+      "Mode × DB",
+      "8 + 2 secure",
+      "embedded or Kafka · H2, PostgreSQL, MariaDB, Oracle, MongoDB",
+      "c0"
+    ],
+    [
+      "Workers",
+      "all at once",
+      "in process, Kafka, HTTP, SSE, gRPC, Python",
+      "c1"
+    ],
+    [
+      "Workload",
+      "18 definitions",
+      "**every step type** · the outcome is known beforehand",
+      "c2"
+    ]
+  ],
+  "faults.head": "What breaks",
+  "faults.items": [
+    [
+      "Engines",
+      "",
+      "killed · frozen",
+      "c0"
+    ],
+    [
+      "Database",
+      "",
+      "killed · unreachable · slow",
+      "c1"
+    ],
+    [
+      "Brokers",
+      "",
+      "killed · cut off · slow",
+      "c2"
+    ],
+    [
+      "Workers",
+      "",
+      "killed **with a task in hand** · frozen past the lease",
+      "c3"
+    ]
+  ],
+  "checks.head": "What is checked, on every process",
+  "checks.items": [
+    [
+      "Lost",
+      "none",
+      "every start that was acknowledged **is there**",
+      "c0"
+    ],
+    [
+      "Stuck",
+      "none",
+      "everything **settles**",
+      "c1"
+    ],
+    [
+      "Twice",
+      "none",
+      "no step **completes more than once**",
+      "c2"
+    ],
+    [
+      "Outcome",
+      "as predicted",
+      "COMPLETED, ERROR, COMPENSATED…",
+      "c3"
+    ]
+  ],
+  "ci.head": "When it runs",
+  "ci.items": [
+    [
+      "Each PR",
+      "2 cells",
+      "3 minutes, with faults",
+      "c0"
+    ],
+    [
+      "Every night",
+      "10 cells",
+      "no green night, **no release**",
+      "c1"
+    ],
+    [
+      "Every week",
+      "soak",
+      "2 hours · 3 engines · 3 brokers",
+      "c2"
+    ]
+  ],
+  "limits.head": "What it does not cover",
+  "limits.items": [
+    [
+      "A real network",
+      "",
+      "one machine · the network faults are **simulated**",
+      "c0"
+    ],
+    [
+      "Volume",
+      "",
+      "measured apart, **on a cluster**",
+      "c1"
+    ],
+    [
+      "Your side effects",
+      "",
+      "at least once: make the worker **idempotent**",
+      "c2"
+    ]
+  ],
+  "close.line": "Don't trust it. **Run it.**",
+  "close.next": "Your own workflows · Chapter 12: Testing and CI",
+  "close.guide": "Guides · How EventConductor is tested",
+  "thumb.title": "**How it is tested**",
+  "thumb.sub": "Kill it, then count"
+}

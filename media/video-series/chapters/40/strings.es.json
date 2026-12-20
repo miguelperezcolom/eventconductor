@@ -1,0 +1,156 @@
+{
+  "eyebrow": "EventConductor a fondo · 23",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Cómo se prueba **EventConductor**",
+  "sub": "las capas · la matriz · los fallos · el veredicto",
+  "layers.head": "Las capas",
+  "layers.items": [
+    [
+      "Módulos",
+      "cada build",
+      "tests de unidad · un **mínimo de cobertura** por módulo",
+      "c0"
+    ],
+    [
+      "Bases de datos",
+      "cada una",
+      "la **misma suite**, sus propias migraciones",
+      "c1"
+    ],
+    [
+      "Distribuida",
+      "Kafka",
+      "orquestador y workers, **procesos separados**",
+      "c2"
+    ],
+    [
+      "La documentación",
+      "cada ejemplo",
+      "validado **contra el esquema**",
+      "c3"
+    ]
+  ],
+  "matrix.head": "La campaña de caos · una celda",
+  "matrix.items": [
+    [
+      "Modo × BD",
+      "8 + 2",
+      "embebido o Kafka · H2, PostgreSQL, MariaDB, Oracle, MongoDB",
+      "c0"
+    ],
+    [
+      "Workers",
+      "todos a la vez",
+      "en proceso, Kafka, HTTP, SSE, gRPC, Python",
+      "c1"
+    ],
+    [
+      "Carga",
+      "18 definiciones",
+      "**todos los tipos de paso** · el resultado se conoce antes",
+      "c2"
+    ]
+  ],
+  "faults.head": "Qué se rompe",
+  "faults.items": [
+    [
+      "Motores",
+      "",
+      "se matan · se congelan",
+      "c0"
+    ],
+    [
+      "Base de datos",
+      "",
+      "se mata · no responde · va lenta",
+      "c1"
+    ],
+    [
+      "Brokers",
+      "",
+      "se matan · se aíslan · van lentos",
+      "c2"
+    ],
+    [
+      "Workers",
+      "",
+      "mueren **con una tarea entre manos** · se congelan más que su lease",
+      "c3"
+    ]
+  ],
+  "checks.head": "Qué se comprueba, en cada proceso",
+  "checks.items": [
+    [
+      "Perdidos",
+      "ninguno",
+      "todo arranque confirmado **está ahí**",
+      "c0"
+    ],
+    [
+      "Atascados",
+      "ninguno",
+      "todo **termina**",
+      "c1"
+    ],
+    [
+      "Dos veces",
+      "ninguno",
+      "ningún paso **se completa más de una vez**",
+      "c2"
+    ],
+    [
+      "Resultado",
+      "el previsto",
+      "COMPLETED, ERROR, COMPENSATED…",
+      "c3"
+    ]
+  ],
+  "ci.head": "Cuándo se ejecuta",
+  "ci.items": [
+    [
+      "Cada PR",
+      "2 celdas",
+      "3 minutos, con fallos",
+      "c0"
+    ],
+    [
+      "Cada noche",
+      "10 celdas",
+      "sin noche en verde, **no hay release**",
+      "c1"
+    ],
+    [
+      "Cada semana",
+      "soak",
+      "2 horas · 3 motores · 3 brokers",
+      "c2"
+    ]
+  ],
+  "limits.head": "Qué no cubre",
+  "limits.items": [
+    [
+      "Una red real",
+      "",
+      "una máquina · los fallos de red son **simulados**",
+      "c0"
+    ],
+    [
+      "El volumen",
+      "",
+      "se mide aparte, **en un clúster**",
+      "c1"
+    ],
+    [
+      "Tus efectos",
+      "",
+      "al menos una vez: haz el worker **idempotente**",
+      "c2"
+    ]
+  ],
+  "close.line": "No te fíes. **Ejecútalo.**",
+  "close.next": "Tus propios workflows · Capítulo 12: Tests y CI",
+  "close.guide": "Guías · Cómo se prueba EventConductor",
+  "thumb.title": "**Cómo se prueba**",
+  "thumb.sub": "Romperlo, y después contar"
+}

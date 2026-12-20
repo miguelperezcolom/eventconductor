@@ -58,10 +58,10 @@ step's own fields (retries, timeout, deadline, compensation).
 | 16 | 33 | **REPLY**: answer a synchronous caller | room quote | 6 |
 | 17 | 34 | **PROCESS**: a child process, forEach over rooms | group arrival | 6 |
 | 18 | 35 | **LLM_CALL and AGENT**: AI in a step, with a typed answer | special request | 6 |
-| 19 | 36 | **DYNAMIC**: steps generated at run time | per-room preparation | 7 |
-| 20 | 37 | **LOCK and UNLOCK**: one at a time | the last room of a type | 7 |
-| 21 | 38 | **CONTINUE_AS_NEW**: long-lived processes that stay small | loyalty statement | 7 |
-| 22 | 39 | **Relations**: sequence, compensation, on timeout, loop back | reserve a stay | 8 |
+| 19 | 36 | **DYNAMIC**: steps generated at run time | `room-setup`: the extras a guest asks for | 7 |
+| 20 | 37 | **LOCK and UNLOCK**: one at a time | `last-suite`: the last room of a type | 7 |
+| 21 | 38 | **CONTINUE_AS_NEW**: long-lived processes that stay small | `member-account`: one run per month | 7 |
+| 22 | 39 | **Relations**: sequence, compensation, on timeout, loop back | `spa-visit`, its relations drawn live | 7 |
 | 23 | 40 | **How EventConductor is tested**: the chaos campaign (DBs × modes × transports, seeded faults, invariants, soak), `scripts/chaos/run.sh`, the CI tiers, a pointer to ch. 12 for testing your own workflows. Recorded **last**, only after 2.53 is released and #867 is merged with the campaign clean | the campaign itself | 8 |
 
 Incidents, workers and testing were added by the owner on 2026-12-18. Incidents is brought forward to batch 3.

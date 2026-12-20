@@ -1,0 +1,44 @@
+{
+  "eyebrow": "EventConductor a fondo · 20",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "LOCK y UNLOCK: **de uno en uno**",
+  "sub": "paleta · lockName · lockKey · WAITING_ON_LOCK · UNLOCK",
+  "lock.n1": "`lockKey`: **quién espera a quién** · una expresión",
+  "lock.n2": "`lockName`: el ámbito · **compartido** entre workflows",
+  "lock.n3": "se lee **después** del lock, nunca antes",
+  "unlock.n1": "la **misma pareja** · lo antes que puedas",
+  "unlock.n2": "el proceso **termina**, y suelta lo que tiene",
+  "free.head": "Qué libera un lock",
+  "free.items": [
+    [
+      "UNLOCK",
+      "",
+      "entra el siguiente de la cola, **por orden de llegada**",
+      "c0"
+    ],
+    [
+      "El final",
+      "del proceso",
+      "completado, con error o cancelado · **después** de compensar",
+      "c1"
+    ],
+    [
+      "El lease",
+      "lease-ms",
+      "un pod **murió** mientras lo tenía",
+      "c2"
+    ],
+    [
+      "processLock",
+      "en la definición",
+      "el **proceso entero** va solo: sin estos pasos",
+      "c3"
+    ]
+  ],
+  "close.line": "De uno en uno, **solo donde importa.**",
+  "close.next": "Próximos a fondo · CONTINUE_AS_NEW, relaciones",
+  "close.guide": "Referencia · Tipos de paso · LOCK",
+  "thumb.title": "**LOCK · UNLOCK**",
+  "thumb.sub": "De uno en uno"
+}

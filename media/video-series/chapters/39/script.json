@@ -1,0 +1,367 @@
+{
+ "chapter": 39,
+ "badge": "22",
+ "recordedOn": "2.53",
+ "codeRef": "main",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "code": "examples/video-series",
+ "slug": "relations",
+ "docs": "guides/ide-plugins/",
+ "title": {
+  "en": "Relations: the four lines of a workflow",
+  "es": "Relaciones: las cuatro líneas de un workflow"
+ },
+ "hook": {
+  "en": "The boxes are the work. The lines say what happens when it goes well, when it has to be done again, when nobody answers, and when it fails.",
+  "es": "Las cajas son el trabajo. Las líneas dicen qué pasa cuando va bien, cuando hay que repetirlo, cuando nadie contesta y cuando falla."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 22: the relations. The palette's last section in the VS Code graph editor: Sequence, Compensation, On timeout and Loop back, each drawn live on a spa visit (examples/video-series, spa-visit.ec.yaml) by picking it and clicking two steps; the field each line writes in the YAML (preconditionStepId, loopBack, onTimeoutStepId, compensationStepId); and three real runs on the series app: a guest who wants another time, a guest who does not answer, so a person calls, and a visit that cannot be confirmed, so the therapist is freed.",
+  "es": "EventConductor a fondo, 22: las relaciones. La última sección de la paleta del editor del grafo de VS Code: Sequence, Compensation, On timeout y Loop back, dibujadas en directo en una visita al spa (examples/video-series, spa-visit.ec.yaml) eligiéndolas y pulsando dos pasos; el campo que escribe cada línea en el YAML (preconditionStepId, loopBack, onTimeoutStepId, compensationStepId); y tres ejecuciones reales en la app de la serie: una huésped que quiere otra hora, un huésped que no contesta, así que una persona llama, y una visita que no se puede confirmar, así que se libera a la terapeuta."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "draw",
+   "en": "Drawing them",
+   "es": "Dibujarlas"
+  },
+  {
+   "at": "yaml",
+   "en": "In the YAML",
+   "es": "En el YAML"
+  },
+  {
+   "at": "loop",
+   "en": "Another time, please",
+   "es": "Otra hora, por favor"
+  },
+  {
+   "at": "timeout",
+   "en": "Nobody answers",
+   "es": "Nadie contesta"
+  },
+  {
+   "at": "undo",
+   "en": "It cannot be confirmed",
+   "es": "No se puede confirmar"
+  },
+  {
+   "at": "lines",
+   "en": "The four lines",
+   "es": "Las cuatro líneas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A workflow is boxes and lines. So far, this season was about the boxes.",
+     "This one is about the lines. There are four, and each one answers a different question."
+    ],
+    "es": [
+     "Un workflow son cajas y líneas. Hasta ahora, esta temporada iba de las cajas.",
+     "Este va de las líneas. Hay cuatro, y cada una responde a una pregunta distinta."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "They are the last section of the palette: Relations.",
+     "And this is a visit to the spa, with its steps in place and four lines missing. Let's draw them."
+    ],
+    "es": [
+     "Son la última sección de la paleta: Relations.",
+     "Y esto es una visita al spa, con sus pasos puestos y cuatro líneas sin dibujar. Vamos a dibujarlas."
+    ]
+   }
+  },
+  {
+   "id": "draw",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Sequence: pick it, click the step that goes first, then the one that follows. Hold a therapist, then confirm.",
+     "Loop back: the guest wants another time, so from here we go back and offer one.",
+     "On timeout: if no answer comes, someone calls the guest.",
+     "And compensation: if a later step fails, the therapist we were holding is freed."
+    ],
+    "es": [
+     "Sequence: elígela, pulsa el paso que va primero y después el que le sigue. Reservar una terapeuta, y luego confirmar.",
+     "Loop back: la huésped quiere otra hora, así que desde aquí volvemos atrás y ofrecemos otra.",
+     "On timeout: si no llega respuesta, alguien llama al huésped.",
+     "Y compensation: si un paso posterior falla, se libera a la terapeuta que teníamos reservada."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/spa-visit.ec.yaml",
+    "from": "^    onTimeoutStepId: phone-guest",
+    "to": "preconditionStepId: hold-therapist"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "preconditionStepId: hold-therapist"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "loopBack:",
+       "to: offer-time",
+       "maxIterations: 3"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "onTimeoutStepId: phone-guest"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "compensable: true",
+       "compensationStepId: free-therapist"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Each line is one field. Sequence is the precondition, written on the step that waits.",
+     "Loop back is written on the step that goes back, with a maximum, so it can never turn for ever.",
+     "On timeout, on the step that may run out of time.",
+     "And compensation, on the step whose effect is undone."
+    ],
+    "es": [
+     "Cada línea es un campo. Sequence es la precondición, escrita en el paso que espera.",
+     "Loop back se escribe en el paso que vuelve atrás, con un máximo, para que no dé vueltas para siempre.",
+     "On timeout, en el paso al que se le puede acabar el tiempo.",
+     "Y compensation, en el paso cuyo efecto se deshace."
+    ]
+   }
+  },
+  {
+   "id": "loop",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "loop-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "loop-another",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "loop-yes",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "loop-vars",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Ana is offered ten o'clock.",
+     "She asks for another time, so the process goes back, and waits again.",
+     "Now she says yes.",
+     "It took two offers, and the visit is at twelve."
+    ],
+    "es": [
+     "A Ana le ofrecen las diez.",
+     "Pide otra hora, así que el proceso vuelve atrás, y espera otra vez.",
+     "Ahora dice que sí.",
+     "Han hecho falta dos ofertas, y la visita es a las doce."
+    ]
+   }
+  },
+  {
+   "id": "timeout",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Tom never answered. When the time was up, the process did not fail, and nothing was cancelled.",
+     "It took the other line, and the front desk was asked to call."
+    ],
+    "es": [
+     "Tom no contestó. Cuando se acabó el tiempo, el proceso no falló, y no se canceló nada.",
+     "Tomó la otra línea, y se pidió a recepción que llamara."
+    ]
+   }
+  },
+  {
+   "id": "undo",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "undo-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "undo-yes",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "undo-steps",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "And Eva wants hot stones, on the day that room is out of order.",
+     "She says yes to the time.",
+     "Confirm fails for good. So the engine walks back over what was done, and frees the therapist. The process ends compensated."
+    ],
+    "es": [
+     "Y Eva quiere piedras calientes, el día en que esa sala está fuera de servicio.",
+     "Dice que sí a la hora.",
+     "Confirm falla del todo. Así que el motor recorre hacia atrás lo que se hizo, y libera a la terapeuta. El proceso termina compensado."
+    ]
+   }
+  },
+  {
+   "id": "lines",
+   "view": "cards",
+   "spec": {
+    "head": "lines.head",
+    "items": "lines.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "Sequence: what comes next?",
+     "Loop back: do we do it again?",
+     "On timeout: and if nobody answers?",
+     "Compensation: and if it fails later, what do we undo?"
+    ],
+    "es": [
+     "Sequence: ¿qué viene después?",
+     "Loop back: ¿lo hacemos otra vez?",
+     "On timeout: ¿y si nadie contesta?",
+     "Compensation: ¿y si falla más adelante, qué deshacemos?"
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Four lines, and the flow says everything that can happen. The guides are linked below."
+    ],
+    "es": [
+     "Cuatro líneas, y el flujo dice todo lo que puede pasar. Las guías están enlazadas abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the hotel's workers are local stand-ins",
+  "es": "los workers del hotel son sustitutos locales"
+ }
+}
