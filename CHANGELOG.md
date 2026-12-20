@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Embedded mode: an operator's command that met the engine working on the same process failed.** Completing a step by hand, cancelling, retrying, pausing… ran on the caller's thread, and a lost race for the process came back as an error. It is now tried again a few times, as Kafka mode does by redelivering it.
+
 ## [2.53.0] - 2026-12-19
 
 ### Security
