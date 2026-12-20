@@ -92,7 +92,7 @@ export async function run(c) {
     await s.moveTo(node(s, 'Wait my turn'), 0.7);
     await s.settleFrames(12);
     s.cursor = false;
-    await s.camera([node(s, 'Room requested'), node(s, 'Wait my turn'), node(s, 'Count rooms left'), graph(s).locator('.ov-tip').first()], { zmax: 2, dur: 0.9, pad: 50 });
+    await s.camera([node(s, 'Room requested'), node(s, 'Take the room'), node(s, 'Offered another'), graph(s).locator('.ov-tip').first()], { zmax: 1.7, dur: 0.9, pad: 14 });
   });
 
   c.term('next-msg', `scripts/message.sh card-held SUITE-1`, SA);

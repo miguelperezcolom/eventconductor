@@ -18,8 +18,8 @@
   "es": "Una cuenta de fidelidad dura años. Su historial, no debería."
  },
  "about": {
-  "en": "EventConductor deep dives, 21: the CONTINUE_AS_NEW step. In the VS Code graph editor's palette (Flow) and its panel: the next run's version and the variables it carries. Real runs on the series app (examples/video-series, member-account.ec.yaml): a loyalty account where every month is a run of its own, under the same business key, the runs linked to each other in the REST API and the console; what crosses to the next run and what stays behind; why a counter is written month * 1 + 1; and the last run, when the member leaves. Loops, CONTINUE_AS_NEW or businessKeyPolicy: which one to use.",
-  "es": "EventConductor a fondo, 21: el paso CONTINUE_AS_NEW. En la paleta del editor del grafo de VS Code (Flow) y su panel: la versión de la siguiente ejecución y las variables que se lleva. Ejecuciones reales en la app de la serie (examples/video-series, member-account.ec.yaml): una cuenta de fidelidad en la que cada mes es una ejecución propia, con la misma clave de negocio, y enlazadas entre sí en la API REST y en la consola; qué pasa a la siguiente y qué se queda; por qué un contador se escribe month * 1 + 1; y la última ejecución, cuando el socio se va. Bucles, CONTINUE_AS_NEW o businessKeyPolicy: cuál usar."
+  "en": "EventConductor deep dives, 21: the CONTINUE_AS_NEW step. In the VS Code graph editor's palette (Flow) and its panel: the next run's version and the variables it carries. Real runs on the series app (examples/video-series, member-account.ec.yaml): a loyalty account where every month is a run of its own, under the same business key, each run naming the next in the REST API and the console; what crosses to the next run and what stays behind; why a counter is written month * 1 + 1; and the last run, when the member leaves. Loops, CONTINUE_AS_NEW or businessKeyPolicy: which one to use.",
+  "es": "EventConductor a fondo, 21: el paso CONTINUE_AS_NEW. En la paleta del editor del grafo de VS Code (Flow) y su panel: la versión de la siguiente ejecución y las variables que se lleva. Ejecuciones reales en la app de la serie (examples/video-series, member-account.ec.yaml): una cuenta de fidelidad en la que cada mes es una ejecución propia, con la misma clave de negocio, y cada una nombra a la siguiente en la API REST y en la consola; qué pasa a la siguiente y qué se queda; por qué un contador se escribe month * 1 + 1; y la última ejecución, cuando el socio se va. Bucles, CONTINUE_AS_NEW o businessKeyPolicy: cuál usar."
  },
  "youtubeChapters": [
   {
@@ -223,10 +223,10 @@
    "spec": {},
    "narration": {
     "en": [
-     "In the console, February's run: completed, with a link to the run it came from, and another to the one it became."
+     "In the console, February's run is marked: continued as new. It shows the run it came from, and the run that followed."
     ],
     "es": [
-     "En la consola, la ejecución de febrero: completada, con un enlace a la ejecución de la que viene, y otro a la que le siguió."
+     "En la consola, la ejecución de febrero está marcada: continued as new. Muestra la ejecución de la que viene, y la que le siguió."
     ]
    }
   },

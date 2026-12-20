@@ -100,10 +100,13 @@ export async function run(c) {
     };
     await pick('loop').evaluate((e) => e.scrollIntoView({ block: 'end' }));   // the relations are below the fold
     await s.cameraNow('full');
+    const fit = async () => { await ed(vs).locator('button[title^="Fit graph"]').first().evaluate((e) => e.click()); await s.settleFrames(6); };
     await draw(0, 'precondition', 'Hold a therapist', 'Confirm');
+    await fit();   // the new line lays the graph out wider: every step stays in the picture
     await draw(1, 'loop', 'Note the change', 'Offer a time');
     await draw(2, 'timeout', "Guest's answer", 'Call the guest');
     await draw(3, 'compensation', 'Hold a therapist', 'Free the therapist');
+    await fit();
     s.cursor = false;
     await s.camera(ed(vs).locator('g.node'), { zmax: 1.6, dur: 0.9, pad: 40 });
   });
@@ -127,7 +130,7 @@ export async function run(c) {
     await s.hold(0.4);
     await s.camera([graph(s).locator('g.node'), ...tabs(s)], { zmax: 1.6, dur: 1.0, pad: 40 });
     await s.untilCue(1, -0.4);
-    await s.camera([node(s, "Guest's answer"), node(s, 'Call the guest')], { zmax: 2, dur: 0.9, pad: 120 });
+    await s.camera(['Offer a time', "Guest's answer", 'Call the guest', 'Does it suit', 'Hold a therapist', 'Note the change'].map((n) => node(s, n)), { zmax: 2, dur: 0.9, pad: 24 });
   });
 
   c.term('undo-start', start('SPA-2', 'Eva', 'hot stones'), SA);

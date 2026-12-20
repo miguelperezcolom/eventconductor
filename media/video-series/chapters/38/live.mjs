@@ -69,7 +69,11 @@ export async function run(c) {
     s.cursor = false;
     await s.cameraNow('full');
     await s.hold(0.4);
-    await s.camera(await palette(s, vs, 'FLOW', 'PEOPLE'), { zmax: 3.4, dur: 0.9, pad: 0 });
+    // from the search box to just above People & AI: wider, the first node would be cut at the edge.
+    const box = await s.box(ed(vs).locator('input[type=search]').first());
+    const people = await s.box(ed(vs).locator('.palette-section').filter({ hasText: 'PEOPLE' }).first());
+    const top = box.y - 8, h = people.y - 2 - top;
+    await s.camera({ x: 0, y: top, width: h * 16 / 9, height: h }, { zmax: 3.8, dur: 0.9, pad: 0 });
     await s.untilCue(1, -0.4);
     await s.camera('full', { dur: 0.8 });
     await s.untilCue(2, -1.2);
@@ -94,7 +98,7 @@ export async function run(c) {
     s.cursor = false;
     await s.cameraNow('full');
     await s.hold(1.2);
-    await s.camera([s.page.getByText(/continued from/i).first(), s.page.getByText(/continued as/i).first()], { zmax: 2, dur: 0.9, pad: 120 });
+    await s.camera([s.page.getByText('Continued as new').first(), s.page.getByText('Continues run').first(), s.page.getByText('Continued as run').first()], { zmax: 2.2, dur: 0.9, pad: 60 });
   });
 
   c.term('last-vars', `scripts/variables.sh ACCOUNT-1`, SA);
