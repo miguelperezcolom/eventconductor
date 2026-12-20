@@ -37,7 +37,7 @@
   ],
   "close.line": "Four lines, **and everything that can happen.**",
   "close.next": "Next deep dive · How EventConductor is tested",
-  "close.guide": "Guides · IDE plugins · Retries, timeouts, compensation",
+  "close.guide": "Guides · IDE plugins",
   "thumb.title": "**Relations**",
   "thumb.sub": "The four lines of a workflow"
 }
