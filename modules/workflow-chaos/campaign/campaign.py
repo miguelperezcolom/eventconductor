@@ -24,11 +24,13 @@ import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODULE = os.path.dirname(HERE)
 REPO = os.path.dirname(os.path.dirname(MODULE))
 REPORTS = os.path.join(MODULE, "reports")
+MESSAGE_WAIT_S = 120  # the timeout of c-message's wait
 TERMINAL = {"COMPLETED", "ERROR", "COMPENSATED", "COMPENSATION_FAILED", "CANCELLED"}
 # The engine's own "at work" set (StepExecutionStatus.keepsTheProcessInFlight, the purge's STEP_AT_WORK, the
 # stalled-process query), plus REVIEW_REQUIRED. CREATED is not in it on purpose: it is a step laid out ahead and
@@ -616,6 +618,8 @@ class Run:
                                                               "variables": {"paidBy": "driver"}}, tries=2)
                 rec["actionLog"].append(f"message {code}")
                 rec.setdefault("messageSentAt", time.time())
+                if code is not None and 200 <= code < 300:
+                    rec.setdefault("messageAckedAt", time.time())
             if st in TERMINAL or not self.waiting(rec, "wait") and self.done_step(rec, "wait"):
                 rec["actionDone"] = True
         elif a == "usertask":
@@ -685,7 +689,10 @@ class Run:
                 with flight_lock:
                     in_flight.discard(rec["key"])
 
-        while not (self.stop_load.is_set() and self.all_actions_done()) and not self.stop_actor.is_set():
+        adopted = False
+        while not (self.stop_load.is_set() and adopted and self.all_actions_done()) and not self.stop_actor.is_set():
+            if self.stop_load.is_set() and not adopted:
+                adopted = self.adopt_unanswered()
             with self.lock:
                 todo = [r for r in self.procs.values() if r["acked"] and not r["actionDone"]]
             for rec in todo:
@@ -696,6 +703,21 @@ class Run:
                 pool.submit(run, rec)
             time.sleep(1.5)
         pool.shutdown(wait=False, cancel_futures=True)
+
+    def adopt_unanswered(self):
+        """A create whose answer was lost may have made its process. Once the load ends, look for it, so the driver
+        does its part there too: before, the reconciler found such a process at the very end and expected a
+        cancel nobody had sent. Returns whether every lookup got an answer."""
+        with self.lock:
+            unanswered = [r for r in self.procs.values() if not r["acked"] and r["action"]]
+        answered = True
+        for r in unanswered:
+            code, p = self.api.call("GET", f"/processes/by-key?businessKey={r['key']}", tries=2)
+            if code == 200 and p and p.get("id"):
+                r["id"], r["acked"], r["lateAck"] = p["id"], True, True
+            elif code != 404:
+                answered = False
+        return answered
 
     def all_actions_done(self):
         with self.lock:
@@ -946,6 +968,22 @@ class Run:
         return live
 
     # -- reconciliation --------------------------------------------------------------------------------
+    @staticmethod
+    def message_came_late(rec, steps):
+        """Whether no message was accepted (2xx) within c-message's 120 s wait, whose clock starts with the step. The
+        engines' containers run in UTC on this machine's clock. An accepted message still has to reach the step
+        through the broker, so the last seconds do not count either."""
+        acked = rec.get("messageAckedAt")
+        if not acked:
+            return True
+        started = next((s.get("startedAt") for s in steps if s.get("stepId") == "wait" and s.get("startedAt")), None)
+        if not started:
+            return False
+        at = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        return acked - at.timestamp() > MESSAGE_WAIT_S - 5
+
     def reconcile(self):
         fails = defaultdict(list)
         per_scenario = defaultdict(Counter)
@@ -971,13 +1009,17 @@ class Run:
             st = p.get("status")
             per_scenario[r["scenario"]][st] += 1
             steps = self.steps(p["id"]) or []
-            if st not in TERMINAL:
+            if st not in TERMINAL and not (r["action"] == "cancel" and not any(
+                    a.startswith("cancel 2") for a in r["actionLog"])):
                 # with where it stands: every step's status and attempt, and the process id to look it up by
                 where = " ".join(f"{s_['stepId']}:{s_.get('status')}/{s_.get('attemptCount')}" for s_ in steps)
                 fails["R2/R3 not terminal after drain"].append(f"{r['key']} {st} id={p['id']} [{where}]")
-            if st != r["expect"] and r["scenario"] == "message" and st == "ERROR" and not r.get("messageSentAt"):
-                # the driver never sent the message while the step waited: its lateness, not the engine's outcome
-                warns["H the driver sent no message before the wait timed out (harness throughput)"].append(r["key"])
+            if st != r["expect"] and r["scenario"] == "message" and st == "ERROR" and self.message_came_late(r, steps):
+                # no message the engine had accepted while the step waited: the driver's lateness, not the engine's
+                warns["H the driver got no message accepted before the wait timed out (harness throughput)"].append(r["key"])
+            elif st != r["expect"] and r["action"] == "cancel" and st not in TERMINAL and not any(
+                    a.startswith("cancel 2") for a in r["actionLog"]):
+                warns["H the driver got no cancel accepted (harness throughput)"].append(r["key"])
             elif st != r["expect"]:
                 # with why: the failed steps and what they said, so a report alone can be read without the stack
                 why = [f"{s_['stepId']}:" + "|".join(str(v)[:160] for k, v in s_.items()
@@ -1164,7 +1206,7 @@ def main():
             if name.endswith(".json") and not name.endswith(".procs.json"):
                 with open(os.path.join(a.path or REPORTS, name)) as f:
                     rep = json.load(f)
-                fl = "; ".join(f"{k} ({v['count']})" for k, v in rep["failures"].items()) or "-"
+                fl = "; ".join(f"{k} ({v['count']})" for k, v in rep.get("failures", {}).items()) or "-"
                 print(f"| {rep['label']} | {rep['verdict']} | {rep['seed']} | {rep['acknowledged']} | "
                       f"{rep['faultsInjected']} | {rep.get('servedByTransport')} | {fl} |")
         return 0
