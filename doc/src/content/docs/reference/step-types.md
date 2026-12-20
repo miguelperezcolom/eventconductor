@@ -442,6 +442,11 @@ The `ruleId` references a rule definition (expression rule or decision table) st
 
 ## PROCESS
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/1zAy-O_B9zk" title="EventConductor deep dive · PROCESS: a process inside a process" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 17 (1:54) · English, with English and Spanish subtitles</p>
+</div>
+
 Starts a **child workflow** as a sub-process. No worker is involved: when the step starts, the
 engine creates a process of `childWorkflowDefinitionId` carrying **all** the parent's process
 variables, and the parent step waits `PENDING` until the child reaches a terminal status.
