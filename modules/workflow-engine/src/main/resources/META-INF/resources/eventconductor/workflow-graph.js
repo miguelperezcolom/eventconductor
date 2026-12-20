@@ -2573,7 +2573,7 @@ let di = class extends PP {
     const $ = this.wf.steps.find((C) => C.id === g);
     if (!$ || g === m || !Xbe($.type)) return;
     const S = { onTimeoutStepId: m };
-    (!$.timeout || $.timeout <= 0) && (S.timeout = 3e4), this.updateStep(g, S);
+    !$.deadline && (!$.timeout || $.timeout <= 0) && (S.timeout = 3e4), this.updateStep(g, S);
   }
   /**
    * Make {@code from} loop back to {@code to} — what "Loop back to" in the properties panel sets,
@@ -2582,7 +2582,7 @@ let di = class extends PP {
    */
   createLoopBackLink(g, m) {
     const $ = this.wf.steps.find((S) => S.id === g);
-    !$ || g === m || !Vbe($.type) || this.updateStep(g, { loopBack: { ...$.loopBack ?? {}, to: m } });
+    !$ || g === m || !Vbe($.type) || this.updateStep(g, { loopBack: { maxIterations: 3, ...$.loopBack ?? {}, to: m } });
   }
   /** All transitive preconditions (ancestors) of a step. */
   ancestorsOf(g) {

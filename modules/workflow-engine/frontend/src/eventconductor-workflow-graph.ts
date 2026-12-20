@@ -3254,7 +3254,9 @@ export class MateuWorkflowElk extends LitElement {
         const fromStep = this.wf.steps.find(s => s.id === from);
         if (!fromStep || from === to || !isTaskStepType(fromStep.type)) return;
         const patch: Partial<WorkflowStep> = {onTimeoutStepId: to};
-        if (!fromStep.timeout || fromStep.timeout <= 0) patch.timeout = 30000;
+        // Something must run out for the route to be taken. A step with a deadline has it already: a
+        // default timeout on top would end it after 30 s, long before the moment its author chose.
+        if (!fromStep.deadline && (!fromStep.timeout || fromStep.timeout <= 0)) patch.timeout = 30000;
         this.updateStep(from, patch);
     }
 
@@ -3266,7 +3268,8 @@ export class MateuWorkflowElk extends LitElement {
     private createLoopBackLink(from: string, to: string) {
         const fromStep = this.wf.steps.find(s => s.id === from);
         if (!fromStep || from === to || !canLoopBackFrom(fromStep.type)) return;
-        this.updateStep(from, {loopBack: {...(fromStep.loopBack ?? {}), to}});
+        // maxIterations is required: a line just drawn gets a small one, so the definition stays valid.
+        this.updateStep(from, {loopBack: {maxIterations: 3, ...(fromStep.loopBack ?? {}), to}});
     }
 
     /** All transitive preconditions (ancestors) of a step. */
