@@ -63,6 +63,7 @@ public class RecordProcessTraceService {
         try {
             record(process);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             // A description of the work must never be able to fail the work. This runs on the path
             // that completes a process, so a broken exporter or an unreadable step must cost the
             // trace and nothing else.
@@ -121,6 +122,7 @@ public class RecordProcessTraceService {
                     .collect(java.util.stream.Collectors.groupingBy(
                             io.mateu.workflow.domain.aggregates.AiUsageRecord::stepExecutionId));
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not read the AI usage of process {}", processId, e);
             return java.util.Map.of();
         }

@@ -132,6 +132,7 @@ public class SensitiveVariablePolicies {
         try {
             return repository.findById(processId).map(this::of).orElse(null);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of process {}: {}", processId, e.toString());
             return null;
         }
@@ -152,6 +153,7 @@ public class SensitiveVariablePolicies {
             names = repository == null ? SensitiveNames.NONE : repository.findById(definitionId)
                     .map(SensitiveVariablePolicies::of).orElse(SensitiveNames.NONE);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of definition {}: {}", definitionId, e.toString());
             names = SensitiveNames.NONE;
         }
@@ -173,6 +175,7 @@ public class SensitiveVariablePolicies {
                     all.addAll(definition.sensitiveVariablePatterns());
                 }
             } catch (RuntimeException e) {
+                EventFailures.rethrowIfTransactionLost(e);
                 log.debug("Could not list the definitions' sensitive variables: {}", e.toString());
             }
         }
