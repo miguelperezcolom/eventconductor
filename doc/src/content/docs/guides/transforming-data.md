@@ -43,7 +43,7 @@ steps:
 
 **How it runs.** Engine-internal, like `REPLY`: the step completes in the step-over that reaches it — no dispatch, no worker, no topic — so a `TRANSFORM` costs nothing on the [synchronous fast path](/guides/synchronous-invocation/). Every value is rendered before anything is written: the variables change together or not at all.
 
-**Failures are loud.** A value whose expression fails, or that renders to `null`, fails the step (`ERROR`), so retries, compensation and incidents apply as for any other step. A `null` is refused because in a `TRANSFORM` it is almost always a misspelt variable; to remove a variable, `unset` it. The step's log says which entry failed and why:
+**Failures are loud.** A value whose expression fails, or that renders to `null`, fails the step (`ERROR`) at once and opens an incident. It is not retried automatically — rendering the same state again gives the same answer — so fix the data (for example with *Set variables*) and retry the step. A `null` is refused because in a `TRANSFORM` it is almost always a misspelt variable; to remove a variable, `unset` it. The step's log says which entry failed and why:
 
 ```text
 TRANSFORM step Shape: set.greeting rendered to null — is a variable it reads missing or misspelt?

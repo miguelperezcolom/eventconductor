@@ -113,7 +113,7 @@ public final class StepIoMapping {
      * structure, so a mapping reads {@code booking.total} off a variable that holds a booking. A forEach
      * scope is laid over it again (already typed). The canonical names are left as they are.
      */
-    private static Map<String, Object> structured(Map<String, Object> context, Process process, Map<String, Object> scope) {
+    static Map<String, Object> structured(Map<String, Object> context, Process process, Map<String, Object> scope) {
         var view = new HashMap<String, Object>(context);
         if (process != null && process.getVariables() != null) {
             for (var variable : process.getVariables()) {

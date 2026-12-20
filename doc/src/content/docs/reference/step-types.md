@@ -951,8 +951,9 @@ Computes process variables from the process's state, with no worker: the step co
 
 Semantics:
 
-- **All or nothing.** Every value is rendered before any is written. A value that fails or renders to `null` fails the step (`ERROR`) and writes nothing.
+- **All or nothing.** Every value is rendered before any is written. A value that fails or renders to `null` fails the step (`ERROR`) and writes nothing. It is not retried automatically: fix the data and retry the step.
 - Lists and maps are stored as JSON text, numbers and booleans as their text — as a worker's output would be.
+- A variable whose text is a JSON object or array is read as that structure, as a step's `input` mapping reads it: `${booking.guest}` reads a field off a booking.
 - Names are identifiers, not `__*`, `process`, `step`, `now` or `businessKey`; not both set and unset. No `forEach` (map over the list inside `set`). Checked on import and by the Maven plugin.
 
 ---
