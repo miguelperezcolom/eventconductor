@@ -100,6 +100,13 @@ public class ProcessUpdateService {
         this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
     }
 
+    /**
+     * Embedded: the waits between attempts to apply an accepted update, about 90 s in all. Applying is
+     * idempotent (the use case re-reads the update's row), so a store that drops the connection or a process
+     * that stays busy for a while is waited out rather than leaving the update REQUESTED.
+     */
+    long[] retryDelaysMs = {200, 500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000};
+
     /** Where an embedded node applies updates: off the request thread, so a deadline can be honoured. */
     private final ExecutorService applier = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("process-update-", 0).factory());
@@ -419,21 +426,38 @@ public class ProcessUpdateService {
         applier.execute(() -> applyWithRetries(command));
     }
 
-    /** Embedded: a busy process lock is retried a few times; still busy, the update stays REQUESTED for a retry. */
+    /**
+     * Embedded: the caller was told the update is accepted, and nothing re-sends it, so a busy process lock or a
+     * failing store (a dropped connection, a database restarting) is tried again with growing waits. Still failing
+     * after the last one, the update stays REQUESTED, and a retry with its key re-sends it.
+     */
     private void applyWithRetries(ProcessUpdateRequested command) {
-        for (int attempt = 1; ; attempt++) {
+        for (int attempt = 0; ; attempt++) {
             try {
                 applyProcessUpdateUseCase.handle(command);
                 return;
-            } catch (io.mateu.workflow.application.out.ConcurrentProcessAccessException e) {
-                if (attempt >= 3) {
-                    log.warn("Update {} of process {} not applied: the process stayed busy. A retry with its key"
-                            + " re-sends it.", command.updateId(), command.processId());
+            } catch (RuntimeException e) {
+                boolean busy = e instanceof io.mateu.workflow.application.out.ConcurrentProcessAccessException;
+                if (attempt >= retryDelaysMs.length) {
+                    if (busy) {
+                        log.warn("Update {} of process {} not applied: the process stayed busy. A retry with its key"
+                                + " re-sends it.", command.updateId(), command.processId());
+                    } else {
+                        log.error("Update {} of process {} could not be applied. A retry with its key re-sends it.",
+                                command.updateId(), command.processId(), e);
+                    }
                     return;
                 }
-            } catch (RuntimeException e) {
-                log.error("Update {} of process {} could not be applied", command.updateId(), command.processId(), e);
-                return;
+                if (!busy) {
+                    log.warn("Update {} of process {} not applied yet ({}); trying again in {} ms", command.updateId(),
+                            command.processId(), e.toString(), retryDelaysMs[attempt]);
+                }
+                try {
+                    Thread.sleep(retryDelaysMs[attempt]);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
         }
     }
