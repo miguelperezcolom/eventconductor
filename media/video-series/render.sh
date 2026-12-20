@@ -33,7 +33,8 @@ if [ -z "${SKIP_RECORD:-}" ]; then
   stop_all() { scripts/app.sh stop >/dev/null 2>&1 || true; while IFS='|' read -r n a p x; do [ -n "$n" ] && APP_NAME="$n" PORT="$p" scripts/app.sh stop >/dev/null 2>&1 || true; done <<< "$extra"; }
   trap stop_all EXIT
   before=$(cfg s.before); [ -n "$before" ] && (cd ../.. && bash -c "$before")
-  APP_ARGS="$(cfg s.appArgs | sed "s#{here}#$here#g")" scripts/app.sh start "$app"   # {here}: this directory
+  # "app": null — a chapter with no app of its own (its terminal output comes from commands it runs itself).
+  [ "$app" != null ] && APP_ARGS="$(cfg s.appArgs | sed "s#{here}#$here#g")" scripts/app.sh start "$app"   # {here}: this directory
   while IFS='|' read -r n a p x; do
     [ -z "$n" ] && continue
     APP_NAME="$n" PORT="$p" APP_ARGS="$x" scripts/app.sh start "$a"

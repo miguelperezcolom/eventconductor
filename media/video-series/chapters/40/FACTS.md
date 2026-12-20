@@ -1,19 +1,15 @@
-# Chapter 40 (deep dive 23, How EventConductor is tested) — script ready, NOT recorded
+# Chapter 40 (deep dive 23, How EventConductor is tested)
 
-**Record it only when issue #890 (Chaos nightly failing) is closed** and a full nightly on main is green. Until then the
-"every night, ten cells" and "no release" lines describe a gate that is red.
+Recorded 2026-12-20 on main at 5ea6cdd6, after issue #890 was closed (2-hour soak green, run 50670022486).
 
-To do when recording:
+The two terminal scenes are one real run, made once before filming (it builds five images and takes minutes):
+`scripts/chaos/run.sh --cell embedded-postgres --seed 2312 --duration 3` → **PASS**, 360 submitted, 360 acknowledged,
+6 faults (kill-java-worker, pause-engine, kill-db, worker-conn-drop, db-partition, kill-engine), every transport served
+tasks (python-longpoll 537, java-sse 202, java-longpoll 84, java-grpc 58, embedded 52). Its console output (image ids
+trimmed) is `chaos-run.log`, its report `embedded-postgres-s2312.json`; `live.mjs` prints both. To re-record on a later
+commit, run the cell again and replace both files; if the verdict is a FAIL, stop and open an issue, do not pick another seed.
 
-1. `live.mjs` with two terminal outputs, from a real run on the recorded commit:
-   - `run-cell`: `scripts/chaos/run.sh --cell embedded-postgres --seed <n> --duration 3` (trim the image build; keep the seed line).
-   - `run-verdict`: the verdict, the fault log's counts and the tasks per transport, read from
-     `modules/workflow-chaos/reports/embedded-postgres-s<n>.json` with jq.
-   The chapter needs no app (`app` is null): `render.sh` starts one, so it needs an "app: null → skip" line first.
-   Pass the verdict as it comes. If it is a FAIL, stop and open an issue; do not pick another seed.
-2. Recheck every number below against that commit.
-
-| Claim | Source (checked 2026-12-20, main at a4569fff) |
+| Claim | Source (rechecked 2026-12-20, main at 5ea6cdd6) |
 |---|---|
 | Layers: module tests with a coverage floor, JPA suite per database, Kafka suite, docs examples checked | `doc/…/guides/quality/how-eventconductor-is-tested.md`, The layers |
 | 8 base cells + 2 secure, 10 in the nightly | `.github/workflows/chaos-nightly.yml` |

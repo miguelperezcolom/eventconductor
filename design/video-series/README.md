@@ -344,3 +344,4 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 37 LOCK, UNLOCK | https://youtu.be/_VVlBSlAqD0 |
 | 38 CONTINUE_AS_NEW | https://youtu.be/J2l3WAtAdjs |
 | 39 Relations | https://youtu.be/IUhtabaMrwA |
+| 40 How EventConductor is tested | https://youtu.be/FT4oKWuM4Lg |

@@ -35,7 +35,7 @@
   "matrix.items": [
     [
       "Mode × DB",
-      "8 + 2 secure",
+      "8 + 2",
       "embedded or Kafka · H2, PostgreSQL, MariaDB, Oracle, MongoDB",
       "c0"
     ],
@@ -46,7 +46,7 @@
       "c1"
     ],
     [
-      "Workload",
+      "Load",
       "18 definitions",
       "**every step type** · the outcome is known beforehand",
       "c2"
@@ -115,13 +115,13 @@
       "c0"
     ],
     [
-      "Every night",
+      "Nightly",
       "10 cells",
       "no green night, **no release**",
       "c1"
     ],
     [
-      "Every week",
+      "Weekly",
       "soak",
       "2 hours · 3 engines · 3 brokers",
       "c2"
