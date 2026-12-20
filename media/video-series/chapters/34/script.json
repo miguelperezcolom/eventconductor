@@ -1,0 +1,317 @@
+{
+ "chapter": 34,
+ "badge": "17",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "process-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "reference/step-types/#process",
+ "code": "examples/video-series",
+ "title": {
+  "en": "PROCESS: a process inside a process",
+  "es": "PROCESS: un proceso dentro de otro"
+ },
+ "hook": {
+  "en": "A group of guests reaches reception. Every room goes through the same check-in, and the group is done when every room is.",
+  "es": "Un grupo de huéspedes llega a recepción. Cada habitación pasa por el mismo check-in, y el grupo termina cuando terminan todas."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 17: the PROCESS step. In the VS Code graph editor's palette (Composition) and its panel; in the YAML, a named child workflow, the variables it gets (input) and the ones it gives back (outputVariables), and a forEach that starts one child per room; real runs on the series app (examples/video-series, group-checkin.ec.yaml and room-checkin.ec.yaml): three children side by side, each with its own status and variables, their keys collected in room order; what does not cross between parent and child; and a room that fails, with the sibling's check-in undone and the step failing with the child's outcome.",
+  "es": "EventConductor a fondo, 17: el paso PROCESS. En la paleta del editor del grafo de VS Code (Composition) y su panel; en el YAML, un workflow hijo con nombre, las variables que recibe (input) y las que devuelve (outputVariables), y un forEach que arranca un hijo por habitación; ejecuciones reales en la app de la serie (examples/video-series, group-checkin.ec.yaml y room-checkin.ec.yaml): tres hijos a la vez, cada uno con su estado y sus variables, y sus llaves recogidas en el orden de las habitaciones; lo que no cruza entre padre e hijo; y una habitación que falla, con el check-in de la otra deshecho y el paso fallando con el resultado del hijo."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "What goes in, what comes out",
+   "es": "Qué entra, qué sale"
+  },
+  {
+   "at": "group",
+   "en": "Three rooms, three children",
+   "es": "Tres habitaciones, tres hijos"
+  },
+  {
+   "at": "fail",
+   "en": "A room that fails",
+   "es": "Una habitación que falla"
+  },
+  {
+   "at": "kin",
+   "en": "When to use one",
+   "es": "Cuándo usarlo"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A group reaches reception: three rooms, and the same check-in for each one.",
+     "Write that check-in once, as a workflow of its own, and let another workflow run it. That is the PROCESS step."
+    ],
+    "es": [
+     "Un grupo llega a recepción: tres habitaciones, y el mismo check-in para cada una.",
+     "Escribe ese check-in una vez, como un workflow propio, y deja que otro workflow lo ejecute. Eso es el paso PROCESS."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "PROCESS is in the palette's Composition section.",
+     "One step stands for the whole check-in of a room. The group's workflow stays short.",
+     "The panel names the child workflow, and the variables that come back from it."
+    ],
+    "es": [
+     "PROCESS está en la sección Composition de la paleta.",
+     "Un solo paso representa todo el check-in de una habitación. El workflow del grupo sigue siendo corto.",
+     "El panel nombra el workflow hijo, y las variables que vuelven de él."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/group-checkin.ec.yaml",
+    "from": "- id: check-in-rooms$",
+    "to": "outputElement: keyId"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "childWorkflowDefinitionId:"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "input:",
+       "number: ",
+       "guest: "
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "outputVariables:"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "forEach:",
+       "items: rooms",
+       "output: keys"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The child is a definition like any other, named by its id. It has its own version and its own history.",
+     "Input is what the child gets: here, a room number and a guest. Leave it out, and the child gets every variable of its parent.",
+     "Output variables are what comes back. Leave them out, and nothing does: this is the one people miss.",
+     "And a for each starts one child per room, at the same time, and collects their keys in room order."
+    ],
+    "es": [
+     "El hijo es una definición como cualquier otra, nombrada por su id. Tiene su propia versión y su propio historial.",
+     "Input es lo que recibe el hijo: aquí, un número de habitación y un huésped. Sin él, el hijo recibe todas las variables de su padre.",
+     "Output variables es lo que vuelve. Sin ellas, no vuelve nada: es lo que más se olvida.",
+     "Y un for each arranca un hijo por habitación, a la vez, y recoge sus llaves en el orden de las habitaciones."
+    ]
+   }
+  },
+  {
+   "id": "group",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "group-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "group-children",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "group-vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Three rooms arrive. The group's process carries a card token, too.",
+     "And here are the three children. Each one is a real process, with its own status and its own variables. The card token is in none of them.",
+     "The group gets back the three keys, in order. The children's registrations stayed with the children."
+    ],
+    "es": [
+     "Llegan tres habitaciones. El proceso del grupo lleva también un token de tarjeta.",
+     "Y aquí están los tres hijos. Cada uno es un proceso de verdad, con su estado y sus variables. El token de la tarjeta no está en ninguno.",
+     "El grupo recibe las tres llaves, en orden. Los registros de los hijos se quedaron en los hijos."
+    ]
+   }
+  },
+  {
+   "id": "fail",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "fail-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "fail-logs",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "fail-children",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Now one of the rooms does not exist.",
+     "Its child ends in error, so the step fails: by default, the first room that fails stops the rest.",
+     "And the room next to it, which was already under way, is rolled back, not left half done. If one bad room should not stop the others, say on iteration failure, continue."
+    ],
+    "es": [
+     "Ahora una de las habitaciones no existe.",
+     "Su hijo termina en error, así que el paso falla: por defecto, la primera habitación que falla detiene a las demás.",
+     "Y la habitación de al lado, que ya estaba en marcha, se deshace, no se queda a medias. Si una habitación mala no debe parar a las otras, di on iteration failure, continue."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": {
+    "head": "kin.head",
+    "items": "kin.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "Use a named child when several workflows share it, or when it has an owner of its own.",
+     "Write the steps in line, inside the PROCESS, when only this workflow needs them.",
+     "And when it is a handful of steps that run once, you need neither: just write the steps."
+    ],
+    "es": [
+     "Usa un hijo con nombre cuando lo comparten varios workflows, o cuando tiene su propio dueño.",
+     "Escribe los pasos en línea, dentro del PROCESS, cuando solo los necesita este workflow.",
+     "Y cuando son unos pocos pasos que se ejecutan una vez, no necesitas nada de esto: escribe los pasos y ya está."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Small workflows, put together. The PROCESS reference is linked below."
+    ],
+    "es": [
+     "Workflows pequeños, combinados. La referencia de PROCESS está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the reception's workers are local stand-ins",
+  "es": "los workers de recepción son sustitutos locales"
+ }
+}

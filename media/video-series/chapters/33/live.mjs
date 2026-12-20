@@ -10,11 +10,16 @@ const hideSidebar = async (vs) => {
   for (let i = 0; i < 3 && await vs.page.locator('.part.sidebar').first().isVisible().catch(() => false); i++) { await vs.page.keyboard.press('Meta+B'); await sleep(1200); }
   await sleep(1000);
 };
-/** A 16:9 frame inside the properties panel, from the Name field down to `last`: no graph, no cut field. */
+/** A 16:9 frame that fits inside the (widest) properties panel and ends under `last`, starting at a whole field: no
+ *  graph beside it, no cut field. */
 const panelRect = async (s, vs, last) => {
-  const name = await s.box(ed(vs).locator('.field').nth(1)), end = await s.box(last);
-  const y = name.y - 14, h = end.y + end.height + 14 - y;
-  return { x: name.x - 14, y, width: h * 16 / 9, height: h };
+  const fields = ed(vs).locator('.field'), end = await s.box(last), bottom = end.y + end.height + 14;
+  const x = end.x - 14, width = s.vw - x - 4, height = width * 9 / 16;
+  for (let i = 0; i < await fields.count(); i++) {
+    const f = await s.box(fields.nth(i)).catch(() => null);
+    if (f && f.y - 10 >= bottom - height) return { x, y: f.y - 10, width, height };
+  }
+  return { x, y: bottom - height, width, height };
 };
 const STEPS = `jq -r '"\\(.stepId)\\t\\(.status)"' | column -t`;
 const LENA = `'{"restaurant": "terrace", "time": "21:00", "guests": 2}'`;
@@ -32,21 +37,26 @@ export async function run(c) {
     const pw = Math.min(first.x - 24, flow.x + flow.width + 260);
     await s.camera({ x: 0, y: flow.y - 8, width: pw, height: pw * 9 / 16 }, { zmax: 3.2, dur: 0.9, pad: 0 });
     await s.untilCue(1, -0.5);
-    await s.camera(ed(vs).locator('g.node'), { zmax: 1.6, dur: 1.0 });
+    await s.camera('full', { dur: 0.8 });   // the whole editor: both answers, no palette word cut
     await s.untilCue(2, -1.2);
     s.cursor = true;
     await s.click(vnode(vs, 'Confirm the table'), { dur: 0.7 });
     await s.settleFrames(10);
+    // Wider panel: the frame below is the panel alone, with no label of the graph cut at its edge.
+    const grip = await s.box(ed(vs).locator('.prop-resizer').first());
+    await s.moveTo({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, 0.4);
+    await s.drag({ x: grip.x - 380, y: grip.y + grip.height / 2 }, { dur: 0.6 });
+    await s.settleFrames(6);
     s.cursor = false;
     await s.moveTo({ x: 60, y: s.vh - 60 }, 0.3);
     const expr = ed(vs).locator(`.field:has(input[placeholder="{'id': bookingId}"])`).first();
-    await s.camera(await panelRect(s, vs, expr), { zmax: 1.9, dur: 0.9, pad: 0 });
+    await s.camera(await panelRect(s, vs, expr), { zmax: 2.4, dur: 0.9, pad: 0 });
   });
 
   c.term('yes-ask', `scripts/ask.sh restaurant-table TABLE-1 ${LENA}`, SA);
-  c.term('yes-steps', `scripts/steps.sh TABLE-1 | grep -E 'confirm-table|tell-kitchen' | ${STEPS}`, SA);
+  c.term('yes-steps', `scripts/steps.sh TABLE-1 | grep -E 'confirm|kitchen' | ${STEPS}`, SA);
   await c.waitFor(async () => (await c.processByKey('TABLE-1'))?.status === 'COMPLETED', 'TABLE-1 completed');
-  c.term('yes-later', `scripts/steps.sh TABLE-1 | grep -E 'tell-kitchen|done' | ${STEPS}`, SA);
+  c.term('yes-later', `scripts/steps.sh TABLE-1 | grep -E 'kitchen|done' | ${STEPS}`, SA);
 
   c.term('no-ask', `scripts/ask.sh restaurant-table TABLE-2 ${MARCO}`, SA);
   c.term('fail-ask', `scripts/ask.sh restaurant-table TABLE-3 ${INES}`, SA);

@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor a fondo · 17",
+  "title": "PROCESS: **un proceso dentro de otro**",
+  "sub": "paleta · workflow hijo · input · outputVariables · forEach",
+  "yaml.n1": "una **definición por id**: su versión, su historial",
+  "yaml.n2": "`input`: entran **solo estas** · sin él, **todas**",
+  "yaml.n3": "`outputVariables`: salen solo estas · sin ellas, **nada**",
+  "yaml.n4": "`forEach`: **un hijo por elemento** · resultados en orden",
+  "kin.head": "¿De qué tipo?",
+  "kin.items": [
+    [
+      "Con nombre",
+      "por id",
+      "lo **comparten** varios workflows, o tiene su propio **dueño**",
+      "c0"
+    ],
+    [
+      "En línea",
+      "steps:",
+      "solo lo necesita **este workflow** · se versiona con él",
+      "c1"
+    ],
+    [
+      "Ninguno",
+      "",
+      "unos pocos pasos que se ejecutan **una vez**: escríbelos y ya está",
+      "c2"
+    ]
+  ],
+  "close.line": "Workflows pequeños, **combinados.**",
+  "close.next": "Próximos a fondo · LLM_CALL y AGENT, DYNAMIC",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Referencia · Tipos de paso · PROCESS",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**PROCESS**",
+  "thumb.sub": "Un proceso dentro de otro"
+}

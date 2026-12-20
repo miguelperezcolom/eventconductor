@@ -1,0 +1,75 @@
+# Deep dive 18 — LLM_CALL and AGENT. A guest writes a special request in their own words. One question to a model
+# sorts it (LLM_CALL: one prompt, an answer held to a schema); only a request the staff must act on goes to an agent
+# (AGENT: published in the catalogue, with tools of its own), and what it prepares goes to people, who decide.
+# The model and the agent are LOCAL STAND-INS (fakes/FakeLanguageModel, agents/DemoAgentRuntime): rules, no key.
+id: guest-request
+name: Guest request
+steps:
+  - id: start
+    type: START
+    name: Request received
+
+  - id: sort-request
+    type: LLM_CALL
+    name: Sort the request
+    preconditionStepId: start
+    timeout: PT60S
+    retries: 2
+    llm:
+      connection: assistant                   # the model and its key: configuration
+      system: "You sort hotel guests' requests for the front desk."
+      prompt: "${guest} wrote: ${request}"
+      responseSchema:                         # no fit: refused, and asked again
+        type: object
+        required: [category, needsStaff]
+        properties:
+          category: { type: string, enum: [accessibility, family, arrival, other] }
+          needsStaff: { type: boolean }
+      output:
+        category: json.category
+        needsStaff: json.needsStaff
+      usageVariable: tokens
+
+  - id: staff-needed
+    type: CHOICE
+    name: Staff needed?
+    preconditionStepId: sort-request
+
+  - id: prepare
+    type: AGENT
+    name: Prepare it
+    preconditions:
+      - stepId: staff-needed
+        expression: "needsStaff == 'true'"
+    timeout: PT5M
+    retries: 0                                # an agent's failure is final
+    agent:
+      ref: front-desk-assistant               # published in the catalogue
+      taskPrompt: "Prepare what the front desk needs for this request."
+      input:                                  # only this reaches the agent
+        guest: "${guest}"
+        room: "${room}"
+        request: "${request}"
+      outputVariable: preparation
+
+  - id: brief-front-desk
+    type: ACTION
+    name: Brief the desk
+    preconditionStepId: prepare
+
+  - id: file-request
+    type: ACTION
+    name: File it
+    preconditions:
+      - stepId: staff-needed                  # the default branch
+
+  - id: handled
+    type: JOIN
+    name: Handled
+    joinType: XOR
+    preconditionStepIds: [brief-front-desk, file-request]
+
+  - id: done
+    type: END
+    name: Done
+    preconditionStepId: handled

@@ -1,0 +1,398 @@
+{
+ "chapter": 35,
+ "badge": "18",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "llm-call-and-agent",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/llm-calls/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "LLM_CALL and AGENT: AI inside a process",
+  "es": "LLM_CALL y AGENT: IA dentro de un proceso"
+ },
+ "hook": {
+  "en": "A guest writes a request in their own words. A model sorts it, an agent prepares it only when it is needed, and people decide.",
+  "es": "Un huésped escribe una petición con sus palabras. Un modelo la clasifica, un agente la prepara solo cuando hace falta, y deciden las personas."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 18: the LLM_CALL and AGENT steps. In the VS Code graph editor's palette (People & AI); in the YAML, a prompt, a response schema the answer must fit, the variables taken from it and the tokens spent, then an agent named by its published reference, its task and its explicit input; real runs on the series app (examples/video-series, guest-request.ec.yaml): a request sorted and prepared, an answer that does not fit the schema refused and asked again, and a request that never reaches the agent. The model and the agent in the recording are local stand-ins that follow rules, so nothing leaves the laptop.",
+  "es": "EventConductor a fondo, 18: los pasos LLM_CALL y AGENT. En la paleta del editor del grafo de VS Code (People & AI); en el YAML, un prompt, un esquema en el que debe encajar la respuesta, las variables que se sacan de ella y los tokens gastados, y después un agente nombrado por su referencia publicada, su tarea y su entrada explícita; ejecuciones reales en la app de la serie (examples/video-series, guest-request.ec.yaml): una petición clasificada y preparada, una respuesta que no encaja en el esquema, rechazada y vuelta a pedir, y una petición que nunca llega al agente. El modelo y el agente de la grabación son sustitutos locales que siguen reglas, así que nada sale del portátil."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "llm",
+   "en": "One question to a model",
+   "es": "Una pregunta a un modelo"
+  },
+  {
+   "at": "agent",
+   "en": "A task for an agent",
+   "es": "Una tarea para un agente"
+  },
+  {
+   "at": "run",
+   "en": "A request, sorted and prepared",
+   "es": "Una petición, clasificada y preparada"
+  },
+  {
+   "at": "retry",
+   "en": "An answer that does not fit",
+   "es": "Una respuesta que no encaja"
+  },
+  {
+   "at": "kin",
+   "en": "Which one",
+   "es": "Cuál de los dos"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A guest writes: I use a wheelchair, is the bathroom step-free? No form has a field for that.",
+     "Two steps read text like this. LLM_CALL asks a model one question. AGENT gives an agent a job."
+    ],
+    "es": [
+     "Un huésped escribe: uso silla de ruedas, ¿el baño tiene escalón? Ningún formulario tiene un campo para eso.",
+     "Dos pasos leen textos así. LLM_CALL hace una pregunta a un modelo. AGENT le da un trabajo a un agente."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Both are in the palette's People and AI section.",
+     "Here a model sorts the request first. Only a request that needs the staff goes on to the agent.",
+     "And what the agent prepares ends with the front desk: people act on it, not the agent."
+    ],
+    "es": [
+     "Los dos están en la sección People and AI de la paleta.",
+     "Aquí un modelo clasifica primero la petición. Solo la que necesita al personal sigue hasta el agente.",
+     "Y lo que prepara el agente acaba en recepción: actúan las personas, no el agente."
+    ]
+   }
+  },
+  {
+   "id": "llm",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/guest-request.ec.yaml",
+    "from": "- id: sort-request$",
+    "to": "usageVariable: tokens"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "connection: assistant"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "prompt:"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "responseSchema:",
+       "required:",
+       "category: \\{",
+       "needsStaff: \\{"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "category: json",
+       "needsStaff: json",
+       "usageVariable:"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "llm.n1"
+     },
+     {
+      "at": "c1",
+      "key": "llm.n2"
+     },
+     {
+      "at": "c2",
+      "key": "llm.n3"
+     },
+     {
+      "at": "c3",
+      "key": "llm.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The connection is a name. The provider, the model and the key live in the application's configuration, never in the workflow.",
+     "The prompt is a template over the process's variables.",
+     "The response schema says what an answer looks like. One that does not fit is refused, and the step's retries ask again.",
+     "From the answer, two variables, ready for a guard. And the tokens it cost."
+    ],
+    "es": [
+     "La conexión es un nombre. El proveedor, el modelo y la clave están en la configuración de la aplicación, nunca en el workflow.",
+     "El prompt es una plantilla sobre las variables del proceso.",
+     "El esquema de respuesta dice cómo es una respuesta. Si no encaja, se rechaza, y los reintentos del paso vuelven a preguntar.",
+     "De la respuesta salen dos variables, listas para una condición. Y los tokens que ha costado."
+    ]
+   }
+  },
+  {
+   "id": "agent",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/guest-request.ec.yaml",
+    "from": "- id: prepare$",
+    "to": "outputVariable: preparation"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1300,
+     "h": 960
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "ref: "
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "taskPrompt:",
+       "input:",
+       "guest: ",
+       "room: ",
+       "request: "
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "retries: 0"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "agent.n1"
+     },
+     {
+      "at": "c1",
+      "key": "agent.n2"
+     },
+     {
+      "at": "c2",
+      "key": "agent.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "An agent is published in a catalogue, with its instructions, its model, its tools and the shape of its result. The step only names it.",
+     "You give it a task, and its input. Only this input reaches it, not the whole process.",
+     "Retries are zero. An agent may already have done something, so the engine never runs it twice on its own."
+    ],
+    "es": [
+     "Un agente se publica en un catálogo, con sus instrucciones, su modelo, sus herramientas y la forma de su resultado. El paso solo lo nombra.",
+     "Le das una tarea y su entrada. Solo le llega esa entrada, no todo el proceso.",
+     "Los reintentos son cero. Un agente puede haber hecho ya algo, así que el motor nunca lo ejecuta dos veces por su cuenta."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "run-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "run-sorted",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "run-prepared",
+      "at": "c2",
+      "prompt": "$"
+     },
+     {
+      "id": "run-late",
+      "at": "c3",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Nora's request. The model and the agent here are local stand-ins, so nothing leaves this laptop.",
+     "The free text became a category, and a yes: the staff must act. With the tokens next to it.",
+     "So the agent ran, and left a list for the front desk: a room to change, and something to check.",
+     "Omar only says he will be late. The request is filed, and the agent is never called."
+    ],
+    "es": [
+     "La petición de Nora. El modelo y el agente son aquí sustitutos locales, así que nada sale de este portátil.",
+     "El texto libre se convirtió en una categoría, y en un sí: el personal tiene que actuar. Con los tokens al lado.",
+     "Así que el agente se ejecutó, y dejó una lista para recepción: una habitación que cambiar, y algo que revisar.",
+     "Omar solo dice que llegará tarde. La petición se archiva, y al agente no se le llama nunca."
+    ]
+   }
+  },
+  {
+   "id": "retry",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "retry-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "retry-logs",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "retry-vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "One more, and this time the model answers badly.",
+     "It made up a category, and said maybe. The schema refused it, the log says why, and the step was scheduled again.",
+     "The second answer fits. No later step ever saw the first one."
+    ],
+    "es": [
+     "Una más, y esta vez el modelo responde mal.",
+     "Se inventó una categoría, y dijo quizá. El esquema la rechazó, el log dice por qué, y el paso se volvió a programar.",
+     "La segunda respuesta encaja. Ningún paso posterior llegó a ver la primera."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": {
+    "head": "kin.head",
+    "items": "kin.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "One question, one answer: sort, extract, summarize, draft. That is LLM_CALL.",
+     "A job that takes several steps, with tools to look things up. That is AGENT.",
+     "And if a rule can decide it, use neither. A rule is cheaper, and it always says the same."
+    ],
+    "es": [
+     "Una pregunta, una respuesta: clasificar, extraer, resumir, redactar. Eso es LLM_CALL.",
+     "Un trabajo de varios pasos, con herramientas para consultar cosas. Eso es AGENT.",
+     "Y si puede decidirlo una regla, no uses ninguno. Una regla es más barata, y siempre dice lo mismo."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "The model reads, the process decides. The guide is linked below."
+    ],
+    "es": [
+     "El modelo lee, el proceso decide. La guía está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the language model and the agent are local stand-ins that follow rules",
+  "es": "el modelo de lenguaje y el agente son sustitutos locales que siguen reglas"
+ }
+}
