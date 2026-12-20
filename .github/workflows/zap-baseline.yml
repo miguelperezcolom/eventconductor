@@ -43,7 +43,7 @@ jobs:
           cache: maven
 
       - name: Build the modules the app uses
-        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
 
       - name: Start the series app
         working-directory: examples/video-series

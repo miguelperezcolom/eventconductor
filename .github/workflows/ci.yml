@@ -204,7 +204,7 @@ jobs:
           cache: maven
 
       - name: Build the modules the app uses (unit tests already run in the build job)
-        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
 
       - name: Test and verify the app
         working-directory: examples/video-series
