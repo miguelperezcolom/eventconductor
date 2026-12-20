@@ -334,3 +334,6 @@ Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlis
 | 27 TIMER | https://youtu.be/vXOIBCqW-9Y |
 | 28 WAIT_FOR_MESSAGE | https://youtu.be/43b1ktNTIF8 |
 | 29 TRANSFORM | https://youtu.be/yfM10E916E4 |
+| 30 RULE | https://youtu.be/y2pPNqhBfaY |
+| 31 HTTP_CALL | https://youtu.be/pLSz4Hd6sS0 |
+| 32 PUBLISH_EVENT, SEND_MESSAGE | https://youtu.be/k-fpw_5kLcs |

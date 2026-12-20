@@ -68,6 +68,11 @@ spring:
 
 ## The RULE workflow step
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/y2pPNqhBfaY" title="EventConductor deep dive · RULE: business rules out of code" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 13 (2:32) · English, with English and Spanish subtitles</p>
+</div>
+
 Workflow definitions can evaluate a rule as a step, mirroring how `USER_TASK` uses `formId`:
 
 ```yaml
