@@ -87,15 +87,23 @@ public class MongoProcessRepository implements ProcessRepository {
         var events = process.popEvents();
         var sensitive = protection.policies().of(process);
         var document = write(process, sensitive);
+        var staged = outbox.stage(events, sensitive);
         identities.saving(process.id(), process, document);
-        mongo.save(document, COLLECTION);
+        try {
+            outbox.write(COLLECTION, document, staged);
+        } catch (RuntimeException e) {
+            // Not written, or not known to be: the instance in hand may carry changes the database does not have,
+            // and must not be handed out as if it were stored. The next read takes what the database holds.
+            identities.forget(List.of(process.id()));
+            throw e;
+        }
         if (saves.incrementAndGet() % 1000 == 0) {
             identities.sweep();
         }
         if (process.hasReplied()) {
             replySignal.ifAvailable(signal -> signal.replyRecorded(process.id()));
         }
-        outbox.raise(events, sensitive);
+        outbox.release(COLLECTION, process.id(), staged, events);
         return process.id();
     }
 

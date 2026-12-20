@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Redelivers what {@link MongoOutbox} recorded and nobody delivered: rows whose inline delivery died with
- * its JVM, or failed retryably. Every node runs one; a row is claimed atomically (findAndModify) for a lease,
+ * its JVM, or failed retryably, and events a save staged on its document but could not move to the outbox. Every node runs one; a row is claimed atomically (findAndModify) for a lease,
  * so two nodes never deliver it at once, and a node that dies mid-delivery leaves it to the next lease.
  */
 @Service
@@ -53,8 +53,12 @@ public class MongoOutboxRelay {
         executor.shutdownNow();
     }
 
-    /** One pass: delivers up to a batch of abandoned rows; how many were delivered. */
+    /**
+     * One pass: moves the events documents still stage (see {@link MongoOutbox#STAGED}) to the outbox, then delivers
+     * up to a batch of abandoned rows; how many were delivered.
+     */
     public int runOnce() {
+        outbox.rescueStaged(batchSize);
         int delivered = 0;
         for (int i = 0; i < batchSize; i++) {
             var row = outbox.claimNext(claimLeaseMs);

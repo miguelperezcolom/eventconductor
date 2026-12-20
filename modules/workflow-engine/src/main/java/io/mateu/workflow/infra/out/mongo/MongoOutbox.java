@@ -68,6 +68,109 @@ public class MongoOutbox {
         this.protection = protection;
     }
 
+    /**
+     * The field of a process or step document where its save leaves the events it raised, in the same
+     * single-document write as the state they announce. Mongo here is no replica set, so there is no transaction
+     * around a save and its outbox rows: a database that went away between the two left the state written and its
+     * events lost — a step stored as failed whose failure nobody ever handled. Staged, they survive; {@link #release}
+     * moves them to {@code ec_outbox} at once, and {@link #rescueStaged} later when that move did not happen.
+     */
+    static final String STAGED = "outboxStaged";
+
+    /** The collections whose documents stage events. */
+    static final List<String> STAGING_COLLECTIONS = List.of(MongoProcessRepository.COLLECTION,
+            MongoStepExecutionRepository.COLLECTION);
+
+    /** The rows for {@code events}, to stage on the saved document. */
+    List<Document> stage(List<DomainEvent> events, io.mateu.workflow.crypto.SensitiveNames sensitive) {
+        var rows = new java.util.ArrayList<Document>(events.size());
+        for (var event : events) {
+            rows.add(new Document("_id", UUID.randomUUID().toString())
+                    .append("type", event.getClass().getName())
+                    .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive))
+                    .append("createdAt", MongoDocuments.bson(EngineClock.now())));
+        }
+        return rows;
+    }
+
+    /**
+     * Writes {@code document} over the stored one, as a replace would, adding {@code staged} to the events it still
+     * stages: one single-document write, so the state and its events land together or not at all. Events an earlier
+     * save staged and could not move yet are kept, which a plain replace would have wiped.
+     */
+    void write(String collection, Document document, List<Document> staged) {
+        Object stagedValue = staged.isEmpty()
+                ? "$" + STAGED // whatever is there; absent stays absent
+                : new Document("$concatArrays", List.of(new Document("$ifNull", List.of("$" + STAGED, List.of())),
+                        new Document("$literal", staged)));
+        var replacement = new Document("$mergeObjects", List.of(new Document("$literal", document),
+                new Document(STAGED, stagedValue)));
+        mongo.execute(collection, documents -> documents.updateOne(new Document("_id", document.get("_id")),
+                List.of(new Document("$replaceWith", replacement)),
+                new com.mongodb.client.model.UpdateOptions().upsert(true)));
+    }
+
+    /**
+     * Moves what {@link #write} staged on document {@code ownerId} to {@code ec_outbox}, then delivers {@code events}
+     * on this thread as {@link #raise} does. A failure leaves the events staged, for {@link #rescueStaged}.
+     */
+    void release(String collection, String ownerId, List<Document> staged, List<DomainEvent> events) {
+        if (staged.isEmpty()) {
+            return;
+        }
+        var now = EngineClock.now();
+        for (var row : staged) {
+            insertRow(row, now.plusNanos(inlineGraceMs * 1_000_000));
+        }
+        unstage(collection, ownerId, staged);
+        for (int i = 0; i < staged.size(); i++) {
+            var id = staged.get(i).getString("_id");
+            DeferredEvents.raise(events.get(i), e -> deliver(id, e));
+        }
+    }
+
+    /**
+     * Moves to {@code ec_outbox} the events that documents have been staging longer than the inline grace — a save
+     * whose move failed (the database went away right after the write) or whose JVM died — for the relay to deliver.
+     * How many were moved.
+     */
+    int rescueStaged(int limit) {
+        int moved = 0;
+        var cutoff = MongoDocuments.bson(EngineClock.now().minusNanos(inlineGraceMs * 1_000_000));
+        for (var collection : STAGING_COLLECTIONS) {
+            var query = Query.query(Criteria.where(STAGED + ".createdAt").lte(cutoff)).limit(limit);
+            query.fields().include("_id").include(STAGED);
+            for (var owner : mongo.find(query, Document.class, collection)) {
+                var rows = owner.getList(STAGED, Document.class);
+                for (var row : rows) {
+                    insertRow(row, EngineClock.now());
+                }
+                unstage(collection, owner.getString("_id"), rows);
+                moved += rows.size();
+            }
+        }
+        return moved;
+    }
+
+    private void insertRow(Document staged, java.time.LocalDateTime claimUntil) {
+        try {
+            mongo.insert(new Document("_id", staged.getString("_id"))
+                    .append("type", staged.getString("type"))
+                    .append("payload", staged.getString("payload"))
+                    .append("status", PENDING)
+                    .append("createdAt", staged.get("createdAt"))
+                    .append("claimUntil", MongoDocuments.bson(claimUntil)), COLLECTION);
+        } catch (org.springframework.dao.DuplicateKeyException alreadyMoved) {
+            // An earlier move inserted it and could not unstage it: it is in the outbox already.
+        }
+    }
+
+    private void unstage(String collection, String ownerId, List<Document> rows) {
+        var ids = rows.stream().map(row -> row.getString("_id")).toList();
+        mongo.execute(collection, documents -> documents.updateOne(new Document("_id", ownerId),
+                new Document("$pull", new Document(STAGED, new Document("_id", new Document("$in", ids))))));
+    }
+
     /** Records {@code events}, then delivers them on this thread (after the enclosing batch, if one is open). */
     public void raise(List<DomainEvent> events, io.mateu.workflow.crypto.SensitiveNames sensitive) {
         for (var event : events) {

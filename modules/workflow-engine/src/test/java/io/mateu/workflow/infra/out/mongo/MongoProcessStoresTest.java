@@ -153,6 +153,119 @@ class MongoProcessStoresTest {
         assertThat(outbox.pending()).isZero();
     }
 
+    /**
+     * The same database as {@link #mongo}, through a template that fails, while {@code down}, every write of a
+     * step execution, or every insert into the outbox: the database going away between a save and its events.
+     */
+    private MongoTemplate failing(java.util.concurrent.atomic.AtomicBoolean down, String collection) {
+        var unreachable = new org.springframework.dao.DataAccessResourceFailureException("database unreachable");
+        return new MongoTemplate(mongo.getMongoDatabaseFactory()) {
+            @Override
+            public <T> T insert(T objectToSave, String collectionName) {
+                if (down.get() && collection.equals(collectionName)) {
+                    throw unreachable;
+                }
+                return super.insert(objectToSave, collectionName);
+            }
+
+            @Override
+            public <T> T save(T objectToSave, String collectionName) {
+                if (down.get() && collection.equals(collectionName)) {
+                    throw unreachable;
+                }
+                return super.save(objectToSave, collectionName);
+            }
+
+            @Override
+            public <T> T execute(String collectionName,
+                                 org.springframework.data.mongodb.core.CollectionCallback<T> callback) {
+                if (down.get() && collection.equals(collectionName)) {
+                    throw unreachable;
+                }
+                return super.execute(collectionName, callback);
+            }
+        };
+    }
+
+    @Test
+    void aStepStoredWhileItsEventCouldNotBeWrittenStillHasItDelivered() {
+        // The 2.53.1 nightly chaos run (embedded-mongo, seed 51281): a retried step's last failure was stored as
+        // ERROR, the database became unreachable before its StepExecutionStatusChanged reached the outbox, and the
+        // worker's resend found the step already failed and was dropped. Nobody ever handled the failure: its step
+        // group never recovered and the process stayed RUNNING.
+        var down = new java.util.concurrent.atomic.AtomicBoolean();
+        var flaky = failing(down, MongoOutbox.COLLECTION);
+        var flakyOutbox = new MongoOutbox(flaky);
+        flakyOutbox.processDomainEventUseCase = handler;
+        var flakySteps = new MongoStepExecutionRepository(flaky, flakyOutbox);
+        var step = StepExecution.builder().id("s1").processId("p1").stepId("confirm").order(1)
+                .status(StepExecutionStatus.RUNNING).build();
+        flakySteps.save(step);
+        handled.clear();
+
+        step.updateStatus(StepExecutionStatus.ERROR, false);
+        down.set(true);
+        assertThatThrownBy(() -> flakySteps.save(step))
+                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        down.set(false);
+        assertThat(handled).isEmpty();
+        assertThat(mongo.findById("s1", org.bson.Document.class, MongoStepExecutionRepository.COLLECTION)
+                .getString("status")).isEqualTo("ERROR");
+
+        var relay = new MongoOutboxRelay(flakyOutbox);
+        assertThat(relay.runOnce()).isZero(); // within the grace an inline save may still be moving it
+        flakyOutbox.inlineGraceMs = 0;
+        assertThat(relay.runOnce()).isEqualTo(1);
+        assertThat(handled).containsExactly("StepExecutionStatusChanged");
+        assertThat(relay.runOnce()).isZero();
+        assertThat(flakyOutbox.pending()).isZero();
+    }
+
+    @Test
+    void aLaterSaveKeepsTheEventsAnEarlierOneCouldNotMove() {
+        var down = new java.util.concurrent.atomic.AtomicBoolean();
+        var flaky = failing(down, MongoOutbox.COLLECTION);
+        var flakyOutbox = new MongoOutbox(flaky);
+        flakyOutbox.processDomainEventUseCase = handler;
+        var flakySteps = new MongoStepExecutionRepository(flaky, flakyOutbox);
+        var step = StepExecution.builder().id("s1").processId("p1").stepId("confirm").order(1)
+                .status(StepExecutionStatus.RUNNING).build();
+        flakySteps.save(step);
+        handled.clear();
+
+        step.updateStatus(StepExecutionStatus.ERROR, false);
+        down.set(true);
+        assertThatThrownBy(() -> flakySteps.save(step));
+        down.set(false);
+        flakySteps.save(step); // its events went with the failed save: this one raises none, and writes the document over
+
+        flakyOutbox.inlineGraceMs = 0;
+        assertThat(new MongoOutboxRelay(flakyOutbox).runOnce()).isEqualTo(1);
+        assertThat(handled).containsExactly("StepExecutionStatusChanged");
+    }
+
+    @Test
+    void aStepWhoseSaveFailedIsReadAsTheDatabaseHasIt() {
+        // Served from memory, the unsaved change looked stored: the resent report found the step already failed
+        // in this JVM while the database still had it running, and was dropped.
+        var down = new java.util.concurrent.atomic.AtomicBoolean();
+        var flaky = failing(down, MongoStepExecutionRepository.COLLECTION);
+        var flakyOutbox = new MongoOutbox(flaky);
+        flakyOutbox.processDomainEventUseCase = handler;
+        var flakySteps = new MongoStepExecutionRepository(flaky, flakyOutbox);
+        var step = StepExecution.builder().id("s1").processId("p1").stepId("confirm").order(1)
+                .status(StepExecutionStatus.RUNNING).build();
+        flakySteps.save(step);
+        assertThat(flakySteps.findById("s1")).containsSame(step);
+
+        step.updateStatus(StepExecutionStatus.ERROR, false);
+        down.set(true);
+        assertThatThrownBy(() -> flakySteps.save(step));
+        down.set(false);
+
+        assertThat(flakySteps.findById("s1").orElseThrow().getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+    }
+
     @Test
     void anEventThatCanNeverBeHandledIsParked() {
         failWith = new IllegalArgumentException("never");

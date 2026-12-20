@@ -734,9 +734,10 @@ end-to-end suite on MongoDB in CI — and makes it durable and shareable by seve
 - **Every store is a collection** (`ec_process`, `ec_step_execution`, `ec_log_message`, `ec_outbox`, …): one
   document per value, the value as JSON plus the fields its queries filter on. Sensitive variables are sealed
   as in JPA mode (`workflow.encryption.*`).
-- **Events survive a crash.** Every domain event a save raises is written to `ec_outbox` before it is handled
-  and deleted once handled. One whose handling never finished (the JVM died, or it failed retryably) is
-  delivered again by the relay of any node after `workflow.mongo.outbox.inline-grace-ms` (default `60000`),
+- **Events survive a crash.** Every domain event a save raises is written in the same document as the state it
+  announces (one atomic write, no transaction needed), then moved to `ec_outbox` before it is handled, and
+  deleted once handled. If the database goes away between the save and the move, the relay moves it later.
+  One whose handling never finished (the JVM died, or it failed retryably) is delivered again by the relay of any node after `workflow.mongo.outbox.inline-grace-ms` (default `60000`),
   at least once; one that can never be handled is parked as `Error`.
 - **Uniqueness and coordination** come from MongoDB itself: unique indexes for a business key's holder and for
   idempotency keys; lease documents for the per-process lock, serialization locks, flow-control keys and the
