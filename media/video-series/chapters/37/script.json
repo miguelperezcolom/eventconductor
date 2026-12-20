@@ -290,7 +290,7 @@
       "at": "c1",
       "match": [
        "id: offer-another",
-       "no UNLOCK here"
+       "no UNLOCK:"
       ]
      }
     ],

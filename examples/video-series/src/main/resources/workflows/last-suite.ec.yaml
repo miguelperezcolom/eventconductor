@@ -61,7 +61,7 @@ steps:
     type: ACTION
     name: Offer another
     preconditions:
-      - stepId: any-left           # no UNLOCK here: the process ends, and what it held is released
+      - stepId: any-left           # no UNLOCK: the end releases it
 
   - id: offered
     type: END

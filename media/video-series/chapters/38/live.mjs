@@ -98,7 +98,10 @@ export async function run(c) {
     s.cursor = false;
     await s.cameraNow('full');
     await s.hold(1.2);
-    await s.camera([s.page.getByText('Continued as new').first(), s.page.getByText('Continues run').first(), s.page.getByText('Continued as run').first()], { zmax: 2.2, dur: 0.9, pad: 60 });
+    // wide enough for the second id, whose label is all the locator would measure.
+    const label = await s.box(s.page.getByText('Continued as run').first());
+    const width = label.x * 1.42;
+    await s.camera({ x: 0, y: 0, width, height: width * 9 / 16 }, { zmax: 2.2, dur: 0.9, pad: 0 });
   });
 
   c.term('last-vars', `scripts/variables.sh ACCOUNT-1`, SA);

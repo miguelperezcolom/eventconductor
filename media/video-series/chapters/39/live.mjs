@@ -108,7 +108,7 @@ export async function run(c) {
     await draw(3, 'compensation', 'Hold a therapist', 'Free the therapist');
     await fit();
     s.cursor = false;
-    await s.camera(ed(vs).locator('g.node'), { zmax: 1.6, dur: 0.9, pad: 40 });
+    await s.camera(['Visit asked', 'Free the therapist', 'Confirmed'].map((n) => vnode(vs, n)), { zmax: 1.6, dur: 0.9, pad: 24 });
   });
 
   const later = moment(Date.now() + 2 * 3600000);
