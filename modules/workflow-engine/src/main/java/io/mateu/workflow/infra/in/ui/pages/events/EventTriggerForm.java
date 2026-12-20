@@ -7,10 +7,11 @@ import io.mateu.uidl.annotations.FormLayout;
 import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.Label;
 import io.mateu.uidl.annotations.Lookup;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
 import io.mateu.workflow.application.services.EventTriggerService.TriggerDraft;
 import io.mateu.workflow.application.services.EventTriggerService.TriggerView;
 import io.mateu.workflow.domain.aggregates.Variable;
+import io.mateu.workflow.infra.in.ui.VariableRows;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdLabelSupplier;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdOptionsSupplier;
 import jakarta.validation.constraints.NotNull;
@@ -72,7 +73,8 @@ public class EventTriggerForm {
             + " event's source and id, so a redelivery never starts a second process.")
     String businessKey;
 
-    @MasterDetail(minHeightWhenDetailVisible = "16rem;")
+    @InlineEditing
+    @io.mateu.uidl.annotations.Stereotype(io.mateu.uidl.data.FieldStereotype.grid)
     @Label("Variables")
     @Help("Templates over the event, by name: bookingId = ${data.bookingId}. A value that is JSON (an object"
             + " or a list) is kept as such: {\"id\": \"${data.id}\"}. With none listed, see the switch below.")
@@ -114,9 +116,10 @@ public class EventTriggerForm {
      */
     TriggerDraft draft() {
         LinkedHashMap<String, Object> map;
-        if (variables != null && !variables.isEmpty()) {
+        var listed = VariableRows.listed(variables);
+        if (!listed.isEmpty()) {
             map = new LinkedHashMap<>();
-            for (var v : variables) {
+            for (var v : listed) {
                 map.put(v.name(), template(v.value()));
             }
         } else {

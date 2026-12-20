@@ -76,11 +76,7 @@ public final class OperationForms {
 
     /** Rows of a master-detail list, without the empty ones a form leaves behind. */
     static List<Variable> variables(List<Variable> rows) {
-        var variables = new ArrayList<Variable>();
-        if (rows != null) {
-            rows.stream().filter(v -> v != null && v.name() != null && !v.name().isBlank()).forEach(variables::add);
-        }
-        return variables;
+        return new ArrayList<>(io.mateu.workflow.infra.in.ui.VariableRows.listed(rows));
     }
 
     /** A comma- or whitespace-separated list of names. */

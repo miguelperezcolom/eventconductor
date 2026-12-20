@@ -159,7 +159,8 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         InputLimits.checkIdentifier(form.workflowDefinitionId, "workflowDefinitionId");
         InputLimits.checkIdentifier(form.businessKey, "businessKey");
         io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(form.businessKey);
-        InputLimits.checkNamedValues(form.variables, Variable::name, Variable::value, "this process");
+        var variables = io.mateu.workflow.infra.in.ui.VariableRows.listed(form.variables);
+        InputLimits.checkNamedValues(variables, Variable::name, Variable::value, "this process");
 
         var processId = UUID.randomUUID().toString();
         // A definition the caller may not start (requiredRoles/requiredScopes, another namespace) is refused by
@@ -176,7 +177,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                 processId,
                 form.workflowDefinitionId,
                 form.businessKey,
-                form.variables,
+                variables,
                 null,
                 caller)));
         requireCreated(processId, form.businessKey);
