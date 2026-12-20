@@ -1,0 +1,162 @@
+{
+ "cell": "embedded-postgres",
+ "label": "embedded-postgres-s2312",
+ "seed": 2312,
+ "spec": {
+  "mode": "embedded",
+  "db": "postgres",
+  "nodes": 2
+ },
+ "minutes": 3.0,
+ "rate": 2,
+ "faults": true,
+ "startupSeconds": 19,
+ "loadSeconds": 180,
+ "drainSeconds": 23,
+ "submitted": 360,
+ "acknowledged": 360,
+ "createErrors": {},
+ "perScenario": {
+  "cancel": {
+   "CANCELLED": 8
+  },
+  "child": {
+   "COMPLETED": 19
+  },
+  "choice-standard": {
+   "COMPLETED": 10
+  },
+  "choice-suite": {
+   "COMPLETED": 11
+  },
+  "continue-as-new": {
+   "COMPLETED": 15
+  },
+  "fix-and-retry": {
+   "COMPLETED": 23
+  },
+  "fork": {
+   "COMPLETED": 28
+  },
+  "group-fail": {
+   "COMPLETED": 32
+  },
+  "group-ok": {
+   "COMPLETED": 17
+  },
+  "http": {
+   "COMPLETED": 24
+  },
+  "linear-ok": {
+   "COMPLETED": 25
+  },
+  "linear-retry": {
+   "COMPLETED": 27
+  },
+  "message": {
+   "COMPLETED": 27
+  },
+  "message-timeout": {
+   "ERROR": 6
+  },
+  "saga-comp-failed": {
+   "COMPENSATION_FAILED": 14
+  },
+  "saga-compensate": {
+   "COMPENSATED": 22
+  },
+  "saga-fallback": {
+   "COMPENSATED": 17
+  },
+  "timer": {
+   "COMPLETED": 12
+  },
+  "updates": {
+   "COMPLETED": 13
+  },
+  "usertask": {
+   "COMPLETED": 10
+  }
+ },
+ "failures": {},
+ "warnings": {},
+ "faultsInjected": 6,
+ "faultKinds": {
+  "kill-java-worker": 1,
+  "pause-engine": 1,
+  "kill-db": 1,
+  "worker-conn-drop": 1,
+  "db-partition": 1,
+  "kill-engine": 1
+ },
+ "faultLog": [
+  {
+   "t": 15.0,
+   "kind": "kill-java-worker",
+   "detail": "jgrpc killed, down 10s",
+   "took": 10.5
+  },
+  {
+   "t": 37.9,
+   "kind": "pause-engine",
+   "detail": "engine2 frozen 7s",
+   "took": 7.3
+  },
+  {
+   "t": 74.9,
+   "kind": "kill-db",
+   "detail": "db killed, down 6s (+ recovery)",
+   "took": 6.3
+  },
+  {
+   "t": 104.2,
+   "kind": "worker-conn-drop",
+   "detail": "jpoll connections reset (8s)",
+   "took": 8.1
+  },
+  {
+   "t": 122.3,
+   "kind": "db-partition",
+   "detail": "db unreachable 19s",
+   "took": 18.6
+  },
+  {
+   "t": 150.3,
+   "kind": "kill-engine",
+   "detail": "engine1 killed, down 12s",
+   "took": 12.3
+  }
+ ],
+ "batch": {
+  "SET_VARIABLES": {
+   "create": 202,
+   "matched": 13,
+   "status": "COMPLETED",
+   "processed": 13,
+   "succeeded": 13,
+   "failed": 0,
+   "skipped": 0
+  },
+  "RETRY": {
+   "create": 202,
+   "matched": 13,
+   "status": "COMPLETED",
+   "processed": 13,
+   "succeeded": 13,
+   "failed": 0,
+   "skipped": 0
+  }
+ },
+ "httpTarget": {
+  "keys": 24,
+  "calls": 29
+ },
+ "servedByTransport": {
+  "python-longpoll": 537,
+  "embedded": 52,
+  "java-grpc": 58,
+  "java-sse": 202,
+  "java-longpoll": 84
+ },
+ "verdict": "PASS"
+}

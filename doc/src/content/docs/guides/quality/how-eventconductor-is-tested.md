@@ -5,6 +5,11 @@ description: The test suites, the database × mode × worker-transport × securi
 
 This page describes what is tested, where it runs, and what each layer cannot see. The results of each release's chaos campaign are on their own pages, starting with [2.53](/guides/quality/campaign-2-53/). How to run the campaign yourself is in [Running the Chaos Campaign](/guides/quality/running-the-chaos-campaign/).
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/FT4oKWuM4Lg" title="EventConductor deep dive · How EventConductor is tested" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 23 (2:14) · English, with English and Spanish subtitles</p>
+</div>
+
 ## The layers
 
 | Layer | Where | What it checks |

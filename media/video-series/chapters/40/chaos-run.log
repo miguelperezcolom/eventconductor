@@ -1,0 +1,3 @@
+chaos seed: 2312
+embedded-postgres-s2312: PASS  submitted=360 acked=360 faults=6 {'kill-java-worker': 1, 'pause-engine': 1, 'kill-db': 1, 'worker-conn-drop': 1, 'db-partition': 1, 'kill-engine': 1} load=180s drain=23s
+  served by transport: {'python-longpoll': 537, 'embedded': 52, 'java-grpc': 58, 'java-sse': 202, 'java-longpoll': 84}
