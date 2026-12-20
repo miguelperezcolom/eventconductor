@@ -142,6 +142,24 @@ test('compensation and on-timeout start only from task steps; other steps are re
   assert.equal(timedOut.timeout, 30000, 'a step with no timeout gets the default, as with shift+alt+drag');
 });
 
+test('on timeout keeps a step\'s deadline as it is: no default timeout on top of it', () => {
+  const def = definition();
+  def.steps[1].deadline = { date: '${answerBy}' };
+  const { pick, press, move, release, last } = editor(def);
+  pick('timeout');
+  press('reserve'); move('release'); release('release');
+  const reserve = last().steps.find(s => s.id === 'reserve');
+  assert.equal(reserve.onTimeoutStepId, 'release');
+  assert.equal(reserve.timeout, undefined);
+});
+
+test('a loop drawn on a step with none gets a maximum, which the definition requires', () => {
+  const { pick, press, move, release, last } = editor();
+  pick('loop');
+  press('choice'); move('reserve'); release('reserve');
+  assert.deepEqual(last().steps.find(s => s.id === 'choice').loopBack, { maxIterations: 3, to: 'reserve' });
+});
+
 test('loop back sets what the panel\'s "Loop back to" sets, keeping the rest of the block', () => {
   const def = definition();
   def.steps[3].loopBack = { while: 'retry', maxIterations: 3 };
