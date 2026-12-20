@@ -44,17 +44,16 @@
         <plugins>
             <!-- The handler: the same source folder the series app compiles. -->
             <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>build-helper-maven-plugin</artifactId>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
                 <executions>
                     <execution>
-                        <goals>
-                            <goal>add-source</goal>
-                        </goals>
+                        <id>default-compile</id>
                         <configuration>
-                            <sources>
-                                <source>../door-tasks/src/main/java</source>
-                            </sources>
+                            <compileSourceRoots>
+                                <source>${project.basedir}/src/main/java</source>
+                                <source>${project.basedir}/../door-tasks/src/main/java</source>
+                            </compileSourceRoots>
                         </configuration>
                     </execution>
                 </executions>
