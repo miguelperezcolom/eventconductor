@@ -136,12 +136,18 @@ public class MongoOutbox {
      */
     int rescueStaged(int limit) {
         int moved = 0;
-        var cutoff = MongoDocuments.bson(EngineClock.now().minusNanos(inlineGraceMs * 1_000_000));
+        var cutoff = (java.util.Date) MongoDocuments.bson(EngineClock.now().minusNanos(inlineGraceMs * 1_000_000));
         for (var collection : STAGING_COLLECTIONS) {
             var query = Query.query(Criteria.where(STAGED + ".createdAt").lte(cutoff)).limit(limit);
             query.fields().include("_id").include(STAGED);
             for (var owner : mongo.find(query, Document.class, collection)) {
-                var rows = owner.getList(STAGED, Document.class);
+                // Only the rows past the grace: a younger one belongs to a save still moving and delivering it.
+                var rows = owner.getList(STAGED, Document.class).stream()
+                        .filter(row -> !(row.get("createdAt") instanceof java.util.Date at) || !at.after(cutoff))
+                        .toList();
+                if (rows.isEmpty()) {
+                    continue;
+                }
                 for (var row : rows) {
                     insertRow(row, EngineClock.now());
                 }
