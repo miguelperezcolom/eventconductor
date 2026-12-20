@@ -257,6 +257,15 @@ public class ProcessDetailPage {
         return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
     }
 
+    /** Everything written on a step's card: its title, its subtitle and its chips. */
+    public String cardText(String stepId) {
+        return String.valueOf(page.locator("eventconductor-workflow-graph").first().evaluate("""
+                (el, id) => {
+                    const node = el.shadowRoot && el.shadowRoot.querySelector(`.node[data-node="${id}"]`);
+                    return node ? node.textContent.replace(/\\s+/g, ' ').trim() : '';
+                }""", stepId));
+    }
+
     /** The title each task card shows, by step id. */
     @SuppressWarnings("unchecked")
     public java.util.Map<String, String> cardTitles() {
