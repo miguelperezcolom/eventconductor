@@ -360,7 +360,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
     @Override
     public StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size) {
         var pattern = (searchText == null || searchText.isBlank())
-                ? null : "%" + searchText.toLowerCase() + "%";
+                ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         // Counted first: which page can be served depends on how many there are — see ServedPage.
         var total = stepExecutionEntityRepository.countSummaries(onlyErrors, pattern);
         var served = ServedPage.of(page, size, total);

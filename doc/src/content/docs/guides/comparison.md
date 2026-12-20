@@ -337,7 +337,7 @@ A detailed capability-by-capability view. ✅ built-in · 🟡 possible with ext
 | Query running workflow state | ✅ repositories / API / UI | ✅ Operate API | ✅ queries + visibility API | ✅ REST/gRPC + UI |
 | Business decision tables | ✅ rule engine (`RULE` step; expression rules & decision tables in JSON/YAML) | ✅ DMN engine | 🟡 code | 🟡 no DMN (use `SWITCH`/`Inline`) |
 | Definition versioning | ✅ versions + draft working copies | ✅ versioned deployments | 🟡 code patching APIs | ✅ versioned workflow defs |
-| Per-definition concurrency limits & queueing | ✅ `maxConcurrentExecutions` + enqueue | 🟡 not built-in | 🟡 workflow-id uniqueness, worker limits | ✅ task rate / concurrency limits |
+| Per-definition concurrency limits & queueing | 🟡 per key: `startPolicy` (`singleton`, `throttle` with a queue); `maxConcurrentExecutions` is declared but not enforced yet | 🟡 not built-in | 🟡 workflow-id uniqueness, worker limits | ✅ task rate / concurrency limits |
 | Multi-tenancy | ❌ | ✅ | ✅ namespaces | ✅ Orkes (❌ OSS) |
 | GitOps import of definitions | ✅ built-in Git import | 🟡 Web Modeler / pipelines | n/a (code deploys) | 🟡 metadata API / CLI |
 | Audit trail / history per instance | ✅ logs + step history | ✅ Operate + history data | ✅ full event history | ✅ execution history + search |

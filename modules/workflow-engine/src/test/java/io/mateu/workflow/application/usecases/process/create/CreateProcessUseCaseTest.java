@@ -32,8 +32,21 @@ class CreateProcessUseCaseTest {
     @Mock
     WorkflowMetrics workflowMetrics;
 
+    @Mock
+    io.mateu.workflow.application.out.ProcessLockService processLockService;
+
     @InjectMocks
     CreateProcessUseCase createProcessUseCase;
+
+    /** The lock is always free here: the child's creation runs under its parent's. */
+    @org.junit.jupiter.api.BeforeEach
+    void theLockIsFree() {
+        org.mockito.Mockito.lenient().when(processLockService.runExclusively(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return true;
+        });
+    }
 
     @Test
     void shouldCreateProcess() {
@@ -189,5 +202,86 @@ class CreateProcessUseCaseTest {
         createProcessUseCase.handle(childCreation());
 
         verify(processRepository, never()).save(any());
+    }
+
+    @Test
+    void aFirstChildIsNotStartedForAStepThatAlreadyLeftItsWait() {
+        // The parent was cancelled before the creation its PROCESS step asked for was handled.
+        when(processRepository.findByBusinessKey("parent:pse-1")).thenReturn(Optional.empty());
+        parentStepIs(StepExecutionStatus.CANCELLED);
+
+        createProcessUseCase.handle(childCreation());
+
+        verify(processRepository, never()).save(any());
+    }
+
+    @Test
+    void aChildIsStartedUnderItsParentsLock() {
+        // What makes "the step still waits" and "the child exists" one unit against a cancel of the parent.
+        createProcessUseCase.maxProcessDepth = 20;
+        parentStepIs(StepExecutionStatus.PENDING);
+        when(workflowDefinitionRepository.findById("wd-child")).thenReturn(Optional.of(childDefinition()));
+        org.mockito.Mockito.when(processLockService.runExclusively(org.mockito.ArgumentMatchers.eq("p-parent"),
+                any())).thenAnswer(invocation -> {
+            verify(processRepository, never()).save(any());
+            invocation.<Runnable>getArgument(1).run();
+            return true;
+        });
+
+        createProcessUseCase.handle(childCreation());
+
+        verify(processLockService).runExclusively(org.mockito.ArgumentMatchers.eq("p-parent"), any());
+        org.assertj.core.api.Assertions.assertThat(createdKey()).isEqualTo("parent:pse-1");
+    }
+
+    @Test
+    void aFailedChildThatIsStillRollingBackIsNotReplaced() {
+        var failed = child("parent:pse-1", ProcessStatus.ERROR);
+        when(processRepository.findByBusinessKey("parent:pse-1")).thenReturn(Optional.of(failed));
+        when(processRepository.findByBusinessKey("parent:pse-1#2")).thenReturn(Optional.empty());
+        parentStepIs(StepExecutionStatus.PENDING);
+        when(stepExecutionRepository.findByProcess(failed)).thenReturn(List.of(
+                childStep("hold", StepExecutionStatus.COMPLETED, true, "release", 1),
+                childStep("work", StepExecutionStatus.ERROR, false, null, 2),
+                childStep("release", StepExecutionStatus.PENDING, false, null, 3)));
+
+        createProcessUseCase.handle(childCreation());
+
+        verify(processRepository, never()).save(any());
+    }
+
+    @Test
+    void aChildWhoseWorkflowDefinitionDoesNotExistFailsTheStepThatAskedForIt() {
+        // Not poison to park: the step would wait for ever on a child that will never exist.
+        createProcessUseCase.maxProcessDepth = 20;
+        parentStepIs(StepExecutionStatus.PENDING);
+        when(workflowDefinitionRepository.findById("wd-child")).thenReturn(Optional.empty());
+        var update = org.mockito.Mockito.mock(
+                io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase>
+                provider = org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getObject()).thenReturn(update);
+        org.springframework.test.util.ReflectionTestUtils.setField(createProcessUseCase, "updateStepExecutionUseCase", provider);
+
+        createProcessUseCase.handle(childCreation());
+
+        var failure = org.mockito.ArgumentCaptor.forClass(
+                io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand.class);
+        verify(update).handle(failure.capture());
+        org.assertj.core.api.Assertions.assertThat(failure.getValue().stepId()).isEqualTo("pse-1");
+        org.assertj.core.api.Assertions.assertThat(failure.getValue().status()).isEqualTo(StepExecutionStatus.ERROR);
+        org.assertj.core.api.Assertions.assertThat(failure.getValue().nonRetryable()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(failure.getValue().log()).contains("wd-child").contains("does not exist");
+        verify(processRepository, never()).save(any());
+    }
+
+    private StepExecution childStep(String id, StepExecutionStatus status, boolean compensable,
+                                    String compensationStepId, int order) {
+        var step = new Step(id, "wd-child", StepType.ACTION, id, null, null, null, null, false, "topic",
+                null, null, null, null, 0, null, null, null, null, 0, 0, compensable, compensationStepId, 0, null);
+        return StepExecution.builder().id("cse-" + id).processId("child-parent:pse-1").workflowDefinitionId("wd-child")
+                .stepId(id).stepJson(io.mateu.core.infra.JsonSerializer.toJson(step)).status(status).order(order)
+                .variables(List.of()).build();
     }
 }

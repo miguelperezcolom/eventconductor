@@ -426,9 +426,9 @@ public class ProcessDBRepository implements ProcessRepository {
             return searchWithAttributes(filter, page, size);
         }
         var searchText = filter.normalisedSearchText();
-        var pattern = searchText == null ? null : "%" + searchText.toLowerCase() + "%";
+        var pattern = searchText == null ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         var businessKey = filter.normalisedBusinessKey();
-        var businessKeyPattern = businessKey == null ? null : "%" + businessKey.toLowerCase() + "%";
+        var businessKeyPattern = businessKey == null ? null : io.mateu.workflow.search.LikePattern.containing(businessKey);
         // The statuses travel as their names: the column is a string, and passing the enum would
         // leave the comparison to however the provider chooses to bind it. No status filter is a
         // flag plus a placeholder list (see searchSummaries): never a null or empty list in an IN.

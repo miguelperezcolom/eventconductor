@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.api;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -96,8 +97,10 @@ final class VariableBinding {
         try {
             // A structured or numeric/boolean declared type: read the value as JSON, so an integer,
             // boolean, object or array attribute round-trips. Not JSON → the plain string, which
-            // Jackson then coerces or reports as a binding error.
-            return mapper.readTree(value);
+            // Jackson then coerces or reports as a binding error. "Is JSON" means the whole value:
+            // readTree alone stops at the first value, so "[4711] Login fails" bound to a list as
+            // [4711] and "12 monkeys" to an int as 12.
+            return mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(value);
         } catch (Exception e) {
             return TextNode.valueOf(value);
         }

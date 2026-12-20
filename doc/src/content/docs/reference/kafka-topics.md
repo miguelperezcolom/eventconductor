@@ -167,7 +167,7 @@ The operator commands are handled by `CancelProcessRequestedEventHandler`, `Paus
 
 Workers consume this topic, perform their work, and publish a `task-status-changed` to the `upstream` topic.
 
-A USER_TASK's request carries its rendered assignment in the `__task` variable (JSON: `assignee`, `candidateUsers`, `candidateGroups`, `priority`, `dueDate`, `followUpDate`, `businessKey`). When one of its escalations fires, the engine sends a `human-task-escalation-requested` on the same topic the task went to — `{taskExecutionId, processId, stepId, level, action, reassignTo, escalateTo, at}` — which the forms engine applies to the task (once per level).
+A USER_TASK's request carries its rendered assignment in the `__task` variable (JSON: `assignee`, `candidateUsers`, `candidateGroups`, `priority`, `dueDate`, `followUpDate`, `businessKey`). When one of its escalations fires, the engine sends a `human-task-escalation-requested` on the same topic the task went to — `{taskExecutionId, processId, stepId, level, action, reassignTo, escalateTo, at}` — which the forms engine applies to the task (once per level). The forms engine handles a task's request, its cancellation and its escalations **on the consumer thread, in the order they arrive**: an event it cannot apply fails the listener and is redelivered (then dead-lettered) like any other, instead of being logged and lost. Names starting with `__` — and `formId`, `ruleId` — are the engine's: a process variable of the same name never reaches a task in their place.
 
 ## http-calls, llm-calls and event-publications
 

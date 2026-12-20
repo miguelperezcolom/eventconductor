@@ -1,0 +1,18 @@
+id: c-http
+name: Chaos - HTTP call
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: charge
+    type: HTTP_CALL
+    name: Charge
+    retries: 5
+    preconditionStepId: start
+    http:
+      connection: target
+      method: POST
+      path: /charges/${process.businessKey}
+      body: { amount: "${amount * 1}" }
+      output: { chargeId: "body.id" }
+  - { id: confirm, type: ACTION, name: Confirm, topic: hwork, retries: 2, preconditionStepId: charge }
+  - { id: end, type: END, name: End, preconditionStepId: confirm }

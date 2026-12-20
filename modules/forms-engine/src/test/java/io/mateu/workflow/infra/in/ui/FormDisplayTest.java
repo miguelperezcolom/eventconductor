@@ -50,6 +50,23 @@ class FormDisplayTest {
         assertThat(text.text()).isEqualTo("Literal \\${ 1+1 } and \\${state.secret} \\\\ <b>x</b> and .");
     }
 
+    /**
+     * A dollar sign the author writes in front of a variable — a dollar amount — and a value that starts
+     * with a brace must not meet as an interpolation: the text is escaped once the values are in.
+     */
+    @Test
+    void aVariableRightAfterADollarSignIsStillNotEvaluatedByTheRenderer() {
+        var vars = Map.of("amount", "{state.secret}", "note", "{state.x}");
+        var text = (Text) FormDisplay.component(element("paragraph", "Total: $${amount}", null, null, null, null),
+                vars, Map.of()).orElseThrow();
+        assertThat(text.text()).isEqualTo("Total: \\${state.secret}");
+
+        var component = (io.mateu.uidl.data.Element) FormDisplay.component(
+                element("component", null, null, null, "star-rating", Map.of("title", "$${note}")),
+                vars, Map.of("star-rating", "/c/star.js")).orElseThrow();
+        assertThat(component.attributes().get("title")).isEqualTo("\\${state.x}");
+    }
+
     @Test
     void markdownKeepsTheAuthorsMarkupButAVariableReadsAsText() {
         var md = (Markdown) FormDisplay.component(element("markdown", "**Guest:** ${evil}", null, null, null, null), VARS, Map.of()).orElseThrow();

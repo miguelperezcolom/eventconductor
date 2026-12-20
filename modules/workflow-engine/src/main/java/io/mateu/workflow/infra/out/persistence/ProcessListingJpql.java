@@ -36,13 +36,13 @@ final class ProcessListingJpql {
         }
         var searchText = filter.normalisedSearchText();
         if (searchText != null) {
-            text.append(" and lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern");
-            params.put("pattern", "%" + searchText.toLowerCase() + "%");
+            text.append(" and lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, p.releasedBusinessKey, ''))) like :pattern escape '!'");
+            params.put("pattern", io.mateu.workflow.search.LikePattern.containing(searchText));
         }
         var businessKey = filter.normalisedBusinessKey();
         if (businessKey != null) {
-            text.append(" and lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey");
-            params.put("businessKey", "%" + businessKey.toLowerCase() + "%");
+            text.append(" and lower(coalesce(p.businessKey, p.releasedBusinessKey, '')) like :businessKey escape '!'");
+            params.put("businessKey", io.mateu.workflow.search.LikePattern.containing(businessKey));
         }
         if (filter.normalisedStartedBy() != null) {
             text.append(" and p.initiatingActor = :startedBy");

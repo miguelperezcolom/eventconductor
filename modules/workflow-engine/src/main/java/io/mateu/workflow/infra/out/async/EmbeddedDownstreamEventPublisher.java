@@ -261,16 +261,81 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         }
     }
 
-    private void executeInline(TaskExecutionRequested request) {
-        try {
-            embeddedTaskExecutor.execute(request);
-        } catch (Throwable failure) {
-            if (EventFailures.isRetryable(failure)) {
-                // The environment, not the step. Let it go up so the message is redelivered.
-                throw failure;
+    /**
+     * The inline run this thread is in the middle of, if any.
+     *
+     * <p>A worker that answers inline moves its process on before it returns, and the next step is
+     * dispatched — here — from inside that answer. Running that step's worker there as well put every
+     * step of a synchronous flow on top of the one before: about a hundred steps deep the thread ran out
+     * of stack, and the process stayed {@code RUNNING} with a step nothing would ever answer. So a
+     * dispatch that arrives while a worker is running on this thread waits for that worker to return,
+     * and the frame that started the run executes it: the stack stays as deep as one step whatever the
+     * flow's length.
+     */
+    private final ThreadLocal<InlineRun> inlineRun = new ThreadLocal<>();
+
+    /** The tasks waiting for the worker this thread is running to return. */
+    private static final class InlineRun {
+        /** What is left to run, next first. */
+        private final java.util.ArrayDeque<TaskExecutionRequested> waiting = new java.util.ArrayDeque<>();
+        /** What the task being run has dispatched so far, in the order it did. */
+        private final java.util.ArrayList<TaskExecutionRequested> dispatched = new java.util.ArrayList<>();
+
+        /**
+         * The next task. Those the last one dispatched go ahead of the ones that were already waiting:
+         * that is the order they ran in when each was executed where it was dispatched — a branch, and
+         * everything after it that answers inline, before its sibling.
+         */
+        private TaskExecutionRequested next() {
+            for (int i = dispatched.size() - 1; i >= 0; i--) {
+                waiting.addFirst(dispatched.get(i));
             }
-            failStep(request, failure);
+            dispatched.clear();
+            return waiting.pollFirst();
         }
+    }
+
+    private void executeInline(TaskExecutionRequested request) {
+        var running = inlineRun.get();
+        if (running != null) {
+            running.dispatched.add(request);
+            return;
+        }
+        var run = new InlineRun();
+        inlineRun.set(run);
+        Throwable retryable = null;
+        try {
+            try {
+                embeddedTaskExecutor.execute(request);
+            } catch (Throwable failure) {
+                if (EventFailures.isRetryable(failure)) {
+                    // The environment, not the step. It goes up so the message is redelivered — once
+                    // the tasks this one had already set in motion have run, which nothing else will do.
+                    retryable = failure;
+                } else {
+                    failStep(request, failure);
+                }
+            }
+            for (var next = run.next(); next != null; next = run.next()) {
+                try {
+                    embeddedTaskExecutor.execute(next);
+                } catch (Throwable failure) {
+                    // Its dispatch returned long ago, so there is no one to hand a retryable failure
+                    // back to: like a task run off the calling thread, every failure is the step's.
+                    failStep(next, failure);
+                }
+            }
+        } finally {
+            inlineRun.remove();
+        }
+        if (retryable != null) {
+            throw sneaky(retryable);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> RuntimeException sneaky(Throwable failure) throws T {
+        throw (T) failure;
     }
 
     private void executeOffTheCallingThread(TaskExecutionRequested request) {
@@ -293,9 +358,11 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
                     List.of(),
                     describe(failure),
                     StepExecutionStatus.ERROR, false, request.attempt(), request.invocationId(), false, null));
-        } catch (Exception reportingFailure) {
+        } catch (Throwable reportingFailure) {
             // Best effort by construction: if this cannot be written the step keeps waiting, and
-            // only its timeout will free it. Said out loud rather than swallowed.
+            // only its timeout will free it. Said out loud rather than swallowed. Throwable, because
+            // an Error escaping here would surface in whatever called the dispatch — the worker of
+            // another step, when that step's answer is what dispatched this one.
             log.error("Could not record the failure of step execution {}; it stays in flight until "
                     + "its timeout", request.taskExecutionId(), reportingFailure);
         }

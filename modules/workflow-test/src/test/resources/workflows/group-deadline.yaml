@@ -1,0 +1,12 @@
+id: group-deadline
+name: A step group with ten minutes to finish
+version: 1
+groups:
+  - { id: fulfilment, name: Fulfilment, timeout: PT10M, onTimeout: late }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pick, type: ACTION, name: Pick, topic: deadline-pick, preconditionStepId: start, group: fulfilment }
+  - { id: pack, type: ACTION, name: Pack, topic: deadline-pack, preconditionStepId: pick, group: fulfilment }
+  - { id: end, type: END, name: End, preconditionStepId: pack }
+  - { id: late, type: ACTION, name: Apologise, topic: deadline-late }
+  - { id: late-end, type: END, name: Late, preconditionStepId: late }

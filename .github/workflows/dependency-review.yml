@@ -10,7 +10,9 @@ name: Dependency review
 # junit 4), and OFL for the fonts the docs and the video pipeline bundle. Strong copyleft (GPL,
 # AGPL), source-available (SSPL, BUSL) and non-commercial licences are not on it. The few packages
 # whose metadata GitHub reads as a non-SPDX "LicenseRef" (their licences are permissive) are
-# allowed by name. Only the dependencies a pull request adds or changes are checked.
+# allowed by name: h2 is MPL-2.0 or EPL-1.0, and ojdbc11 (Oracle Free Use Terms, a JDBC driver
+# used unmodified, at runtime only) has shipped since the Oracle support (#827). Only the
+# dependencies a pull request adds or changes are checked.
 
 on:
   pull_request:
@@ -41,4 +43,5 @@ jobs:
             pkg:maven/org.jdom/jdom2, pkg:maven/org.junit.jupiter/junit-jupiter,
             pkg:maven/com.google.re2j/re2j, pkg:maven/org.apache.maven/maven-core,
             pkg:maven/org.apache.maven.plugins/maven-javadoc-plugin,
-            pkg:maven/org.apache.maven.plugins/maven-archetype-plugin
+            pkg:maven/org.apache.maven.plugins/maven-archetype-plugin,
+            pkg:maven/com.h2database/h2, pkg:maven/com.oracle.database.jdbc/ojdbc11

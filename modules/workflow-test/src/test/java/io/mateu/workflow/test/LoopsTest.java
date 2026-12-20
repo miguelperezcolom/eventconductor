@@ -80,4 +80,60 @@ class LoopsTest {
 
         assertThat(rooms).isCompleted().hasStepStatus("end", StepExecutionStatus.COMPLETED);
     }
+
+    @Test
+    void eachPassOfACompensableStepIsCompensatedWithWhatThatPassReported(WorkflowTestRuntime runtime) {
+        runtime.whenTask("loop-book").thenAnswer(task -> TaskOutcome.complete(Map.of("bookingId", "B" + task.invocation())));
+        runtime.whenTask("loop-pay").thenFail("DECLINED", false);
+        runtime.whenTask("loop-cancel-night").thenComplete();
+
+        var stay = runtime.start("loop-bookings", "loop-compensation-1", Map.of());
+
+        assertThat(stay).isCompensated();
+        assertThat(runtime.invocationsOf("cancel-night")).extracting(call -> call.variable("bookingId"))
+                .containsExactly("B3", "B2", "B1");
+    }
+
+    @Test
+    void anXorJoinInALoopCompensatesOnlyTheLosersOfItsOwnPass(WorkflowTestRuntime runtime) {
+        runtime.whenTask("xor-accept").thenComplete();
+        runtime.whenTask("xor-other").thenComplete();
+        runtime.whenTask("xor-drop-quote").thenComplete();
+        runtime.whenTask("xor-review").thenComplete(Map.of("again", "yes")).thenComplete(Map.of("again", "no"));
+        var purchase = runtime.start("loop-xor-losers", "loop-xor-1", Map.of());
+
+        runtime.completeTask(purchase, "quote");   // pass 1: the quote wins
+        assertThat(runtime.invocationsOf("drop-quote")).isEmpty();
+        answerEveryParked(runtime, purchase, "gate");   // pass 2: the other supplier wins, no quote came
+
+        // the quote that won pass 1 is kept; pass 2 got none to drop
+        assertThat(purchase).isWaitingAt("hold");
+        assertThat(purchase.stepExecutions("quote")).filteredOn(run -> run.getStatus() == StepExecutionStatus.COMPLETED)
+                .hasSize(1);
+        assertThat(runtime.invocationsOf("drop-quote")).isEmpty();
+    }
+
+    @Test
+    void anXorJoinInALoopStillCompensatesTheLoserOfTheSamePass(WorkflowTestRuntime runtime) {
+        runtime.whenTask("xor-quote").thenComplete();
+        runtime.whenTask("xor-other").thenComplete();
+        runtime.whenTask("xor-drop-quote").thenComplete();
+        runtime.whenTask("xor-review").thenComplete(Map.of("again", "yes")).thenComplete(Map.of("again", "no"));
+        var purchase = runtime.start("loop-xor-losers", "loop-xor-2", Map.of());
+
+        // each pass: the quote arrives but is never accepted, and the other supplier wins
+        answerEveryParked(runtime, purchase, "gate");
+
+        assertThat(purchase).isWaitingAt("hold");
+        assertThat(purchase).stepExecutions("first").hasSize(2);
+        assertThat(runtime.invocationsOf("drop-quote")).hasSize(2);
+    }
+
+    /** Answers the step's task of this pass; one a join cancelled in an earlier pass is still parked, and is answered for nobody. */
+    private static void answerEveryParked(WorkflowTestRuntime runtime, TestProcess process, String stepId) {
+        while (runtime.waitingTasks(process).stream().anyMatch(task -> task.stepId().equals(stepId))) {
+            runtime.completeTask(process, stepId);
+        }
+        runtime.runUntilIdle();
+    }
 }

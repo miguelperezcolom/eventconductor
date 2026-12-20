@@ -29,11 +29,49 @@ public interface RateLimitStore {
     /** The topics with waiting tasks. */
     List<String> deferredTopics();
 
-    /** Up to {@code max} waiting tasks of {@code topic}, higher priority first, then oldest first. */
+    /**
+     * The first {@code max} waiting tasks of {@code topic} in the order they are dispatched ({@link #fairOrder}):
+     * higher priority first; within a priority one task per process in turn, each process's oldest first. The
+     * order is over <em>all</em> the topic's waiting tasks, not over its oldest few: a process whose thousand
+     * tasks were deferred first does not keep another process's single task out of the window.
+     */
     List<Deferred> deferred(String topic, int max);
 
-    /** Claims a waiting task: true for exactly one caller, the one that may dispatch it. */
+    /**
+     * Claims a waiting task: true for exactly one caller, the one that may dispatch it. Called inside the
+     * transaction that dispatches the task, when there is one, so that the claim is undone if the dispatch does
+     * not commit (it failed, the pod died): the task then still waits.
+     */
     boolean claim(String stepExecutionId);
+
+    /**
+     * Priority first; within a priority, round-robin across processes (each process's oldest first), so every
+     * process waiting at that priority gets a task out before any gets a second one. Processes take their turn
+     * in the order of their oldest waiting task.
+     */
+    static List<Deferred> fairOrder(java.util.Collection<Deferred> tasks) {
+        var byPriority = new java.util.TreeMap<Integer, java.util.LinkedHashMap<String, java.util.ArrayDeque<Deferred>>>(
+                java.util.Comparator.reverseOrder());
+        tasks.stream()
+                .sorted(java.util.Comparator.comparing(Deferred::deferredAt).thenComparing(Deferred::stepExecutionId))
+                .forEach(task -> byPriority.computeIfAbsent(task.priority(), p -> new java.util.LinkedHashMap<>())
+                        .computeIfAbsent(task.processId(), p -> new java.util.ArrayDeque<>()).add(task));
+        var ordered = new java.util.ArrayList<Deferred>(tasks.size());
+        for (var processes : byPriority.values()) {
+            boolean any = true;
+            while (any) {
+                any = false;
+                for (var queue : processes.values()) {
+                    var next = queue.poll();
+                    if (next != null) {
+                        ordered.add(next);
+                        any = true;
+                    }
+                }
+            }
+        }
+        return ordered;
+    }
 
     long deferredCount();
 }

@@ -137,4 +137,60 @@ class ImportFormsFromDirectoryTest {
         assertThat(result.errors()).hasSize(1);
         assertThat(saved()).extracting(Form::id).containsExactly("checkin.walk");
     }
+
+    /**
+     * An invalid form is reported by the import and not kept, on the default (memory) store as on a
+     * database: the check is the store's, whichever it is.
+     */
+    @Test
+    void anInvalidFormIsRefusedByTheImportOnTheMemoryStoreToo(@TempDir Path dir) throws Exception {
+        write(dir, "good.ecform", "good");
+        Files.writeString(dir.resolve("dup.ecform"), """
+                id: dup
+                name: Two fields, one id
+                fields:
+                  - { id: decision, label: Decision, dataType: string, required: true }
+                  - { id: decision, label: Other decision, dataType: string }
+                """);
+        Files.writeString(dir.resolve("script.ecform"), """
+                id: script
+                name: A script for an image
+                fields:
+                  - { id: logo, element: image, src: "javascript:alert(1)" }
+                """);
+        var memory = new io.mateu.workflow.infra.out.memory.InMemoryFormRepository();
+
+        var result = new ImportFormsFromDirectoryUseCase(mock(FormsDirectoryImportProperties.class), memory,
+                mock(FormsMetrics.class), new InMemoryImportedDefinitionsRegistry()).handle(List.of(dir.toString()));
+
+        assertThat(memory.findAll()).extracting(Form::id).containsExactly("good");
+        assertThat(result.errors()).hasSize(2);
+    }
+
+    /** An id belongs to one file: two declaring it used to be saved one over the other, in no fixed order. */
+    @Test
+    void twoFilesDeclaringOneIdAreAnErrorNamingBothAndNeitherIsImported(@TempDir Path dir) throws Exception {
+        write(dir, "approval.yml", "approval");
+        write(dir, "approval-copy.ecform", "approval");
+        write(dir, "survey.yml", "survey");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).hasSize(2)
+                .anySatisfy(e -> assertThat(e).startsWith("File approval.yml:").contains("the id 'approval'")
+                        .contains("approval-copy.ecform"))
+                .anySatisfy(e -> assertThat(e).startsWith("File approval-copy.ecform:").contains("approval.yml"));
+        assertThat(saved()).extracting(Form::id).containsExactly("survey");
+    }
+
+    @Test
+    void formsAreImportedInPathOrder(@TempDir Path dir) throws Exception {
+        for (var name : List.of("m", "z", "a", "k", "b")) {
+            write(dir, name + ".yml", name);
+        }
+
+        useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).extracting(Form::id).containsExactly("a", "b", "k", "m", "z");
+    }
 }

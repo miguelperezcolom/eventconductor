@@ -1,0 +1,32 @@
+# Weekly: a long soak — distributed (Kafka + PostgreSQL), three orchestrators, three brokers, several workers per
+# transport, random faults throughout, at the highest rate a standard runner sustains.
+name: Chaos soak
+
+on:
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: minutes of load
+        default: "120"
+      rate:
+        description: processes per second
+        default: "4"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/chaos-run.yml
+    with:
+      cells: '["kafka-postgres-soak"]'
+      command: soak
+      minutes: ${{ inputs.minutes || '120' }}
+      rate: ${{ inputs.rate || '4' }}
+      drain: "20"
+      report-issue: ${{ github.event_name == 'schedule' }}

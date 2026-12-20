@@ -255,6 +255,19 @@ public class InboundEventService {
             acted.add(receipt);
             return;
         }
+        if (io.mateu.workflow.input.ReservedBusinessKeys.isReserved(businessKey)) {
+            // The event wrote the key, through the template: it cannot name itself the child of a PROCESS step.
+            var detail = "business key '" + businessKey + "' starts with '"
+                    + io.mateu.workflow.input.ReservedBusinessKeys.CHILD_PREFIX + "', which the engine keeps for the"
+                    + " child processes of PROCESS steps: nothing started";
+            log.warn("Trigger '{}' of workflow '{}' did not start a process for event {}: {}", trigger.id(),
+                    definition.id(), event.id(), detail);
+            var receipt = receipt(receiver + "#error", receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.ERROR,
+                    definition.id(), trigger.id(), businessKey, null, null, detail);
+            receipts.save(receipt);
+            acted.add(receipt);
+            return;
+        }
         var taken = takenByAnotherWorkflow(businessKey, definition.id());
         if (taken != null) {
             // The creation would be ignored (a business key is unique across workflows): say so instead of

@@ -174,13 +174,16 @@ public class MongoHttpTaskQueue implements HttpTaskQueue {
     }
 
     @Override
-    public CancelOutcome cancel(String id, LocalDateTime now) {
+    public CancelOutcome cancel(String id, Integer attempt, LocalDateTime now) {
         for (int i = 0; i < 100; i++) {
             var current = stored(id);
             if (current == null) {
                 return CancelOutcome.ABSENT;
             }
             var task = read(current);
+            if (attempt != null && task.attempt() != null && task.attempt() > attempt) {
+                return CancelOutcome.ABSENT; // a later dispatch than the cancelled one
+            }
             if (task.leasedAt(now)) {
                 if (replace(current, task.markedCancelled())) {
                     return CancelOutcome.FLAGGED;
@@ -193,12 +196,23 @@ public class MongoHttpTaskQueue implements HttpTaskQueue {
     }
 
     @Override
-    public int purge(LocalDateTime now, LocalDateTime orphansBefore) {
+    public int purge(LocalDateTime now) {
         var cancelledAndFree = Criteria.where("cancelled").is(true).orOperator(
                 Criteria.where("leaseUntil").is(null), Criteria.where("leaseUntil").lte(MongoDocuments.bson(now)));
-        var orphan = Criteria.where("createdAt").lt(MongoDocuments.bson(orphansBefore));
-        return (int) mongo.remove(Query.query(new Criteria().orOperator(cancelledAndFree, orphan)), COLLECTION)
-                .getDeletedCount();
+        return (int) mongo.remove(Query.query(cancelledAndFree), COLLECTION).getDeletedCount();
+    }
+
+    @Override
+    public List<HttpTask> queuedBefore(LocalDateTime before, String afterId, int max) {
+        if (max <= 0) {
+            return List.of();
+        }
+        var old = Criteria.where("createdAt").lt(MongoDocuments.bson(before));
+        if (afterId != null) {
+            old = old.and("_id").gt(afterId);
+        }
+        return mongo.find(Query.query(old).with(Sort.by(Sort.Order.asc("_id"))).limit(max), Document.class, COLLECTION)
+                .stream().map(MongoHttpTaskQueue::read).toList();
     }
 
     @Override

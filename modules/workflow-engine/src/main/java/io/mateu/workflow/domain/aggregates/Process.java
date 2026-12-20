@@ -300,6 +300,7 @@ public class Process extends AggregateRoot implements Identifiable {
             String businessKey,
             List<Variable> variables,
             String parentStepExecutionId) {
+        variables = withoutReserved(variables);
         var process = Process.builder()
                 .id(processId)
                 .name(workflowDefinition.name())
@@ -332,10 +333,36 @@ public class Process extends AggregateRoot implements Identifiable {
         return name + " " + businessKey;
         }
 
+    /**
+     * The variables as a process takes them from outside: without the names reserved for the engine
+     * ({@link io.mateu.workflow.dtos.ReservedVariables}). What a caller starts a process with, what a
+     * parent hands its child, a worker's result, a message, an operator's correction — none of them may
+     * write {@code __task}, {@code __escalations} or a group's clock. The engine's own bookkeeping does not
+     * come this way: the orchestrator sets it with {@code withVariables}.
+     */
+    public static List<Variable> withoutReserved(List<Variable> variables) {
+        if (variables == null) {
+            return List.of();
+        }
+        if (variables.stream().noneMatch(Process::reserved)) {
+            return variables;
+        }
+        return variables.stream().filter(variable -> !reserved(variable)).toList();
+    }
+
+    private static boolean reserved(Variable variable) {
+        return variable != null && io.mateu.workflow.dtos.ReservedVariables.isReserved(variable.name());
+    }
+
+    /**
+     * Writes variables given from outside the engine — a worker's result, a message, an update, an
+     * operator's correction. Names reserved for the engine are not written ({@link #withoutReserved}).
+     */
     public void updateVariables(List<Variable> variables) {
         if (variables == null) {
             return;
         }
+        variables = withoutReserved(variables);
         if (this.variables == null) {
             this.variables = new java.util.ArrayList<>();
         } else if (!(this.variables instanceof java.util.ArrayList)) {
@@ -358,7 +385,8 @@ public class Process extends AggregateRoot implements Identifiable {
         if (!(this.variables instanceof java.util.ArrayList)) {
             this.variables = new java.util.ArrayList<>(this.variables);
         }
-        this.variables.removeIf(variable -> names.contains(variable.name()));
+        // The engine's own (a group's clock) are not an operator's to delete either.
+        this.variables.removeIf(variable -> names.contains(variable.name()) && !reserved(variable));
     }
 
     /** {@code continued} for a run a CONTINUE_AS_NEW ended (the next run carries on), else null. */

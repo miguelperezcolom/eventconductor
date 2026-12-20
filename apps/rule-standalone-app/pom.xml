@@ -29,7 +29,7 @@
     <properties>
         <java.version>21</java.version>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <grpc.version>1.85.1</grpc.version>
+        <grpc.version>1.86.0</grpc.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -84,17 +84,17 @@
             <dependency>
                 <groupId>org.apache.tomcat.embed</groupId>
                 <artifactId>tomcat-embed-core</artifactId>
-                <version>11.0.29</version>
+                <version>11.0.30</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.tomcat.embed</groupId>
                 <artifactId>tomcat-embed-el</artifactId>
-                <version>11.0.29</version>
+                <version>11.0.30</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.tomcat.embed</groupId>
                 <artifactId>tomcat-embed-websocket</artifactId>
-                <version>11.0.29</version>
+                <version>11.0.30</version>
             </dependency>
             <dependency>
                 <groupId>org.postgresql</groupId>

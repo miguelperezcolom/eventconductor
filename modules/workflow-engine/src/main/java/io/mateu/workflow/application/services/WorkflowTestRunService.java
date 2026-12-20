@@ -122,7 +122,16 @@ public final class WorkflowTestRunService {
             throw FlowAuthorizationDeniedException.of("run workflow test", subject, List.of(), decision.missingRoles());
     }
 
+    /** Namespace isolation: a document that declares a namespace is run only by a caller granted it. Off by default. */
+    private NamespaceAccess namespaces = NamespaceAccess.disabled();
+
+    public WorkflowTestRunService withNamespaces(NamespaceAccess namespaces) {
+        this.namespaces = namespaces == null ? NamespaceAccess.disabled() : namespaces;
+        return this;
+    }
+
     private void authorize(WorkflowDefinition definition, AuthorizationContext caller) {
+        namespaces.refuseIfHidden(definition, caller, "run workflow test");
         if (!flowAuthorization) return;
         var decision = FlowAuthorizationService.authorize(caller, definition.requiredScopes(), definition.requiredRoles());
         if (!decision.allowed()) throw FlowAuthorizationDeniedException.of("run workflow test",

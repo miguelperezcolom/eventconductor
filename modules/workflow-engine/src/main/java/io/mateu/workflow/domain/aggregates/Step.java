@@ -1072,11 +1072,13 @@ public record Step(
         return links.stream()
                 .map(link -> new Precondition(link.stepId(),
                         andGuards(preconditionExpression, link.expression()),
-                        // A link that had a guard of its own keeps that guard's meaning: it was
-                        // written as something to wait for, and waiting is the conservative
-                        // outcome when the two are combined. A link that had none takes the
-                        // step-level meaning, which has always been "not this way, carry on".
-                        link.hasGuard() ? GuardMode.WAIT : GuardMode.DISCARD))
+                        // A link that had a guard of its own keeps that guard's meaning: written
+                        // without a mode it is something to wait for, and waiting is the
+                        // conservative outcome when the two are combined; written onFalse: DISCARD
+                        // it is a route not taken, as the step-level guard is, so the two together
+                        // still discard. A link that had none takes the step-level meaning, which
+                        // has always been "not this way, carry on".
+                        link.hasGuard() ? link.onFalse() : GuardMode.DISCARD))
                 .toList();
     }
 

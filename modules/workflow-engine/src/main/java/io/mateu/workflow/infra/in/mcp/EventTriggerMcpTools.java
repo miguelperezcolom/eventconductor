@@ -64,20 +64,20 @@ public class EventTriggerMcpTools implements McpTools, McpSystemContext {
     public List<TriggerView> listEventTriggers(
             @ToolParam(required = false, description = "Only the triggers of this workflow definition id; empty for all")
             String workflowId) {
-        return eventTriggerService.list(workflowId, null);
+        return eventTriggerService.list(workflowId, null, callerContext());
     }
 
     @Tool(description = "Pause an event trigger: matching events start nothing until it is resumed, and the ones that"
             + " arrived meanwhile are not replayed. Kept by <workflowId>/<triggerId>, so it survives re-imports.")
     public TriggerView pauseEventTrigger(String workflowId, String triggerId) {
         log.info("Pausing trigger {}/{}", workflowId, triggerId);
-        return eventTriggerService.pause(workflowId, triggerId, CALLER);
+        return eventTriggerService.pause(workflowId, triggerId, CALLER, callerContext());
     }
 
     @Tool(description = "Resume a paused event trigger: events that arrive from now on start processes again.")
     public TriggerView resumeEventTrigger(String workflowId, String triggerId) {
         log.info("Resuming trigger {}/{}", workflowId, triggerId);
-        return eventTriggerService.resume(workflowId, triggerId);
+        return eventTriggerService.resume(workflowId, triggerId, callerContext());
     }
 
     @Tool(description = "Create an event trigger (source UI/API): a domain event of the given CloudEvents type arriving on"
@@ -114,7 +114,7 @@ public class EventTriggerMcpTools implements McpTools, McpSystemContext {
             + " events.yaml: remove it from its file instead.")
     public String deleteEventTrigger(String workflowId, String triggerId) {
         log.info("Deleting event trigger {}/{}", workflowId, triggerId);
-        eventTriggerService.delete(workflowId, triggerId);
+        eventTriggerService.delete(workflowId, triggerId, callerContext());
         return "Trigger " + workflowId + "/" + triggerId + " deleted";
     }
 
@@ -123,7 +123,7 @@ public class EventTriggerMcpTools implements McpTools, McpSystemContext {
             + " the trigger: it replaces the UI/API one with the same workflow and id (keeping its pause), and removing it"
             + " from the file deletes it.")
     public String exportEventTriggerYaml(String workflowId, String triggerId) {
-        return eventTriggerService.exportYaml(workflowId, triggerId);
+        return eventTriggerService.exportYaml(workflowId, triggerId, callerContext());
     }
 
     @Tool(description = "The latest received domain events and what each did, newest first: destination, type, id,"
@@ -133,7 +133,7 @@ public class EventTriggerMcpTools implements McpTools, McpSystemContext {
             @ToolParam(required = false, description = "Only this workflow definition id; empty for all") String workflowId,
             @ToolParam(required = false, description = "Only the events of this startPolicy key (the rendered key, e.g. a reservation id); empty for all") String flowKey,
             @ToolParam(required = false, description = "How many, default 50") Integer limit) {
-        return eventTriggerService.received(limit == null ? 50 : limit, workflowId, flowKey);
+        return eventTriggerService.received(limit == null ? 50 : limit, workflowId, flowKey, callerContext());
     }
 
     @Tool(description = "Inject a domain event (a CloudEvent) on a destination, as if it had arrived on its topic: it"

@@ -321,6 +321,33 @@ class RemoteWorkerTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> transport.replies.get() == 4);
     }
 
+    /**
+     * A completion the engine refuses for what it carries (an output over its input limits) is refused again on
+     * every delivery: left to its lease, the handler ran again and again. The task is reported failed, finally.
+     */
+    @Test
+    void aCompletionRefusedForItsContentFailsTheTaskInsteadOfBeingLeftToTheLease() {
+        transport.replyError = RemoteTransportException.invalid("the engine answered reply with HTTP 422: "
+                + "a worker reply carries variable 'blob' with 1100000 characters, over the 1048576 character limit", 422);
+        transport.replyFailures.set(1);
+        var worker = worker((input, context) -> new Out("ok"));
+        transport.pending.add(task("oversized"));
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> transport.failed.containsKey("oversized"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> worker.inFlight() == 0);
+        assertThat(transport.replies.get()).as("the completion, once, then the failure").isEqualTo(2);
+        assertThat(transport.completed).isEmpty();
+        assertThat(transport.failed.get("oversized"))
+                .startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").contains("variable 'blob'");
+    }
+
+    @Test
+    void theFailureThatReplacesARefusedCompletionQuotesABoundedRefusal() {
+        var reason = RemoteWorker.refusedCompletionReason("x".repeat(5_000_000));
+
+        assertThat(reason).startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").hasSizeLessThan(2_300);
+    }
+
     @Test
     void aReplyThatNeverGetsThroughIsLeftToTheLease() {
         transport.replyError = new RemoteTransportException("down", true);

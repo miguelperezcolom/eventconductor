@@ -126,6 +126,15 @@ ways — a human rejection (its precondition guard) or the timeout (`onTimeoutSt
 converge on the same step. The pending task is cancelled when the process moves on (it disappears from
 the worker/forms inbox).
 
+The on-timeout step needs **no precondition of its own**: the engine starts it when the step that
+names it times out, whatever its preconditions say. A step reached *only* through the timeout can
+therefore be written without any (a link under an `expression: "false"` guard, the older way of
+writing it, still works). The step named must be one that can still run at that moment: it must
+exist, and it cannot be the timed-out step itself, the `START`, or a step the timed-out one waits
+for — that one has already run. Such a definition is refused on import and by the
+[Maven plugin](/reference/maven-plugin/); it used to be accepted, and the timeout then ran nothing
+and the process ended `COMPLETED`.
+
 **On-timeout vs compensation.** They are duals. Compensation runs the undo of steps that already
 *succeeded*, in reverse, when a process fails — it rolls **backward**. On-timeout routes **forward**
 to a step of your choosing, because a step that timed out never succeeded, so there is nothing of *its*
@@ -218,6 +227,18 @@ any step fails after exhausting its retries:
 
 If nothing compensable had completed when the step failed (for instance `reserve-hotel` itself
 fails), there is nothing to roll back: no compensation runs and the process stays in plain `ERROR`.
+
+**Each compensation sees what its own step reported.** A compensable step's output is kept on its
+run, and its compensation reads it from there — so when two steps write the same variable, or one
+step runs several times in a loop (`repeat`, `loopBack`), every compensation gets the `bookingId` of
+the run it undoes, not whatever the process variable holds by then. A looped step is compensated
+once per completed pass, newest first. **Several steps may name the same `compensationStepId`**:
+that step then runs once per step it undoes (once per pass or iteration of each), in the same
+reverse order.
+
+**The rollback is the process's outcome.** While it runs, and once it has run, retry, restart and
+step retry are refused; cancelling a rollback leaves the process `COMPENSATION_FAILED`. See
+[Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes).
 
 ### Compensation on a business decision
 
@@ -323,7 +344,7 @@ that is how they have always behaved. Two opt-ins undo it:
 
 | Where | Field | What it compensates |
 |---|---|---|
-| an `XOR` `JOIN` | `compensateLosers: true` | The losing branches are cancelled as the join fires, and their completed compensable steps are compensated. Exactly one branch wins — the first whose link step completed (ties: the first listed in `preconditionStepIds`) — so a branch that completed too before the join was evaluated still loses, and is compensated. |
+| an `XOR` `JOIN` | `compensateLosers: true` | The losing branches are cancelled as the join fires, and their completed compensable steps are compensated. Exactly one branch wins — the first whose link step completed (ties: the first listed in `preconditionStepIds`) — so a branch that completed too before the join was evaluated still loses, and is compensated. Inside a loop the join decides once per pass, and each pass's losers are its own: what a branch completed in a pass it won is kept, whatever a later pass decides. |
 | an `END` | `compensateAbandoned: true` | The completed compensable steps of the branches this `END` cut short (not on the way to it, with a step after them it cancelled). |
 
 Work that completed **late** — after the cancellation — is compensated with or without them.
@@ -529,6 +550,10 @@ whole process again, the successful steps included, with the variables the proce
 with — re-running from the variables the failed run wrote would not be starting from the beginning.
 The right choice when the run itself was wrong. Both re-run the same process instance, keeping its
 id and business key, and both use the workflow definition as it was when that process was created.
+
+Neither applies to a process whose saga is rolling back or has rolled back, to one whose business
+key a later run has taken, or to a child process its parent step has replaced with another child —
+see [Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes).
 
 Programmatically, publish the request rather than calling the use case, so it is carried out by the
 node that owns the process:

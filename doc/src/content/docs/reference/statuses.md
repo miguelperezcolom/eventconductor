@@ -28,7 +28,9 @@ PENDING / RUNNING → PAUSED → RUNNING (resume)
 PAUSED → CANCELLED
 ```
 
-A process in `ERROR` can be retried, which transitions it back to `RUNNING`.
+A process in `ERROR` can be retried, which transitions it back to `RUNNING` — unless its saga
+rollback is under way: that one is on its way to `COMPENSATED` or `COMPENSATION_FAILED`, and a retry,
+a restart or a step retry is refused (`409`) rather than run the forward flow over the rollback.
 
 `ERROR`, `COMPENSATED` and `COMPENSATION_FAILED` are all reached by failing (or, for the last two,
 by an [`END` with `compensate: true`](/reference/step-types/#compensate), a rollback the flow decided
@@ -39,7 +41,11 @@ has completed. If a compensation step itself fails after its own retries, the ch
 process reaches the distinct, sticky `COMPENSATION_FAILED` — **not** left in `ERROR`, where a
 half-rolled-back saga would be indistinguishable from a plain failure. It also increments
 `eventconductor.compensations.failed` (the one compensation metric to alert on). All three are
-sticky — nothing transitions them back to `RUNNING` on their own. See
+sticky — nothing transitions them back to `RUNNING` on their own. `COMPENSATED` and
+`COMPENSATION_FAILED` are final for operators too: a cancel does not relabel them `CANCELLED`, and
+retry and restart are refused. **Cancelling a process whose rollback is under way** stops the
+compensations that have not run — and leaves it `COMPENSATION_FAILED`, not `CANCELLED`: part of its
+work was undone and part was not, which is exactly what that status says. See
 [Retries, Timeouts & Compensation](/guides/retries-timeouts-compensation/).
 
 **A `COMPENSATED` process is finished, and reads as finished.** Its badge is green, like
@@ -61,7 +67,9 @@ freezes the frontier of the flow, not work already in flight:
 - **Clocks freeze.** The timeout and TIMER schedulers skip paused processes, and on
   resume every non-terminal started step's `startedAt` is shifted forward by the pause
   duration — so step timeouts and TIMER due-moments resume exactly where they left off
-  rather than firing in a burst. `Process.pausedAt` records when the pause began.
+  rather than firing in a burst. The same goes for a [step group](/guides/workflow-definitions/)'s
+  `timeout`, counted from the group's first step, and for a loop pass waiting out its `delay`.
+  `Process.pausedAt` records when the pause began.
 - **Blocking-error handling is deferred.** A failure that would normally block or fail
   the process only engages once the process is resumed.
 - Cancelling a `PAUSED` process works as usual (`PAUSED → CANCELLED`).

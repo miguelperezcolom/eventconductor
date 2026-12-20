@@ -105,6 +105,11 @@ one wrote. The failure surfaces on the process's **Errors** tab, and the normal 
 (retry, compensation, process status) engages exactly as it would for any other failed step. A
 rejected injection is a failed step, not a silently dropped one.
 
+Only a step that is **still at its worker** injects. An injection that arrives after the `DYNAMIC`
+step ended — it completed, timed out, or was cancelled with its process — or after the process
+itself ended is late: it is ignored (a warning in the engine's log), and adds nothing to a flow that
+has moved on. Send the injection before the step's completion, as `injectAndComplete` does.
+
 ## Runaway guards
 
 Because an injected step may itself be `DYNAMIC` and inject again, injection is **recursive** — and

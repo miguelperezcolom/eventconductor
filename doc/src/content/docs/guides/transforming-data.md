@@ -116,7 +116,39 @@ Values are ISO text — an instant (`2026-12-06T09:30:00Z`), a date-time with or
 step 'shape' set.total expression has a lambda outside the argument list of a library function; a lambda (x -> …) may only be passed to a library function such as map, filter, sum or groupBy
 ```
 
-That is what keeps the sandbox loop-free: a lambda is only ever called by the library, once per item of a list it was given, so no expression can recurse or spin. A lambda reads its own parameters and the process's variables: `filter(items, i -> i.price > threshold)`.
+That is what keeps the sandbox loop-free: a lambda is only ever called by the library, once per item of a list it was given, so no expression can recurse. A lambda reads its own parameters and the process's variables: `filter(items, i -> i.price > threshold)`.
+
+An interpolated string (JEXL's text between backquotes) is refused for the same reason — it is a second expression the check would not see into. Build text with `+`.
+
+### What one expression may cost
+
+Loop-free is not the same as cheap: `map(1..9, a -> map(1..9, b -> …))` eight levels deep is forty-three million calls, and `sum(1..2000000000)` is two thousand million numbers. So every evaluation — a guard, each `${…}` of a template, a rule expression — runs against a **work budget**, and an expression that spends it fails as one that could not be evaluated (the guard does not hold, the template does not render):
+
+| | Counts | Limit | JVM system property |
+|---|---|---|---|
+| **Steps** | one per item a library function reads from a list, a map or a range, and one per lambda call — nested lambdas multiply against the same budget, and a range is charged for its size before anything is read from it | 1,000,000 | `eventconductor.expression.max-steps` |
+| **Text** | the characters of all the text the expression produces: `+` concatenations, what functions and string methods return, JSON it parses or writes, and what a list or a map it returns would serialise to | 16,777,216 (16 times the longest variable value) | `eventconductor.expression.max-text` |
+| **Time** | CPU time of the evaluating thread (wall-clock time where the JVM cannot measure it) | 2000 ms | `eventconductor.expression.max-millis` |
+
+```text
+${sum(1..2000000000)} could not be evaluated: template expression did more than 1000000 steps (one per item read by a function and one per lambda call; eventconductor.expression.max-steps) and was stopped
+```
+
+A list of twenty thousand rows filtered, sorted, grouped and summed is a few tens of thousands of steps. The numbers the library does exact arithmetic on (`sum`, `min`, `max`, `sortBy`) may have up to 1000 digits before or after the point.
+
+### Methods on values
+
+The values an expression handles are text, numbers, lists and maps, and it may call their methods — within limits, because `'ab'.repeat(2147483647)` and `name.matches('(.*a){25}')` are short too:
+
+- **Text**: the methods that read or cut a string work as in Java (`startsWith`, `endsWith`, `contains`, `indexOf`, `substring`, `length`, `isEmpty`, `isBlank`, `trim`, `strip`, `toUpperCase`, `toLowerCase`, `equalsIgnoreCase`, `compareTo`, `charAt`, `concat`, …). `matches`, `replaceAll`, `replaceFirst` and `split` work too, but on the same linear-time engine and RE2 syntax as `=~` and `regexReplace` (no lookaround, no backreferences); `replace` and `repeat` run within the text budget. Anything else (`format`, `formatted`, `indent`, `intern`, `getBytes`, `chars`, …) is refused.
+- **Lists, maps and ranges** are read-only: `size`, `isEmpty`, `contains`, `get`, `getOrDefault`, `containsKey`, `containsValue`, `keySet`, `values`, `entrySet`, `indexOf`, `getFirst`, `getLast`. `['ES', 'PT'].contains(country)` and `(1..5).size()` work on an array literal and a range. To build a new list or map, use the library (`map`, `filter`, `merge`, `pick`, …).
+- **Numbers**: conversions and comparisons (`intValue`, `longValue`, `doubleValue`, `compareTo`, `abs`, `negate`, `signum`, `scale`, `stripTrailingZeros`, …). Arithmetic is the operators'.
+
+A refused method fails the expression with a message that names it — it does not evaluate to null:
+
+```text
+the method formatted() of text is not available in an expression: use the function library (regexReplace, split, join, …) instead
+```
 
 ## Transforming vs. a worker
 

@@ -1,0 +1,9 @@
+id: ns-child
+name: Billing sub-run for billing admins (namespace billing)
+version: 1
+namespace: billing
+requiredRoles: [billing-admins]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: ns-child-work, type: ACTION, name: Work, topic: work, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: ns-child-work }

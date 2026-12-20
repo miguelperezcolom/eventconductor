@@ -140,6 +140,62 @@ class JexlSandboxHardeningTest {
                 .doesNotThrowAnyException();
     }
 
+    /**
+     * HARD-JEXL-07, the part that was not true: an array literal has no methods, JEXL answers
+     * {@code contains} and {@code size} from its arithmetic, and with an arithmetic of our own that
+     * resolved to nothing — the guard evaluated to null, which is false, without throwing.
+     */
+    @Test
+    void membershipInAnArrayLiteralIsAnAnswerAndNotNull() {
+        assertThat(JEXLEvaluator.eval("['ES','PT'].contains(country)", FACTS)).isEqualTo(true);
+        assertThat(JEXLEvaluator.eval("['FR','PT'].contains(country)", FACTS)).isEqualTo(false);
+        assertThat(JEXLEvaluator.eval("[1, 2, 3].size() == items.size()", FACTS)).isEqualTo(true);
+    }
+
+    /**
+     * HARD-JEXL-08. Loop-free is not the same as cheap: the function library takes lambdas and JEXL has
+     * ranges, so a short, well-formed guard could ask for forty-three million calls or two thousand
+     * million integers. Each evaluation has a work budget, and spending it is an ordinary exception —
+     * the guard fails closed like one that would not parse.
+     */
+    @ParameterizedTest(name = "[{index}] {0}")
+    @ValueSource(strings = {
+            "count(map(1..9, a -> map(1..9, b -> map(1..9, c -> map(1..9, d -> map(1..9, e -> map(1..9, f -> map(1..9, g -> map(1..9, h -> 1))))))))) > 0",
+            "sum(1..2000000000) > 0",
+            "count(1..2000000000, x -> x > 0) > 0",
+            "find(1..2000000000, x -> false) == null",
+            "join(1..30000000, ',') == ''",
+            "count(map(1..50000000, x -> x)) > 0",
+            "'ab'.repeat(2147483647) == ''",
+            "count(map(1..400000, x -> name + name.repeat(10000))) > 0",
+    })
+    void aGuardCannotSpendMoreThanItsWorkBudget(String runaway) {
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
+                assertThatThrownBy(() -> JEXLEvaluator.eval(runaway, FACTS))
+                        .as("stopped by the budget, as an exception a guard's caller fails closed on: %s", runaway)
+                        .isInstanceOf(io.mateu.workflow.expression.ExpressionBudget.BudgetExceededException.class)
+                        .isNotInstanceOf(Error.class));
+    }
+
+    /**
+     * HARD-JEXL-09. {@code =~} runs on RE2; a method called on a string must not be the way back to
+     * {@code java.util.regex}, nor to an allocation of whatever size the definition names.
+     */
+    @Test
+    void methodsOnTextNeitherBacktrackNorAllocateWithoutBound() {
+        var facts = Map.<String, Object>of("evil", "a".repeat(100) + "!");
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            assertThat(JEXLEvaluator.eval("evil.matches('(.*a){25}')", facts)).isEqualTo(false);
+            assertThat(JEXLEvaluator.eval("evil.matches('(a|aa)+$')", facts)).isEqualTo(false);
+            assertThat(JEXLEvaluator.eval("evil.replaceAll('(a|aa)+$', 'x') == evil", facts)).isEqualTo(true);
+            assertThat(JEXLEvaluator.eval("evil.matches('a+!')", facts)).isEqualTo(true);
+        });
+        assertThatThrownBy(() -> JEXLEvaluator.eval("'%999999999d'.formatted(1)", facts))
+                .hasStackTraceContaining("is not available in an expression");
+        assertThatThrownBy(() -> JEXLEvaluator.eval("'x'.indent(2000000000)", facts))
+                .hasStackTraceContaining("is not available in an expression");
+    }
+
     /** RESTRICTED denies by returning null as often as by throwing; both are a denial. */
     private Object evaluateOrNull(String expression) {
         try {

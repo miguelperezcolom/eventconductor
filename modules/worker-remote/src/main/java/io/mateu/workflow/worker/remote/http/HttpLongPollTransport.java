@@ -37,7 +37,9 @@ import java.util.concurrent.ExecutionException;
  * and the API key in its header ({@code X-Api-Key} by default). Status mapping: 2xx done; 404 and 409 the
  * task is gone (answered, cancelled, re-leased, a newer attempt) — {@link ReplyOutcome#GONE}; 408, 429 and
  * 5xx (and a network error) retryable, honouring {@code Retry-After}; any other 4xx (a wrong key, a gateway
- * that refuses the request) not retryable.
+ * that refuses the request) not retryable — and 400, 413 and 422 marked
+ * {@link RemoteTransportException#invalid() invalid}: it is what the call carries that is refused, so
+ * {@code RemoteWorker} fails the task instead of leaving it to be delivered again.
  */
 public final class HttpLongPollTransport implements RemoteTaskTransport {
 
@@ -278,8 +280,13 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
         var detail = detailOf(response);
         var hint = status == 401 || status == 403
                 ? " (check eventconductor.worker.remote.api-key, api-key-header and headers.*)" : "";
-        return new RemoteTransportException("the engine answered " + what + " with HTTP " + status
-                + (detail.isEmpty() ? "" : ": " + detail) + hint, retryable, retryAfter(response), status, null);
+        var message = "the engine answered " + what + " with HTTP " + status + (detail.isEmpty() ? "" : ": " + detail)
+                + hint;
+        if (status == 400 || status == 413 || status == 422) {
+            // The request itself is refused: malformed, too large, or carrying more than the engine accepts.
+            return RemoteTransportException.invalid(message, status);
+        }
+        return new RemoteTransportException(message, retryable, retryAfter(response), status, null);
     }
 
     private static String detailOf(HttpResponse<String> response) {

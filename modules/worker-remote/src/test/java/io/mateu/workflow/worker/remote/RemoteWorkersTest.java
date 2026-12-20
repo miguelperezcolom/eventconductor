@@ -144,4 +144,23 @@ class RemoteWorkersTest {
             }
         }
     }
+
+    @Test
+    void theGrpcMessageSizeDefaultsToTheEnginesAndReadsBytesOrUnits() {
+        var grpc = new RemoteWorkerProperties().getGrpc();
+        assertThat(grpc.maxMessageBytes()).as("the engine's max-inbound-message-size").isEqualTo(16 * 1024 * 1024);
+
+        var bound = new RemoteWorkerProperties();
+        RemoteWorkers.bind(Map.of("eventconductor.worker.remote.grpc.max-message-size", "32MB"), bound, false);
+        assertThat(bound.getGrpc().maxMessageBytes()).isEqualTo(32 * 1024 * 1024);
+
+        grpc.setMaxMessageSize("8388608");
+        assertThat(grpc.maxMessageBytes()).isEqualTo(8 * 1024 * 1024);
+        grpc.setMaxMessageSize(" 512 kb ");
+        assertThat(grpc.maxMessageBytes()).isEqualTo(512 * 1024);
+        for (var wrong : List.of("lots", "-1", "0", "4GB", "")) {
+            assertThatThrownBy(() -> grpc.setMaxMessageSize(wrong)).as(wrong)
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("grpc.max-message-size");
+        }
+    }
 }

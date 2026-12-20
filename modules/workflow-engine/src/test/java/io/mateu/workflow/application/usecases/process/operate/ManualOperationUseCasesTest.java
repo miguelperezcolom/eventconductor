@@ -107,6 +107,19 @@ class ManualOperationUseCasesTest {
                 .contains("set a = '9' (was '1')", "added c = '3'", "removed b (was '2')", "reason: fix");
     }
 
+    /** Whatever door the command came through, a name of the engine's own is neither written nor removed — nor recorded as if it were. */
+    @Test
+    void setVariablesLeavesTheEnginesOwnAlone() {
+        var process = process(ProcessStatus.RUNNING, new Variable("a", "1"), new Variable("__group.g.startedAt", "t"));
+
+        setVariables().handle(new SetProcessVariablesCommand("p", List.of(new Variable("a", "9"), new Variable("__task", "{}")),
+                List.of("__group.g.startedAt"), "fix", "alice"));
+
+        assertThat(process.getVariables()).containsExactlyInAnyOrder(new Variable("a", "9"),
+                new Variable("__group.g.startedAt", "t"));
+        assertThat(lines).singleElement().asString().contains("set a = '9' (was '1')").doesNotContain("__");
+    }
+
     @Test
     void setVariablesOnAFinishedProcessIsRefusedAndRecorded() {
         var process = process(ProcessStatus.COMPLETED, new Variable("a", "1"));

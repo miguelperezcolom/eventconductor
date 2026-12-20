@@ -243,6 +243,34 @@ class ConsoleAccessInterceptorTest {
                 new org.springframework.mock.web.MockHttpServletResponse(), new FakeMcpHandler())).isTrue();
     }
 
+    /**
+     * With {@code workflow.security.jwt.*} and no Spring Security, the token the engine verified is the
+     * credential at MCP as it is at the REST API. It used to be refused there with 403, whatever it carried.
+     */
+    @Test
+    void anMcpCallWithABearerTokenTheEngineVerifiedComesInAndNothingElseDoes() throws Exception {
+        var interceptor = new ConsoleAccessInterceptor(access(false, false));
+        var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/mateu/mcp");
+        request.setAttribute(io.mateu.workflow.security.VerifiedBearerCallerResolver.ATTRIBUTE,
+                new io.mateu.workflow.security.AuthorizationContext("ana", java.util.List.of(), java.util.List.of("agent")));
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            assertThat(interceptor.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(),
+                    new FakeMcpHandler())).isTrue();
+            assertThat(interceptor.preHandle(request, new org.springframework.mock.web.MockHttpServletResponse(),
+                    SDK_MCP_HANDLER)).isTrue();
+            // The admin UI and the rule-read endpoints are not MCP: a token does not open them.
+            var rules = mvc(access(false, false)).perform(get("/rules")
+                    .requestAttr(io.mateu.workflow.security.VerifiedBearerCallerResolver.ATTRIBUTE,
+                            new io.mateu.workflow.security.AuthorizationContext("ana", java.util.List.of(), java.util.List.of())))
+                    .andReturn().getResponse();
+            assertThat(rules.getStatus()).isEqualTo(403);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     @Test
     void theStatusSaysWhatIsProtectedAndHow() {
         assertThat(ConsoleAccess.status(true, false, false)).startsWith("Protected by the application's Spring Security");

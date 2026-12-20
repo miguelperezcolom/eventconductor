@@ -1,6 +1,6 @@
 ---
 name: eventconductor
-description: Design, test and operate business processes with EventConductor — the Java/Spring event-driven workflow & saga orchestration engine (io.mateu.workflow, release 2.52). Use when writing a workflow definition (*.ec.yaml steps), choosing a step type or pattern (saga/compensation, human approval, HTTP integration, event-triggered flows, request/response, forEach fan-out, agents, step input/output mappings, process updates), implementing task handlers (TaskHandler + TaskRegistration, in their own module with worker-api, hosted by worker-embedded, worker-kafka or worker-remote over HTTP, or Python HTTP workers), testing definitions with the workflow-test kit (mocked or real handlers), running or debugging one locally with the workflow runner (Run / Debug Workflow Locally), validating with the Maven plugin, calling the engine over REST/MCP/Java, or operating running processes (incidents, retries, batch operations, migration). Triggers on workflow-engine, *.ec.yaml, TaskHandler, TaskRegistration, worker-api, worker-embedded, worker-remote, workflow-runner, eventconductor-runner, Run Workflow Locally, ProcessUpstreamEventUseCase, CompleteStepManuallyUseCase, @EventConductorTest, WorkflowTestRuntime, eventconductor:validate, /workflow/api, START/ACTION/USER_TASK/RULE/TIMER/WAIT_FOR_MESSAGE/HTTP_CALL/LLM_CALL/AGENT/TRANSFORM/PUBLISH_EVENT/REPLY/CHOICE/FORK/JOIN/PROCESS/CONTINUE_AS_NEW/END steps, workflow.mode, workflow.persistence.
+description: Design, test and operate business processes with EventConductor — the Java/Spring event-driven workflow & saga orchestration engine (io.mateu.workflow, release 2.53). Use when writing a workflow definition (*.ec.yaml steps), choosing a step type or pattern (saga/compensation, human approval, HTTP integration, event-triggered flows, request/response, forEach fan-out, agents, step input/output mappings, process updates), implementing task handlers (TaskHandler + TaskRegistration, in their own module with worker-api, hosted by worker-embedded, worker-kafka or worker-remote over HTTP, or Python HTTP workers), testing definitions with the workflow-test kit (mocked or real handlers), running or debugging one locally with the workflow runner (Run / Debug Workflow Locally), validating with the Maven plugin, calling the engine over REST/MCP/Java, or operating running processes (incidents, retries, batch operations, migration). Triggers on workflow-engine, *.ec.yaml, TaskHandler, TaskRegistration, worker-api, worker-embedded, worker-remote, workflow-runner, eventconductor-runner, Run Workflow Locally, ProcessUpstreamEventUseCase, CompleteStepManuallyUseCase, @EventConductorTest, WorkflowTestRuntime, eventconductor:validate, /workflow/api, START/ACTION/USER_TASK/RULE/TIMER/WAIT_FOR_MESSAGE/HTTP_CALL/LLM_CALL/AGENT/TRANSFORM/PUBLISH_EVENT/REPLY/CHOICE/FORK/JOIN/PROCESS/CONTINUE_AS_NEW/END steps, workflow.mode, workflow.persistence.
 ---
 
 # EventConductor
@@ -10,7 +10,7 @@ them. The engine schedules steps, enforces retries/timeouts/deadlines and runs c
 **Business logic lives in stateless workers** (or in built-in steps: HTTP_CALL, LLM_CALL,
 PUBLISH_EVENT…). Never hand-roll a state machine, scheduler or retry loop — declare it on the step.
 
-Current release: **2.52.0** (`io.mateu.workflow:*`, one version for every artifact; Spring Boot **4.2.x**,
+Current release: **2.53.0** (`io.mateu.workflow:*`, one version for every artifact; Spring Boot **4.2.x**,
 Java 21) — if Maven Central does not serve it yet, use the newest `<release>` in
 `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`. Since 2.49: the
 engine starting with nothing but `workflow-engine` (no webmvc/spring-jdbc additions, no executor bean),
@@ -19,7 +19,10 @@ SSE or gRPC, and `TaskContext.log/resource/variables` while a task runs. Since 2
 (a worker service on Spring Boot, plain Java, Micronaut or Quarkus), `RemoteWorkers` (worker-remote without
 Spring) and workers that end their long-poll when they stop. Since 2.52: step `groups` (compensate + route on
 a failure or timeout in part of the flow), `onErrorStepId` on a compensation, form `output` fields with prefill,
-and `namespace` (filter + optional isolation, `workflow.security.namespaces.enabled`).
+and `namespace` (filter + optional isolation, `workflow.security.namespaces.enabled`). Since 2.53: MariaDB,
+Oracle and MongoDB (`workflow.persistence=mongo`, embedded) storage; the process initiator, engine-signed task
+assertions, `TaskContext.tokenFor` / `HTTP_CALL` `on-behalf-of` (token exchange), CloudEvents authcontext; form
+display elements (`element: header|markdown|notice|image|component|badge|card…`, `row`).
 
 ## Workflow for a newcomer
 

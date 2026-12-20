@@ -28,6 +28,6 @@ public final class SyncCalls {
     /** What a caller reading by key gets now. */
     public static SyncInvocationService.View byKey(ConfigurableApplicationContext pod, String definition, String key) {
         var service = pod.getBean(SyncInvocationService.class);
-        return service.view(service.findByKey(definition, key).orElseThrow());
+        return service.view(service.findByKey(definition, key, io.mateu.workflow.security.AuthorizationContext.SYSTEM).orElseThrow());
     }
 }

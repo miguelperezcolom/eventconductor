@@ -1,0 +1,17 @@
+id: ns-billing-restricted
+name: Billing run for billing admins (namespace billing)
+version: 1
+namespace: billing
+requiredRoles: [billing-admins]
+syncInvocation: { enabled: true }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: ns-work, type: ACTION, name: Work, topic: work, retries: 0, preconditionStepId: start }
+  - { id: reply, type: REPLY, name: Reply, replyVariables: [invoiceTotal], preconditionStepId: ns-work }
+  - { id: ns-wait, type: WAIT_FOR_MESSAGE, name: Wait, messageName: ns-pay, correlationExpression: businessKey, preconditionStepId: reply }
+  - { id: end, type: END, name: End, preconditionStepId: ns-wait }
+updates:
+  - name: addNote
+    accepts: { type: object, required: [note] }
+    set: { notes: "payload.note" }
+    reply: "{'notes': notes, 'invoiceTotal': invoiceTotal}"

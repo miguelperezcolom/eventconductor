@@ -41,8 +41,11 @@ class FakeEngine:
     released: List[Dict[str, Any]] = field(default_factory=list)
     max_wait_ms: int = 2_000
     unavailable_replies: int = 0  # the next N replies answer 503
+    max_value_length: Optional[int] = None  # a completion with a longer value is refused as the engine does
+    fails_refused_tasks: bool = True  # ... 422 REJECTED and the task failed; False: an older engine's refusal, task kept
     overloaded_activations: int = 0  # the next N activations answer 429
     exchanges: List[Dict[str, Any]] = field(default_factory=list)  # token-exchange requests
+    refused: List[Dict[str, Any]] = field(default_factory=list)  # completions refused for their content
 
     def __post_init__(self) -> None:
         self.lock = threading.Condition()
@@ -162,6 +165,16 @@ class FakeEngine:
             if task.cancelled:
                 del self.tasks[task_id]
                 return 409, {"reason": "CANCELLED", "detail": "cancelled"}
+            if action == "complete" and self.max_value_length is not None and any(
+                    len(v if isinstance(v, str) else json.dumps(v)) > self.max_value_length
+                    for v in (body.get("variables") or {}).values()):
+                self.refused.append({"id": task_id, **body})
+                if not self.fails_refused_tasks:
+                    return 400, {"reason": "INVALID", "detail": "a worker reply carries a variable over the limit"}
+                del self.tasks[task_id]
+                self.lock.notify_all()
+                return 422, {"reason": "REJECTED", "detail": "a worker reply carries a variable over the limit. "
+                                                               "The engine failed the task with this reason"}
             if action == "inject":
                 self.injected.append({"id": task_id, **body})
                 return 204, None

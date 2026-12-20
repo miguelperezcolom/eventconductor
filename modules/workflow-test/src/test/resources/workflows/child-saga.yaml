@@ -1,0 +1,9 @@
+id: child-saga
+name: A child process with something to compensate
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: reserve, type: ACTION, name: Reserve, topic: child-reserve, preconditionStepId: start, compensable: true, compensationStepId: unreserve }
+  - { id: work, type: ACTION, name: Work, topic: child-work, preconditionStepId: reserve, retries: 0 }
+  - { id: end, type: END, name: End, preconditionStepId: work }
+  - { id: unreserve, type: ACTION, name: Unreserve, topic: child-unreserve }

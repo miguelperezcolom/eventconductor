@@ -66,12 +66,26 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
     private final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.WorkflowAgentCatalogue> agentCatalogue;
 
-    private void requirePublishedAgents(WorkflowDefinition def) {
-        io.mateu.workflow.application.services.WorkflowDefinitionValidator.requirePublishedAgents(def,
-                agentCatalogue == null ? null : agentCatalogue.getIfAvailable());
+    // Its own instance: this repository is built before Spring's validator could be handed to it (it loads the
+    // classpath in its constructor), and the encryption and the agent catalogue are passed on every call.
+    private final io.mateu.workflow.application.services.WorkflowDefinitionValidator validator =
+            new io.mateu.workflow.application.services.WorkflowDefinitionValidator();
+
+    /**
+     * The definition as it is stored — its steps stamped with its id — once it passed the validation every
+     * store applies (the JPA repository's {@code save} does the same): the invariants, the schema, the
+     * encryption a sensitive variable needs and the agents an AGENT step names. A definition that fails is
+     * refused here, so memory and Mongo mode — and the workflow-test kit, which runs on this repository —
+     * never run a definition JPA would not have imported.
+     */
+    private WorkflowDefinition validated(WorkflowDefinition def) {
+        var stamped = def.withStepsStamped();
+        validator.validate(stamped, encryption, agentCatalogue == null ? null : agentCatalogue.getIfAvailable());
+        return stamped;
     }
 
     private static final ObjectMapper YAML_MAPPER = new YAMLMapper();
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     // Optional and resolved when used: the trigger stores do not depend on the definitions, but a
     // repository that cannot be built without them would make every test harness wire them too.
@@ -106,7 +120,11 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
                 try {
                     String filename = file.filename();
                     byte[] bytes = file.bytes();
-                    WorkflowDefinition def = DefinitionFileFormat.isYaml(filename, bytes)
+                    boolean yaml = DefinitionFileFormat.isYaml(filename, bytes);
+                    // The document as written, before binding drops the keys the record has no field for:
+                    // the same check the JPA importer runs on the same files (see validateSource).
+                    validator.validateSource((yaml ? YAML_MAPPER : JSON_MAPPER).readTree(bytes), file.location());
+                    WorkflowDefinition def = yaml
                             ? YAML_MAPPER.readValue(bytes, WorkflowDefinition.class)
                             : pojoFromJson(new String(bytes, java.nio.charset.StandardCharsets.UTF_8), WorkflowDefinition.class);
                     if (!firstWins.claim(def.id(), file)) {
@@ -142,9 +160,7 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
                                 // The narrower constructor above declares ACTIVE: keep what the file says.
                                 .withDeclaredStatus(def.declaredStatus());
                     }
-                    def = taskReferenceResolver.resolve(def);
-                    io.mateu.workflow.application.services.WorkflowDefinitionValidator.requireKeysFor(def, encryption);
-                    requirePublishedAgents(def);
+                    def = validated(taskReferenceResolver.resolve(def));
                     definitions.put(def.id(), def);
                     log.info("Loaded workflow definition '{}' from {}", def.id(), file.location());
                 } catch (Exception e) {
@@ -158,10 +174,12 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
     /**
      * Puts back a definition a durable store kept (Mongo mode), with none of {@link #save}'s side effects: it
-     * replaces the classpath's copy only when it is a later version — a file edited since wins on a tie.
+     * replaces the classpath's copy only when it is a later version — a file edited since wins on a tie, and
+     * keeps what the runtime decided about the kept one (paused, disabled, archived), which no file says.
      */
     protected void restore(WorkflowDefinition def) {
-        definitions.merge(def.id(), def, (fromFile, kept) -> kept.version() > fromFile.version() ? kept : fromFile);
+        definitions.merge(def.id(), def, (fromFile, kept) -> kept.version() > fromFile.version() ? kept
+                : fromFile.withRuntimeStateOf(kept));
     }
 
     @Override
@@ -171,11 +189,10 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
 
     @Override
     public String save(WorkflowDefinition def) {
-        io.mateu.workflow.application.services.WorkflowDefinitionValidator.requireKeysFor(def, encryption);
-        requirePublishedAgents(def);
-        definitions.put(def.id(), def);
-        triggerCleanup().definitionSaved(def);
-        return def.id();
+        var stored = validated(def);
+        definitions.put(stored.id(), stored);
+        triggerCleanup().definitionSaved(stored);
+        return stored.id();
     }
 
     @Override

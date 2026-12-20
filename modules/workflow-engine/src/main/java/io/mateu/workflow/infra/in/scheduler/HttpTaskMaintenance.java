@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.in.scheduler;
 
+import io.mateu.workflow.application.httpworkers.HttpTask;
 import io.mateu.workflow.application.httpworkers.HttpTaskQueue;
 import io.mateu.workflow.application.httpworkers.HttpTaskService;
 import io.mateu.workflow.application.httpworkers.HttpTaskSignal;
@@ -8,6 +9,7 @@ import io.mateu.workflow.time.EngineClock;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
+import java.util.function.Predicate;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +19,13 @@ import java.util.concurrent.TimeUnit;
  * never came back to hear it) and orphans older than {@code orphan-retention}, refreshes the
  * {@code eventconductor.workers.http.queued} gauges, and wakes the long-poll dispatcher so tasks whose
  * lease expired are offered to waiting workers at once rather than at their next poll.
+ *
+ * <p>An orphan is a task whose step moved on without its cancellation reaching the queue: the step
+ * execution is finished, or gone with its process. Age only makes a task a <em>candidate</em> — a step
+ * may wait a week for a worker, or a worker may hold a task that long, heartbeating — so each old task's
+ * step is looked up, and only the dispatch that was looked at is removed. A pass looks at one batch,
+ * and the next one carries on where it stopped, so old tasks that are still owed never hide orphans
+ * behind them. With nothing to tell an orphan by, no task is removed for its age.
  *
  * <p>Expiry itself needs no pass — an expired lease simply matches the next claim — so a missed or
  * late pass delays a purge, never a redelivery.
@@ -29,6 +38,9 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class HttpTaskMaintenance implements SchedulerPass {
 
+    /** How many old tasks one pass looks up. */
+    static final int ORPHAN_BATCH = 200;
+
     private final HttpTaskQueue queue;
     private final HttpTaskService service;
     private final HttpTaskSignal signal;
@@ -36,11 +48,26 @@ public class HttpTaskMaintenance implements SchedulerPass {
     private final Duration interval;
     private final Duration orphanRetention;
     private final boolean background;
+    private final Predicate<HttpTask> orphan;
+    /** Where the walk over old tasks stopped; null starts over. Per node: every node walks on its own. */
+    private String orphanCursor;
     private ScheduledExecutorService scheduler;
 
+    /** A pass that removes no task for its age: it has nothing to tell an orphan from a task still owed. */
     public HttpTaskMaintenance(HttpTaskQueue queue, HttpTaskService service, HttpTaskSignal signal,
                                HttpWorkerMetrics metrics, Duration interval, Duration orphanRetention,
                                boolean background) {
+        this(queue, service, signal, metrics, interval, orphanRetention, background, null);
+    }
+
+    /**
+     * @param orphan whether a task queued longer than {@code orphanRetention} is owed to nobody any more
+     *               (its step execution finished or is gone); null: no task is removed for its age
+     */
+    public HttpTaskMaintenance(HttpTaskQueue queue, HttpTaskService service, HttpTaskSignal signal,
+                               HttpWorkerMetrics metrics, Duration interval, Duration orphanRetention,
+                               boolean background, Predicate<HttpTask> orphan) {
+        this.orphan = orphan;
         this.queue = queue;
         this.service = service;
         this.signal = signal;
@@ -72,7 +99,7 @@ public class HttpTaskMaintenance implements SchedulerPass {
     /** One pass: purge, refresh the gauges, wake the waiters. */
     @Override
     public int runOnce() {
-        var purged = queue.purge(service.now(), EngineClock.now().minus(orphanRetention));
+        var purged = queue.purge(service.now()) + purgeOrphans();
         if (purged > 0) {
             log.info("Purged {} cancelled or orphaned HTTP worker task(s)", purged);
         }
@@ -82,6 +109,23 @@ public class HttpTaskMaintenance implements SchedulerPass {
             signal.raise();
         }
         return purged;
+    }
+
+    /** Looks at the next batch of old tasks and removes those whose step no longer waits for them. */
+    private synchronized int purgeOrphans() {
+        if (orphan == null) {
+            return 0;
+        }
+        var old = queue.queuedBefore(EngineClock.now().minus(orphanRetention), orphanCursor, ORPHAN_BATCH);
+        int removed = 0;
+        for (var task : old) {
+            // Its attempt, not just its id: a dispatch queued since this one was read is not the one judged.
+            if (orphan.test(task) && queue.remove(task.id(), task.attempt())) {
+                removed++;
+            }
+        }
+        orphanCursor = old.size() < ORPHAN_BATCH ? null : old.get(old.size() - 1).id();
+        return removed;
     }
 
     void runQuietly() {

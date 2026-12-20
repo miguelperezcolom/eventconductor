@@ -66,6 +66,8 @@ public class BatchOperationService {
     private final ObjectProvider<WorkflowMetrics> metrics;
     /** For a batch over an incident: its members, and their retry. Lazy: incidents create such batches. */
     private final ObjectProvider<IncidentService> incidents;
+    /** The processes a batch acts on, and the gate every one of them passes ({@link ProcessAccess}). */
+    private final ProcessOperationsService processes;
     /** How often, in processes, a page looks whether its batch was cancelled. */
     static final int CANCEL_CHECK_EVERY = 10;
 
@@ -100,6 +102,7 @@ public class BatchOperationService {
         this.properties = properties;
         this.metrics = metrics;
         this.incidents = incidents;
+        this.processes = processes;
         actions.put(BatchOperationType.CANCEL, (id, batch) -> processes.cancel(id, batch.caller()));
         actions.put(BatchOperationType.RETRY, (id, batch) -> processes.retry(id, batch.caller()));
         actions.put(BatchOperationType.RESTART, (id, batch) -> processes.restart(id, batch.caller()));
@@ -223,7 +226,9 @@ public class BatchOperationService {
                 if (v.name().isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
                 }
+                ProcessOperationsService.refuseReserved(v.name());
             });
+            remove.forEach(ProcessOperationsService::refuseReserved);
             io.mateu.workflow.input.InputLimits.checkNamedValues(set, io.mateu.workflow.domain.aggregates.Variable::name,
                     io.mateu.workflow.domain.aggregates.Variable::value, "a change of process variables");
             remove.forEach(name -> io.mateu.workflow.input.InputLimits.checkIdentifier(name, "a variable to remove"));
@@ -241,6 +246,7 @@ public class BatchOperationService {
                 if (name.isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
                 }
+                ProcessOperationsService.refuseReserved(name);
             });
         }
         if (type == BatchOperationType.RETRY_FROM_STEP) {
@@ -277,9 +283,11 @@ public class BatchOperationService {
         if (filter.incident() != null && type != BatchOperationType.RETRY) {
             throw new IllegalArgumentException("A batch over an incident retries it: type RETRY.");
         }
-        var listingFilter = listingFilter(filter);
+        // Counted as the creator sees the processes: what is in a namespace they are not granted is neither
+        // counted nor, later, visited — a batch never says how many processes somebody else has.
+        var listingFilter = listingFilter(filter, caller);
         var matched = filter.incident() != null
-                ? incidentMembers(filter.incident()).keySet().size()
+                ? incidentMembers(filter.incident(), caller).keySet().size()
                 : processRepository.searchSummaries(listingFilter, 0, 1).totalElements();
         var batch = BatchOperation.create(UUID.randomUUID().toString(), type, normalised(filter), sealed(parameters), matched,
                 caller, io.mateu.workflow.time.EngineClock.now());
@@ -289,13 +297,45 @@ public class BatchOperationService {
         return batch;
     }
 
+    /** The batch, for an unidentified caller. See {@link #get(String, AuthorizationContext)}. */
     public Optional<BatchOperation> get(String id) {
-        return repository.findById(id);
+        return get(id, null);
     }
 
-    /** The most recent batches, newest first. */
+    /** The batch, when the caller may see it ({@link #maySee}); empty otherwise, as for one that does not exist. */
+    public Optional<BatchOperation> get(String id, AuthorizationContext caller) {
+        return repository.findById(id).filter(batch -> maySee(batch, caller));
+    }
+
+    /** The most recent batches, newest first, for an unidentified caller. */
     public List<BatchOperation> list() {
-        return repository.findRecent(properties.getListLimit());
+        return list(null);
+    }
+
+    /** The most recent batches the caller may see ({@link #maySee}), newest first. */
+    public List<BatchOperation> list(AuthorizationContext caller) {
+        return repository.findRecent(properties.getListLimit()).stream().filter(batch -> maySee(batch, caller)).toList();
+    }
+
+    /**
+     * Whether the caller may read and cancel a batch. With neither namespace isolation nor flow authorization:
+     * everyone. Otherwise its creator; whoever may operate on the definition its filter names; and, for a batch
+     * that names none, whoever sees every namespace.
+     */
+    public boolean maySee(BatchOperation batch, AuthorizationContext caller) {
+        var held = processes == null ? null : processes.access();
+        var access = held == null ? ProcessAccess.open() : held;
+        if (AuthorizationContext.isSystem(caller) || !access.enforcing()) {
+            return true;
+        }
+        if (caller != null && caller.subject() != null && caller.subject().equals(batch.createdBy())) {
+            return true;
+        }
+        var definitionId = batch.filter() == null ? null : batch.filter().workflowDefinitionId();
+        if (definitionId != null) {
+            return access.permits(definitionId, caller);
+        }
+        return access.namespaces().policy().visibleNamespaces(caller).isEmpty();
     }
 
     /**
@@ -306,7 +346,14 @@ public class BatchOperationService {
      * @throws BatchOperationNotActiveException      it already finished
      */
     public BatchOperation cancel(String id) {
-        var batch = repository.findById(id).orElseThrow(() -> new BatchOperationNotFoundException(id));
+        return cancel(id, null);
+    }
+
+    /**
+     * {@link #cancel(String)} for {@code caller}; a batch they may not see ({@link #maySee}) is not found.
+     */
+    public BatchOperation cancel(String id, AuthorizationContext caller) {
+        var batch = get(id, caller).orElseThrow(() -> new BatchOperationNotFoundException(id));
         if (!repository.cancel(id, io.mateu.workflow.time.EngineClock.now())) {
             throw new BatchOperationNotActiveException(id, batch.status());
         }
@@ -319,8 +366,17 @@ public class BatchOperationService {
      * The listing filter a batch's filter stands for now: the tag resolved to the definitions carrying it,
      * the query parsed to its conditions.
      *
+     * <p>Narrowed to the namespaces {@code caller} — the batch's creator — is granted, as the process listing is.
+     *
      * @throws IllegalArgumentException a malformed query
      */
+    public ProcessListingFilter listingFilter(BatchOperationFilter filter, AuthorizationContext caller) {
+        var everything = listingFilter(filter);
+        var narrowed = processes == null ? null : processes.narrowed(everything, caller, null);
+        return narrowed == null ? everything : narrowed;
+    }
+
+    /** {@link #listingFilter(BatchOperationFilter, AuthorizationContext)} with nothing narrowed: every namespace. */
     public ProcessListingFilter listingFilter(BatchOperationFilter filter) {
         return new ProcessListingFilter(filter.searchText(), filter.onlyErrors(), filter.workflowDefinitionId(),
                 filter.status(), filter.createdFrom(), filter.createdTo(), filter.businessKey(),
@@ -368,7 +424,7 @@ public class BatchOperationService {
         }
         ProcessListingFilter filter;
         try {
-            filter = listingFilter(batch.filter());
+            filter = listingFilter(batch.filter(), batch.caller());
         } catch (IllegalArgumentException unreadable) {
             finish(batch, BatchOperationStatus.FAILED, "The filter no longer reads: " + unreadable.getMessage());
             return 1;
@@ -381,7 +437,7 @@ public class BatchOperationService {
         // Over an incident: its members, read once a page; the definition's other ERROR processes are
         // passed over, neither counted nor touched.
         var incidentKey = batch.filter().incident();
-        var members = incidentKey == null ? null : incidentMembers(incidentKey);
+        var members = incidentKey == null ? null : incidentMembers(incidentKey, batch.caller());
         long succeeded = 0;
         long failed = 0;
         var skipped = new LinkedHashMap<String, Long>();
@@ -435,13 +491,14 @@ public class BatchOperationService {
     }
 
     /** An incident's members by process — the failed steps each holds — as the incident view reads them now. */
-    private Map<String, List<io.mateu.workflow.application.out.IncidentRepository.FailedStep>> incidentMembers(String key) {
+    private Map<String, List<io.mateu.workflow.application.out.IncidentRepository.FailedStep>> incidentMembers(
+            String key, AuthorizationContext caller) {
         var service = incidents == null ? null : incidents.getIfAvailable();
         if (service == null) {
             throw new IllegalArgumentException("Incidents are not available on this node.");
         }
         var byProcess = new LinkedHashMap<String, List<io.mateu.workflow.application.out.IncidentRepository.FailedStep>>();
-        service.members(key, Integer.MAX_VALUE).forEach(step ->
+        service.members(key, Integer.MAX_VALUE, caller).forEach(step ->
                 byProcess.computeIfAbsent(step.processId(), id -> new ArrayList<>()).add(step));
         return byProcess;
     }

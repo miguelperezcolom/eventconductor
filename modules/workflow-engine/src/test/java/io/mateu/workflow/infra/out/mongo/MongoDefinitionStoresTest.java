@@ -1,7 +1,10 @@
 package io.mateu.workflow.infra.out.mongo;
 
 import io.mateu.workflow.application.services.TaskReferenceResolver;
+import io.mateu.workflow.domain.aggregates.Step;
+import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
+import io.mateu.workflow.domain.aggregates.WorkflowStatus;
 import io.mateu.workflow.tasks.TaskContract;
 import org.junit.jupiter.api.Test;
 
@@ -19,9 +22,15 @@ class MongoDefinitionStoresTest {
         contracts.restoreKept();
         var definitions = new MongoWorkflowDefinitionRepository(new TaskReferenceResolver(contracts), null, null, mongo);
         definitions.restoreKept();
-        var deployed = new WorkflowDefinition("deployed-1", "Deployed", 3, "via the API", false, 0, false, null, 0, List.of());
+        var steps = List.of(new Step("start", null, StepType.START, "Start", null, null, null,
+                null, null, false, null, null, null, null, null, 0, null, null,
+                null, null, 0, 0, false, null, null, 0, null, List.of(), List.of()));
+        var deployed = new WorkflowDefinition("deployed-1", "Deployed", 3, "via the API", false, 0, false, null, 0, steps);
         definitions.save(deployed);
-        definitions.save(new WorkflowDefinition("gone-1", "Gone", 1, null, false, 0, false, null, 0, List.of()));
+        definitions.save(new WorkflowDefinition("gone-1", "Gone", 1, null, false, 0, false, null, 0, steps));
+        // Deployed, then taken out of service by an operator.
+        definitions.save(new WorkflowDefinition("retired-1", "Retired", 1, null, false, 0, false, null, 0, steps)
+                .withRuntimeStatus(WorkflowStatus.DISABLED));
         definitions.deleteAllById(List.of("gone-1"));
         contracts.save(new TaskContract("charge", 2, "payments", "charge", "Charges a card", null, null, null));
 
@@ -34,6 +43,10 @@ class MongoDefinitionStoresTest {
             assertThat(d.version()).isEqualTo(3);
             assertThat(d.description()).isEqualTo("via the API");
         });
+        assertThat(again.findById("deployed-1").orElseThrow().steps())
+                .as("stored as every store keeps them: naming their definition")
+                .extracting(Step::workflowDefinitionId).containsOnly("deployed-1");
+        assertThat(again.findById("retired-1")).hasValueSatisfying(d -> assertThat(d.disabled()).isTrue());
         assertThat(again.findById("gone-1")).isEmpty();
         assertThat(contractsAgain.find("charge", 2)).hasValueSatisfying(c -> assertThat(c.topic()).isEqualTo("charge"));
         assertThat(contractsAgain.findLatest("charge")).isPresent();

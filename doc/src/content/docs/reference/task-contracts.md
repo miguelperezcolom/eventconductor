@@ -46,6 +46,15 @@ errors:                   # business errors the task may report
 - **`errors`** — each has a `code` (a valid Java identifier) and an optional `description`. A
   handler throws one to fail the step with that code as the reason.
 
+**Names in the generated Java.** Contract names are free-form; Java's are not. An id, a group and an
+error code become `PascalCase` type names (`confirm-booking` → `ConfirmBookingV1Task`, `SOLD_OUT` →
+`SoldOut`); an attribute keeps its name when Java allows it and is otherwise renamed and bound with
+`@JsonProperty` (`order-id` → `orderId`, `class` → `_class`, `notify` → `notify_`: a record component
+cannot be called like a method of `Object`). The wire names never change. Two names that would become
+the same Java name — the ids `confirm-booking` and `confirm_booking` in one group, the attributes
+`first-name` and `firstName`, the error codes `SOLD_OUT` and `SoldOut` — **fail the generation** with
+a message naming both: rename one. Descriptions may contain any text.
+
 ### Attribute types
 
 | `type` | JSON on the wire | Java type generated |

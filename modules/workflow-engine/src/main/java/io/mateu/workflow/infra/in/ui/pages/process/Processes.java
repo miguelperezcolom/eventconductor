@@ -158,6 +158,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
         var form = httpRequest.getComponentState(CreateProcessForm.class);
         InputLimits.checkIdentifier(form.workflowDefinitionId, "workflowDefinitionId");
         InputLimits.checkIdentifier(form.businessKey, "businessKey");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(form.businessKey);
         InputLimits.checkNamedValues(form.variables, Variable::name, Variable::value, "this process");
 
         var processId = UUID.randomUUID().toString();

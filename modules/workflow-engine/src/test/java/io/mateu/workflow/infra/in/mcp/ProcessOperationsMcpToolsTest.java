@@ -48,8 +48,8 @@ class ProcessOperationsMcpToolsTest {
     void incidentsAreListedDrilledIntoAndRetried() {
         var group = new IncidentService.IncidentGroup("k1", "orders", "charge", "Card # declined", "Card 1 declined",
                 2, 2, LocalDateTime.of(2026, 1, 1, 0, 0), LocalDateTime.of(2026, 1, 1, 0, 1));
-        when(incidents.incidents(null)).thenReturn(new IncidentService.Incidents(List.of(group), 2, false));
-        when(incidents.members("k1", 100)).thenReturn(List.of(new FailedStep("p-1", "bk", "orders", "charge", "s-1",
+        when(incidents.incidents(isNull(), any())).thenReturn(new IncidentService.Incidents(List.of(group), 2, false));
+        when(incidents.members(eq("k1"), eq(100), any())).thenReturn(List.of(new FailedStep("p-1", "bk", "orders", "charge", "s-1",
                 StepExecutionStatus.ERROR, LocalDateTime.of(2026, 1, 1, 0, 0), "Card 1 declined")));
         when(incidents.retryGroup(eq("k1"), eq("fixed"), any())).thenReturn(new IncidentService.RetryOutcome("k1", 2, true, false, "b-7"));
 

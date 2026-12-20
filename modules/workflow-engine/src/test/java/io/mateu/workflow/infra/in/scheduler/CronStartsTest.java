@@ -98,6 +98,36 @@ class CronStartsTest {
         assertThat(legacy.variables()).isEmpty();
     }
 
+    /**
+     * The legacy key is the occurrence's local time, and a zone that puts its clocks back runs one
+     * local hour twice: the second pass had the keys of the first, so its starts collapsed into the
+     * processes of an hour before. Europe/Madrid, 2027-10-31: 03:00 CEST becomes 02:00 CET at 01:00Z.
+     */
+    @Test
+    void theLegacyCronExpressionStartsEveryOccurrenceOfTheHourTheClocksRepeat() {
+        var before = java.util.TimeZone.getDefault();
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Madrid"));
+        try {
+            var defs = List.of(definition("poll", "0 */30 * * * *", null));
+            for (var t = Instant.parse("2027-10-30T23:29:00Z"); t.isBefore(Instant.parse("2027-10-31T02:01:00Z"));
+                 t = t.plusSeconds(60)) {
+                CronStarts.fireDue(defs, List.of(), fired::add, lastFireTimes, t);
+            }
+        } finally {
+            java.util.TimeZone.setDefault(before);
+        }
+
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
+                // An unambiguous time keeps the key it always had — and so does the first pass.
+                "poll-cron-2027-10-31T01:30:00",
+                "poll-cron-2027-10-31T02:00:00",
+                "poll-cron-2027-10-31T02:30:00",
+                // The second pass says which one it is.
+                "poll-cron-2027-10-31T02:00:00+01:00",
+                "poll-cron-2027-10-31T02:30:00+01:00",
+                "poll-cron-2027-10-31T03:00:00");
+    }
+
     @Test
     void eachScheduleIsTrackedOnItsOwnSoBothFireEveryOccurrence() {
         var defs = List.of(definition("multi", null, List.of(

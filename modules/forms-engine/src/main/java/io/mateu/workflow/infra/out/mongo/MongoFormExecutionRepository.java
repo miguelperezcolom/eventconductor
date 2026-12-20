@@ -121,6 +121,23 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
     }
 
     @Override
+    public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            var stored = mongo.findById(taskId, Document.class, COLLECTION);
+            var task = read(stored);
+            var changed = task == null ? null : change.apply(task);
+            if (changed == null) {
+                return Optional.empty();
+            }
+            // Conditional on the document as read, like a claim: any change in between makes this one retry.
+            if (mongo.getCollection(COLLECTION).replaceOne(stored, document(changed)).getMatchedCount() > 0) {
+                return Optional.of(changed);
+            }
+        }
+        throw new java.util.ConcurrentModificationException("Task " + taskId + " kept changing while it was updated");
+    }
+
+    @Override
     public boolean claim(String taskId, String userId) {
         for (int attempt = 0; attempt < 50; attempt++) {
             var stored = mongo.findById(taskId, Document.class, COLLECTION);

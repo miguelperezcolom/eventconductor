@@ -1,0 +1,8 @@
+id: parent-of-saga
+name: A parent whose PROCESS step runs its child again once
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: kid, type: PROCESS, name: Run the child, childWorkflowDefinitionId: child-saga, preconditionStepId: start, retries: 1, timeout: PT10M }
+  - { id: after, type: ACTION, name: After, topic: parent-after, preconditionStepId: kid }
+  - { id: end, type: END, name: End, preconditionStepId: after }

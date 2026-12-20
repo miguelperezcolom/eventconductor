@@ -588,8 +588,9 @@ steps:
 A step runs when its preconditions are met, so a step with none never runs by itself — unless it
 is the way in: a `START`, or a `WAIT_FOR_MESSAGE` that begins the flow. Anything else with no
 preconditions has to be reachable some other way, and a compensation step is: it is named by the
-step it undoes and started by the rollback pipeline. A step that is neither is rejected at load,
-because nothing would ever start it.
+step it undoes and started by the rollback pipeline. So is a step's on-timeout branch
+(`onTimeoutStepId`), started when that step times out. A step that is none of these is rejected at
+load, because nothing would ever start it.
 
 **JSON** (with IDE schema support via `$schema`):
 

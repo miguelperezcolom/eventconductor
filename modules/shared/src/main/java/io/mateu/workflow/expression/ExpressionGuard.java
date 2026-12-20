@@ -8,8 +8,9 @@ package io.mateu.workflow.expression;
  * <p><b>Why a guard exists at all.</b> The JEXL sandbox ({@code JexlPermissions.RESTRICTED} plus
  * expression — not script — parsing) already denies the two things that would be catastrophic:
  * reflection cannot reach {@code Runtime}, and an expression cannot contain a loop or an assignment,
- * and a lambda only as an argument of the function library ({@link io.mateu.workflow.analysis.LambdaGuard}, checked last here),
- * so it cannot spin. What it does not deny is an expression that is merely
+ * and a lambda only as an argument of the function library ({@link io.mateu.workflow.analysis.LambdaGuard}, checked last here).
+ * How much work the library then does for it is {@link ExpressionBudget}'s to bound, and which methods of
+ * a value it may call {@link ExpressionSandbox}'s. What none of that denies is an expression that is merely
  * <em>enormous</em>. {@code ((((…1…))))} nested a few thousand deep makes JEXL's recursive-descent
  * parser exhaust the thread stack, and a {@link StackOverflowError} is an {@link Error}: every
  * fail-closed {@code catch (Exception)} around a guard evaluation lets it straight through, and it
@@ -91,13 +92,21 @@ public final class ExpressionGuard {
      * gets the same {@link ExpressionRejectedException} an oversized expression would have raised.
      * Everything else — a {@code JexlException} for a bad reference, any other error — is left to
      * propagate exactly as it did before.
+     *
+     * <p>It is also where the evaluation gets its {@link ExpressionBudget work budget}: every engine wraps
+     * an evaluation in this call, so none can evaluate without one. An evaluation that spends it throws
+     * {@link ExpressionBudget.BudgetExceededException}, unwrapped from whatever JEXL put around it.
      */
     public static <T> T failClosed(String what, java.util.function.Supplier<T> evaluation) {
         try {
-            return evaluation.get();
+            return ExpressionBudget.within(what, evaluation);
         } catch (StackOverflowError e) {
             throw new ExpressionRejectedException(
                     what + " expression is too complex to evaluate: it exhausted the parser stack", e);
+        } catch (RuntimeException e) {
+            // JEXL wraps what a function throws ("JEXL error : map"): the budget's own words are the useful ones.
+            var exceeded = ExpressionBudget.in(e);
+            throw exceeded != null ? exceeded : e;
         }
     }
 

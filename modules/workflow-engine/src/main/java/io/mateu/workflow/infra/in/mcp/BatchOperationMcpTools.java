@@ -125,20 +125,20 @@ public class BatchOperationMcpTools implements McpTools, McpSystemContext {
 
     @Tool(description = "List the batch operations, the most recent first, with their progress.")
     public List<BatchOperationSummary> listBatchOperations() {
-        return batches.list().stream().map(BatchOperationSummary::of).toList();
+        return batches.list(callerContext()).stream().map(BatchOperationSummary::of).toList();
     }
 
     @Tool(description = "Get one batch operation by id: its status (CREATED, RUNNING, COMPLETED, FAILED, CANCELLED),"
             + " progress, skip reasons and a sample of its errors.")
     public BatchOperationSummary getBatchOperation(String batchOperationId) {
-        return BatchOperationSummary.of(batches.get(batchOperationId)
+        return BatchOperationSummary.of(batches.get(batchOperationId, callerContext())
                 .orElseThrow(() -> new BatchOperationService.BatchOperationNotFoundException(batchOperationId)));
     }
 
     @Tool(description = "Cancel a batch operation that has not finished: no further process is touched; what was"
             + " already done stays done.")
     public BatchOperationSummary cancelBatchOperation(String batchOperationId) {
-        return BatchOperationSummary.of(batches.cancel(batchOperationId));
+        return BatchOperationSummary.of(batches.cancel(batchOperationId, callerContext()));
     }
 
     private io.mateu.workflow.security.AuthorizationContext callerContext() {

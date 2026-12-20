@@ -259,6 +259,21 @@ class BatchOperationServiceTest {
         verify(operations, never()).migrate(eq("p01"), any(), any(), any(), any(), any());
     }
 
+    /** The engine's own variables ({@code __task}, {@code __escalations} ...) are not an operator's to write, one process or many. */
+    @Test
+    void aBatchThatWouldWriteAVariableOfTheEnginesIsRefusedWhenItIsCreated() {
+        var service = service();
+        assertThatThrownBy(() -> service.create(BatchOperationType.SET_VARIABLES, ERRORS,
+                io.mateu.workflow.domain.batch.BatchOperationParameters.of(Map.of("__task", "{}"), List.of(), null, "why"), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("'__task'").hasMessageContaining("reserved");
+        assertThatThrownBy(() -> service.create(BatchOperationType.SET_VARIABLES, ERRORS,
+                io.mateu.workflow.domain.batch.BatchOperationParameters.of(Map.of(), List.of("__escalations"), null, "why"), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("'__escalations'");
+        assertThatThrownBy(() -> service.create(BatchOperationType.MIGRATE, ERRORS,
+                Map.of("reason", "r", "var.__task", "{}"), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("'__task'");
+    }
+
     @Test
     void migrateParametersAreCheckedWhenTheBatchIsCreated() {
         var service = service();

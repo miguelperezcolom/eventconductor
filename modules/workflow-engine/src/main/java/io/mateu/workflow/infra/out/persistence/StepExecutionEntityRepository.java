@@ -56,7 +56,8 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
      * {@code step_json} or {@code variables}, which are the bulk of the table — and filters, orders
      * and pages in the database.
      *
-     * <p>{@code :pattern} is a pre-lowercased LIKE pattern (wildcards included) or null for "no
+     * <p>{@code :pattern} is a pre-lowercased LIKE pattern from {@code LikePattern} (the
+     * text escaped, hence {@code escape '!'}) or null for "no
      * text filter". {@code :onlyErrors} spells out the two failure statuses as literals — the same
      * shorthand the process listing uses for {@code 'ERROR'} — so the planner sees a plain
      * predicate over an indexed column.
@@ -67,7 +68,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             where (:onlyErrors = false or s.status in ('ERROR', 'TIMEOUT'))
               and (:pattern is null
-                   or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern)
+                   or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern escape '!')
             order by s.startedAt desc nulls last
             """)
     List<StepExecutionSummaryView> searchSummaries(@Param("onlyErrors") boolean onlyErrors,
@@ -80,7 +81,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             from StepExecutionEntity s
             where (:onlyErrors = false or s.status in ('ERROR', 'TIMEOUT'))
               and (:pattern is null
-                   or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern)
+                   or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern escape '!')
             """)
     long countSummaries(@Param("onlyErrors") boolean onlyErrors, @Param("pattern") String pattern);
 

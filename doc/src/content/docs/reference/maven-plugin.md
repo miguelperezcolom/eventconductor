@@ -20,7 +20,8 @@ schema cannot express:
 
 - **Workflows** — schema, duplicate step ids, self-referencing / dangling precondition
   (`preconditions` / `preconditionStepIds` / `preconditionStepId`) and `compensationStepId`
-  references, the
+  references, on-timeout branches (`onTimeoutStepId` / `escalateTo`: an existing step that is not
+  the step itself, the `START` or one it waits for — the engine's own `RouteRules`), the
   entry-point rule (every step with no preconditions must be a `START` or a
   `WAIT_FOR_MESSAGE`, and a `START` must have none), precondition-cycle detection (DFS over
   the multi-edge precondition graph), the `PROCESS` child id (`childWorkflowDefinitionId`

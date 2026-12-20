@@ -65,6 +65,9 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.workflowDefinitionId(), "workflowDefinitionId");
                 InputLimits.checkIdentifier(e.businessKey(), "businessKey");
                 InputLimits.checkIdentifier(e.parentStepExecutionId(), "parentStepExecutionId");
+                // The key of a PROCESS step's child, from anyone but that step, would be taken for the child.
+                io.mateu.workflow.input.ReservedBusinessKeys.refuseReservedUnlessChildOf(e.businessKey(),
+                        e.parentStepExecutionId());
                 InputLimits.checkVariables(e.variables(), "a process creation");
             }
             case MessageReceived e -> {

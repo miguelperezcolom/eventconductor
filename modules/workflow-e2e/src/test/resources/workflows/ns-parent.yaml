@@ -1,0 +1,16 @@
+id: ns-parent
+name: Billing run with child processes (namespace billing)
+version: 1
+namespace: billing
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: named, type: PROCESS, name: A child by name, childWorkflowDefinitionId: ns-child, preconditionStepId: start }
+  - id: inline
+    type: PROCESS
+    name: A child written in line
+    preconditionStepId: named
+    steps:
+      - { id: start, type: START, name: Start }
+      - { id: ns-inline-work, type: ACTION, name: Work, topic: work, preconditionStepId: start }
+      - { id: end, type: END, name: End, preconditionStepId: ns-inline-work }
+  - { id: end, type: END, name: End, preconditionStepId: inline }

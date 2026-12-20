@@ -100,7 +100,7 @@ public class ProcessIndexDBRepository implements ProcessIndexRepository {
     public java.util.Optional<ProcessIndexPage> search(String searchText, boolean onlyErrors,
                                                        int page, int size) {
         var pattern = (searchText == null || searchText.isBlank())
-                ? null : "%" + searchText.toLowerCase() + "%";
+                ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         var total = repository.countSearch(onlyErrors, pattern);
         var served = ServedPage.of(page, size, total);
         var content = repository
@@ -135,18 +135,18 @@ public class ProcessIndexDBRepository implements ProcessIndexRepository {
             return search(searchText, onlyErrors, page, size);
         }
         var pattern = (searchText == null || searchText.isBlank())
-                ? null : "%" + searchText.toLowerCase() + "%";
+                ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         var where = new StringBuilder(" where 1 = 1");
         var params = new java.util.LinkedHashMap<String, Object>();
         if (onlyErrors) {
             where.append(" and p.status = 'ERROR'");
         }
         if (topLevelOnly) {
-            where.append(" and (p.businessKey is null or p.businessKey not like :childKey)");
-            params.put("childKey", CHILD_BUSINESS_KEY_PREFIX + "%");
+            where.append(" and (p.businessKey is null or p.businessKey not like :childKey escape '!')");
+            params.put("childKey", io.mateu.workflow.search.LikePattern.startingWith(CHILD_BUSINESS_KEY_PREFIX));
         }
         if (pattern != null) {
-            where.append(" and lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern");
+            where.append(" and lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern escape '!'");
             params.put("pattern", pattern);
         }
         var conditions = io.mateu.workflow.processindex.SearchAttributeConditions.of(

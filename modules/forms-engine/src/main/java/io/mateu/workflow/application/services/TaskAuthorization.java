@@ -69,8 +69,9 @@ public class TaskAuthorization {
      *
      * @param action what they were trying to do, for the message — e.g. {@code "claim"}
      * @param form   the form the task asks to be filled in; {@code null} carries no requirements,
-     *               because a form that is not in the catalogue cannot state any (the submission
-     *               path refuses such a task on its own account, and for its own reasons)
+     *               because a form that is not in the catalogue cannot state any — which is why
+     *               {@code CompleteTaskUseCase} refuses to complete such a task before it gets here,
+     *               and why {@link #permittedFormIds()} never lists it
      * @throws FlowAuthorizationDeniedException if anything required is missing
      */
     public void refuseIfCallerMayNot(String action, Form form, String taskId) {

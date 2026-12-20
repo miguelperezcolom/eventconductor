@@ -71,6 +71,19 @@ class RuleTaskKafkaConsumerConfigTest {
         assertThat(reply.variables()).extracting(Variable::name).contains("discount");
     }
 
+    /** The worker answers through the same conversion the trial run uses: exact, and never 1.5049999E1. */
+    @Test
+    void anOutputComputedFromADecimalVariableIsExact() {
+        var bridge = new RecordingBridge(true);
+        var task = new TaskExecutionRequested("task-3", "process-3", "wf-1", "step-1",
+                RuleTaskKafkaConsumerConfig.EVALUATE_RULE_TASK_ID,
+                List.of(new Variable("ruleId", "discount"), new Variable("amount", "150.50")));
+
+        workerWith(bridge).accept(task);
+
+        assertThat(bridge.replies().getFirst().variables()).containsExactly(new Variable("discount", "15.050"));
+    }
+
     @Test
     void echoesTheProcessSoTheReplyReachesItsOwner() {
         // Without the key the reply lands on whichever partition the partitioner picks, and the

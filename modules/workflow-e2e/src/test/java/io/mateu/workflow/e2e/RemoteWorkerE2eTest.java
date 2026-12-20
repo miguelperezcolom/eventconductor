@@ -181,6 +181,53 @@ class RemoteWorkerE2eTest extends AbstractE2eTest {
         assertThat(errorsOf("rw-3")).anySatisfy(error -> assertThat(error).contains("CARD_INVALID: the card number is wrong"));
     }
 
+    /**
+     * An output over the engine's input limits used to be answered "retry" (503); the worker gave up, the lease
+     * expired, and the handler — with its side effects — ran again at every lease expiry, for ever. The step
+     * fails, once, with the reason.
+     */
+    @Test
+    void aHandlerOutputOverTheEnginesInputLimitsFailsTheStepInsteadOfRunningAgain() {
+        var calls = new AtomicInteger();
+        RemoteWorkerApplication.behaviour = input -> {
+            calls.incrementAndGet();
+            return new ChargeOut("x".repeat(1_100_000), 1);
+        };
+        remoteWorker("http://localhost:" + port, "eventconductor.worker.remote.lease=2s",
+                "eventconductor.worker.remote.reply-attempts=3");
+
+        createProcess("http-worker", "rw-oversized", new Variable("amount", "1"));
+
+        await().atMost(Duration.ofSeconds(15)).until(() -> process("rw-oversized").getStatus() == ProcessStatus.ERROR);
+        assertThat(errorsOf("rw-oversized")).anySatisfy(error -> assertThat(error)
+                .contains("WORKER_REPLY_REJECTED").contains("variable 'chargeId'").contains("1100000 characters"));
+        // Past the lease: nothing is left in the queue to deliver again, and retries: 1 was not spent on it.
+        await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(5)).until(() -> true);
+        assertThat(calls.get()).as("the handler ran once").isEqualTo(1);
+    }
+
+    /**
+     * An Error is not an Exception: it was never reported, so the task came back at every lease expiry. It fails
+     * the step like any other failure of the handler — spending the step's retries (retries: 1 → two runs).
+     */
+    @Test
+    void aHandlerThatThrowsAnErrorFailsTheStepInsteadOfRunningAgainForEver() {
+        var calls = new AtomicInteger();
+        RemoteWorkerApplication.behaviour = input -> {
+            calls.incrementAndGet();
+            throw new NoClassDefFoundError("com/acme/Missing");
+        };
+        remoteWorker("http://localhost:" + port, "eventconductor.worker.remote.lease=2s");
+
+        createProcess("http-worker", "rw-error", new Variable("amount", "1"));
+
+        await().atMost(Duration.ofSeconds(15)).until(() -> process("rw-error").getStatus() == ProcessStatus.ERROR);
+        assertThat(errorsOf("rw-error")).anySatisfy(error -> assertThat(error)
+                .contains("java.lang.NoClassDefFoundError: com/acme/Missing"));
+        await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(5)).until(() -> true);
+        assertThat(calls.get()).as("the first run and the step's one retry").isEqualTo(2);
+    }
+
     @Test
     void aWorkerStartedWhileTheEngineIsUnreachableServesItOnceItIsUp() throws Exception {
         worker.on("ship", TestWorker.succeed());

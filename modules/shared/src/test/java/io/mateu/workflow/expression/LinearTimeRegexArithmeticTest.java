@@ -116,4 +116,35 @@ class LinearTimeRegexArithmeticTest {
     void thePatternsRealDefinitionsContainStillEvaluate(String pattern) {
         assertThat(eval("'ES' =~ '" + pattern + "'")).isIn(true, false);
     }
+
+    /**
+     * A string is read as a number when the other operand is one, and JEXL reads it with
+     * {@code Double.parseDouble}: Java's literal syntax, float suffixes included. Seat 12D equalled 12 — and
+     * so did seat 12F.
+     */
+    @ParameterizedTest(name = "[{index}] {0}")
+    @ValueSource(strings = {"12D", "12d", "12F", "12f", "0x1.8p3", "NaN", "Infinity", "-Infinity"})
+    void whatOnlyJavaReadsAsANumberIsText(String text) {
+        assertThat(eval("'" + text + "' == 12")).isEqualTo(false);
+        assertThat(eval("'" + text + "' != 12")).isEqualTo(true);
+        assertThat(eval("'" + text + "' == '" + text + "'")).isEqualTo(true);
+        // ordering it against a number fails, as it does for any other text
+        assertThatThrownBy(() -> eval("'" + text + "' > 5")).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> eval("'VIP' > 5")).isInstanceOf(RuntimeException.class);
+    }
+
+    /** Variables are strings: a number written as one still compares as a number. */
+    @Test
+    void decimalNotationStillReadsAsANumber() {
+        assertThat(eval("'12' == 12")).isEqualTo(true);
+        assertThat(eval("' 12 ' == 12")).isEqualTo(true);
+        assertThat(eval("'12.50' == 12.5")).isEqualTo(true);
+        assertThat(eval("'-3' < 0")).isEqualTo(true);
+        assertThat(eval("'+5' == 5")).isEqualTo(true);
+        assertThat(eval("'007' == 7")).isEqualTo(true);
+        assertThat(eval("'1e3' == 1000")).isEqualTo(true);
+        assertThat(eval("'100' > 99")).isEqualTo(true);
+        assertThat(eval("'3' * 2")).isEqualTo(6);
+        assertThat(eval("'' == 0")).isEqualTo(true);
+    }
 }

@@ -1,0 +1,8 @@
+# No message ever comes: the wait times out (retries 0) and the process fails.
+id: c-message-timeout
+name: Chaos - message timeout
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait, type: WAIT_FOR_MESSAGE, name: Wait for payment, messageName: never-sent, correlationExpression: businessKey, timeout: 4000, retries: 0, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: wait }

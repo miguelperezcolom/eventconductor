@@ -24,8 +24,6 @@ import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
-import io.mateu.workflow.dtos.events.integration.PauseProcessRequested;
-import io.mateu.workflow.dtos.events.integration.ResumeProcessRequested;
 import io.mateu.workflow.input.InputLimits;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,6 +73,8 @@ class WorkflowMcpToolsTest {
     final MessageDispatcher messages = mock(MessageDispatcher.class);
     final ProcessAnalyticsService analytics = mock(ProcessAnalyticsService.class);
     final ProcessIndexQueryService index = mock(ProcessIndexQueryService.class);
+    final io.mateu.workflow.application.services.ProcessOperationsService operations =
+            mock(io.mateu.workflow.application.services.ProcessOperationsService.class);
     WorkflowMcpTools tools;
 
     @BeforeEach
@@ -82,6 +82,10 @@ class WorkflowMcpToolsTest {
         tools = new WorkflowMcpTools(processes, steps, logs, mock(RetryProcessUseCase.class),
                 mock(PauseProcessUseCase.class), mock(ResumeProcessUseCase.class), pauseWorkflow, resumeWorkflow,
                 gitImport, commands, messages, analytics, index);
+        // The door the REST API uses: here it lets everybody through, WorkflowMcpToolsAuthorizationTest shuts it.
+        tools.operations = operations;
+        when(operations.access()).thenReturn(io.mateu.workflow.application.services.ProcessAccess.open());
+        when(operations.mayRead(any(), any())).thenReturn(true);
     }
 
     private static Process process(String id, String businessKey, List<io.mateu.workflow.domain.aggregates.Variable> variables) {
@@ -233,6 +237,7 @@ class WorkflowMcpToolsTest {
     /** The logs of one process, read by process — never by scanning the whole log table. */
     @Test
     void theLogsOfAProcessAreReadByProcess() {
+        when(processes.findById("p-1")).thenReturn(Optional.of(process("p-1", "bk-1", List.of())));
         when(logs.findByProcessId("p-1")).thenReturn(List.of(
                 new LogMessage("l-1", CREATED, "p-1", "se-1", "INFO", "reserved", "w-1"),
                 new LogMessage("l-2", null, "p-1", null, "ERROR", "card declined", null)));
@@ -275,12 +280,13 @@ class WorkflowMcpToolsTest {
     // ── Operations ───────────────────────────────────────────────────────────────────────────────
 
     @Test
-    void pauseAndResumeOfAProcessArePublishedForTheNodeThatOwnsIt() {
+    void pauseAndResumeOfAProcessGoThroughTheAuthorizedOperations() {
         assertThat(tools.pauseProcess("p-1")).contains("p-1", "query the process");
-        verify(commands).dispatch(new PauseProcessRequested("p-1"));
+        verify(operations).pause("p-1", null);
 
         assertThat(tools.resumeProcess("p-1")).contains("p-1", "query the process");
-        verify(commands).dispatch(new ResumeProcessRequested("p-1"));
+        verify(operations).resume("p-1", null);
+        verifyNoInteractions(commands);
     }
 
     @Test
@@ -351,7 +357,7 @@ class WorkflowMcpToolsTest {
 
     @Test
     void analyticsForOneDefinitionAreReportedInSecondsWithStatusesAndDaysAsText() {
-        when(analytics.analyze(eq("booking"), any())).thenReturn(Optional.of(definition(10, "charge", List.of(
+        when(analytics.analyze(eq("booking"), any(), any())).thenReturn(Optional.of(definition(10, "charge", List.of(
                 step("reserve", 0, 0, Duration.ofMillis(200), false),
                 step("charge", 2, 0, Duration.ofSeconds(3), true)))));
 
@@ -372,8 +378,8 @@ class WorkflowMcpToolsTest {
 
     @Test
     void anEmptyNameIsEveryDefinitionAndAnUnknownOneIsRefused() {
-        when(analytics.analyzeAll(any())).thenReturn(List.of(definition(10, null, List.of())));
-        when(analytics.analyze(eq("ghost"), any())).thenReturn(Optional.empty());
+        when(analytics.analyzeAll(any(), any())).thenReturn(List.of(definition(10, null, List.of())));
+        when(analytics.analyze(eq("ghost"), any(), any())).thenReturn(Optional.empty());
 
         assertThat(tools.getWorkflowAnalytics(" ", null)).singleElement()
                 .satisfies(a -> assertThat(a.windowDays()).isEqualTo(30));
@@ -388,14 +394,14 @@ class WorkflowMcpToolsTest {
     /** lastDays: missing or negative is 30 days, 0 is all time. */
     @Test
     void theWindowDefaultsTo30DaysAndZeroIsAllTime() {
-        when(analytics.analyzeAll(any())).thenReturn(List.of());
+        when(analytics.analyzeAll(any(), any())).thenReturn(List.of());
         var windows = ArgumentCaptor.forClass(TimeWindow.class);
 
         tools.getWorkflowAnalytics(null, 0);
         tools.getWorkflowAnalytics(null, -5);
         tools.getWorkflowAnalytics(null, null);
 
-        verify(analytics, org.mockito.Mockito.times(3)).analyzeAll(windows.capture());
+        verify(analytics, org.mockito.Mockito.times(3)).analyzeAll(windows.capture(), any());
         assertThat(windows.getAllValues().get(0)).isEqualTo(TimeWindow.all());
         for (var window : windows.getAllValues().subList(1, 3)) {
             assertThat(window.from()).isBetween(LocalDateTime.now().minusDays(30).minusMinutes(1),
@@ -406,7 +412,7 @@ class WorkflowMcpToolsTest {
 
     @Test
     void theBottleneckReportNamesTheSlowestStepAndTheStuckAndFailingOnes() {
-        when(analytics.analyze(eq("booking"), any())).thenReturn(Optional.of(definition(10, "charge", List.of(
+        when(analytics.analyze(eq("booking"), any(), any())).thenReturn(Optional.of(definition(10, "charge", List.of(
                 step("reserve", 0, 3, Duration.ofMillis(200), false),
                 step("charge", 2, 0, Duration.ofSeconds(3), true)))));
 
@@ -422,8 +428,8 @@ class WorkflowMcpToolsTest {
 
     @Test
     void theBottleneckReportSaysWhenThereIsNothingToMeasure() {
-        when(analytics.analyze(eq("empty"), any())).thenReturn(Optional.of(definition(0, null, List.of())));
-        when(analytics.analyze(eq("unmeasured"), any())).thenReturn(Optional.of(definition(4, null, List.of(
+        when(analytics.analyze(eq("empty"), any(), any())).thenReturn(Optional.of(definition(0, null, List.of())));
+        when(analytics.analyze(eq("unmeasured"), any(), any())).thenReturn(Optional.of(definition(4, null, List.of(
                 step("reserve", 0, 0, null, false)))));
 
         assertThat(tools.findBottleneck("empty", 0).summary()).isEqualTo("No process instances in the window.");

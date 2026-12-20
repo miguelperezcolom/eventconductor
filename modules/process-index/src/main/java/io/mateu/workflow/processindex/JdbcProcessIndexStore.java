@@ -367,19 +367,19 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
                                              List<io.mateu.workflow.search.SearchAttributeFilter> attributes,
                                              boolean topLevelOnly, int page, int size) {
         var pattern = (searchText == null || searchText.isBlank())
-                ? null : "%" + searchText.toLowerCase() + "%";
+                ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         var where = new StringBuilder(" WHERE 1=1");
         var params = new ArrayList<Object>();
         if (onlyErrors) {
             where.append(" AND status = 'ERROR'");
         }
         if (topLevelOnly) {
-            where.append(" AND (business_key IS NULL OR business_key NOT LIKE ?)");
-            params.add(CHILD_BUSINESS_KEY_PREFIX + "%");
+            where.append(" AND (business_key IS NULL OR business_key NOT LIKE ? ESCAPE '!')");
+            params.add(io.mateu.workflow.search.LikePattern.startingWith(CHILD_BUSINESS_KEY_PREFIX));
         }
         if (pattern != null) {
             // Nested two-argument CONCAT, not ||: MariaDB reads || as OR, and Oracle's CONCAT takes two arguments.
-            where.append(" AND ").append(pageSql.text).append(" LIKE ?");
+            where.append(" AND ").append(pageSql.text).append(" LIKE ? ESCAPE '!'");
             params.add(pattern);
         }
         var conditions = SearchAttributeConditions.of(SearchAttributeConditions.Dialect.SQL,

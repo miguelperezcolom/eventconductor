@@ -1,5 +1,7 @@
 package io.mateu.workflow.worker;
 
+import io.mateu.workflow.input.InputLimits;
+
 /**
  * Conventions a worker's failure reason can carry to the engine.
  *
@@ -19,6 +21,22 @@ public final class FailureMarkers {
 
     public static String nonRetryable(String reason) {
         return isNonRetryable(reason) ? reason : NON_RETRYABLE + (reason == null ? "" : reason);
+    }
+
+    private static final String CUT = "… [truncated]";
+
+    /**
+     * A failure reason the engine will take: cut to what {@link InputLimits#MAX_VALUE_LENGTH} leaves once the
+     * {@link #NON_RETRYABLE} marker is added. A reason is for reading — cutting an absurd one (a megabyte of
+     * response body in an exception message) loses nothing, while a reason the engine refuses for its length
+     * would lose the failure itself.
+     */
+    public static String fitting(String reason) {
+        var limit = InputLimits.MAX_VALUE_LENGTH - NON_RETRYABLE.length();
+        if (reason == null || reason.length() <= limit) {
+            return reason;
+        }
+        return reason.substring(0, Math.max(0, limit - CUT.length())) + CUT;
     }
 
     private FailureMarkers() {

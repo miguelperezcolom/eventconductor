@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import signal
@@ -344,18 +345,27 @@ class Worker:
             except TaskError as failure:
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, failure.code, failure.message, failure.retryable))
+                        task.id, task.attempt, failure.code, _cut(failure.message), failure.retryable))
                 return
             except Exception as error:  # noqa: BLE001 - any handler error fails the task, retryably
                 log.exception("Handler for task %s (step %s) failed", task.id, task.step_id)
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, type(error).__name__, str(error) or repr(error), True))
+                        task.id, task.attempt, type(error).__name__, _cut(str(error) or repr(error)), True))
                 return
             if task.cancelled:
                 log.info("Task %s was cancelled while it ran; not reporting it done", task.id)
                 return
-            variables = dict(output or {})
+            try:
+                variables = _variables_of(output)
+            except (TypeError, ValueError) as error:
+                # The handler ran, but what it returned cannot be sent - now or on any later delivery. Left
+                # unreported, the lease would expire and the handler run again, for ever: the task fails.
+                log.error("Handler for task %s (step %s) returned an output that cannot be sent: %s", task.id,
+                          task.step_id, error)
+                self._reply(task, "fail", lambda: self.client.fail(
+                    task.id, task.attempt, "INVALID_OUTPUT", _cut(str(error)), False))
+                return
             self._reply(task, "complete", lambda: self.client.complete(task.id, task.attempt, variables))
         finally:
             with self._lock:
@@ -374,8 +384,20 @@ class Worker:
             except ApiError as error:
                 if not error.retryable:
                     log.error("The engine refused the %s of task %s: %s", what, task.id, error)
+                    if what == "complete" and error.status in _REFUSED_CONTENT:
+                        # It is what the completion carries that is refused (an output over the engine's
+                        # limits), and it would be refused again on every delivery: the task fails instead.
+                        # An engine that answers 422 REJECTED has failed it already and says the task is gone.
+                        self._reply(task, "fail", lambda: self.client.fail(
+                            task.id, task.attempt, "WORKER_REPLY_REJECTED",
+                            "the task ran, but the engine refused its completion and would refuse it again: "
+                            + _cut(error.detail, 2_000), False))
                     return False
                 failure: Exception = error
+            except TypeError as error:
+                # Not network trouble: the reply cannot be written as JSON, and never will be.
+                log.error("The %s of task %s cannot be sent: %s", what, task.id, error)
+                return False
             except Exception as error:  # noqa: BLE001 - network trouble: retry
                 failure = error
             if attempt < self.max_reply_attempts:
@@ -417,3 +439,41 @@ class Worker:
     def _backoff(self, attempt: int) -> float:
         delay = min(self.backoff_max, self.backoff_base * (2 ** (attempt - 1)))
         return delay * (0.5 + random.random() / 2)
+
+
+# The statuses with which the engine (or a gateway) refuses what a request carries, not who sent it or when.
+_REFUSED_CONTENT = (400, 413, 422)
+
+# The longest failure message sent: under the engine's limit for one value (1 MiB), so the failure itself fits.
+_MAX_MESSAGE = 1_000_000
+
+
+def _cut(message: Any, limit: int = _MAX_MESSAGE) -> Optional[str]:
+    if message is None:
+        return None
+    message = str(message)
+    if len(message) <= limit:
+        return message
+    return message[:limit] + "... [truncated]"
+
+
+def _variables_of(output: Any) -> Dict[str, Any]:
+    """What a handler returned, as the variables to send: a mapping with names for keys and JSON values.
+
+    Raises ``TypeError`` or ``ValueError`` saying what is wrong with an output that cannot be sent.
+    """
+    if output is None:
+        return {}
+    if not isinstance(output, Mapping):
+        raise TypeError(f"a handler returns a mapping of output variables (or None), not {type(output).__name__}: "
+                        "return {'name': value}")
+    variables = dict(output)
+    for name, value in variables.items():
+        if not isinstance(name, str):
+            raise TypeError(f"output variable names are strings, not {type(name).__name__} ({name!r})")
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError) as error:
+            raise TypeError(f"output variable {name!r} cannot be written as JSON ({error}): convert it first, "
+                            "e.g. a datetime with .isoformat(), a Decimal with str()") from None
+    return variables
