@@ -1074,6 +1074,14 @@ function formatTimeout(ms: number): string {
     const m = Math.floor(ms / 60000), s = Math.round((ms % 60000) / 1000);
     return s ? `${m}m ${s}s` : `${m}m`;
 }
+/** A TIMER's duration as its card shows it: one in ms reads as a time (600000 → "10m"), an ISO-8601 one as written. */
+function describeDuration(duration: number | string): string {
+    const text = String(duration);
+    if (!/^\d+$/.test(text)) return text;
+    const ms = Number(text);
+    if (ms < 1000) return `${ms}ms`;
+    return ms < 60000 ? `${ms / 1000}s` : formatTimeout(ms);
+}
 /** The on-timeout edge's chip: "⏱ timeout 30s", or "⏱ timeout · deadline" for a step bounded by a moment. */
 function timeoutChipText(timeoutMs: number, deadline: boolean): string {
     return "⏱ timeout" + (timeoutMs > 0 ? " " + formatTimeout(timeoutMs) : deadline ? " · deadline" : "");
@@ -1205,7 +1213,7 @@ function badgeOf(step: WorkflowStep): string {
         case "AGENT": return step.agent?.ref || "Select agent";
         case "TIMER": return "⏱ " + (step.until ? describeMoment(step.until)
             : step.untilVariable ? "until " + step.untilVariable
-            : step.duration ? String(step.duration) : "TIMER");
+            : step.duration ? describeDuration(step.duration) : "TIMER");
         default: return step.type; // START, END
     }
 }

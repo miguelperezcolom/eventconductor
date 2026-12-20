@@ -225,4 +225,19 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
 
         com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(detail.tabShows("Attempts")).isVisible();
     }
+
+    /** A TIMER declared in milliseconds reads as a time on its card, not as a raw number of them. */
+    @Test
+    void aTimerInMillisecondsReadsAsATime() {
+        var id = startProcess("ui-long-running", "graph-timer");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.cardText("wait").isEmpty());
+
+        assertThat(detail.cardText("wait"))
+                .contains("10m")
+                .doesNotContain("600000");
+    }
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Graph: a TIMER declared in milliseconds shows its duration as a time** (`10m`, not `600000`).
+
 ## [2.53.0] - 2026-12-19
 
 ### Security
