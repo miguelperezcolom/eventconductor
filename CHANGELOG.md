@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A retry could be lost when the database went away at the moment its backoff elapsed**, leaving its step CREATED and its process RUNNING forever. Affects `workflow.mode=embedded` with every database (PostgreSQL, MariaDB, Oracle, MongoDB); Kafka mode was not affected. The step's release and its dispatch are now stored together, so a fault leaves the retry due and the next scan dispatches it. A process already stuck this way is not repaired by the upgrade.
+
 ## [2.54.0] - 2026-12-21
 
 A security and bug-fix release: the fixes of the second adversarial test campaign. Upgrading is recommended for everyone; it is strongly recommended if you use namespace isolation, git imports, `HTTP_CALL` with connections, the HTTP worker API or sensitive variables.

@@ -124,6 +124,11 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
     }
 
     @Override
+    public void forget(java.util.Collection<String> ids) {
+        identities.forget(ids);
+    }
+
+    @Override
     public List<StepExecution> findByProcessId(String processId) {
         return find(Criteria.where("processId").is(processId)).stream()
                 .sorted(Comparator.comparingLong(StepExecution::getOrder)).toList();
