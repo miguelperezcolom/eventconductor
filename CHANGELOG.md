@@ -7,13 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.55.0] - 2026-12-22
+
+A security and bug-fix release. Upgrading is recommended for everyone; it is strongly recommended if you use the HTTP worker API, stored credentials (`integration-credentials`), namespace isolation with IDE test runs, or flow authorization with the console. Security advisories: https://github.com/miguelperezcolom/eventconductor/security/advisories. Read the upgrade notes first.
+
+### Upgrade notes
+
+- **HTTP workers send the task's `leaseToken` with every reply.** Upgrade HTTP workers (`worker-remote`, the Python SDK, your own) before the engine, or set `workflow.workers.accept-unbound-replies=true` meanwhile. A worker of your own has to send `leaseToken` on every reply, and a task that takes longer than its lease has to heartbeat. A reply without it is `400`; one with another worker's lease is `409 LEASE_LOST`.
+- **Changing where a stored credential is sent needs its secret again.** A script that changes `hosts` or `settings.tokenUri` with `PATCH` has to send `secrets` too. An OAuth2 app's token endpoint cannot be changed while credentials are granted through it.
+- **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
+- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
+
 ### Security
 
 - **A worker's reply is only taken from the worker that holds the task.** Over the HTTP worker API a task was answered by its id and attempt, which the processes API shows: any caller of the engine API could complete or fail a step as if it were its worker, past `workflow.security.operations.required-roles` and the reason that completing a step by hand requires, and a worker whose lease had expired could answer over the one that held the task now. Replies must now present the `leaseToken` the task was handed over with (`400` without it, `409 LEASE_LOST` with another one). Over Kafka, a reply that does not say its attempt is no longer taken for a step that was dispatched again, one that names another process than its step's is ignored, and the late injection of a `DYNAMIC` step's abandoned attempt injects nothing. A form task's answer now says which dispatch of the step it was opened for. Refused and ignored replies are logged.
-  - **Upgrade note:** upgrade HTTP workers (`worker-remote`, the Python SDK, your own) before the engine, or set `workflow.workers.accept-unbound-replies=true` meanwhile. A worker of your own has to send `leaseToken` on every reply, and a task that takes longer than its lease has to heartbeat.
 - **Namespace isolation: IDE test runs stay in the namespace their document declares, everywhere.** A test run executes under a private id that no repository holds, so the listings that judge each row by its definition took it for a global one: its incidents (with the error text), its steps in the console, MCP's in-flight list and counts, and correlated messages were open to callers of every namespace, while the process listing hid it from its own. Every surface now judges a run by its own document, and a run whose document is gone is shown only to who sees every namespace. The same goes for the child of an inline `PROCESS` body, which the listings now show to its workflow's namespace. Affects `workflow.security.namespaces.enabled=true` together with `workflow.test-runs.enabled=true`.
 - **Credentials: changing where a stored secret is sent needs the secret again.** Whoever could edit a credential could change its `hosts`, or an OAuth2 client's token endpoint, keep the stored secret, and receive it on a server of theirs. Such a change is now refused (`400`) unless the secrets are sent with it, over REST (`PATCH` now takes `secrets`, and `clientSecret` for an app) and in the console; any other change keeps the secret. The hosts of an `oauth2-authorization-code` credential change with another consent (`reauthorize` now takes `hosts`), and an OAuth2 app's token endpoint cannot change while credentials are granted to it (`409`). A client-credentials token cached by another node is no longer used after the credential changes. Affects deployments with a credential store (`workflow.credentials.master-key`).
-  - **Upgrade note:** a script that changes `hosts` or `settings.tokenUri` with `PATCH` has to send `secrets` too.
 - **Console: Pause, Resume, Disable and Enable on a workflow's page ask for the grants the workflow requires**, as the MCP tools do. Affects `workflow.security.flow-authorization.enabled=true` and namespace isolation: someone who could open the page, and lacked the role the workflow requires, could stop it.
 - **Namespace isolation: starting a process with a business key held by a workflow you may not see no longer names that workflow.**
 - **Namespace isolation and flow authorization: the console's step list counts and searches only the steps you may read.** It left the others out of the page but counted them, so a search told how many steps a hidden process had.
@@ -41,11 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The lock dialect is taken from the scheme of the JDBC url when the database is down as the engine starts.** A host or database name containing `h2` or `oracle` selected the wrong one; with `h2` the locks were each node's own, so two nodes could work on one process. Affects several nodes with `workflow.persistence=jpa`.
 - **Oracle: an event receipt with a long detail in a non-Latin script is stored**, cut to what the column takes. It was lost.
 - **In memory mode, two simultaneous saves with one business key can no longer both hold it.**
-
-### Upgrade notes
-
-- **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
-- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
 
 ## [2.54.1] - 2026-12-21
 
