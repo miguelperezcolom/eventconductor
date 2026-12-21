@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.eventconductor"
-version = "0.7.1"
+version = "0.8.0"
 
 repositories {
     // The worker archetype from ~/.m2 as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
