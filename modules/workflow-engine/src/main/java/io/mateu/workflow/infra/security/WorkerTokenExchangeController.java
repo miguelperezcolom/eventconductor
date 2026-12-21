@@ -38,6 +38,12 @@ public class WorkerTokenExchangeController {
     private final MessageApiProperties apiProperties;
     private final ObjectProvider<HttpWorkersProperties> workers;
 
+    /** Who is calling, and namespace isolation: absent in hand-built instances (tests), where nobody is judged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.security.CallerResolver> callerResolver;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
+
     public WorkerTokenExchangeController(WorkerTokenExchange exchange, MessageApiProperties apiProperties,
                                          ObjectProvider<HttpWorkersProperties> workers) {
         this.exchange = exchange;
@@ -50,10 +56,8 @@ public class WorkerTokenExchangeController {
     @PostMapping("/workflow/api/workers/token-exchange")
     public ResponseEntity<?> exchange(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                       @RequestBody(required = false) ExchangeRequest request) {
-        var credentials = workers.getIfAvailable();
-        if (credentials == null || credentials.workerCredential(apiKey) == null) {
-            EngineApiAccess.verify(apiProperties, apiKey);
-        }
+        io.mateu.workflow.infra.in.rest.WorkerDoor.authorize(workers.getIfAvailable(), apiProperties, apiKey,
+                callerResolver, namespaceAccess);
         try {
             if (request == null) throw new WorkerTokenExchange.Refused(400, "BAD_REQUEST", "A body is required: {assertion, audience, scopes}");
             var token = exchange.exchange(request.assertion(), request.audience(), request.scopes());

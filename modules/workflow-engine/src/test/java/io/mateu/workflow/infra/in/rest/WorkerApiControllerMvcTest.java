@@ -509,4 +509,35 @@ class WorkerApiControllerMvcTest {
         assertThat(json(stale).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
         assertThat(published).isEmpty();
     }
+
+    /**
+     * With namespace isolation on, a caller granted one namespace was served as a worker like anybody the
+     * engine API accepts: it was handed the tasks of every namespace's processes, and could answer them.
+     */
+    @Test
+    void aCallerLimitedToSomeNamespacesIsNotServedAsAWorkerUnderIsolation() throws Exception {
+        var caller = new java.util.concurrent.atomic.AtomicReference<io.mateu.workflow.security.AuthorizationContext>();
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("callers", (io.mateu.workflow.security.CallerResolver) caller::get);
+        beans.addBean("namespaces", new io.mateu.workflow.application.services.NamespaceAccess(true,
+                beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class)));
+        var controller = new WorkerApiController(service, waiters, properties, apiProperties);
+        controller.callerResolver = beans.getBeanProvider(io.mateu.workflow.security.CallerResolver.class);
+        controller.namespaceAccess = beans.getBeanProvider(io.mateu.workflow.application.services.NamespaceAccess.class);
+        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        dispatch("t-billing", 0);
+        var activation = "{\"workerId\":\"eve\",\"topics\":[\"payments\"],\"waitMs\":0}";
+
+        caller.set(new io.mateu.workflow.security.AuthorizationContext("eve", List.of(), List.of("namespace:sales")));
+        assertThat(call("/activate", ENGINE_KEY, activation).getResponse().getStatus()).isEqualTo(403);
+        assertThat(call("/tasks/t-billing/complete", ENGINE_KEY, "{\"attempt\":0,\"variables\":{}}").getResponse().getStatus())
+                .isEqualTo(403);
+        assertThat(published).isEmpty();
+
+        // A worker credential is a worker whoever else the request is; so is a caller granted every namespace.
+        assertThat(call("/activate", WORKER_KEY, activation).getResponse().getStatus()).isEqualTo(200);
+        caller.set(new io.mateu.workflow.security.AuthorizationContext("ops", List.of(), List.of("namespace:*")));
+        assertThat(call("/tasks/t-billing/complete", ENGINE_KEY, "{\"attempt\":0,\"variables\":{}}").getResponse().getStatus())
+                .isLessThan(300);
+    }
 }

@@ -140,11 +140,14 @@ public class WorkerStreamController {
 
     /** The same rule as every worker endpoint: a worker credential, or what the engine API accepts. */
     private void authorize(String apiKey) {
-        if (properties.workerCredential(apiKey) != null) {
-            return;
-        }
-        EngineApiAccess.verify(apiProperties, apiKey);
+        WorkerDoor.authorize(properties, apiProperties, apiKey, callerResolver, namespaceAccess);
     }
+
+    /** Who is calling, and namespace isolation: absent in hand-built instances (tests), where nobody is judged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callerResolver;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
     private Duration leaseOf(Long millis) {
         var asked = millis == null || millis <= 0 ? properties.getDefaultLease() : Duration.ofMillis(millis);
