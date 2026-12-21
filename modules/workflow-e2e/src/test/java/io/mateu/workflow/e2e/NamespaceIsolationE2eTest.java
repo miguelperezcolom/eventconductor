@@ -115,6 +115,21 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
                 .noneMatch(p -> p.id().equals(id));
     }
 
+    /**
+     * Narrowing the listing to the caller's namespaces rebuilt the filter without {@code startedBy}: with
+     * isolation on, "the processes ana started" answered with everybody's.
+     */
+    @Test
+    void theListingKeepsItsStartedByFilterWhenItIsNarrowedToTheCallersNamespaces() {
+        var bobs = bobsProcess("ns-billing", "started-by-bob");
+        var sams = operations.start("ns-billing", "started-by-sam", List.of(), SAM, null).process().getId();
+
+        var listed = operations.list(ProcessListingFilter.of(null, false).withStartedBy("sam"), 0, 50, BOB, null).content();
+
+        assertThat(listed).anyMatch(p -> p.id().equals(sams));
+        assertThat(listed).noneMatch(p -> p.id().equals(bobs));
+    }
+
     @Test
     void aSynchronousInvocationIsRefusedOutsideTheCallersNamespaces() {
         worker.on("ns-work", TestWorker.succeed(TestWorker.var("invoiceTotal", "9999")));

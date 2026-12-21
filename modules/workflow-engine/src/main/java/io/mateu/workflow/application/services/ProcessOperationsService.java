@@ -379,7 +379,7 @@ public class ProcessOperationsService {
         if (ids == filter.workflowDefinitionIds()) return filter;
         return new ProcessListingFilter(filter.searchText(), filter.onlyErrors(), filter.workflowDefinitionId(),
                 filter.status(), filter.createdFrom(), filter.createdTo(), filter.businessKey(), ids,
-                filter.searchAttributes(), filter.topLevelOnly());
+                filter.searchAttributes(), filter.topLevelOnly(), filter.startedBy());
     }
 
     /** The ids of the definitions carrying {@code tag}, for a listing filter. */
