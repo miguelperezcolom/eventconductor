@@ -115,7 +115,12 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
-    public synchronized List<Grant> expireLeases(LocalDateTime now) {
+    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
+        // Outside the monitor: waking a process takes that process's own lock.
+        expire(now).forEach(wake);
+    }
+
+    private synchronized List<Grant> expire(LocalDateTime now) {
         List<Grant> grants = new ArrayList<>();
         List<String> expired = held.entrySet().stream()
                 .filter(e -> e.getValue().leaseDeadline() != null && e.getValue().leaseDeadline().isBefore(now))

@@ -80,5 +80,17 @@ public interface LockService {
      * neither, so the lease bounds how long its key can stay wedged. The lease is generous by
      * design — long enough that a merely-slow holder is never evicted.
      */
-    List<Grant> expireLeases(java.time.LocalDateTime now);
+    default List<Grant> expireLeases(java.time.LocalDateTime now) {
+        var grants = new java.util.ArrayList<Grant>();
+        expireLeases(now, grants::add);
+        return grants;
+    }
+
+    /**
+     * {@link #expireLeases(java.time.LocalDateTime)}, waking each new holder as its lock is handed over. A
+     * store with transactions does both in one: a waiter whose hand-over is stored but that was never woken
+     * is out of the queue, so nothing would admit it again. A lock whose waiter could not be woken because of
+     * the environment (the database going away) stays expired, for the next pass; the others go on.
+     */
+    void expireLeases(java.time.LocalDateTime now, java.util.function.Consumer<Grant> wake);
 }

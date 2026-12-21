@@ -2,6 +2,7 @@ package io.mateu.workflow.infra.out.persistence;
 
 import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LockService;
+import io.mateu.workflow.application.services.EventFailures;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -202,25 +203,37 @@ public class JdbcLockService implements LockService {
     }
 
     @Override
-    public List<Grant> expireLeases(LocalDateTime now) {
+    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
         migrateLegacyRowIds();
-        return transactionTemplate.execute(status -> {
-            var expired = jdbcTemplate.query(
-                    "SELECT lock_name, lock_key FROM process_lock "
-                            + "WHERE lease_deadline_at IS NOT NULL AND lease_deadline_at < ?",
-                    (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, Timestamp.valueOf(now));
-            List<Grant> grants = new ArrayList<>();
-            for (String[] lock : expired) {
-                String id = rowId(lock[0], lock[1]);
-                // Re-lock and re-check the deadline: another pod may have released or renewed it
-                // between the scan and here.
-                if (lockRowForUpdate(id) == null || !leaseExpired(id, now)) {
+        var expired = jdbcTemplate.query(
+                "SELECT lock_name, lock_key FROM process_lock "
+                        + "WHERE lease_deadline_at IS NOT NULL AND lease_deadline_at < ?",
+                (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, Timestamp.valueOf(now));
+        for (String[] lock : expired) {
+            try {
+                transactionTemplate.executeWithoutResult(status -> expire(lock[0], lock[1], now).ifPresent(wake));
+            } catch (RuntimeException e) {
+                if (EventFailures.isRetryable(e)) {
+                    log.warn("Lock '{}' on '{}' expired but its next waiter could not be woken; the next pass tries again",
+                            lock[0], lock[1], e);
                     continue;
                 }
-                reassignOrFree(id, lock[0], lock[1]).ifPresent(grants::add);
+                // A waiter that can never be woken (its step is gone) must not keep the key: it is admitted
+                // all the same, and the lease it gets passes the lock on when it expires.
+                log.error("Lock '{}' on '{}' expired and its next waiter cannot be woken", lock[0], lock[1], e);
+                transactionTemplate.executeWithoutResult(status -> expire(lock[0], lock[1], now));
             }
-            return grants;
-        });
+        }
+    }
+
+    /** Hands one expired lock over, in the caller's transaction; empty when it is freed or no longer expired. */
+    private Optional<Grant> expire(String lockName, String lockKey, LocalDateTime now) {
+        String id = rowId(lockName, lockKey);
+        // Re-lock and re-check the deadline: another pod may have released or renewed it since the scan.
+        if (lockRowForUpdate(id) == null || !leaseExpired(id, now)) {
+            return Optional.empty();
+        }
+        return reassignOrFree(id, lockName, lockKey);
     }
 
     private boolean leaseExpired(String id, LocalDateTime now) {

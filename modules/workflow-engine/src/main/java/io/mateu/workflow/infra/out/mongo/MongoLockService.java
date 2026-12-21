@@ -138,7 +138,7 @@ public class MongoLockService implements LockService {
     }
 
     @Override
-    public List<Grant> expireLeases(LocalDateTime now) {
+    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
         var grants = new ArrayList<Grant>();
         for (var held : mongo.find(Query.query(Criteria.where("leaseDeadline").lt(MongoDocuments.bson(now))), Document.class, HOLDERS)) {
             var id = held.getString("_id");
@@ -151,7 +151,7 @@ public class MongoLockService implements LockService {
                 return null;
             });
         }
-        return grants;
+        grants.forEach(wake);
     }
 
     /** Hands the lock to the earliest waiter (a {@link Grant}) or frees it if none wait; under the lock's mutex. */
