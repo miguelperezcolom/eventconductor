@@ -41,6 +41,13 @@ public class ResumeProcessUseCase {
     final ProcessUpdateStepExecutionUpdateUseCase processUpdateStepExecutionUpdateUseCase;
     final ProcessLockService processLockService;
 
+    /**
+     * Engages what the pause held back. Not a constructor dependency, so hand-built use cases (tests)
+     * still compile; absent, the flow is stepped over and the status recomputed, as before.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<ResumedProcessDriver> resumedProcessDriver;
+
     public void handle(ResumeProcessCommand command) {
         // Under the process lock, like every other writer of a running process. Unlocked, the
         // resume raced the relay delivering that process's events (a step completing during the
@@ -103,6 +110,13 @@ public class ResumeProcessUseCase {
 
         // Drive the flow forward: successors of steps that completed during the pause start
         // now, and the process status/completion is recomputed from its steps.
+        // A failure that came in during the pause was only recorded: its group recovers, or its saga
+        // starts rolling back, here.
+        var driver = resumedProcessDriver == null ? null : resumedProcessDriver.getIfAvailable();
+        if (driver != null) {
+            driver.processResumed(process.getId());
+            return;
+        }
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(process.getId()));
     }
