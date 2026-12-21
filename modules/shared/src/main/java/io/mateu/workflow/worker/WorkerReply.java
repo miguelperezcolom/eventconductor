@@ -172,7 +172,7 @@ public final class WorkerReply {
     public static void inject(StreamOperations streamBridge, TaskExecutionRequested task,
                               String stepsJson) {
         send(streamBridge, new StepsInjected(
-                task.taskExecutionId(), task.processId(), stepsJson));
+                task.taskExecutionId(), task.processId(), stepsJson, task.attempt()));
     }
 
     /**

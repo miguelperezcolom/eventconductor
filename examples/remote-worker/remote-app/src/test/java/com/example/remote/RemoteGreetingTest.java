@@ -78,6 +78,6 @@ class RemoteGreetingTest {
         assertThat(REQUESTS.get("/workflow/api/workers/activate")).contains("\"topics\":[\"greetings\"]");
         assertThat(REQUESTS.get("/workflow/api/workers/activate#key")).isEqualTo("dev-worker-key");
         assertThat(REQUESTS.get("/workflow/api/workers/tasks/t-1/complete"))
-                .isEqualTo("{\"attempt\":1,\"variables\":{\"greeting\":\"Hello, Ana!\"}}");
+                .isEqualTo("{\"leaseToken\":\"l-1\",\"attempt\":1,\"variables\":{\"greeting\":\"Hello, Ana!\"}}");
     }
 }

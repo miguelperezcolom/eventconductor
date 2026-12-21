@@ -59,13 +59,15 @@ class EngineClient:
         answer = self._post("/activate", body, timeout=wait_ms / 1000.0 + 15.0)
         return list((answer or {}).get("tasks") or [])
 
-    def complete(self, task_id: str, attempt: Optional[int], variables: Optional[Mapping[str, Any]] = None) -> None:
-        self._post(f"/tasks/{_quote(task_id)}/complete", {"attempt": attempt, "variables": dict(variables or {})})
+    def complete(self, task_id: str, attempt: Optional[int], variables: Optional[Mapping[str, Any]] = None,
+                 lease_token: Optional[str] = None) -> None:
+        """Answers the task. ``lease_token``: the task's ``leaseToken``, required by the engine since 2.55."""
+        self._post(f"/tasks/{_quote(task_id)}/complete", _reply_body(lease_token, attempt, {"variables": dict(variables or {})}))
 
     def fail(self, task_id: str, attempt: Optional[int], code: str, message: Optional[str] = None,
-             retryable: bool = True) -> None:
+             retryable: bool = True, lease_token: Optional[str] = None) -> None:
         self._post(f"/tasks/{_quote(task_id)}/fail",
-                   {"attempt": attempt, "code": code, "message": message, "retryable": retryable})
+                   _reply_body(lease_token, attempt, {"code": code, "message": message, "retryable": retryable}))
 
     def heartbeat(self, task_id: str, lease_token: str, extend_ms: int) -> Dict[str, Any]:
         """Extends the lease. The answer says ``cancelled: true`` when the engine cancelled the task."""
@@ -83,9 +85,10 @@ class EngineClient:
         """Gives back a task this worker will not run (engine 2.51+): another worker gets it now."""
         self._post(f"/tasks/{_quote(task_id)}/release", {"leaseToken": lease_token})
 
-    def inject(self, task_id: str, attempt: Optional[int], steps: List[Mapping[str, Any]]) -> None:
+    def inject(self, task_id: str, attempt: Optional[int], steps: List[Mapping[str, Any]],
+               lease_token: Optional[str] = None) -> None:
         """Injects steps into the process of a DYNAMIC step (complete the task afterwards)."""
-        self._post(f"/tasks/{_quote(task_id)}/inject", {"attempt": attempt, "steps": list(steps)})
+        self._post(f"/tasks/{_quote(task_id)}/inject", _reply_body(lease_token, attempt, {"steps": list(steps)}))
 
     def token_exchange(self, assertion: str, audience: str, scopes: Iterable[str] = ()) -> Dict[str, Any]:
         """Engine-mediated token exchange (RFC 8693): an access token for the task's user at ``audience``.
@@ -129,3 +132,11 @@ def _api_error(error: urllib.error.HTTPError) -> ApiError:
 
 def _quote(value: str) -> str:
     return urllib.request.quote(value, safe="")
+
+
+def _reply_body(lease_token: Optional[str], attempt: Optional[int], rest: Mapping[str, Any]) -> Dict[str, Any]:
+    """A reply's body: which hold of the task it comes from (its lease and its attempt) and what it says."""
+    body: Dict[str, Any] = {"attempt": attempt, **rest}
+    if lease_token:
+        body["leaseToken"] = lease_token
+    return body

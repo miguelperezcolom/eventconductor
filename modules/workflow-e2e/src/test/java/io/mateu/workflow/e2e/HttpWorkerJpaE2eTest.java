@@ -82,6 +82,11 @@ class HttpWorkerJpaE2eTest extends AbstractJpaE2eTest {
                 assertThat(step("hwj-2", "charge").getWorkerId()).isEqualTo("py-2"));
         assertThat(step("hwj-2", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
 
+        // The first worker was only slow: its answer is not the holder's any more.
+        assertThat(http.complete(abandoned, Map.of("by", "crashed"))).isEqualTo(409);
+        assertThat(http.completeWithoutLease(redelivered, Map.of("by", "anybody"))).isEqualTo(400);
+        assertThat(step("hwj-2", "charge").getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+
         assertThat(http.complete(redelivered, Map.of())).isEqualTo(204);
         awaitStatus("hwj-2", ProcessStatus.COMPLETED);
         // The crashed worker comes back and answers: the task is long gone.

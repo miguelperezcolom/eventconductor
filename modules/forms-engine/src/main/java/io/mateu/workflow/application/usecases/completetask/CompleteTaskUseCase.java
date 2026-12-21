@@ -122,7 +122,10 @@ public class CompleteTaskUseCase {
                 execution.stepExecutionId(),
                 TaskStatus.COMPLETED,
                 execution.values().stream().map(v -> new Variable(v.name(), v.value())).toList(),
-                execution.processId()).withActor(actorOf(completedBy)));
+                execution.processId(), false,
+                // The dispatch this task was opened for: an answer to a task its step has moved on from is not
+                // taken for the one the step waits for now.
+                execution.attempt()).withActor(actorOf(completedBy)));
 
         // Written over the task as it is stored now, and only while it is still open: an escalation or a
         // release that came in since it was read is kept (not overwritten with what was read), and a task

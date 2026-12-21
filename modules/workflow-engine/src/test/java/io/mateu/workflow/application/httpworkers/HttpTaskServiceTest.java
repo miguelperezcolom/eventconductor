@@ -60,6 +60,11 @@ class HttpTaskServiceTest {
         return service.claim(workerId, List.of("payments"), 1, Duration.ofSeconds(60)).get(0);
     }
 
+    /** The token of the task's current lease: what its holder answers with. */
+    private String token(String id) {
+        return queue.find(id).map(HttpTask::leaseToken).orElse("none");
+    }
+
     private double counter(String name, String tag, String value) {
         var counter = registry.find("eventconductor.workers.http." + name).tag(tag, value).counter();
         return counter == null ? 0 : counter.count();
@@ -76,7 +81,7 @@ class HttpTaskServiceTest {
         variables.put("total", 42.5);
         variables.put("lines", List.of(Map.of("sku", "A")));
         variables.put("none", null);
-        service.complete("se-1", 3, variables);
+        service.complete("se-1", token("se-1"), 3, variables);
 
         assertThat(published).hasSize(1);
         var reply = (TaskStatusChanged) published.get(0);
@@ -99,7 +104,7 @@ class HttpTaskServiceTest {
         lease("w1");
         dispatch("se-1", 2); // the step timed out and was retried: a new dispatch
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of("late", "yes")))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, Map.of("late", "yes")))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.STALE_ATTEMPT));
         assertThat(published).isEmpty();
@@ -107,8 +112,92 @@ class HttpTaskServiceTest {
         assertThat(counter("replies", "outcome", "stale")).isEqualTo(1);
     }
 
+    private static void refused(HttpTaskException.Reason reason, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(HttpTaskException.class,
+                e -> assertThat(e.reason()).isEqualTo(reason));
+    }
+
+    /** A task's id is the step execution's, shown by the process API: knowing it is not holding the task. */
     @Test
-    void afterALeaseExpiresTheTaskIsRedeliveredAndTheFirstReplyWins() {
+    void nobodyButTheHolderOfTheLeaseReportsOnATask() {
+        dispatch("se-1", 1);
+        var held = lease("w1");
+
+        for (var token : new String[]{"guessed", null, " "}) {
+            var reason = "guessed".equals(token) ? HttpTaskException.Reason.LEASE_LOST : HttpTaskException.Reason.INVALID;
+            refused(reason, () -> service.complete("se-1", token, 1, Map.of("paid", "true")));
+            refused(reason, () -> service.fail("se-1", token, 1, "X", null, false));
+            refused(reason, () -> service.inject("se-1", token, 1, "[]"));
+            refused(reason, () -> service.log("se-1", token, 1, MessageType.Info, "hello"));
+            refused(reason, () -> service.variables("se-1", token, 1, Map.of("paid", "true")));
+            refused(reason, () -> service.resource("se-1", token, 1, "r", "https://e.com"));
+        }
+
+        assertThat(published).isEmpty();
+        service.complete("se-1", held.leaseToken(), 1, Map.of());
+        assertThat(published).hasSize(1);
+    }
+
+    @Test
+    void nobodyButItsHolderHearsThatATaskWasCancelled() {
+        dispatch("se-1", 1);
+        var held = lease("w1");
+        inbox.cancelled("se-1", 1);
+
+        refused(HttpTaskException.Reason.LEASE_LOST,
+                () -> service.heartbeat("se-1", "guessed", Duration.ofSeconds(30)));
+        refused(HttpTaskException.Reason.LEASE_LOST, () -> service.complete("se-1", "guessed", 1, Map.of()));
+
+        assertThat(service.heartbeat("se-1", held.leaseToken(), Duration.ofSeconds(30)).cancelled()).isTrue();
+    }
+
+    @Test
+    void aTaskNobodyHoldsYetIsAnsweredByNobody() {
+        dispatch("se-1", 1);
+        refused(HttpTaskException.Reason.LEASE_LOST, () -> service.complete("se-1", "guessed", 1, Map.of()));
+        assertThat(published).isEmpty();
+    }
+
+    /** The work was done and nobody else has started it: refusing it would only have it done twice. */
+    @Test
+    void aLeaseThatRanOutIsStillItsHoldersUntilAnotherWorkerTakesTheTask() {
+        dispatch("se-1", 1);
+        var held = lease("w1");
+        clock.advance(Duration.ofSeconds(61));
+
+        service.complete("se-1", held.leaseToken(), 1, Map.of());
+
+        assertThat(published).hasSize(1);
+        assertThat(queue.find("se-1")).isEmpty();
+    }
+
+    @Test
+    void aLongTaskThatRenewsItsLeaseAnswersWithTheTokenItStartedWith() {
+        dispatch("se-1", 1);
+        var held = lease("w1");
+        for (int i = 0; i < 10; i++) {
+            clock.advance(Duration.ofSeconds(50));
+            assertThat(service.heartbeat("se-1", held.leaseToken(), Duration.ofSeconds(60)).cancelled()).isFalse();
+            assertThat(service.claim("w2", List.of("payments"), 1, Duration.ofSeconds(60))).isEmpty();
+        }
+        service.complete("se-1", held.leaseToken(), 1, Map.of());
+        assertThat(published).hasSize(1);
+    }
+
+    @Test
+    void whileWorkersAreUpgradedAReplyWithoutATokenCanBeTakenButNeverOneWithAWrongToken() {
+        service.acceptUnboundReplies(true);
+        dispatch("se-1", 1);
+        lease("w1");
+        refused(HttpTaskException.Reason.LEASE_LOST, () -> service.complete("se-1", "guessed", 1, Map.of()));
+
+        service.complete("se-1", null, 1, Map.of());
+
+        assertThat(published).hasSize(1);
+    }
+
+    @Test
+    void afterALeaseExpiresTheTaskIsRedeliveredAndOnlyItsNewHolderAnswersIt() {
         dispatch("se-1", 1);
         var first = lease("w1");
         clock.advance(Duration.ofSeconds(61));
@@ -116,13 +205,20 @@ class HttpTaskServiceTest {
         assertThat(second.deliveries()).isEqualTo(2);
         assertThat(counter("redelivered", "topic", "payments")).isEqualTo(1);
 
-        // The slow first worker finishes after all: same dispatch, so its reply is taken.
-        service.complete("se-1", first.attempt(), Map.of("by", "w1"));
-        // The second worker's reply finds the task gone.
-        assertThatThrownBy(() -> service.complete("se-1", second.attempt(), Map.of("by", "w2")))
-                .isInstanceOfSatisfying(HttpTaskException.class,
-                        e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.NOT_FOUND));
-        assertThat(published).hasSize(1);
+        // The slow first worker finishes after all: the task is somebody else's now.
+        refused(HttpTaskException.Reason.LEASE_LOST,
+                () -> service.complete("se-1", first.leaseToken(), first.attempt(), Map.of("by", "w1")));
+        refused(HttpTaskException.Reason.LEASE_LOST,
+                () -> service.fail("se-1", first.leaseToken(), first.attempt(), "LATE", null, false));
+        assertThat(published).isEmpty();
+        assertThat(counter("replies", "outcome", "lease-lost")).isEqualTo(2);
+
+        service.complete("se-1", second.leaseToken(), second.attempt(), Map.of("by", "w2"));
+        // The same reply again (its answer was lost on the way) finds the task gone, and changes nothing.
+        refused(HttpTaskException.Reason.NOT_FOUND,
+                () -> service.complete("se-1", second.leaseToken(), second.attempt(), Map.of("by", "w2")));
+        assertThat(published).singleElement().isInstanceOfSatisfying(TaskStatusChanged.class,
+                reply -> assertThat(reply.variables()).containsExactly(new Variable("by", "w2")));
         // And its heartbeat says the task is gone too.
         assertThatThrownBy(() -> service.heartbeat("se-1", second.leaseToken(), Duration.ofSeconds(30)))
                 .isInstanceOfSatisfying(HttpTaskException.class,
@@ -184,7 +280,7 @@ class HttpTaskServiceTest {
         lease("w1");
         inbox.cancelled("se-1");
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of()))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, Map.of()))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.CANCELLED));
         assertThat(published).isEmpty();
@@ -196,7 +292,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        service.fail("se-1", 1, "CARD_DECLINED", "insufficient funds", true);
+        service.fail("se-1", token("se-1"), 1, "CARD_DECLINED", "insufficient funds", true);
 
         assertThat(published).hasSize(2);
         var log = (TaskLogEmitted) published.get(0);
@@ -214,7 +310,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        service.fail("se-1", 1, "INVALID_CARD", null, false);
+        service.fail("se-1", token("se-1"), 1, "INVALID_CARD", null, false);
 
         assertThat(((TaskLogEmitted) published.get(0)).message()).isEqualTo("[non-retryable] INVALID_CARD");
         assertThat(((TaskStatusChanged) published.get(1)).nonRetryable()).isTrue();
@@ -232,7 +328,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        assertThatThrownBy(() -> service.complete("se-1", null, Map.of()))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), null, Map.of()))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.INVALID));
     }
@@ -243,13 +339,13 @@ class HttpTaskServiceTest {
         lease("w1");
         engineDown = true;
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of()))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, Map.of()))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.UNAVAILABLE));
         assertThat(queue.find("se-1")).isPresent();
 
         engineDown = false;
-        service.complete("se-1", 1, null);
+        service.complete("se-1", token("se-1"), 1, null);
         assertThat(((TaskStatusChanged) published.get(0)).variables()).isEmpty();
     }
 
@@ -264,7 +360,7 @@ class HttpTaskServiceTest {
         lease("w1");
         var blob = "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1);
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of("blob", blob)))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, Map.of("blob", blob)))
                 .isInstanceOfSatisfying(HttpTaskException.class, e -> {
                     assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.REJECTED);
                     assertThat(e.getMessage()).contains("variable 'blob'").contains("failed the task")
@@ -293,7 +389,7 @@ class HttpTaskServiceTest {
             many.put("v" + i, "1");
         }
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, many))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, many))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.REJECTED));
 
@@ -308,7 +404,7 @@ class HttpTaskServiceTest {
         lease("w1");
         engineDown = true;
 
-        assertThatThrownBy(() -> service.complete("se-1", 1, Map.of("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))))
+        assertThatThrownBy(() -> service.complete("se-1", token("se-1"), 1, Map.of("blob", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1))))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.UNAVAILABLE));
         assertThat(queue.find("se-1")).isPresent();
@@ -320,7 +416,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        service.fail("se-1", 1, "BOOM", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 500), false);
+        service.fail("se-1", token("se-1"), 1, "BOOM", "x".repeat(InputLimits.MAX_VALUE_LENGTH + 500), false);
 
         var log = (TaskLogEmitted) published.get(0);
         assertThat(log.message()).startsWith("[non-retryable] BOOM: xxx").endsWith("… [truncated]")
@@ -335,7 +431,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        assertThatThrownBy(() -> service.inject("se-1", 1, "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1)))
+        assertThatThrownBy(() -> service.inject("se-1", token("se-1"), 1, "x".repeat(InputLimits.MAX_VALUE_LENGTH + 1)))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.INVALID));
         assertThat(published).isEmpty();
@@ -412,16 +508,16 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        service.inject("se-1", 1, "[{\"id\":\"extra\",\"type\":\"ACTION\"}]");
+        service.inject("se-1", token("se-1"), 1, "[{\"id\":\"extra\",\"type\":\"ACTION\"}]");
         assertThat(queue.find("se-1")).isPresent();
-        service.complete("se-1", 1, Map.of());
+        service.complete("se-1", token("se-1"), 1, Map.of());
 
         var injected = (StepsInjected) published.get(0);
         assertThat(injected.taskExecutionId()).isEqualTo("se-1");
         assertThat(injected.processId()).isEqualTo("p-se-1");
         assertThat(injected.stepsJson()).contains("extra");
         assertThat(published.get(1)).isInstanceOf(TaskStatusChanged.class);
-        assertThatThrownBy(() -> service.inject("se-2", 1, " "))
+        assertThatThrownBy(() -> service.inject("se-2", token("se-2"), 1, " "))
                 .isInstanceOfSatisfying(HttpTaskException.class,
                         e -> assertThat(e.reason()).isEqualTo(HttpTaskException.Reason.INVALID));
     }
@@ -500,7 +596,7 @@ class HttpTaskServiceTest {
         assertThat(task.workerId()).isEqualTo("w1");
         assertThat(reports).isEmpty();
         engineDown = false;
-        service.complete("se-1", 1, Map.of());
+        service.complete("se-1", token("se-1"), 1, Map.of());
         assertThat(published).hasSize(1);
     }
 
@@ -557,8 +653,8 @@ class HttpTaskServiceTest {
         dispatch("se-1", 2);
         lease("w1");
 
-        service.log("se-1", 2, MessageType.Warning, "slow gateway");
-        service.log("se-1", 2, null, "x".repeat(io.mateu.workflow.input.TaskReportLimits.MAX_LOG_MESSAGE_LENGTH + 50));
+        service.log("se-1", token("se-1"), 2, MessageType.Warning, "slow gateway");
+        service.log("se-1", token("se-1"), 2, null, "x".repeat(io.mateu.workflow.input.TaskReportLimits.MAX_LOG_MESSAGE_LENGTH + 50));
 
         assertThat(published).hasSize(2);
         var line = (TaskLogEmitted) published.get(0);
@@ -570,7 +666,7 @@ class HttpTaskServiceTest {
         assertThat(cut.message()).hasSize(io.mateu.workflow.input.TaskReportLimits.MAX_LOG_MESSAGE_LENGTH);
         assertThat(queue.find("se-1")).isPresent();
         assertThat(counter("replies", "outcome", "completed")).isZero();
-        service.complete("se-1", 2, Map.of());
+        service.complete("se-1", token("se-1"), 2, Map.of());
     }
 
     @Test
@@ -578,7 +674,7 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        service.resource("se-1", 1, " Receipt ", "https://pay.example.com/r/1");
+        service.resource("se-1", token("se-1"), 1, " Receipt ", "https://pay.example.com/r/1");
 
         var resource = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) published.get(0);
         assertThat(resource.taskExecutionId()).isEqualTo("se-1");
@@ -598,7 +694,7 @@ class HttpTaskServiceTest {
         var variables = new LinkedHashMap<String, Object>();
         variables.put("progress", 50);
         variables.put("stage", "two");
-        service.variables("se-1", 4, variables);
+        service.variables("se-1", token("se-1"), 4, variables);
 
         assertThat(reports).singleElement().satisfies(event -> {
             var update = (TaskStatusChanged) event;
@@ -617,15 +713,15 @@ class HttpTaskServiceTest {
         lease("w1");
         dispatch("se-1", 2);
 
-        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, "late"))
+        assertThatThrownBy(() -> service.log("se-1", token("se-1"), 1, MessageType.Info, "late"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.STALE_ATTEMPT));
-        assertThatThrownBy(() -> service.resource("se-1", null, "r", "https://e.com"))
+        assertThatThrownBy(() -> service.resource("se-1", token("se-1"), null, "r", "https://e.com"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
-        assertThatThrownBy(() -> service.variables("nope", 1, Map.of("a", "1")))
+        assertThatThrownBy(() -> service.variables("nope", token("nope"), 1, Map.of("a", "1")))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.NOT_FOUND));
         lease("w2");
         inbox.cancelled("se-1");
-        assertThatThrownBy(() -> service.log("se-1", 2, MessageType.Info, "x"))
+        assertThatThrownBy(() -> service.log("se-1", token("se-1"), 2, MessageType.Info, "x"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.CANCELLED));
         assertThat(published).isEmpty();
         // a report is not a reply: the reply outcomes are left alone
@@ -637,15 +733,15 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
 
-        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, " "))
+        assertThatThrownBy(() -> service.log("se-1", token("se-1"), 1, MessageType.Info, " "))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
         for (var url : List.of("javascript:alert(1)", "file:///etc/passwd", "/relative", "https://", "")) {
-            assertThatThrownBy(() -> service.resource("se-1", 1, "r", url))
+            assertThatThrownBy(() -> service.resource("se-1", token("se-1"), 1, "r", url))
                     .as(url).satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
         }
-        assertThatThrownBy(() -> service.resource("se-1", 1, null, "https://e.com"))
+        assertThatThrownBy(() -> service.resource("se-1", token("se-1"), 1, null, "https://e.com"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
-        assertThatThrownBy(() -> service.variables("se-1", 1, Map.of()))
+        assertThatThrownBy(() -> service.variables("se-1", token("se-1"), 1, Map.of()))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID));
         assertThat(published).isEmpty();
     }
@@ -655,14 +751,14 @@ class HttpTaskServiceTest {
         dispatch("se-1", 1);
         lease("w1");
         for (int i = 0; i < io.mateu.workflow.input.TaskReportLimits.MAX_RESOURCES_PER_TASK; i++) {
-            service.resource("se-1", 1, "r" + i, "https://e.com/" + i);
+            service.resource("se-1", token("se-1"), 1, "r" + i, "https://e.com/" + i);
         }
 
-        assertThatThrownBy(() -> service.resource("se-1", 1, "one more", "https://e.com/x"))
+        assertThatThrownBy(() -> service.resource("se-1", token("se-1"), 1, "one more", "https://e.com/x"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.INVALID))
                 .hasMessageContaining("limit");
         // log lines are counted apart
-        service.log("se-1", 1, MessageType.Info, "still fine");
+        service.log("se-1", token("se-1"), 1, MessageType.Info, "still fine");
     }
 
     @Test
@@ -671,7 +767,7 @@ class HttpTaskServiceTest {
         lease("w1");
         engineDown = true;
 
-        assertThatThrownBy(() -> service.log("se-1", 1, MessageType.Info, "x"))
+        assertThatThrownBy(() -> service.log("se-1", token("se-1"), 1, MessageType.Info, "x"))
                 .satisfies(e -> assertThat(reasonOf(e)).isEqualTo(HttpTaskException.Reason.UNAVAILABLE));
     }
 }

@@ -177,9 +177,10 @@ Delivery guarantees (the same for every remote transport; see the
   reported: the lease runs out and the engine hands the task to the next worker that asks. Delivery is
   therefore **at least once** — make handlers idempotent, keyed by `TaskContext.taskExecutionId()`
   (stable across redeliveries and retries).
-- **First reply wins.** A second reply for the same attempt finds the task gone (`404`); a reply for an
-  attempt the engine replaced (retry, timeout, restart) is refused (`409 STALE_ATTEMPT`). The worker drops
-  both without retrying, and the process never sees them.
+- **Only the holder answers.** A reply names the lease it comes from: one from a worker whose lease expired and
+  whose task another worker took is refused (`409 LEASE_LOST`), and so is one for an attempt the engine replaced
+  (retry, timeout, restart: `409 STALE_ATTEMPT`). A second reply finds the task gone (`404`). The worker drops
+  them without retrying, and the process never sees them.
 - **Flow control.** The worker only asks for as many tasks as it has free slots (`concurrency`), so tasks
   never pile up leased behind a busy worker: what it did not ask for stays available to the others.
 - **No worker running.** Tasks wait in the queue and their steps stay `PENDING`; nothing fails by itself.
@@ -287,7 +288,10 @@ record TaskExecutionRequested(
 The `taskExecutionId` stays the same when a step runs again — a process restarted from the top, a step
 retried after a timeout — so `attempt` is what tells one run of it from the next. Echo it back on your
 reply (`WorkerReply` does it for you): the engine then drops a late reply from an attempt it has
-abandoned instead of taking it for the current one's result. A reply without it is applied as before.
+abandoned instead of taking it for the current one's result. Since 2.55 a reply **without** it is only applied to a
+step that was dispatched once: after a retry or a restart the engine could not tell it from a late one, so it is
+ignored and logged. If you have workers that do not echo it, `workflow.workers.accept-unbound-replies=true` applies
+their replies as before. A reply that names another `processId` than its step's is ignored too.
 
 ### Reporting completion
 
@@ -300,7 +304,7 @@ record TaskStatusChanged(
     List<Variable> variables,  // output variables merged into the process
     String processId,          // echoed from the task, routes the reply to the owning pod
     boolean nonRetryable,      // the failure is final: do not spend the step's retries on it
-    Integer attempt            // echoed from the task (optional; see above)
+    Integer attempt            // echoed from the task (see above)
 ) {}
 ```
 

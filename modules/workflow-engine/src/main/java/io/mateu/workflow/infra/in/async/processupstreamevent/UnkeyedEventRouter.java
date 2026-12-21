@@ -90,7 +90,7 @@ public class UnkeyedEventRouter {
         log.debug("Re-routing unkeyed steps-injected for step {} to the owner of process {}",
                 event.taskExecutionId(), processId);
         upstreamEventPublisher.publish(new io.mateu.workflow.dtos.events.integration.StepsInjected(
-                event.taskExecutionId(), processId, event.stepsJson()));
+                event.taskExecutionId(), processId, event.stepsJson(), event.attempt()));
         return true;
     }
 }

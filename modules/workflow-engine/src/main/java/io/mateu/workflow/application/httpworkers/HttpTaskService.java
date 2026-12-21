@@ -46,11 +46,15 @@ import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason
  * kafka mode the reply is keyed by process, so it reaches the node that owns the process whichever
  * node the worker called.
  *
+ * <p><b>Whose replies.</b> A reply must present the {@code leaseToken} the task was handed over with (2.55):
+ * a task's id is the step execution's, shown by the process API, so it says nothing about who is answering.
+ * One with another token — the lease expired and the task went to another worker, or the caller never had
+ * it — is refused with {@link HttpTaskException.Reason#LEASE_LOST}, and logged.
+ *
  * <p><b>Late replies.</b> A reply must echo the {@code attempt} it was handed. One for a dispatch the
  * engine has replaced (the step was retried, the process restarted) is refused with
  * {@link HttpTaskException.Reason#STALE_ATTEMPT} and never reaches the engine. Within one dispatch the
- * first reply wins and removes the task; a second one — a worker whose lease expired while it was
- * still working, and whose task was re-leased — finds it gone.
+ * holder's reply removes the task; the same reply sent again finds it gone, and changes nothing.
  *
  * <p><b>Time.</b> Leases run on {@code clock} — the wall clock (UTC) in production — and not on
  * {@code EngineClock}: like the outbox's delivery claims and leases, which {@code EngineClock} names
@@ -188,6 +192,17 @@ public class HttpTaskService implements AutoCloseable {
 
     public void assertions(java.util.function.UnaryOperator<HttpTask> assertions) {
         this.assertions = assertions;
+    }
+
+    /** Whether a reply that presents no lease token is taken, as before 2.55. */
+    private volatile boolean acceptUnboundReplies;
+
+    /**
+     * Takes replies that present no lease token ({@code workflow.workers.accept-unbound-replies}), while workers
+     * older than 2.55 are being upgraded. One that presents a wrong token is refused either way.
+     */
+    public void acceptUnboundReplies(boolean accept) {
+        this.acceptUnboundReplies = accept;
     }
 
     /** The most leases one dispatch of a task is given before it is failed; 0 or less: no limit. */
@@ -329,8 +344,8 @@ public class HttpTaskService implements AutoCloseable {
      * (over its input limits) fails the task instead, and the call is refused
      * {@link HttpTaskException.Reason#REJECTED} — see the class comment.
      */
-    public void complete(String id, Integer attempt, Map<String, Object> variables) {
-        var task = answerable(id, attempt);
+    public void complete(String id, String leaseToken, Integer attempt, Map<String, Object> variables) {
+        var task = answerable(id, leaseToken, attempt);
         try {
             publish(new TaskStatusChanged(task.id(), TaskStatus.COMPLETED, toVariables(variables), task.processId(),
                     false, task.attempt()));
@@ -370,8 +385,8 @@ public class HttpTaskService implements AutoCloseable {
      * longest value the engine takes; a failure that is not {@code retryable} fails the step at once instead of
      * spending its retries.
      */
-    public void fail(String id, Integer attempt, String code, String message, boolean retryable) {
-        var task = answerable(id, attempt);
+    public void fail(String id, String leaseToken, Integer attempt, String code, String message, boolean retryable) {
+        var task = answerable(id, leaseToken, attempt);
         var reason = FailureMarkers.fitting(reasonOf(code, message));
         if (!retryable) {
             reason = FailureMarkers.nonRetryable(reason);
@@ -393,11 +408,11 @@ public class HttpTaskService implements AutoCloseable {
      * {@link TaskReportLimits#MAX_LOG_MESSAGE_LENGTH}; at most {@link TaskReportLimits#MAX_LOG_LINES_PER_TASK}
      * per attempt on this node.
      */
-    public void log(String taskId, Integer attempt, MessageType type, String message) {
+    public void log(String taskId, String leaseToken, Integer attempt, MessageType type, String message) {
         if (message == null || message.isBlank()) {
             throw new HttpTaskException(INVALID, "message is required");
         }
-        var task = reportable(taskId, attempt);
+        var task = reportable(taskId, leaseToken, attempt);
         counted(task, ReportKind.LOG);
         publish(new TaskLogEmitted(task.id(), type == null ? MessageType.Info : type, TaskReportLimits.truncate(message)));
     }
@@ -406,13 +421,13 @@ public class HttpTaskService implements AutoCloseable {
      * A resource — a named link, an absolute http(s) URL — attached to the task's process, shown in its Resources
      * tab. Validated like {@link #complete}; at most {@link TaskReportLimits#MAX_RESOURCES_PER_TASK} per attempt.
      */
-    public void resource(String taskId, Integer attempt, String name, String url) {
+    public void resource(String taskId, String leaseToken, Integer attempt, String name, String url) {
         try {
             TaskReportLimits.checkResource(name, url);
         } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
             throw new HttpTaskException(INVALID, e.getMessage());
         }
-        var task = reportable(taskId, attempt);
+        var task = reportable(taskId, leaseToken, attempt);
         counted(task, ReportKind.RESOURCE);
         publish(new TaskResourceCreated(task.id(), UUID.randomUUID().toString(), "link", name.strip(), url.strip()));
     }
@@ -423,7 +438,7 @@ public class HttpTaskService implements AutoCloseable {
      * engine logs a warning instead). Values as {@link #complete} takes them. Validated like {@link #complete};
      * at most {@link TaskReportLimits#MAX_VARIABLE_UPDATES_PER_TASK} per attempt.
      */
-    public void variables(String taskId, Integer attempt, Map<String, Object> variables) {
+    public void variables(String taskId, String leaseToken, Integer attempt, Map<String, Object> variables) {
         if (variables == null || variables.isEmpty()) {
             throw new HttpTaskException(INVALID, "variables is required: at least one");
         }
@@ -433,7 +448,7 @@ public class HttpTaskService implements AutoCloseable {
         } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
             throw new HttpTaskException(INVALID, e.getMessage());
         }
-        var task = reportable(taskId, attempt);
+        var task = reportable(taskId, leaseToken, attempt);
         counted(task, ReportKind.VARIABLES);
         publish(new TaskStatusChanged(task.id(), TaskStatus.RUNNING, converted, task.processId(), false,
                 task.attempt()));
@@ -485,12 +500,12 @@ public class HttpTaskService implements AutoCloseable {
      * Injects steps into the process of a DYNAMIC step's task; the task stays the worker's, to be
      * completed afterwards. The engine validates the batch and fails the step if it is refused.
      */
-    public void inject(String id, Integer attempt, String stepsJson) {
+    public void inject(String id, String leaseToken, Integer attempt, String stepsJson) {
         if (stepsJson == null || stepsJson.isBlank()) {
             throw new HttpTaskException(INVALID, "steps is required");
         }
-        var task = answerable(id, attempt);
-        publish(new StepsInjected(task.id(), task.processId(), stepsJson));
+        var task = answerable(id, leaseToken, attempt);
+        publish(new StepsInjected(task.id(), task.processId(), stepsJson, task.attempt()));
         metrics.reply("injected");
     }
 
@@ -505,11 +520,12 @@ public class HttpTaskService implements AutoCloseable {
             throw new HttpTaskException(INVALID, "leaseToken is required");
         }
         var task = queue.find(id).orElseThrow(() -> gone(id));
+        // Before the cancellation is told: hearing it removes the task, which is its holder's to hear.
+        if (!sameToken(leaseToken, task.leaseToken())) {
+            throw leaseLost(id);
+        }
         if (task.cancelled()) {
             return cancelledHeartbeat(task);
-        }
-        if (!leaseToken.equals(task.leaseToken())) {
-            throw new HttpTaskException(LEASE_LOST, "The lease of task " + id + " expired and was given to another worker.");
         }
         var until = now().plus(extension);
         if (queue.extend(id, leaseToken, until)) {
@@ -517,10 +533,10 @@ public class HttpTaskService implements AutoCloseable {
         }
         // Lost a race: cancelled or re-leased between the read and the update.
         var current = queue.find(id).orElseThrow(() -> gone(id));
-        if (current.cancelled()) {
+        if (current.cancelled() && sameToken(leaseToken, current.leaseToken())) {
             return cancelledHeartbeat(current);
         }
-        throw new HttpTaskException(LEASE_LOST, "The lease of task " + id + " expired and was given to another worker.");
+        throw leaseLost(id);
     }
 
     private Heartbeat cancelledHeartbeat(HttpTask task) {
@@ -534,16 +550,16 @@ public class HttpTaskService implements AutoCloseable {
     }
 
     /** The queued task a reply is for, if the reply is still wanted. */
-    private HttpTask answerable(String id, Integer attempt) {
-        return answerable(id, attempt, true);
+    private HttpTask answerable(String id, String leaseToken, Integer attempt) {
+        return answerable(id, leaseToken, attempt, true);
     }
 
     /** The queued task a mid-task report is for: {@link #answerable}'s checks, without counting a reply. */
-    private HttpTask reportable(String id, Integer attempt) {
-        return answerable(id, attempt, false);
+    private HttpTask reportable(String id, String leaseToken, Integer attempt) {
+        return answerable(id, leaseToken, attempt, false);
     }
 
-    private HttpTask answerable(String id, Integer attempt, boolean reply) {
+    private HttpTask answerable(String id, String leaseToken, Integer attempt, boolean reply) {
         var task = queue.find(id).orElse(null);
         if (task == null) {
             if (reply) {
@@ -563,6 +579,7 @@ public class HttpTaskService implements AutoCloseable {
                         + "; a reply for attempt " + attempt + " is no longer wanted.");
             }
         }
+        checkHolder(task, leaseToken, reply);
         if (task.cancelled()) {
             queue.remove(task.id(), task.attempt());
             metrics.reply("cancelled");
@@ -570,6 +587,46 @@ public class HttpTaskService implements AutoCloseable {
             throw new HttpTaskException(CANCELLED, "Task " + id + " was cancelled by the engine.");
         }
         return task;
+    }
+
+    /**
+     * Refuses a reply that does not come from whoever holds the task: a task id is no secret (it is the step
+     * execution's), the lease token is. A lease that expired and that nobody has taken since is still its
+     * holder's: the work was done, and refusing it would only have it done again.
+     */
+    private void checkHolder(HttpTask task, String leaseToken, boolean reply) {
+        if (leaseToken == null || leaseToken.isBlank()) {
+            if (acceptUnboundReplies) {
+                return;
+            }
+            log.warn("Refused a reply without a lease token for task {} (step '{}' of process {})", task.id(),
+                    task.stepId(), task.processId());
+            if (reply) {
+                metrics.reply("unbound");
+            }
+            throw new HttpTaskException(INVALID, "leaseToken is required: echo the leaseToken the task was activated "
+                    + "with. Workers older than 2.55 do not send it: upgrade them, or set "
+                    + "workflow.workers.accept-unbound-replies=true on the engine meanwhile.");
+        }
+        if (!sameToken(leaseToken, task.leaseToken())) {
+            log.warn("Refused a reply for task {} (step '{}' of process {}) from a worker that does not hold its"
+                            + " lease; the holder is {}", task.id(), task.stepId(), task.processId(), task.workerId());
+            if (reply) {
+                metrics.reply("lease-lost");
+            }
+            throw leaseLost(task.id());
+        }
+    }
+
+    private static boolean sameToken(String presented, String current) {
+        return current != null && java.security.MessageDigest.isEqual(
+                presented.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                current.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static HttpTaskException leaseLost(String id) {
+        return new HttpTaskException(LEASE_LOST, "The lease of task " + id + " is not yours: it expired and the task "
+                + "was given to another worker, or the lease token is wrong.");
     }
 
     private void publish(io.mateu.workflow.ddd.DomainEvent event) {

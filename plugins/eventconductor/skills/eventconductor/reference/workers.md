@@ -209,8 +209,8 @@ be published (`eventconductor.worker.consumer.retry.*`).
 ### Any language over HTTP
 
 `/workflow/api/workers` (header `X-Api-Key`): `POST /activate {workerId, topics, maxTasks, leaseMs, waitMs}` (long
-poll) → `{tasks: [{id, stepId, variables, attempt, leaseToken, …}]}`; `POST /tasks/{id}/complete {attempt,
-variables}`; `POST /tasks/{id}/fail {attempt, code, message, retryable}`; `POST /tasks/{id}/heartbeat {leaseToken,
+poll) → `{tasks: [{id, stepId, variables, attempt, leaseToken, …}]}`; `POST /tasks/{id}/complete {leaseToken, attempt,
+variables}`; `POST /tasks/{id}/fail {leaseToken, attempt, code, message, retryable}`; `POST /tasks/{id}/heartbeat {leaseToken,
 extendMs}` → `{cancelled, deadline}`. Python SDK (`pip install ./sdks/python/eventconductor-worker`, stdlib only,
 Python ≥ 3.9, not on PyPI):
 ```python

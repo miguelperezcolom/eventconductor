@@ -137,7 +137,7 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome complete(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
         var body = JSON.createObjectNode();
-        putAttempt(body, task);
+        putHold(body, task);
         var out = body.putObject("variables");
         for (var variable : variables == null ? List.<Variable>of() : variables) {
             if (variable != null && variable.name() != null) {
@@ -150,7 +150,7 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome fail(RemoteTask task, String reason) throws RemoteTransportException {
         var body = JSON.createObjectNode();
-        putAttempt(body, task);
+        putHold(body, task);
         // The dispatcher's reason is already "<code>: <message>"; the engine logs a code with no message as is,
         // so the process reads the same reason as from a Kafka or embedded worker. The final marker becomes the
         // protocol's retryable flag (the engine puts it back on its side).
@@ -164,7 +164,7 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome log(RemoteTask task, MessageType type, String message) throws RemoteTransportException {
         var body = JSON.createObjectNode();
-        putAttempt(body, task);
+        putHold(body, task);
         body.put("level", (type == null ? MessageType.Info : type).name());
         body.put("message", message);
         return reply("/tasks/" + encode(task.id()) + "/log", body);
@@ -173,7 +173,7 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome resource(RemoteTask task, String name, String url) throws RemoteTransportException {
         var body = JSON.createObjectNode();
-        putAttempt(body, task);
+        putHold(body, task);
         body.put("name", name);
         body.put("url", url);
         return reply("/tasks/" + encode(task.id()) + "/resources", body);
@@ -182,7 +182,7 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome variables(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
         var body = JSON.createObjectNode();
-        putAttempt(body, task);
+        putHold(body, task);
         var out = body.putObject("variables");
         for (var variable : variables == null ? List.<Variable>of() : variables) {
             if (variable != null && variable.name() != null) {
@@ -341,7 +341,11 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
         }
     }
 
-    private static void putAttempt(ObjectNode body, RemoteTask task) {
+    /** Which hold of the task a reply comes from: its lease (2.55) and its attempt. */
+    private static void putHold(ObjectNode body, RemoteTask task) {
+        if (task.leaseToken() != null) {
+            body.put("leaseToken", task.leaseToken());
+        }
         if (task.attempt() == null) {
             body.putNull("attempt");
         } else {

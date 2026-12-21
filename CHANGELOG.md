@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A worker's reply is only taken from the worker that holds the task.** Over the HTTP worker API a task was answered by its id and attempt, which the processes API shows: any caller of the engine API could complete or fail a step as if it were its worker, past `workflow.security.operations.required-roles` and the reason that completing a step by hand requires, and a worker whose lease had expired could answer over the one that held the task now. Replies must now present the `leaseToken` the task was handed over with (`400` without it, `409 LEASE_LOST` with another one). Over Kafka, a reply that does not say its attempt is no longer taken for a step that was dispatched again, one that names another process than its step's is ignored, and the late injection of a `DYNAMIC` step's abandoned attempt injects nothing. A form task's answer now says which dispatch of the step it was opened for. Refused and ignored replies are logged.
+  - **Upgrade note:** upgrade HTTP workers (`worker-remote`, the Python SDK, your own) before the engine, or set `workflow.workers.accept-unbound-replies=true` meanwhile. A worker of your own has to send `leaseToken` on every reply, and a task that takes longer than its lease has to heartbeat.
+
 ### Fixed
 
 - **MongoDB (`workflow.persistence=mongo`): the background jobs that rescue stuck work now run there too.**

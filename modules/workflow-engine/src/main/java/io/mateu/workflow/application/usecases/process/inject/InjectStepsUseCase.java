@@ -82,6 +82,18 @@ public class InjectStepsUseCase {
             return;
         }
 
+        // Before anything that would fail the step: a late or foreign reply says nothing about its running attempt.
+        if (command.processId() != null && !command.processId().equals(injectingStep.getProcessId())) {
+            log.warn("Ignoring StepsInjected for step execution {}: it names process {}, and the step is of {}",
+                    command.taskExecutionId(), command.processId(), injectingStep.getProcessId());
+            return;
+        }
+        if (command.attempt() != null && command.attempt() != injectingStep.getDispatchCount()) {
+            log.warn("Ignoring StepsInjected for step execution {} from attempt {} — the current one is {}",
+                    command.taskExecutionId(), command.attempt(), injectingStep.getDispatchCount());
+            return;
+        }
+
         var sourceStep = pojoFromJson(injectingStep.getStepJson(), Step.class);
         if (!StepType.DYNAMIC.equals(sourceStep.type())) {
             // Only a DYNAMIC step may inject. A reply from any other type is a misuse of the

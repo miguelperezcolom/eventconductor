@@ -112,7 +112,7 @@ class HttpTaskStreamsTest {
         assertThat(stream.inFlight()).isEqualTo(1);
 
         var first = outlet.tasks.get(0);
-        service.complete(first.id(), first.attempt(), java.util.Map.of());
+        service.complete(first.id(), first.leaseToken(), first.attempt(), java.util.Map.of());
 
         await().atMost(Duration.ofSeconds(5)).until(() -> outlet.tasks.size() == 2);
         assertThat(outlet.tasks.get(1).id()).isNotEqualTo(first.id());

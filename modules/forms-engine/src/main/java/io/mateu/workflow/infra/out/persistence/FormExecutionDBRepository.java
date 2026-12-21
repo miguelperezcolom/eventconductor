@@ -99,7 +99,8 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 entity.getEscalationLevel(),
                 entity.getEscalatedAt(),
                 entity.getRestricted(),
-                entity.getNamespace()
+                entity.getNamespace(),
+                entity.getAttempt()
                 );
     }
 
@@ -133,6 +134,7 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         entity.setEscalatedAt(execution.escalatedAt());
         entity.setRestricted(execution.restricted());
         entity.setNamespace(execution.namespace());
+        entity.setAttempt(execution.attempt());
         return entity;
     }
 

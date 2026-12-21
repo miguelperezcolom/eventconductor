@@ -55,12 +55,12 @@ public class HttpWorkerClient {
 
     public int complete(JsonNode task, Map<String, Object> variables) throws Exception {
         return call("/tasks/" + task.path("id").asText() + "/complete",
-                Map.of("attempt", task.path("attempt").asInt(), "variables", variables)).getResponse().getStatus();
+                Map.of("leaseToken", task.path("leaseToken").asText(), "attempt", task.path("attempt").asInt(), "variables", variables)).getResponse().getStatus();
     }
 
     public MvcResult completeResult(JsonNode task, Map<String, Object> variables) throws Exception {
         return call("/tasks/" + task.path("id").asText() + "/complete",
-                Map.of("attempt", task.path("attempt").asInt(), "variables", variables));
+                Map.of("leaseToken", task.path("leaseToken").asText(), "attempt", task.path("attempt").asInt(), "variables", variables));
     }
 
     public int completeWithAttempt(String id, int attempt) throws Exception {
@@ -68,8 +68,14 @@ public class HttpWorkerClient {
                 .getResponse().getStatus();
     }
 
+    /** What a caller that only knows the task's id and attempt sends — as the process API shows them. */
+    public int completeWithoutLease(JsonNode task, Map<String, Object> variables) throws Exception {
+        return call("/tasks/" + task.path("id").asText() + "/complete",
+                Map.of("attempt", task.path("attempt").asInt(), "variables", variables)).getResponse().getStatus();
+    }
+
     public int fail(JsonNode task, String code, String message, boolean retryable) throws Exception {
-        return call("/tasks/" + task.path("id").asText() + "/fail", Map.of("attempt", task.path("attempt").asInt(),
+        return call("/tasks/" + task.path("id").asText() + "/fail", Map.of("leaseToken", task.path("leaseToken").asText(), "attempt", task.path("attempt").asInt(),
                 "code", code, "message", message, "retryable", retryable)).getResponse().getStatus();
     }
 
@@ -80,12 +86,13 @@ public class HttpWorkerClient {
 
     public int inject(JsonNode task, Object steps) throws Exception {
         return call("/tasks/" + task.path("id").asText() + "/inject",
-                Map.of("attempt", task.path("attempt").asInt(), "steps", steps)).getResponse().getStatus();
+                Map.of("leaseToken", task.path("leaseToken").asText(), "attempt", task.path("attempt").asInt(), "steps", steps)).getResponse().getStatus();
     }
 
     /** A report while the task runs (2.50): {@code log}, {@code resources} or {@code variables}, with the task's attempt. */
     public int report(JsonNode task, String endpoint, Map<String, Object> body) throws Exception {
         var withAttempt = new java.util.LinkedHashMap<String, Object>(body);
+        withAttempt.put("leaseToken", task.path("leaseToken").asText());
         withAttempt.put("attempt", task.path("attempt").asInt());
         return call("/tasks/" + task.path("id").asText() + "/" + endpoint, withAttempt).getResponse().getStatus();
     }

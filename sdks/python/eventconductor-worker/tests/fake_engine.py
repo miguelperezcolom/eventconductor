@@ -162,6 +162,11 @@ class FakeEngine:
                 return 404, {"reason": "NOT_FOUND", "detail": "gone"}
             if body.get("attempt") != task.attempt:
                 return 409, {"reason": "STALE_ATTEMPT", "detail": "stale"}
+            lease_token = body.pop("leaseToken", None)
+            if not lease_token:
+                return 400, {"reason": "INVALID", "detail": "leaseToken is required"}
+            if lease_token != task.lease_token:
+                return 409, {"reason": "LEASE_LOST", "detail": "re-leased"}
             if task.cancelled:
                 del self.tasks[task_id]
                 return 409, {"reason": "CANCELLED", "detail": "cancelled"}

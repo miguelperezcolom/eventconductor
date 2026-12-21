@@ -861,7 +861,7 @@ Worker outputs are **merged into process variables** (overwriting same-named one
 `workflow.workers.http.enabled=true`, `workflow.workers.http.topics=payments` (tasks of those topics are
 queued — `http_task` with jpa — and leased), `workflow.workers.http.api-keys.<name>=<key>`. Endpoints under
 `/workflow/api/workers` (header `X-Api-Key`): `POST /activate {workerId, topics, maxTasks, leaseMs, waitMs}`
-(long poll), `POST /tasks/{id}/complete {attempt, variables}`, `/fail {attempt, code, message, retryable}`,
+(long poll), `POST /tasks/{id}/complete {leaseToken, attempt, variables}`, `/fail {leaseToken, attempt, code, message, retryable}`,
 `/heartbeat {leaseToken, extendMs}` → `{cancelled, deadline}`, `/inject`. An expired lease redelivers; a reply
 for an old attempt is refused (409). Python SDK (`sdks/python/eventconductor-worker`, stdlib only, not on PyPI):
 ```python
