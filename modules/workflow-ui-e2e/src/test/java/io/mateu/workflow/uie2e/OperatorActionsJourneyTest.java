@@ -77,7 +77,7 @@ class OperatorActionsJourneyTest extends AbstractUiE2eTest {
         // Still running until the question is answered.
         assertThat(detail.statusBadge()).containsText("Running");
 
-        detail.confirm();
+        detail.confirm(ProcessDetailPage.CANCEL);
 
         assertThat(detail.statusBadge()).containsText("Cancelled");
     }
