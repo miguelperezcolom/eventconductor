@@ -184,6 +184,22 @@ class BatchOperationRestControllerMvcTest {
     }
 
     @Test
+    void aVariableWithoutAValueIsRefusedNotAServerError() throws Exception {
+        mvc.perform(post("/workflow/api/batch-operations").header("X-Api-Key", "k").contentType("application/json")
+                        .content("""
+                                {"type": "SET_VARIABLES", "filter": {"definitionId": "orders"},
+                                 "variables": {"approved": null}, "reason": "r"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("approved")));
+        mvc.perform(post("/workflow/api/batch-operations").header("X-Api-Key", "k").contentType("application/json")
+                        .content("""
+                                {"type": "MIGRATE", "filter": {"definitionId": "orders"}, "targetVersion": 3,
+                                 "variables": {"currency": null}, "reason": "r"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("currency")));
+    }
+
+    @Test
     void whatIsNotABatchIsRefused() throws Exception {
         mvc.perform(post("/workflow/api/batch-operations").header("X-Api-Key", "k").contentType("application/json")
                 .content("{\"type\": \"cancel\", \"filter\": {}}")).andExpect(status().isBadRequest())
