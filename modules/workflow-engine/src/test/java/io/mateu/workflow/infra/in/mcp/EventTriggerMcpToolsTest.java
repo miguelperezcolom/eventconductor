@@ -184,7 +184,7 @@ class EventTriggerMcpToolsTest {
         injecting.publishInboundEvent("bookings", "com.acme.booking.created", "{}", " ", null, "s", "k");
 
         var event = org.mockito.ArgumentCaptor.forClass(io.mateu.workflow.domain.aggregates.InboundEvent.class);
-        verify(inbound).receive(event.capture());
+        verify(inbound).receive(event.capture(), org.mockito.ArgumentMatchers.any());
         assertThat(event.getValue().id()).isNotBlank().isNotEqualTo(" ");
         assertThat(event.getValue().source()).isEqualTo("mcp");
         assertThat(event.getValue().subject()).isEqualTo("s");
