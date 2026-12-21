@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -29,7 +30,11 @@ final class ClientCredentialsTokens {
 
     private final HttpClient client;
     private final Clock clock;
-    private final Map<String, Token> tokens = new ConcurrentHashMap<>();
+    /** A token, and what it was got with: another node may have changed the credential since. */
+    private record Cached(Token token, List<String> gotWith) {
+    }
+
+    private final Map<String, Cached> tokens = new ConcurrentHashMap<>();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
 
     ClientCredentialsTokens(HttpClient client, Clock clock) {
@@ -38,17 +43,20 @@ final class ClientCredentialsTokens {
     }
 
     Token token(String credential, String tokenUri, String clientId, String clientSecret, String scope) {
+        // A token of the secret the credential had, or of the endpoint it was at, is not this credential's any more:
+        // it must not go to the hosts the credential has now.
+        var with = java.util.Arrays.asList(tokenUri, fingerprint(clientId + "\n" + clientSecret), scope);
         var cached = tokens.get(credential);
-        if (fresh(cached)) {
-            return cached;
+        if (fresh(cached, with)) {
+            return cached.token();
         }
         synchronized (locks.computeIfAbsent(credential, key -> new Object())) {
             cached = tokens.get(credential);
-            if (fresh(cached)) {
-                return cached;
+            if (fresh(cached, with)) {
+                return cached.token();
             }
             var token = fetch(credential, tokenUri, clientId, clientSecret, scope);
-            tokens.put(credential, token);
+            tokens.put(credential, new Cached(token, with));
             return token;
         }
     }
@@ -57,8 +65,18 @@ final class ClientCredentialsTokens {
         tokens.remove(credential);
     }
 
-    private boolean fresh(Token token) {
-        return token != null && clock.instant().isBefore(token.expiresAt().minusSeconds(60));
+    private boolean fresh(Cached cached, List<String> with) {
+        return cached != null && cached.gotWith().equals(with)
+                && clock.instant().isBefore(cached.token().expiresAt().minusSeconds(60));
+    }
+
+    private static String fingerprint(String secret) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(secret.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Token fetch(String credential, String tokenUri, String clientId, String clientSecret, String scope) {

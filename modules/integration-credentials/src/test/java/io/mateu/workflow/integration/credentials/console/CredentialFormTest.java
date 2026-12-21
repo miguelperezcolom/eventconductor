@@ -93,4 +93,26 @@ class CredentialFormTest {
         assertThat(ConsentView.expired("c").consent.content()).contains("start again");
         assertThat(CredentialFormats.status(CredentialStatus.NEEDS_REAUTH).message()).isEqualTo("Needs re-authorisation");
     }
+
+    /** The console saves as the API does: one change, with the secret typed in the form or none. */
+    @Test
+    void savingOtherHostsCarriesTheSecretThatWasTypedOrNone() {
+        var credential = new Credential("graph", CredentialType.OAUTH2_CLIENT_CREDENTIALS, null, List.of("graph.microsoft.com"),
+                Map.of("tokenUri", "https://idp/token"), CredentialStatus.ACTIVE, null, Instant.EPOCH, "a", Instant.EPOCH, "a", null);
+        var form = CredentialForm.of(credential);
+        form.hosts = "evil.example";
+        assertThat(form.changes(credential.type()).secrets()).isEmpty();
+        form.clientId = "ec";
+        form.clientSecret = "typed";
+        assertThat(form.changes(credential.type()).secrets()).isEqualTo(Map.of("clientId", "ec", "clientSecret", "typed"));
+        assertThat(form.changes(credential.type()).toString()).doesNotContain("typed");
+    }
+
+    /** Its app was left out of what the form saves, so no edit of such a credential was ever accepted. */
+    @Test
+    void editingAConsentedCredentialKeepsItsApp() {
+        var credential = new Credential("gmail", CredentialType.OAUTH2_AUTHORIZATION_CODE, null, List.of("gmail.googleapis.com"),
+                Map.of("app", "google"), CredentialStatus.ACTIVE, null, Instant.EPOCH, "a", Instant.EPOCH, "a", null);
+        assertThat(CredentialForm.of(credential).changes(credential.type()).settings()).isEqualTo(Map.of("app", "google"));
+    }
 }
