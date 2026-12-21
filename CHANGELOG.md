@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.54.1] - 2026-12-21
+
+A bug-fix release. Upgrading is recommended if you run `workflow.mode=embedded` or use locks with `workflow.persistence=jpa`: two faults of the database at the wrong moment could leave a process waiting for ever.
+
 ### Changed
 
 - **Mateu 3.2.0** (from 3.1.1). What it changes in the console:
