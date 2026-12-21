@@ -192,15 +192,7 @@ public final class EventTriggerRules {
         if (!p.contains("*")) {
             return p.equals(type);
         }
-        var regex = new StringBuilder();
-        var parts = p.split("\\*", -1);
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                regex.append(".*");
-            }
-            regex.append(Pattern.quote(parts[i]));
-        }
-        return Pattern.compile(regex.toString()).matcher(type).matches();
+        return Globs.matches(p, type, false);
     }
 
     private static String prefix(String where) {

@@ -170,7 +170,7 @@ public final class SensitiveVariableRules {
             return name -> false;
         }
         var exact = new HashSet<String>();
-        var globs = new ArrayList<Pattern>();
+        var globs = new ArrayList<String>();
         for (var pattern : patterns) {
             if (pattern == null || pattern.isBlank()) {
                 continue;
@@ -179,14 +179,14 @@ public final class SensitiveVariableRules {
             if (trimmed.indexOf('*') < 0 && trimmed.indexOf('?') < 0) {
                 exact.add(trimmed);
             } else {
-                globs.add(Pattern.compile(globToRegex(trimmed)));
+                globs.add(trimmed);
                 if (trimmed.endsWith(".*") && trimmed.length() > 2) {
                     // patient.* protects patient itself: the variable holding those fields.
                     var root = trimmed.substring(0, trimmed.length() - 2);
                     if (root.indexOf('*') < 0 && root.indexOf('?') < 0) {
                         exact.add(root);
                     } else {
-                        globs.add(Pattern.compile(globToRegex(root)));
+                        globs.add(root);
                     }
                 }
             }
@@ -194,7 +194,7 @@ public final class SensitiveVariableRules {
         if (globs.isEmpty()) {
             return name -> name != null && exact.contains(name);
         }
-        return name -> name != null && (exact.contains(name) || globs.stream().anyMatch(g -> g.matcher(name).matches()));
+        return name -> name != null && (exact.contains(name) || globs.stream().anyMatch(g -> Globs.matches(g, name, true)));
     }
 
     /** Whether {@code name} matches the single {@code pattern}. */
@@ -342,18 +342,6 @@ public final class SensitiveVariableRules {
             // Reported by the template checks; nothing to add here.
         }
         return found;
-    }
-
-    private static String globToRegex(String glob) {
-        var regex = new StringBuilder();
-        for (char c : glob.toCharArray()) {
-            switch (c) {
-                case '*' -> regex.append(".*");
-                case '?' -> regex.append('.');
-                default -> regex.append(Pattern.quote(String.valueOf(c)));
-            }
-        }
-        return regex.toString();
     }
 
     private static String abbreviate(String text) {
