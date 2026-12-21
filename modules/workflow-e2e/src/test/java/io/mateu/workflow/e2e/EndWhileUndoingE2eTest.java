@@ -73,4 +73,30 @@ class EndWhileUndoingE2eTest extends AbstractE2eTest {
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(worker.invocationsOf("unbook")).isEqualTo(1));
         assertThat(processRepository.findAllByBusinessKey("can-late")).allMatch(run -> run.getStatus() == ProcessStatus.COMPLETED);
     }
+
+    /** The fallback was cancelled half-way like the compensation was: the table stayed held, the room too. */
+    @Test
+    void anEndOnAnotherBranchDoesNotStopTheFallbackOfAFailedCompensation() {
+        var other = new CopyOnWriteArrayList<TestWorker.WorkerCallback>();
+        var byHand = new CopyOnWriteArrayList<TestWorker.WorkerCallback>();
+        worker.on("hold-room", TestWorker.succeed());
+        worker.on("hold-table", TestWorker.succeed());
+        worker.on("charge-deposit", TestWorker.failWith("declined"));
+        worker.on("other", (request, callback, n) -> other.add(callback));
+        worker.on("release-table", TestWorker.failWith("the restaurant does not answer"));
+        worker.on("release-table-by-hand", (request, callback, n) -> byHand.add(callback));
+        worker.on("release-room", TestWorker.succeed());
+        createProcess("step-group-end-fallback", "group-end-fallback");
+        await().atMost(TIMEOUT).until(() -> byHand.size() == 1);
+
+        other.getFirst().complete();
+        assertThat(process("group-end-fallback").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(worker.invocationsOf("release-room")).as("one at a time").isZero();
+        byHand.getFirst().complete();
+
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(worker.invocationsOf("release-room")).isEqualTo(1));
+        assertThat(steps("group-end-fallback")).filteredOn(s -> s.getStepId().equals("release-table-by-hand")
+                && !s.isSuperseded()).singleElement().satisfies(s -> assertThat(s.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED));
+        assertThat(process("group-end-fallback").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+    }
 }

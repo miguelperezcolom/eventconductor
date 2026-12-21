@@ -986,6 +986,17 @@ public class WorkflowOrchestrationService {
                 .filter(execution -> execution.isContainer() && execution.compensatedStepId() != null
                         && !execution.isCleanupCompensation() && execution.getStatus().keepsTheProcessInFlight())
                 .toList();
+        // So does a compensation's fallback that is running: the group undoing that work by other means.
+        var byStepId = StepGroups.byStepId(StepExecutions.current(stepExecutions));
+        stepExecutions.stream()
+                .filter(execution -> !execution.isCleanupCompensation())
+                .map(execution -> StepGroups.fallbackOf(execution, byStepId))
+                .filter(fallback -> fallback != null && StepGroups.inFlight(fallback) && !fallback.isCleanupCompensation())
+                .distinct()
+                .forEach(fallback -> {
+                    fallback.markCleanup("end:" + endSteps.getFirst().getStepId());
+                    stepsToSave.add(fallback);
+                });
         recovering.forEach(execution -> {
             execution.markCleanup("end:" + endSteps.getFirst().getStepId());
             stepsToSave.add(execution);

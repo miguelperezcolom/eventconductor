@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Schedules created at two nodes at the same time are all kept**; one write could undo the other.
   - **The `Idempotency-Key` of a synchronous invocation is free again when the node died before creating its process.** Every retry was answered `202` for a process that did not exist. It can be used again a minute later.
 - **Work is undone in three cases where it was left done:**
-  - another branch reached the `END` while a failed step group was compensating: the compensation in flight was cancelled and the rest never ran. It now finishes, as a cleanup.
+  - another branch reached the `END` while a failed step group was compensating: the compensation in flight (or a compensation's fallback) was cancelled and the rest never ran. It now finishes, as a cleanup.
   - a step completed after its run had ended with a `CONTINUE_AS_NEW`. It is compensated, as after an `END`.
   - *Cancel*, then *Retry*, on a process that had gone on from a timeout by its route ran the timed-out step again beside that route.
 - **A `forEach` that runs out of its group's time takes the group's `onTimeout`**, not its `onError`.
@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
+- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
 
 ## [2.54.1] - 2026-12-21
 

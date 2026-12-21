@@ -129,6 +129,27 @@ public final class GroupRules {
             }
         }
 
+        // No group routes, directly or through others, into a group that routed to it: once that one has
+        // failed its steps are cancelled, and the failure would go nowhere.
+        var routesTo = new LinkedHashMap<String, java.util.Set<String>>();
+        for (var group : groups.values()) {
+            for (var route : routes(group)) {
+                var target = nodes.get(route.getValue());
+                if (target != null && !isBlank(target.group()) && groups.containsKey(target.group())
+                        && !Objects.equals(group.id(), target.group())) {
+                    routesTo.computeIfAbsent(group.id(), k -> new java.util.LinkedHashSet<>()).add(target.group());
+                }
+            }
+        }
+        var reported = new java.util.HashSet<java.util.Set<String>>();
+        for (var start : routesTo.keySet()) {
+            var cycle = cycleFrom(start, routesTo);
+            if (cycle != null && reported.add(new java.util.HashSet<>(cycle))) {
+                errors.add("Groups " + cycle + " route into each other: a group would route to a step of a group that"
+                        + " has already failed, whose steps are cancelled, so nothing would handle the failure.");
+            }
+        }
+
         // No loop re-runs part of a group.
         if (!members.isEmpty()) {
             var loopNodes = nodes.values().stream()
@@ -183,6 +204,24 @@ public final class GroupRules {
         if (!isBlank(group.onError())) routes.add(Map.entry("onError", group.onError()));
         if (!isBlank(group.onTimeout())) routes.add(Map.entry("onTimeout", group.onTimeout()));
         return routes;
+    }
+
+    /** The groups of a route cycle through {@code start}, in route order; null when there is none. */
+    private static List<String> cycleFrom(String start, Map<String, java.util.Set<String>> routesTo) {
+        var path = new ArrayList<String>();
+        return walk(start, start, routesTo, path, new java.util.HashSet<>()) ? path : null;
+    }
+
+    private static boolean walk(String current, String start, Map<String, java.util.Set<String>> routesTo,
+                                List<String> path, java.util.Set<String> seen) {
+        path.add(current);
+        for (var next : routesTo.getOrDefault(current, java.util.Set.of())) {
+            if (next.equals(start) || seen.add(next) && walk(next, start, routesTo, path, seen)) {
+                return true;
+            }
+        }
+        path.removeLast();
+        return false;
     }
 
     /** Whether the step waits, directly or not, for {@code target}. */

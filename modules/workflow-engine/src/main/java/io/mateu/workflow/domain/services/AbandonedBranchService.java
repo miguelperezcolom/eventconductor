@@ -151,6 +151,9 @@ public class AbandonedBranchService {
         boolean anyCompensationInFlight = steps.values().stream()
                 .map(Step::compensationStepId)
                 .filter(id -> id != null && !id.isBlank())
+                // A compensation's fallback is one of them.
+                .flatMap(id -> steps.get(id) == null || steps.get(id).onErrorStepId() == null ? java.util.stream.Stream.of(id)
+                        : java.util.stream.Stream.of(id, steps.get(id).onErrorStepId()))
                 .map(byStepId::get)
                 .anyMatch(c -> c != null && c.getStatus().keepsTheProcessInFlight());
         if (anyCompensationInFlight) {
