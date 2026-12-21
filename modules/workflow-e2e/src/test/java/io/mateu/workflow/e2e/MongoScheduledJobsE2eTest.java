@@ -168,17 +168,35 @@ class MongoScheduledJobsE2eTest extends AbstractE2eTest {
         });
     }
 
-    /**
-     * Every job of the engine, by name, so that one added for JPA alone is noticed. Without a counterpart on
-     * purpose: the outbox relay, retention and claim sweeper (MongoOutboxRelay does their work: a delivered row is
-     * deleted) and the analytics rollup (documented as jpa only).
-     */
+    /** The jobs with no bean of their own here, and what does their work instead. */
+    static final java.util.Map<String, String> NOT_ON_MONGO = java.util.Map.of(
+            "TimeoutScheduler", "InMemoryTimeoutScheduler",
+            "CronStartScheduler", "MongoCronStartScheduler",
+            "InMemoryCronStartScheduler", "MongoCronStartScheduler",
+            "HttpTaskMaintenance", "only with workflow.workers.http.enabled, in every mode",
+            "AnalyticsRollupProjector", "jpa only, documented");
+
+    /** Every scheduled job in the engine's classes runs here or says above why not: a new one has to choose. */
     @Test
-    void everyJobOfJpaModeRunsHere() {
-        assertThat(context.getBeansOfType(SchedulerPass.class).values()).extracting(pass -> pass.getClass().getSimpleName())
-                .contains("InMemoryTimeoutScheduler", "MongoCronStartScheduler", "LockLeaseReaper", "BatchOperationJob",
-                        "ProcessRetentionJob", "FlowControlPass", "RateLimitedDispatchPass", "InvocationRetention",
-                        "InboundEventReceiptRetention", "OpenIncidentsWatch");
+    void everyJobOfTheEngineRunsHereOrSaysWhyNot() throws Exception {
+        var jobs = new java.util.TreeSet<String>();
+        var resolver = new org.springframework.core.io.support.PathMatchingResourcePatternResolver();
+        for (var resource : resolver.getResources("classpath*:io/mateu/workflow/infra/**/*.class")) {
+            var path = resource.getURL().toString();
+            var type = Class.forName(path.substring(path.lastIndexOf("io/mateu/workflow/infra"), path.length() - 6)
+                    .replace('/', '.'), false, getClass().getClassLoader());
+            if (SchedulerPass.class.isAssignableFrom(type) && !type.isInterface()) {
+                jobs.add(type.getSimpleName());
+            }
+        }
+        var running = context.getBeansOfType(SchedulerPass.class).values().stream()
+                .map(pass -> org.springframework.util.ClassUtils.getUserClass(pass).getSimpleName()).toList();
+        assertThat(jobs).contains("LockLeaseReaper", "AnalyticsRollupProjector");
+        jobs.removeAll(NOT_ON_MONGO.keySet());
+        assertThat(running).containsAll(jobs);
+
+        // Not passes, so not found above.
+        assertThat(context.getBeansOfType(io.mateu.workflow.infra.in.scheduler.StalledWorkWatch.class)).hasSize(1);
         assertThat(context.getBeansOfType(SchedulerLock.class))
                 .as("the batch runner and the purge run on one node at a time").hasSize(1);
     }
