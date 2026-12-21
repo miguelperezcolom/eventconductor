@@ -1,7 +1,6 @@
 package io.mateu.testworker.domain;
 
 import io.mateu.uidl.annotations.Colspan;
-import io.mateu.uidl.annotations.MasterDetail;
 import io.mateu.uidl.annotations.Multiline;
 import io.mateu.uidl.annotations.ReadOnly;
 import io.mateu.uidl.annotations.Section;
@@ -44,8 +43,9 @@ public record ReceivedTask(
         @ReadOnly String note,
 
         @Section("Variables")
+        // A plain grid of what was received: every field here is read-only, so there is no row to
+        // edit and no form to open beside it (the @MasterDetail that stood here never opened one).
         @Colspan(2)
-        @MasterDetail(minHeightWhenDetailVisible = "18rem;")
         @ReadOnly List<Variable> requestVariables,
 
         @Colspan(2)

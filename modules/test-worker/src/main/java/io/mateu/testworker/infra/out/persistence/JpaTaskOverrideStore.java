@@ -38,6 +38,7 @@ public class JpaTaskOverrideStore implements TaskOverrideStore {
     @Override
     @Transactional
     public String save(TaskOverride row) {
+        row.checkRows();
         var id = row.id() == null || row.id().isBlank() ? UUID.randomUUID().toString() : row.id();
         var entity = repository.findById(id).orElseGet(TaskOverrideEntity::new);
         entity.setId(id);
