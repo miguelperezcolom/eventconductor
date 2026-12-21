@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **MongoDB (`workflow.persistence=mongo`): the background jobs that rescue stuck work now run there too.**
+  - **An expired lock is passed on.** The lease reaper did not run, so when a node died holding a `LOCK` or a `processLock`, whoever waited for that key waited forever. A waiter whose wake is lost to a fault, on expiry or on an ordinary release, is now woken by the next pass. After the upgrade, locks that are already expired are passed on. **`workflow.lock.lease-ms` (15 minutes by default) now applies on MongoDB, as it does with JPA**: raise it if a critical section can last longer.
+  - **`eventconductor.steps.stalled` and `eventconductor.processes.stalled` are measured**, with their warnings in the log. They always read zero before, so an alert on them may fire for work that was already stuck.
+  - **Batch operations and the retention purge run on one node at a time.** Each node ran them, so a batch could be applied twice to a process.
+  - **A rate-limited task survives its node dying while dispatching it.** It was no longer waiting and never dispatched, and its step stayed PENDING. It is now dispatched again after a minute, so a worker may see it twice.
+
 ## [2.54.1] - 2026-12-21
 
 A bug-fix release. Upgrading is recommended if you run `workflow.mode=embedded` or use locks with `workflow.persistence=jpa`: two faults of the database at the wrong moment could leave a process waiting for ever.
@@ -26,11 +34,6 @@ A bug-fix release. Upgrading is recommended if you run `workflow.mode=embedded` 
 - **A step or process waiting for a lock could wait forever when the lease expired and the database went away at that moment.** The lock was handed to the waiter and the waiter was woken separately, so a fault in between left it holding the lock without running; the other locks that had expired in the same pass were not passed on either. Both now happen in one transaction per lock, and a lock whose waiter could not be woken is tried again in the next pass. Affects `workflow.persistence=jpa`. A process already stuck this way is not repaired by the upgrade.
 - **Forms console: a form can be created through "New" again.** The form for a new field had no Id input, and a field without an id is refused. The id of a field that already exists is now read-only there; the visual editor still changes it.
 - **Processes console: "Retry all matching" and "Cancel all matching" no longer ask for a selected row.** They act on every process the filter matches, so they only need a filter.
-- **MongoDB (`workflow.persistence=mongo`): the background jobs that rescue stuck work now run there too.**
-  - **An expired lock is passed on.** The lease reaper did not run, so when a node died holding a `LOCK` or a `processLock`, whoever waited for that key waited forever. A waiter whose wake is lost to a fault, on expiry or on an ordinary release, is now woken by the next pass. After the upgrade, locks that are already expired are passed on. **`workflow.lock.lease-ms` (15 minutes by default) now applies on MongoDB, as it does with JPA**: raise it if a critical section can last longer.
-  - **`eventconductor.steps.stalled` and `eventconductor.processes.stalled` are measured**, with their warnings in the log. They always read zero before, so an alert on them may fire for work that was already stuck.
-  - **Batch operations and the retention purge run on one node at a time.** Each node ran them, so a batch could be applied twice to a process.
-  - **A rate-limited task survives its node dying while dispatching it.** It was no longer waiting and never dispatched, and its step stayed PENDING. It is now dispatched again after a minute, so a worker may see it twice.
 
 ## [2.54.0] - 2026-12-21
 
