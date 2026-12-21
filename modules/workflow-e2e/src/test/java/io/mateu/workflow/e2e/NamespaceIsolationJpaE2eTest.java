@@ -30,7 +30,8 @@ import static org.awaitility.Awaitility.await;
  * schedules, incidents, messages) refuse a caller outside the namespace there too.
  */
 @TestPropertySource(properties = {
-        "workflow.security.namespaces.enabled=true",
+        "workflow.security.namespaces.enabled=true", "workflow.test-runs.enabled=true",
+        "workflow.test-runs.required-roles=billing-admins",
         "workflow.security.flow-authorization.enabled=true",
 })
 class NamespaceIsolationJpaE2eTest extends AbstractJpaE2eTest {
@@ -102,5 +103,24 @@ class NamespaceIsolationJpaE2eTest extends AbstractJpaE2eTest {
 
         commands.dispatch(new MessageReceived("ns-pay", "jns-msg", List.of(new io.mateu.workflow.dtos.Variable("paid", "by-bob"))).withSender(BOB));
         awaitStatus("jns-msg", ProcessStatus.COMPLETED);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired io.mateu.workflow.application.services.WorkflowTestRunService testRuns;
+    @org.springframework.beans.factory.annotation.Autowired io.mateu.workflow.application.out.WorkflowDefinitionRepository definitionRepository;
+
+    /** The stores find the test runs' processes with a query of their own; the default reads them all. */
+    @Test
+    void aTestRunIsListedInTheNamespaceItsDocumentDeclaresAndNowhereElse() {
+        worker.on("ns-work", TestWorker.failWith("card 4111-1111 of customer ACME declined"));
+        var runId = java.util.UUID.randomUUID().toString();
+        testRuns.start(runId, definitionRepository.findById("ns-billing").orElseThrow(), List.of(), "d-" + runId, BOB);
+        await().atMost(TIMEOUT).until(() -> operations.get(runId, BOB).getStatus() == ProcessStatus.ERROR);
+        var definitionId = operations.get(runId, BOB).getWorkflowDefinitionId();
+        var all = io.mateu.workflow.application.out.ProcessListingFilter.of(null, false);
+
+        assertThat(operations.list(all, 0, 500, EVE, null).content()).noneMatch(p -> p.id().equals(runId));
+        assertThat(operations.list(all, 0, 500, BOB, null).content()).anyMatch(p -> p.id().equals(runId));
+        assertThat(incidents.incidents(null, EVE).groups()).noneMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+        assertThat(incidents.incidents(null, BOB).groups()).anyMatch(g -> definitionId.equals(g.workflowDefinitionId()));
     }
 }

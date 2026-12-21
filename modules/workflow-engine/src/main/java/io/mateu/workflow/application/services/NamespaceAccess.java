@@ -29,6 +29,16 @@ public class NamespaceAccess {
     private final NamespacePolicy policy;
     private final ObjectProvider<WorkflowDefinitionRepository> definitions;
 
+    /** The documents of test runs, which are in no repository; absent in hand-built instances. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    TestRunDocuments testRuns;
+
+    /**
+     * The namespace of a test run whose document can no longer be read (its process was purged, or is another
+     * shard's). Nobody is granted it by name — it is no valid name — so only who sees everything sees the run.
+     */
+    static final String UNKNOWN_TEST_RUN = "~unknown test run~";
+
     public NamespaceAccess(@Value("${workflow.security.namespaces.enabled:false}") boolean enabled,
                            ObjectProvider<WorkflowDefinitionRepository> definitions) {
         this.policy = new NamespacePolicy(enabled);
@@ -44,6 +54,12 @@ public class NamespaceAccess {
      * PROCESS body runs as {@code <workflow>.<step>}, which no repository holds: it is in its workflow's namespace.
      */
     public String namespaceOf(String definitionId) {
+        if (testRuns != null && io.mateu.workflow.domain.aggregates.TestRunIds.isTestRun(definitionId)) {
+            // Its document first: a definition stored under a run's id does not stand in for it.
+            var document = testRuns.of(definitionId);
+            return document.isPresent() ? document.get().namespace()
+                    : definition(definitionId).map(WorkflowDefinition::namespace).orElse(UNKNOWN_TEST_RUN);
+        }
         return definition(definitionId).map(WorkflowDefinition::namespace).orElse(null);
     }
 
@@ -83,7 +99,10 @@ public class NamespaceAccess {
      */
     public void refuseIfHidden(WorkflowDefinition definition, AuthorizationContext caller, String what) {
         if (!policy.enabled() || definition == null) return;
-        var namespace = definition.namespace() != null ? definition.namespace() : namespaceOf(definition.id());
+        // A test run's document says it all: its id is new, and there is nothing to look up under it yet.
+        var namespace = definition.namespace() != null
+                || io.mateu.workflow.domain.aggregates.TestRunIds.isTestRun(definition.id())
+                ? definition.namespace() : namespaceOf(definition.id());
         if (policy.canSee(caller, namespace)) return;
         log.warn("Refused to {}: caller '{}' is not granted namespace '{}'", what,
                 caller == null ? null : caller.subject(), namespace);
@@ -105,8 +124,15 @@ public class NamespaceAccess {
         var repository = definitions.getIfAvailable();
         var passing = new LinkedHashSet<String>();
         if (repository != null) {
-            for (var definition : repository.findAll()) {
+            // With the ones their inline bodies become: a child's process carries an id no repository holds.
+            for (var definition : EmbeddedProcessDefinitions.withEmbedded(repository.findAll())) {
                 if (policy.matches(caller, definition.namespace(), requested)) passing.add(definition.id());
+            }
+        }
+        if (testRuns != null) {
+            for (var id : testRuns.recentDefinitionIds()) {
+                if (policy.matches(caller, namespaceOf(id), requested)) passing.add(id);
+                else passing.remove(id);
             }
         }
         if (definitionIds != null && !definitionIds.isEmpty()) passing.retainAll(definitionIds);

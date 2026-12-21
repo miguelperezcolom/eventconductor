@@ -192,6 +192,19 @@ public class MongoProcessRepository implements ProcessRepository {
     }
 
     @Override
+    public List<String> findTestRunDefinitionIds(int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        var query = Query.query(Criteria.where("workflowDefinitionId")
+                .regex("^" + java.util.regex.Pattern.quote(io.mateu.workflow.domain.aggregates.TestRunIds.PREFIX)))
+                .with(Sort.by(Sort.Direction.DESC, "created")).limit(limit);
+        query.fields().include("workflowDefinitionId");
+        return mongo.find(query, Document.class, COLLECTION).stream()
+                .map(d -> d.getString("workflowDefinitionId")).toList();
+    }
+
+    @Override
     public long countByStatus(ProcessStatus status) {
         return mongo.count(Query.query(Criteria.where("status").is(status.name())), COLLECTION);
     }

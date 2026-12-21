@@ -189,6 +189,13 @@ public class ProcessAccess {
         if (repository == null) {
             return null;
         }
+        // A test run's document is on its process, in no repository; and it stands before a definition stored
+        // under the run's id.
+        var testRuns = namespaces.testRuns;
+        var document = testRuns == null ? null : testRuns.of(definitionId).orElse(null);
+        if (document != null) {
+            return document;
+        }
         // An inline child (<workflow>.<step>) is its workflow's, whatever else is stored under that id.
         var declaring = EmbeddedProcessDefinitions.ownerOf(definitionId, repository::findById).orElse(null);
         if (declaring != null) {

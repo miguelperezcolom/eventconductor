@@ -500,6 +500,15 @@ public class ProcessDBRepository implements ProcessRepository {
 
     /** One query: the filter's conditions, after the id, in id order — the batch operation's walk. */
     @Override
+    public List<String> findTestRunDefinitionIds(int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return entityManager.createQuery("select p.workflowDefinitionId from ProcessEntity p"
+                + " where p.testRun = true order by p.created desc", String.class).setMaxResults(limit).getResultList();
+    }
+
+    @Override
     public List<String> findIdsMatching(io.mateu.workflow.application.out.ProcessListingFilter filter,
                                         String afterId, int limit) {
         if (limit <= 0) {

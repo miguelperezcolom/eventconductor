@@ -50,6 +50,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "workflow.security.namespaces.enabled=true",
         "workflow.security.flow-authorization.enabled=true",
         "workflow.test-runs.required-roles=billing-admins",
+        "workflow.test-runs.enabled=true",
+        "workflow.projection.enabled=true",
 })
 @Import(NamespaceIsolationE2eTest.Callers.class)
 class NamespaceIsolationE2eTest extends AbstractE2eTest {
@@ -338,6 +340,114 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
         assertThatThrownBy(() -> operations.cancel(runId, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
         assertThat(statusOf(runId)).isEqualTo(ProcessStatus.RUNNING);
         assertThat(operations.get(runId, BOB).getId()).isEqualTo(runId);
+    }
+
+    /** The test run Bob starts of {@code document}, failed or left running as the worker is told. */
+    private String bobsTestRun(io.mateu.workflow.domain.aggregates.WorkflowDefinition document) {
+        var runId = java.util.UUID.randomUUID().toString();
+        assertThat(testRuns.start(runId, document, List.of(), "d-" + runId, BOB).created()).isTrue();
+        return runId;
+    }
+
+    @Autowired org.springframework.context.ApplicationContext beans;
+
+    /** The console's processes page, which this application does not serve: made with the application's own beans. */
+    private io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter processesPage() {
+        return new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, processRepository,
+                beans.getBeanProvider(io.mateu.workflow.application.out.ProcessIndexRepository.class),
+                beans.getBean(io.mateu.workflow.application.services.ProcessStatusAnnouncer.class), null,
+                beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class),
+                beans.getBeanProvider(io.mateu.workflow.application.services.NamespaceAccess.class));
+    }
+
+    private boolean stepsPageShows(String runId, AuthorizationContext caller) {
+        return beans.getAutowireCapableBeanFactory().createBean(io.mateu.workflow.infra.in.ui.adapters.StepExecutionsCrudAdapter.class)
+                .readable(runId, caller);
+    }
+
+    private boolean processesPageShows(String runId, AuthorizationContext caller) {
+        return processesPage().search(null, new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(
+                        null, null, null, null, null, null, null, null, null, null, null),
+                        new io.mateu.uidl.data.Pageable(0, 500, List.of()), null, caller)
+                .page().content().stream().anyMatch(row -> row.id().equals(runId));
+    }
+
+    private boolean listed(String runId, AuthorizationContext caller, String namespace) {
+        return operations.list(ProcessListingFilter.of(null, false), 0, 500, caller, namespace).content().stream()
+                .anyMatch(p -> p.id().equals(runId));
+    }
+
+    /**
+     * No repository holds a test run's private id, so what judged a process by its definition found nothing and
+     * read nothing as "global": the listings that ask row by row showed every run to everybody, and the ones
+     * narrowed to the stored definitions hid it from its own namespace.
+     */
+    @Test
+    void everyListingShowsATestRunToTheNamespaceItsDocumentDeclaresAndToNobodyElse() {
+        worker.on("ns-work", TestWorker.failWith("card 4111-1111 of customer ACME declined"));
+        CURRENT.set(BOB);
+        var failedBefore = mcp.countProcessesByStatus().getOrDefault("ERROR", 0L);
+        var runId = bobsTestRun(definitionRepository.findById("ns-billing").orElseThrow());
+        assertThat(statusOf(runId)).isEqualTo(ProcessStatus.ERROR);
+        var definitionId = processRepository.findById(runId).orElseThrow().getWorkflowDefinitionId();
+        var filter = new BatchOperationFilter(definitionId, null, null, null, null, null, null, false, null, null);
+
+        for (var stranger : new AuthorizationContext[]{EVE, null}) {
+            var who = stranger == null ? "nobody" : "eve";
+            assertThat(listed(runId, stranger, null)).as("listing, " + who).isFalse();
+            assertThat(listed(runId, stranger, "billing")).as("listing by namespace, " + who).isFalse();
+            assertThat(listed(runId, stranger, "-")).as("listing of the global ones, " + who).isFalse();
+            assertThat(processesPageShows(runId, stranger)).as("processes page, " + who).isFalse();
+            assertThat(stepsPageShows(runId, stranger)).as("steps page, " + who).isFalse();
+            assertThat(incidents.incidents(null, stranger).groups()).as("incidents, " + who)
+                    .noneMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+            CURRENT.set(stranger);
+            assertThat(mcp.listInFlightProcesses(null)).noneMatch(p -> p.processId().equals(runId));
+            assertThat(mcp.countProcessesByStatus().getOrDefault("ERROR", 0L)).as("counts, " + who).isZero();
+            assertThatThrownBy(() -> mcp.getProcessDetails(runId)).isInstanceOf(RuntimeException.class);
+        }
+        assertThat(batches.create(BatchOperationType.RETRY, filter, Map.of(), EVE).matched()).isZero();
+
+        assertThat(listed(runId, BOB, null)).as("listing, bob").isTrue();
+        assertThat(listed(runId, BOB, "billing")).as("listing by namespace, bob").isTrue();
+        assertThat(listed(runId, BOB, "-")).as("it is not a global one").isFalse();
+        assertThat(processesPageShows(runId, BOB)).as("processes page, bob").isTrue();
+        assertThat(stepsPageShows(runId, BOB)).isTrue();
+        assertThat(incidents.incidents(null, BOB).groups()).anyMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+        CURRENT.set(BOB);
+        assertThat(mcp.countProcessesByStatus().get("ERROR")).isEqualTo(failedBefore + 1);
+    }
+
+    /** The document of a test run may ask for a role too; the listings judged it by a stored definition it has not. */
+    @Test
+    void theIncidentsOfATestRunAskForTheRolesItsDocumentDeclares() {
+        worker.on("ns-work", TestWorker.failWith("declined"));
+        var runId = bobsTestRun(definitionRepository.findById("ns-billing-restricted").orElseThrow());
+        var definitionId = processRepository.findById(runId).orElseThrow().getWorkflowDefinitionId();
+
+        assertThat(incidents.incidents(null, SAM).groups()).noneMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+        assertThat(incidents.incidents(null, BOB).groups()).anyMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+    }
+
+    /** A child of an inline body runs under {@code <run>.<step>}: it is in the run's namespace, and listed with it. */
+    @Test
+    void anInlineChildIsListedInItsWorkflowsNamespaceAlsoInATestRun() {
+        worker.on("ns-inline-work", TestWorker.deferForever());
+        var ordinary = operations.start("ns-parent", "inline-listed", List.of(), BOB, null).process().getId();
+        var run = bobsTestRun(definitionRepository.findById("ns-parent").orElseThrow());
+        var children = processRepository.findAll().stream()
+                .filter(p -> p.getWorkflowDefinitionId().endsWith(".inline")).toList();
+        assertThat(children).anyMatch(p -> p.getWorkflowDefinitionId().equals("ns-parent.inline"))
+                .anyMatch(p -> p.getWorkflowDefinitionId().contains(run));
+
+        for (var child : children) {
+            assertThat(listed(child.getId(), EVE, null)).as("%s to eve", child.getWorkflowDefinitionId()).isFalse();
+            assertThat(listed(child.getId(), BOB, null)).as("%s to bob", child.getWorkflowDefinitionId()).isTrue();
+            assertThatThrownBy(() -> operations.get(child.getId(), EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+            assertThat(operations.get(child.getId(), BOB).getId()).isEqualTo(child.getId());
+        }
+        assertThat(listed(ordinary, BOB, null)).isTrue();
+        assertThat(listed(run, BOB, null)).isTrue();
     }
 
     @Test
