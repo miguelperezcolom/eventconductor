@@ -117,6 +117,28 @@ class InstanceOperationsE2eTest extends AbstractE2eTest {
     // ── Complete a step by hand ──────────────────────────────────────────────────────────────────
 
     @Test
+    void aTimeoutTheFlowAlreadyRoutedOnFromIsNotCompletedByHand() {
+        worker.on("charge", TestWorker.succeed());
+        worker.on("review", TestWorker.deferForever()); // times out after 500 ms, and routes to ship
+        worker.on("ship", TestWorker.deferForever());
+        createProcess("timeout-route-saga", "ops-cmp-routed");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+            assertThat(step("ops-cmp-routed", "review").getStatus()).isEqualTo(StepExecutionStatus.TIMEOUT);
+            assertThat(worker.invocationsOf("ship")).isEqualTo(1);
+        });
+        var id = process("ops-cmp-routed").getId();
+
+        // The flow went on down the on-timeout route: completing the step now would open its normal
+        // path beside that route. Refused, like a retry of it is.
+        assertThatThrownBy(() -> operations.completeStep(id, step("ops-cmp-routed", "review").getId(),
+                List.of(new Variable("approved", "true")), "Reviewed by phone", ALICE))
+                .isInstanceOf(ProcessStateConflictException.class).hasMessageContaining("route");
+
+        assertThat(step("ops-cmp-routed", "review").getStatus()).isEqualTo(StepExecutionStatus.TIMEOUT);
+        assertThat(variable("ops-cmp-routed", "approved")).isNull();
+    }
+
+    @Test
     void completingAFailedStepByHandLetsTheFlowCarryOnAndReopensTheProcess() {
         worker.on("a", TestWorker.succeed());
         worker.on("b", TestWorker.failWith("Payment 4711 declined"));

@@ -330,7 +330,8 @@ public class Process extends AggregateRoot implements Identifiable {
         }
 
         public String searchableText() {
-        return name + " " + businessKey;
+        // Never the word "null": a process without a name or a key has nothing there to find.
+        return (name == null ? "" : name) + " " + (businessKey == null ? "" : businessKey);
         }
 
     /**

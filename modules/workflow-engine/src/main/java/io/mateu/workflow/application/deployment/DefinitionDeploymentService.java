@@ -109,6 +109,10 @@ public class DefinitionDeploymentService {
             throw new IllegalArgumentException("The document declares id '" + declared + "' but was deployed as '" + id
                     + "'. Deploy it as '" + declared + "', or change the id in the document.");
 
+        var declaring = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.ownerOf(id, definitions::findById);
+        if (declaring.isPresent())
+            throw new Conflict("'" + id + "' is the id the inline body of a PROCESS step of workflow '"
+                    + declaring.get().id() + "' runs under: deploy this definition under another id.");
         refuseOutsideNamespaces(id, node.path("namespace").isTextual() ? node.path("namespace").asText() : null, caller,
                 "deploy workflow definition '" + id + "'");
         var owners = new LinkedHashSet<>(registry.sourcesHolding(NAMESPACE, id));

@@ -94,7 +94,53 @@ public final class RouteRules {
         } else if (waitsFor(node, target.id(), nodes)) {
             errors.add(where + "which '" + node.id() + "' waits for: it has already run when '" + node.id()
                     + "' times out, so nothing would handle the timeout.");
+        } else if (reachedOnlyThroughTheTimeoutOf(node, target, nodes)) {
+            errors.add(where + "whose own timeout leads to '" + node.id() + "': it has already run when '"
+                    + node.id() + "' times out, so nothing would handle the timeout.");
         }
+    }
+
+    /**
+     * Whether {@code node} starts only once {@code target} has timed out: it waits for nothing, and every
+     * on-timeout branch that leads to it starts at {@code target} or further along {@code target}'s own
+     * branches. Its on-timeout branch back to {@code target} then closes a circle nothing can run twice.
+     */
+    private static boolean reachedOnlyThroughTheTimeoutOf(Node node, Node target, LinkedHashMap<String, Node> nodes) {
+        if (!node.preconditions().isEmpty()) {
+            return false;
+        }
+        var afterTarget = new HashSet<String>();
+        var pending = new ArrayDeque<String>();
+        pending.add(target.id());
+        while (!pending.isEmpty()) {
+            var current = nodes.get(pending.poll());
+            if (current == null || !afterTarget.add(current.id())) {
+                continue;
+            }
+            pending.addAll(routesOf(current));
+        }
+        if (!afterTarget.contains(node.id())) {
+            return false;
+        }
+        for (var other : nodes.values()) {
+            if (!other.id().equals(node.id()) && routesOf(other).contains(node.id()) && !afterTarget.contains(other.id())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<String> routesOf(Node node) {
+        var routes = new ArrayList<String>();
+        if (!isBlank(node.onTimeoutStepId())) {
+            routes.add(node.onTimeoutStepId());
+        }
+        for (var escalateTo : node.escalateTos()) {
+            if (!isBlank(escalateTo)) {
+                routes.add(escalateTo);
+            }
+        }
+        return routes;
     }
 
     /** Whether {@code node} waits for {@code ancestorId}, directly or through other steps. */

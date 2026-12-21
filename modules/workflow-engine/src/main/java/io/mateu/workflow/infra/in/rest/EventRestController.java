@@ -86,7 +86,7 @@ public class EventRestController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
         log.info("REST domain event {} ({}) received on '{}'", event.id(), event.type(), destination);
-        return inboundEventService.receive(event);
+        return inboundEventService.receive(event, callerContext());
     }
 
     @GetMapping("/events/received")

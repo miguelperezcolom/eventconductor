@@ -7,11 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.54.0] - 2026-12-21
+
+A security and bug-fix release: the fixes of the second adversarial test campaign. Upgrading is recommended for everyone; it is strongly recommended if you use namespace isolation, git imports, `HTTP_CALL` with connections, the HTTP worker API or sensitive variables.
+
+### Security
+
+- **Event trigger types and `sensitiveVariables` patterns could make matching take exponential time** (denial of service: one event or one variable name could hold the thread that received it). Affects every deployment that lets someone create triggers or deploy definitions. Patterns are now matched in linear time, without a regex.
+- **A git import's cleanup could delete files outside its temporary clone.** Affects deployments that import definitions, task contracts, rules or forms from a git repository that someone other than the operator can push to. Symbolic links in the clone are now removed as links, never followed.
+- **An inline `oauth2-client-credentials` block used through a connection could send its `${secret:…}` client secret to a token endpoint outside the connection's host** while `workflow.http.allowed-hosts` was empty (the default), contrary to the host binding of inline credentials. Affects `HTTP_CALL` users whose definition authors are not fully trusted. The token endpoint is now held to the same rule as the call (`HTTP_FORBIDDEN_AUTH` otherwise).
+- **Namespace isolation: the tasks of an inline child process (`PROCESS` step with an inline body) carried no namespace**, so task inboxes showed them to users of every namespace. Affects `workflow.security.namespaces.enabled=true` (since 2.52.0).
+- **Namespace isolation: access to an inline child's processes was not always judged by the workflow that declares it**, so a deployer of another namespace could gain access to them. Affects namespace isolation users (since 2.52.0). The declaring workflow now always decides, and a deployment whose id collides with an inline child is refused (409).
+- **Namespace isolation: events injected through `POST /workflow/api/events/{destination}` and the MCP tool `publishInboundEvent` were not judged for their caller**: they could start trigger-bound workflows and complete `onEvent` waits in other namespaces, and the receipts named them. Affects namespace isolation users (since 2.52.0). Events from brokers and webhooks are unchanged.
+- **Namespace isolation: the HTTP worker API served callers limited to some namespaces as workers**, handing them (and letting them answer) the tasks of every namespace. Affects `workflow.workers.http.enabled=true` together with namespace isolation (since 2.52.0). Such callers now get 403; worker credentials, the engine API key and `namespace:*` callers are served as before.
+- **Namespace isolation: a test run of a document declaring a namespace could be read and operated by callers outside it.** Affects `workflow.test-runs.enabled=true` with namespace isolation (since 2.52.0). Known limitation: process listings still show the run's row (id, key, status).
+- **Sensitive variables: the items of a sensitive list were stored in clear in each `forEach` iteration.** Affects definitions that iterate over a variable listed in `sensitiveVariables`, on every store. The item variable of such a `forEach` is now sealed too; rows written before the upgrade are not re-sealed.
+- **Known limitation, not fixed in this release:** a stored credential's `hosts` (or an OAuth2 credential's token endpoint) can be changed through the credentials API while its sealed secrets are kept. Restrict who may call `/workflow/api/credentials` to operators who may also read those secrets.
+
 ### Changed
 
+- **The handling of a failure that happens while its process is paused (step-group recovery, saga compensation, branch cleanup) is held until the process is resumed**, and runs then. Before, it ran at once under the pause.
+- **A definition whose `onTimeout` routes form a cycle (a step timing out to another that times out back to it) is refused** at validation and deployment.
+- **With namespace isolation on, an event injected through the REST events door or MCP reaches only the workflows of namespaces its caller is granted** (or workflows with no namespace); an unidentified, API-key-only caller reaches only workflows without a namespace.
+- **With namespace isolation on, a caller limited to some namespaces gets 403 from the HTTP worker API.** Use a worker credential, the engine API key or a `namespace:*` grant for workers.
+- **Deploying a definition whose id is that of an inline child (`<workflow>.<step>`) is refused (409).**
 - **Mateu 3.1.1** (from 3.0.27), a security and correctness release. What it changes for the console: the bulk actions of the Steps, Polling and form-task listings now act on the selected rows as stored, read again by id, not as the browser posted them. A row the caller may no longer read is left out. EventConductor has no exports, uploads, `@EyesOnly` fields or REST sources, so the other changes in Mateu's list do not apply. The demo shell stays on 3.0-beta.51 (it signs in through `@KeycloakSecured`).
 - **Test worker: an override's variables and log lines are typed in the grids' own rows.** "+" adds a row to fill in instead of opening a form beside the grid, as the console's variable grids have done since 2.53.1. Empty rows are left out, and a log line typed with no type is an Info line. Saving refuses a value with no name or a log line with no message instead of keeping it.
 - The form editor's field list keeps its form beside the grid: a field has too many settings to edit in a row. The read-only variable grids of a received task and of the `Process` aggregate drop a `@MasterDetail` that opened nothing.
+
+### Fixed
+
+- **A step failing while its process was paused started the saga rollback at once**, on a process that still read PAUSED; it now runs on resume.
+- **A step group that failed during a pause could be left unrecovered for good** after the resume (process stuck RUNNING).
+- **A flow ending on a step that repeats or loops back, with no END, was completed after the first pass** while the loop went on.
+- **Completing by hand a TIMEOUT step whose `onTimeout` route the flow had already taken opened its normal path beside the route.** Refused with 409, as a retry already was.
+- **A batch operation with a variable without a value was a 500**; it is now a 400.
+- **`onTimeout` routes leading back to the step that started them were accepted**, and the process ended COMPLETED with both steps TIMEOUT (see *Changed*).
+- **With namespace isolation on, the process listing dropped its `startedBy` filter** and listed everybody's processes.
+- **Memory and MongoDB stores: the process text search matched the word "null" on processes without a business key**, and the default listing had no tie-break on the id (rows could swap between pages).
 
 ## [2.53.1] - 2026-12-20
 

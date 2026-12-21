@@ -129,6 +129,9 @@ public class NamespaceAccess {
     private Optional<WorkflowDefinition> definition(String definitionId) {
         var repository = definitions.getIfAvailable();
         if (repository == null || definitionId == null) return Optional.empty();
+        // An inline child (<workflow>.<step>) is its workflow's, whatever else is stored under that id.
+        var declaring = EmbeddedProcessDefinitions.ownerOf(definitionId, repository::findById);
+        if (declaring.isPresent()) return declaring;
         var definition = repository.findById(definitionId);
         var owner = definitionId;
         while (definition.isEmpty() && owner.contains(EmbeddedProcessDefinitions.SEPARATOR)) {

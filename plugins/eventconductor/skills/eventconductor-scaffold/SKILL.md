@@ -11,7 +11,7 @@ For several modules (tasks apart, a remote worker) see [multi-module.md](referen
 
 ## 1. `pom.xml`
 
-`eventconductor.version`: the newest `io.mateu.workflow` release (2.53.1; if Central does not serve it yet, the
+`eventconductor.version`: the newest `io.mateu.workflow` release (2.54.0; if Central does not serve it yet, the
 `<release>` of `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`).
 
 ```xml
@@ -28,7 +28,7 @@ For several modules (tasks apart, a remote worker) see [multi-module.md](referen
   <version>0.1.0-SNAPSHOT</version>
   <properties>
     <java.version>21</java.version>
-    <eventconductor.version>2.53.1</eventconductor.version>
+    <eventconductor.version>2.54.0</eventconductor.version>
   </properties>
   <dependencies>
     <dependency>  <!-- the engine (brings Spring MVC: REST API on /workflow/api) -->
@@ -215,7 +215,7 @@ in tests with `completeUserTask(p, "review", …)`, in a local run at the consol
 ```bash
 mvn eventconductor:validate     # schema + engine rules (also bound to process-resources: runs in mvn test/verify)
 mvn test                        # @EventConductorTest: the engine in memory, mocks or real handlers, a test clock
-java -jar eventconductor-runner-2.53.1.jar src/main/resources/workflows/greeting.ec.yaml \
+java -jar eventconductor-runner-2.54.0.jar src/main/resources/workflows/greeting.ec.yaml \
      --config eventconductor-dev.properties      # one run, no app (eventconductor-run skill)
 mvn spring-boot:run             # the app on :8080; curl 'localhost:8080/greet?name=Ana'
 ```

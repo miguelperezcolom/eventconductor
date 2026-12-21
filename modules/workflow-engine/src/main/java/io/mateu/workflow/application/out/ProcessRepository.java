@@ -263,7 +263,10 @@ public interface ProcessRepository extends CrudStore<Process> {
                 .filter(listingPredicate(filter))
                 // nullsFirst before the reverse, so a process with no creation date sorts last
                 .sorted(Comparator.comparing(Process::getCreated,
-                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())).reversed())
+                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())).reversed()
+                        // The id settles a tie, as it does in the JPA store: without it two processes created
+                        // in the same instant could swap between two reads, and a page repeat or skip one.
+                        .thenComparing(Process::getId, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .toList();
         var served = ServedPage.of(page, size, matching.size());
         var content = matching.stream()

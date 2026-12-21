@@ -418,11 +418,14 @@ public class WorkerApiController {
 
     /** A worker credential, or whatever the rest of the engine API accepts — never anonymous unless allowed. */
     private void authorize(String apiKey) {
-        if (properties.workerCredential(apiKey) != null) {
-            return;
-        }
-        EngineApiAccess.verify(apiProperties, apiKey);
+        WorkerDoor.authorize(properties, apiProperties, apiKey, callerResolver, namespaceAccess);
     }
+
+    /** Who is calling, and namespace isolation: absent in hand-built instances (tests), where nobody is judged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callerResolver;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
     private Duration leaseOf(Long millis, Duration fallback) {
         var asked = millis == null || millis <= 0 ? fallback : Duration.ofMillis(millis);

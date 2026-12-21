@@ -31,7 +31,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandler<StepExecutionStatusChanged> {
+public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandler<StepExecutionStatusChanged>,
+        io.mateu.workflow.application.usecases.process.resume.ResumedProcessDriver {
 
     final ProcessUpdateStepExecutionUpdateUseCase processUpdateStepExecutionUpdateUseCase;
     final StepOverProcessUseCase stepOverProcessUseCase;
@@ -146,7 +147,28 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             }
         }
 
+        driveOn(processId, executions);
+    }
+
+    /**
+     * What a resume runs: the failures that came in during the pause were only recorded (see
+     * {@link #driveOn}), so this is where their group recovers, or their saga starts rolling back.
+     */
+    @Override
+    public void processResumed(String processId) {
+        driveOn(processId, stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow()));
+    }
+
+    private void driveOn(String processId, List<StepExecution> executions) {
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        if (processRepository.findById(processId).orElseThrow().getStatus() == ProcessStatus.PAUSED) {
+            // A paused process holds everything, the handling of a failure included: no group recovery,
+            // no compensation and no cleanup starts until it is resumed — a rollback begun here ran on a
+            // process that still read PAUSED, and ended it COMPENSATED under an operator who had only
+            // paused it. The step-over holds the flow of a paused process by itself.
+            stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
+            return;
+        }
         // A failed step group recovers before anything else moves: its live steps are cancelled and its
         // completed ones compensated, so the step-over below finds it recovered and starts its route.
         if (recoverGroups(processId)) {

@@ -766,7 +766,13 @@ public record WorkflowDefinition(
                 .filter(step -> step != null && Boolean.TRUE.equals(step.sensitiveOutputs()))
                 .map(step -> io.mateu.workflow.analysis.SensitiveVariableRules.stepOutputNames(step.outputVariables(), step.output()))
                 .toList();
-        return io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(sensitiveVariables, stepOutputs);
+        var forEaches = steps == null ? List.<String[]>of() : steps.stream()
+                .filter(step -> step != null && step.forEach() != null && step.forEach().items() != null)
+                .map(step -> new String[] {step.forEach().items(), step.forEach().as()})
+                .toList();
+        // …and the item variable of each forEach over one of them: the list's elements, one per iteration.
+        return io.mateu.workflow.analysis.SensitiveVariableRules.withForEachItems(
+                io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(sensitiveVariables, stepOutputs), forEaches);
     }
 
     /** Whether this definition declares any sensitive variable. */

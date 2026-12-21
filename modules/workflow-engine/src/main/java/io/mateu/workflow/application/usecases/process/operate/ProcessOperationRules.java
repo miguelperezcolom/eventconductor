@@ -114,6 +114,11 @@ public class ProcessOperationRules {
         if (StepExecutionStatus.COMPLETED.equals(target.getStatus())) {
             return "the step is already COMPLETED";
         }
+        if (alreadyHandled(target)) {
+            // Completing it would open its normal path beside the route the flow is already on.
+            return "the flow already went on from this failure, down the route that handles it"
+                    + " (the step's onTimeout, or its group's onError/onTimeout)";
+        }
         if (target.isIteration()) {
             var container = steps.stream().filter(se -> se.getId().equals(target.getParentExecutionId()))
                     .findFirst().orElse(null);

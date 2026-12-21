@@ -49,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestPropertySource(properties = {
         "workflow.security.namespaces.enabled=true",
         "workflow.security.flow-authorization.enabled=true",
+        "workflow.test-runs.required-roles=billing-admins",
 })
 @Import(NamespaceIsolationE2eTest.Callers.class)
 class NamespaceIsolationE2eTest extends AbstractE2eTest {
@@ -79,6 +80,9 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
     @Autowired BatchOperationService batches;
     @Autowired ProcessAnalyticsService analytics;
     @Autowired WorkflowMcpTools mcp;
+    @Autowired io.mateu.workflow.application.services.WorkflowTestRunService testRuns;
+    @Autowired io.mateu.workflow.application.out.WorkflowDefinitionRepository definitionRepository;
+    @Autowired io.mateu.workflow.application.deployment.DefinitionDeploymentService deployments;
 
     @BeforeEach
     void eveIsCalling() {
@@ -113,6 +117,68 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
         assertThatThrownBy(() -> operations.cancel(id, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
         assertThat(operations.list(ProcessListingFilter.of(null, false), 0, 50, EVE, null).content())
                 .noneMatch(p -> p.id().equals(id));
+    }
+
+    /**
+     * Narrowing the listing to the caller's namespaces rebuilt the filter without {@code startedBy}: with
+     * isolation on, "the processes ana started" answered with everybody's.
+     */
+    @Test
+    void theListingKeepsItsStartedByFilterWhenItIsNarrowedToTheCallersNamespaces() {
+        var bobs = bobsProcess("ns-billing", "started-by-bob");
+        var sams = operations.start("ns-billing", "started-by-sam", List.of(), SAM, null).process().getId();
+
+        var listed = operations.list(ProcessListingFilter.of(null, false).withStartedBy("sam"), 0, 50, BOB, null).content();
+
+        assertThat(listed).anyMatch(p -> p.id().equals(sams));
+        assertThat(listed).noneMatch(p -> p.id().equals(bobs));
+    }
+
+    /**
+     * The child of an inline PROCESS body runs a definition built from its parent's, and that one was built
+     * without the parent's namespace: its tasks went out with none, which every inbox reads as "global".
+     */
+    @Test
+    void theTasksOfAnInlineChildCarryTheNamespaceOfTheWorkflowThatDeclaresIt() {
+        worker.on("ns-inline-work", TestWorker.deferForever());
+        operations.start("ns-parent", "inline-ns", List.of(), BOB, null);
+
+        var task = worker.received().stream().filter(t -> "ns-inline-work".equals(t.stepId())).findFirst().orElseThrow();
+        assertThat(task.namespace()).isEqualTo("billing");
+    }
+
+    /**
+     * An inline child runs as {@code <workflow>.<step>}, an id no store holds, and its access rules were looked
+     * up by that id first: whoever deployed a definition under it — in a namespace of their own — took the
+     * children of a workflow they cannot see.
+     */
+    @Test
+    void aDefinitionDeployedUnderTheIdOfAnInlineChildDoesNotTakeItsProcesses() {
+        worker.on("ns-inline-work", TestWorker.deferForever());
+        operations.start("ns-parent", "inline-hijack", List.of(), BOB, null);
+        var child = processRepository.findAll().stream()
+                .filter(p -> "ns-parent.inline".equals(p.getWorkflowDefinitionId())).findFirst().orElseThrow().getId();
+        assertThatThrownBy(() -> operations.get(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        var planted = """
+                id: ns-parent.inline
+                name: Planted
+                version: 1
+                namespace: sales
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: end, type: END, name: End, preconditionStepId: start }
+                """;
+        try {
+            deployments.deploy("ns-parent.inline", planted, "eve", EVE);
+        } catch (RuntimeException refused) {
+            // Refusing the deployment is one way to hold the line; the children below are the point.
+        }
+
+        assertThatThrownBy(() -> operations.get(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> operations.cancel(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(operations.list(ProcessListingFilter.of(null, false), 0, 200, EVE, null).content())
+                .noneMatch(p -> p.id().equals(child));
     }
 
     @Test
@@ -226,6 +292,52 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
                 .isInstanceOf(FlowAuthorizationDeniedException.class);
         assertThat(triggers.received(50, null, null, EVE)).noneMatch(r -> "ns-billing".equals(r.workflowId()));
         assertThat(triggers.received(50, null, null, BOB)).anyMatch(r -> "ns-billing".equals(r.workflowId()));
+    }
+
+    /**
+     * An event from the broker is the engine's to act on. One a caller injects at a door (REST, MCP) is that
+     * caller's: it started the workflows of any namespace whose trigger matched, and its answer listed them.
+     */
+    @Test
+    void anEventInjectedByACallerReachesOnlyTheTriggersOfItsNamespaces() {
+        worker.on("ns-work", TestWorker.deferForever());
+        triggers.create(new EventTriggerService.TriggerDraft("ns-injected", "ns-billing", "e2e-injected",
+                "com.acme.injected", null, "inj-${id}", null), BOB);
+        long before = billingRuns();
+
+        var eves = inbound.receive(new InboundEvent("e2e-injected", "I1", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), EVE);
+        assertThat(billingRuns()).as("Eve's event starts nothing in billing").isEqualTo(before);
+        assertThat(eves.receipts()).as("and tells her nothing about it").isEmpty();
+
+        var nobodys = inbound.receive(new InboundEvent("e2e-injected", "I2", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), null);
+        assertThat(billingRuns()).as("nor does an unidentified caller's").isEqualTo(before);
+        assertThat(nobodys.receipts()).isEmpty();
+
+        var sams = inbound.receive(new InboundEvent("e2e-injected", "I3", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), SAM);
+        assertThat(billingRuns()).isEqualTo(before + 1);
+        assertThat(sams.started()).isEqualTo(1);
+    }
+
+    /**
+     * A test run executes under a private id no store holds, so its namespace was read as "none": the run of a
+     * document that declares {@code namespace: billing} was refused to Eve at the start, and open to her after.
+     */
+    @Test
+    void aTestRunStaysInTheNamespaceItsDocumentDeclares() {
+        worker.on("ns-work", TestWorker.deferForever());
+        var runId = java.util.UUID.randomUUID().toString();
+        var document = definitionRepository.findById("ns-billing").orElseThrow();
+        assertThatThrownBy(() -> testRuns.start(java.util.UUID.randomUUID().toString(), document, List.of(), "d0", EVE))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(testRuns.start(runId, document, List.of(), "d1", BOB).created()).isTrue();
+
+        assertThatThrownBy(() -> operations.get(runId, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> operations.cancel(runId, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(statusOf(runId)).isEqualTo(ProcessStatus.RUNNING);
+        assertThat(operations.get(runId, BOB).getId()).isEqualTo(runId);
     }
 
     @Test

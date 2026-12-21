@@ -65,4 +65,23 @@ class EventTriggerRulesTest {
         assertThat(EventTriggerRules.typeMatches("com.*", null)).isFalse();
         assertThat(EventTriggerRules.typeMatches(null, "x")).isFalse();
     }
+
+    /**
+     * The pattern was compiled to a regular expression, one {@code .*} per star: a trigger type with a
+     * score of stars took longer than the universe has to refuse one long event type, on the thread that
+     * received the event.
+     */
+    @Test
+    void aTypePatternWithManyStarsIsMatchedInLinearTime() {
+        var pattern = "*a".repeat(20) + "*b";
+        var type = "a".repeat(255);
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),
+                () -> assertThat(EventTriggerRules.typeMatches(pattern, type)).isFalse());
+        assertThat(EventTriggerRules.typeMatches(pattern, type + "b")).isTrue();
+        assertThat(EventTriggerRules.typeMatches("com.*.created", "com.acme.order.created")).isTrue();
+        assertThat(EventTriggerRules.typeMatches("com.*.created", "com.acme.order.created.v2")).isFalse();
+        assertThat(EventTriggerRules.typeMatches("*.created", ".created")).isTrue();
+        assertThat(EventTriggerRules.typeMatches("a*a", "a")).isFalse();
+        assertThat(EventTriggerRules.typeMatches("a.b*", "aXb")).as("a dot is a dot").isFalse();
+    }
 }

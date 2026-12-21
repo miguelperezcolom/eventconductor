@@ -73,7 +73,18 @@ public class ProcessUpdateStepExecutionUpdateUseCase {
                 continue;
             }
             switch (execution.getStatus()) {
-                case COMPLETED -> completed++;
+                case COMPLETED -> {
+                    // A step that loops (repeat, loopBack) and completed is not done until the step-over
+                    // has decided whether it goes round again: counted as completed before that, a flow
+                    // ending on such a step — every step completed, nothing live — read as a finished
+                    // process, which is final, while its next pass was about to start.
+                    if (execution.getLoopDecision() == null
+                            && pojoFromJson(execution.getStepJson(), Step.class).loops()) {
+                        anyLive = true;
+                    } else {
+                        completed++;
+                    }
+                }
                 // AWAITING_RETRY is a step waiting out its backoff before running again: the process
                 // is still in flight, not finished — without this it falls through to the default and
                 // a lone retrying step would read as a completed process.

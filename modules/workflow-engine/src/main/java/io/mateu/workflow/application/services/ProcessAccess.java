@@ -189,6 +189,11 @@ public class ProcessAccess {
         if (repository == null) {
             return null;
         }
+        // An inline child (<workflow>.<step>) is its workflow's, whatever else is stored under that id.
+        var declaring = EmbeddedProcessDefinitions.ownerOf(definitionId, repository::findById).orElse(null);
+        if (declaring != null) {
+            return declaring;
+        }
         var definition = repository.findById(definitionId).orElse(null);
         var owner = definitionId;
         while (definition == null && owner.contains(EmbeddedProcessDefinitions.SEPARATOR)) {

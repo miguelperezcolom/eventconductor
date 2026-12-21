@@ -80,7 +80,9 @@ public final class EmbeddedProcessDefinitions {
                 null, null, null,
                 null, parent.tags(), null,
                 null, parent.sensitiveVariables(),
-                null);
+                null, null, null, null,
+                // The child is the parent's own: listed, filtered and seen as the workflow that declares it.
+                parent.namespace());
     }
 
     /**
@@ -116,5 +118,27 @@ public final class EmbeddedProcessDefinitions {
     }
 
     private EmbeddedProcessDefinitions() {
+    }
+
+    /**
+     * The definition that declares {@code definitionId} as one of its inline bodies (nested ones included),
+     * looked up among its dotted prefixes — or empty when it is nobody's inline child. An inline child's id is
+     * the engine's to give: a definition stored under the same id does not stand in for the one that owns it.
+     */
+    public static java.util.Optional<WorkflowDefinition> ownerOf(
+            String definitionId, java.util.function.Function<String, java.util.Optional<WorkflowDefinition>> byId) {
+        if (definitionId == null) {
+            return java.util.Optional.empty();
+        }
+        var owner = definitionId;
+        while (owner.contains(SEPARATOR)) {
+            owner = owner.substring(0, owner.lastIndexOf(SEPARATOR));
+            var candidate = byId.apply(owner).orElse(null);
+            if (candidate != null && withEmbedded(List.of(candidate)).stream()
+                    .anyMatch(embedded -> embedded != candidate && definitionId.equals(embedded.id()))) {
+                return java.util.Optional.of(candidate);
+            }
+        }
+        return java.util.Optional.empty();
     }
 }
