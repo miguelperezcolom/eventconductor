@@ -34,7 +34,19 @@ import static org.awaitility.Awaitility.await;
         "workflow.test-runs.required-roles=billing-admins",
         "workflow.security.flow-authorization.enabled=true",
 })
+@org.springframework.context.annotation.Import(NamespaceIsolationJpaE2eTest.Callers.class)
 class NamespaceIsolationJpaE2eTest extends AbstractJpaE2eTest {
+
+    static final java.util.concurrent.atomic.AtomicReference<AuthorizationContext> CURRENT =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    @org.springframework.boot.test.context.TestConfiguration
+    static class Callers {
+        @org.springframework.context.annotation.Bean
+        io.mateu.workflow.security.CallerResolver testCallerResolver() {
+            return CURRENT::get;
+        }
+    }
 
     static final AuthorizationContext EVE = new AuthorizationContext("eve", List.of(), List.of("namespace:sales"));
     static final AuthorizationContext BOB =
@@ -122,5 +134,36 @@ class NamespaceIsolationJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(operations.list(all, 0, 500, BOB, null).content()).anyMatch(p -> p.id().equals(runId));
         assertThat(incidents.incidents(null, EVE).groups()).noneMatch(g -> definitionId.equals(g.workflowDefinitionId()));
         assertThat(incidents.incidents(null, BOB).groups()).anyMatch(g -> definitionId.equals(g.workflowDefinitionId()));
+    }
+
+    @Autowired org.springframework.context.ApplicationContext beans;
+
+    /** In the query on JPA: the total and the search count only the steps of processes the caller may read. */
+    @Test
+    void theStepsPageCountsAndSearchesOnlyTheStepsTheCallerMayRead() {
+        var bobs = operations.start("ns-billing-restricted", "jns-steps", List.of(), BOB, null).process().getId();
+        var page = beans.getAutowireCapableBeanFactory()
+                .createBean(io.mateu.workflow.infra.in.ui.adapters.StepExecutionsCrudAdapter.class);
+        var all = new io.mateu.uidl.data.Pageable(0, 50, List.of());
+        var noFilter = new io.mateu.workflow.infra.in.ui.pages.steps.StepExecutionFilters(false);
+        // In the namespace, without the role the workflow requires.
+        var sam = new AuthorizationContext("sam", List.of(), List.of("namespace:billing"));
+        try {
+            CURRENT.set(BOB);
+            await().untilAsserted(() -> {
+                CURRENT.set(BOB);
+                var his = page.search(bobs, noFilter, all, null).page();
+                assertThat(his.content()).isNotEmpty();
+                assertThat(his.totalElements()).isEqualTo(his.content().size());
+            });
+            for (var other : List.of(EVE, sam)) {
+                CURRENT.set(other);
+                var theirs = page.search(bobs, noFilter, all, null).page();
+                assertThat(theirs.content()).as(other.subject()).isEmpty();
+                assertThat(theirs.totalElements()).as(other.subject()).isZero();
+            }
+        } finally {
+            CURRENT.set(null);
+        }
     }
 }

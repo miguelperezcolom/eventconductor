@@ -603,4 +603,24 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
         assertThatThrownBy(() -> operations.start("sequential-3", "key-of-billing", List.of(), BOB, null))
                 .hasMessageContaining("ns-billing");
     }
+
+    /** The page left the rows out and counted them: searching a hidden process's id told how many steps it had. */
+    @Test
+    void theStepsPageCountsAndSearchesOnlyTheStepsTheCallerMayRead() {
+        var bobs = bobsProcess("ns-billing", "steps-count-bob");
+        var page = beans.getAutowireCapableBeanFactory()
+                .createBean(io.mateu.workflow.infra.in.ui.adapters.StepExecutionsCrudAdapter.class);
+        var all = new io.mateu.uidl.data.Pageable(0, 50, List.of());
+        var noFilter = new io.mateu.workflow.infra.in.ui.pages.steps.StepExecutionFilters(false);
+
+        CURRENT.set(EVE);
+        var eves = page.search(bobs, noFilter, all, null).page();
+        assertThat(eves.content()).isEmpty();
+        assertThat(eves.totalElements()).isZero();
+
+        CURRENT.set(BOB);
+        var his = page.search(bobs, noFilter, all, null).page();
+        assertThat(his.content()).isNotEmpty();
+        assertThat(his.totalElements()).isEqualTo(his.content().size());
+    }
 }

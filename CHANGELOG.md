@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Upgrade note:** a script that changes `hosts` or `settings.tokenUri` with `PATCH` has to send `secrets` too.
 - **Console: Pause, Resume, Disable and Enable on a workflow's page ask for the grants the workflow requires**, as the MCP tools do. Affects `workflow.security.flow-authorization.enabled=true` and namespace isolation: someone who could open the page, and lacked the role the workflow requires, could stop it.
 - **Namespace isolation: starting a process with a business key held by a workflow you may not see no longer names that workflow.**
+- **Namespace isolation and flow authorization: the console's step list counts and searches only the steps you may read.** It left the others out of the page but counted them, so a search told how many steps a hidden process had.
 
 ### Fixed
 

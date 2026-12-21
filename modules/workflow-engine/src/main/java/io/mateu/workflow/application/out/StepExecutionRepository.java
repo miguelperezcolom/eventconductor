@@ -205,11 +205,22 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
     }
 
     default StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size) {
+        return searchSummaries(searchText, onlyErrors, page, size, null);
+    }
+
+    /**
+     * The same, among the steps of processes of {@code definitionIds} only (null: of any) — what a caller who may
+     * read only some is shown, counted and searched.
+     */
+    default StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size,
+                                                     java.util.Set<String> definitionIds) {
         var needle = searchText == null ? "" : searchText.toLowerCase();
         var matching = findAll().stream()
                 .filter(stepExecution -> !onlyErrors
                         || StepExecutionStatus.ERROR.equals(stepExecution.getStatus())
                         || StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus()))
+                .filter(stepExecution -> definitionIds == null
+                        || definitionIds.contains(stepExecution.getWorkflowDefinitionId()))
                 .filter(stepExecution -> needle.isEmpty()
                         || searchableText(stepExecution).toLowerCase().contains(needle))
                 .sorted(Comparator.comparing(StepExecution::getStartedAt,

@@ -139,6 +139,19 @@ public class NamespaceAccess {
         return passing.isEmpty() ? Set.of(ProcessListingService.NO_DEFINITION) : passing;
     }
 
+    /** Every definition id a process can carry here: the stored ones, what their inline bodies become, recent test runs. */
+    public Set<String> knownDefinitionIds() {
+        var repository = definitions.getIfAvailable();
+        var known = new LinkedHashSet<String>();
+        if (repository != null) {
+            EmbeddedProcessDefinitions.withEmbedded(repository.findAll()).forEach(definition -> known.add(definition.id()));
+        }
+        if (testRuns != null) {
+            known.addAll(testRuns.recentDefinitionIds());
+        }
+        return known;
+    }
+
     /** Whether a definition passes the caller's visibility and an optional namespace filter — for definition lists. */
     public boolean lists(WorkflowDefinition definition, AuthorizationContext caller, String namespace) {
         return policy.matches(caller, definition.namespace(), namespace);

@@ -359,13 +359,21 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
      */
     @Override
     public StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size) {
+        return searchSummaries(searchText, onlyErrors, page, size, null);
+    }
+
+    @Override
+    public StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size,
+                                                    java.util.Set<String> definitionIds) {
+        boolean anyDefinition = definitionIds == null;
+        var ids = anyDefinition ? java.util.List.of("") : java.util.List.copyOf(definitionIds);
         var pattern = (searchText == null || searchText.isBlank())
                 ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         // Counted first: which page can be served depends on how many there are — see ServedPage.
-        var total = stepExecutionEntityRepository.countSummaries(onlyErrors, pattern);
+        var total = stepExecutionEntityRepository.countSummaries(onlyErrors, pattern, anyDefinition, ids);
         var served = ServedPage.of(page, size, total);
         var content = stepExecutionEntityRepository
-                .searchSummaries(onlyErrors, pattern, PageRequest.of(served.number(), served.size()))
+                .searchSummaries(onlyErrors, pattern, anyDefinition, ids, PageRequest.of(served.number(), served.size()))
                 .stream()
                 .map(view -> new StepExecutionSummary(
                         view.getId(),
