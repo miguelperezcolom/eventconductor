@@ -131,7 +131,8 @@ names it times out, whatever its preconditions say. A step reached *only* throug
 therefore be written without any (a link under an `expression: "false"` guard, the older way of
 writing it, still works). The step named must be one that can still run at that moment: it must
 exist, and it cannot be the timed-out step itself, the `START`, or a step the timed-out one waits
-for — that one has already run. Such a definition is refused on import and by the
+for — that one has already run. The same goes for two on-timeout routes that point at each other (`a`
+times out to `b`, `b` back to `a`): when `b` times out, `a` already has. Such a definition is refused on import and by the
 [Maven plugin](/reference/maven-plugin/); it used to be accepted, and the timeout then ran nothing
 and the process ended `COMPLETED`.
 

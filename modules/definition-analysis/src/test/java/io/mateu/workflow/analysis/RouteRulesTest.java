@@ -99,4 +99,41 @@ class RouteRulesTest {
         nodes.add(step("release", "ACTION"));
         assertThat(RouteRules.check(nodes)).isEmpty();
     }
+
+    /**
+     * a times out to b, b times out back to a: when b times out, a has already run (it timed out), so nothing
+     * handles b's timeout — both steps timed out and the process ended COMPLETED.
+     */
+    @Test
+    void onTimeoutBranchesThatLeadBackToTheirStepAreRefused() {
+        var nodes = new ArrayList<RouteRules.Node>();
+        nodes.add(step("start", "START"));
+        nodes.add(timingOut("a", "b", "start"));
+        nodes.add(timingOut("b", "a"));
+        nodes.add(step("done", "END", "a"));
+        assertThat(RouteRules.check(nodes)).anySatisfy(error -> assertThat(error)
+                .contains("'b''s onTimeoutStepId is step 'a'").contains("has already run"));
+
+        // Through a third step, and through an escalation.
+        var longer = new ArrayList<RouteRules.Node>();
+        longer.add(step("start", "START"));
+        longer.add(timingOut("a", "b", "start"));
+        longer.add(new RouteRules.Node("b", "USER_TASK", List.of(), null, List.of("c"), null));
+        longer.add(timingOut("c", "a"));
+        longer.add(step("done", "END", "a"));
+        assertThat(RouteRules.check(longer)).anySatisfy(error -> assertThat(error)
+                .contains("'c''s onTimeoutStepId is step 'a'").contains("has already run"));
+    }
+
+    /** A chain of on-timeout branches that never comes back is what the feature is for. */
+    @Test
+    void aChainOfOnTimeoutBranchesPasses() {
+        var nodes = new ArrayList<RouteRules.Node>();
+        nodes.add(step("start", "START"));
+        nodes.add(timingOut("a", "b", "start"));
+        nodes.add(timingOut("b", "c"));
+        nodes.add(step("c", "ACTION"));
+        nodes.add(step("done", "END", "a"));
+        assertThat(RouteRules.check(nodes)).isEmpty();
+    }
 }
