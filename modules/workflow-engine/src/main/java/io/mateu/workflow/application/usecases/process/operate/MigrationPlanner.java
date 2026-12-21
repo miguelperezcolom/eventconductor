@@ -125,8 +125,35 @@ public class MigrationPlanner {
                 source == null || source.processLock() == null ? null : generic(toJson(source.processLock())),
                 targetSteps, target.processLock() == null ? null : generic(toJson(target.processLock())),
                 stepMapping, variableMapping, states, facts));
-        return new Planned(source, target, withAgentInvocations(
-                withSensitivity(plan, source, target, process, variableMapping), executions));
+        return new Planned(source, target, withAgentInvocations(withHandledFailures(
+                withSensitivity(plan, source, target, process, variableMapping), target, current), executions));
+    }
+
+    /**
+     * A refusal while the process stands on a failure its definition had a route for (a step's onTimeout, its
+     * group's onError/onTimeout) and the target has none: the flow went on from it long ago, and on the target it
+     * would be a failure that holds the process.
+     */
+    private static MigrationRules.Plan withHandledFailures(MigrationRules.Plan plan, WorkflowDefinition target,
+                                                           List<StepExecution> current) {
+        var problems = new ArrayList<>(plan.problems());
+        for (var fate : plan.steps()) {
+            if (fate.sourceStepId() == null || fate.targetStepId() == null) {
+                continue;
+            }
+            var routed = current.stream().filter(se -> fate.sourceStepId().equals(se.getStepId()))
+                    .filter(ProcessOperationRules::alreadyHandled).findFirst().orElse(null);
+            var into = target.steps().stream().filter(s -> fate.targetStepId().equals(s.id())).findFirst()
+                    .map(target::runtimeStep).orElse(null);
+            if (routed != null && into != null && !ProcessOperationRules.alreadyHandled(routed, into)) {
+                problems.add(new MigrationRules.Problem(MigrationRules.Severity.ERROR, fate.sourceStepId(), "the flow went on from the "
+                        + routed.getStatus() + " of step '" + fate.sourceStepId() + "' by a route, and '"
+                        + fate.targetStepId() + "' has no route for it in the target version: there, it would fail"
+                        + " the process"));
+            }
+        }
+        return problems.size() == plan.problems().size() ? plan
+                : new MigrationRules.Plan(plan.mapping(), plan.steps(), List.copyOf(problems));
     }
 
     /**

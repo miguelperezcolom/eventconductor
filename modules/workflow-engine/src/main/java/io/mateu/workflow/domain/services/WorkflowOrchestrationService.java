@@ -306,6 +306,16 @@ public class WorkflowOrchestrationService {
                 .filter(i -> i.getStatus() == StepExecutionStatus.ERROR || i.getStatus() == StepExecutionStatus.TIMEOUT)
                 .toList();
         var failedIteration = failedIterations.isEmpty() ? null : failedIterations.getFirst();
+        if (!compensation && failedIterations.stream().anyMatch(StepGroups::timedOutByGroup)) {
+            // The group's deadline, not an iteration's own limit: whatever the onIterationFailure, the step is
+            // out of time with its group, which routes it as a timeout (its onTimeout).
+            cancelIterations(iterations, pass);
+            container.markTimedOutByGroup();
+            container.failIterations(StepExecutionStatus.TIMEOUT, "forEach on step " + container.getStepId()
+                    + " stopped: its group ran out of time.");
+            pass.save(container);
+            return;
+        }
         // onIterationFailure: failFast (the default, and always for a compensation) fails the container
         // with the first failure; continue and compensateAll let the other iterations run to their end.
         boolean waitsForEveryIteration = !compensation && forEach.waitsForEveryIteration();
@@ -969,6 +979,28 @@ public class WorkflowOrchestrationService {
         if (compensating != null) {
             return handleCompensatingEnd(pass, stepExecutions, endSteps, compensating, stepsToSave, cache);
         }
+
+        // A failed group that was still undoing its work goes on: what it was at becomes a cleanup, and
+        // AbandonedBranchService undoes the rest. Cancelled, the work the group did stayed done.
+        var recovering = stepExecutions.stream()
+                .filter(execution -> execution.isContainer() && execution.compensatedStepId() != null
+                        && !execution.isCleanupCompensation() && execution.getStatus().keepsTheProcessInFlight())
+                .toList();
+        // So does a compensation's fallback that is running: the group undoing that work by other means.
+        var byStepId = StepGroups.byStepId(StepExecutions.current(stepExecutions));
+        stepExecutions.stream()
+                .filter(execution -> !execution.isCleanupCompensation())
+                .map(execution -> StepGroups.fallbackOf(execution, byStepId))
+                .filter(fallback -> fallback != null && StepGroups.inFlight(fallback) && !fallback.isCleanupCompensation())
+                .distinct()
+                .forEach(fallback -> {
+                    fallback.markCleanup("end:" + endSteps.getFirst().getStepId());
+                    stepsToSave.add(fallback);
+                });
+        recovering.forEach(execution -> {
+            execution.markCleanup("end:" + endSteps.getFirst().getStepId());
+            stepsToSave.add(execution);
+        });
 
         // Cancel all remaining uncompleted steps — but not a cleanup compensation of an abandoned
         // branch: it undoes work already done, and must finish whatever ends the flow (see

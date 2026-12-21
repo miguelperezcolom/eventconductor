@@ -51,4 +51,37 @@ class MongoDefinitionStoresTest {
         assertThat(contractsAgain.find("charge", 2)).hasValueSatisfying(c -> assertThat(c.topic()).isEqualTo("charge"));
         assertThat(contractsAgain.findLatest("charge")).isPresent();
     }
+
+    /** Each node read the definitions as it started: what another one deployed or disabled went unseen until a restart. */
+    @Test
+    void whatAnotherNodeDeploysChangesOrDeletesIsSeenWithoutARestart() throws Exception {
+        var mongo = MongoTestDatabase.fresh();
+        var contracts = new MongoTaskContractRepository(mongo);
+        contracts.restoreKept();
+        var here = new MongoWorkflowDefinitionRepository(new TaskReferenceResolver(contracts), null, null, mongo);
+        here.restoreKept();
+        var otherContracts = new MongoTaskContractRepository(mongo);
+        otherContracts.restoreKept();
+        var there = new MongoWorkflowDefinitionRepository(new TaskReferenceResolver(otherContracts), null, null, mongo);
+        there.restoreKept();
+        var steps = List.of(new Step("start", null, StepType.START, "Start", null, null, null,
+                null, null, false, null, null, null, null, null, 0, null, null,
+                null, null, 0, 0, false, null, null, 0, null, List.of(), List.of()));
+
+        there.save(new WorkflowDefinition("shared-1", "Shared", 1, null, false, 0, false, null, 0, steps));
+        otherContracts.save(new TaskContract("shared-task", 1, "payments", "charge", "Charges a card", null, null, null));
+        Thread.sleep(MongoWorkflowDefinitionRepository.REFRESH_MS + 100);
+        assertThat(here.findById("shared-1")).isPresent();
+        assertThat(contracts.findLatest("shared-task")).isPresent();
+
+        // Same version: what an operator decided at the other node.
+        there.save(there.findById("shared-1").orElseThrow().withDisabled(true));
+        Thread.sleep(MongoWorkflowDefinitionRepository.REFRESH_MS + 100);
+        assertThat(here.findAll()).filteredOn(d -> d.id().equals("shared-1")).singleElement()
+                .satisfies(d -> assertThat(d.disabled()).isTrue());
+
+        there.deleteAllById(List.of("shared-1"));
+        Thread.sleep(MongoWorkflowDefinitionRepository.REFRESH_MS + 100);
+        assertThat(here.findById("shared-1")).isEmpty();
+    }
 }

@@ -103,4 +103,34 @@ class GroupRulesTest {
                 ? new GroupRules.Node("release", "ACTION", null, List.of(), null, "ghost", null) : n);
         assertThat(GroupRules.check(RESERVE, missing)).anyMatch(e -> e.contains("'ghost', which does not exist"));
     }
+
+    /** The process went on at a step that had run already: nothing ran, and it ended COMPLETED. */
+    @Test
+    void aRouteBackToAStepThatHasAlreadyRunIsRefused() {
+        assertThat(GroupRules.check(List.of(new GroupRules.Group("reserve", "start", null)), valid()))
+                .anyMatch(e -> e.contains("has already run"));
+        var nodes = new ArrayList<>(valid());
+        nodes.set(1, compensable("hold", "reserve", "release", "quote"));
+        nodes.add(step("quote", "ACTION", null, "start"));
+        assertThat(GroupRules.check(List.of(new GroupRules.Group("reserve", null, "quote")), nodes))
+                .anyMatch(e -> e.contains("onTimeout is step 'quote'") && e.contains("has already run"));
+    }
+
+    /** The second failure went to a group already failed and cancelled: nothing ran, and the process ended COMPLETED. */
+    @Test
+    void groupsThatRouteIntoEachOtherAreRefused() {
+        var nodes = new ArrayList<GroupRules.Node>();
+        nodes.add(step("start", "START", null));
+        nodes.add(step("a1", "ACTION", "a", "start"));
+        nodes.add(step("b1", "ACTION", "b", "start"));
+        nodes.add(step("c1", "ACTION", "c", "start"));
+        nodes.add(step("done", "END", null, "a1", "b1", "c1"));
+        var cycle = List.of(new GroupRules.Group("a", "b1", null), new GroupRules.Group("b", null, "c1"),
+                new GroupRules.Group("c", "a1", null));
+        assertThat(GroupRules.check(cycle, nodes)).filteredOn(e -> e.contains("route into each other"))
+                .singleElement().satisfies(e -> assertThat(e).contains("[a, b, c]"));
+        var chain = List.of(new GroupRules.Group("a", "b1", null), new GroupRules.Group("b", null, "c1"),
+                new GroupRules.Group("c", "done", null));
+        assertThat(GroupRules.check(chain, nodes)).noneMatch(e -> e.contains("route into each other"));
+    }
 }

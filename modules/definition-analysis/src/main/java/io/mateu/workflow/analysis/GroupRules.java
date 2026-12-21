@@ -121,7 +121,32 @@ public final class GroupRules {
                             + "', which is in the group: the flow goes on outside it once the group failed.");
                 } else if (compensations.contains(target.id())) {
                     errors.add(where + "'s " + route.getKey() + " is step '" + route.getValue() + "', a compensation.");
+                } else if ("START".equals(target.type())
+                        || !of.isEmpty() && of.stream().allMatch(member -> waitsFor(member, target.id(), nodes))) {
+                    errors.add(where + "'s " + route.getKey() + " is step '" + route.getValue()
+                            + "', which has already run when the group fails, so nothing would handle the failure.");
                 }
+            }
+        }
+
+        // No group routes, directly or through others, into a group that routed to it: once that one has
+        // failed its steps are cancelled, and the failure would go nowhere.
+        var routesTo = new LinkedHashMap<String, java.util.Set<String>>();
+        for (var group : groups.values()) {
+            for (var route : routes(group)) {
+                var target = nodes.get(route.getValue());
+                if (target != null && !isBlank(target.group()) && groups.containsKey(target.group())
+                        && !Objects.equals(group.id(), target.group())) {
+                    routesTo.computeIfAbsent(group.id(), k -> new java.util.LinkedHashSet<>()).add(target.group());
+                }
+            }
+        }
+        var reported = new java.util.HashSet<java.util.Set<String>>();
+        for (var start : routesTo.keySet()) {
+            var cycle = cycleFrom(start, routesTo);
+            if (cycle != null && reported.add(new java.util.HashSet<>(cycle))) {
+                errors.add("Groups " + cycle + " route into each other: a group would route to a step of a group that"
+                        + " has already failed, whose steps are cancelled, so nothing would handle the failure.");
             }
         }
 
@@ -179,6 +204,41 @@ public final class GroupRules {
         if (!isBlank(group.onError())) routes.add(Map.entry("onError", group.onError()));
         if (!isBlank(group.onTimeout())) routes.add(Map.entry("onTimeout", group.onTimeout()));
         return routes;
+    }
+
+    /** The groups of a route cycle through {@code start}, in route order; null when there is none. */
+    private static List<String> cycleFrom(String start, Map<String, java.util.Set<String>> routesTo) {
+        var path = new ArrayList<String>();
+        return walk(start, start, routesTo, path, new java.util.HashSet<>()) ? path : null;
+    }
+
+    private static boolean walk(String current, String start, Map<String, java.util.Set<String>> routesTo,
+                                List<String> path, java.util.Set<String> seen) {
+        path.add(current);
+        for (var next : routesTo.getOrDefault(current, java.util.Set.of())) {
+            if (next.equals(start) || seen.add(next) && walk(next, start, routesTo, path, seen)) {
+                return true;
+            }
+        }
+        path.removeLast();
+        return false;
+    }
+
+    /** Whether the step waits, directly or not, for {@code target}. */
+    private static boolean waitsFor(String stepId, String target, Map<String, Node> nodes) {
+        var seen = new java.util.HashSet<String>();
+        var pending = new java.util.ArrayDeque<>(List.of(stepId));
+        while (!pending.isEmpty()) {
+            var node = nodes.get(pending.poll());
+            if (node == null || !seen.add(node.id())) {
+                continue;
+            }
+            if (node.preconditions().contains(target)) {
+                return true;
+            }
+            pending.addAll(node.preconditions());
+        }
+        return false;
     }
 
     private static boolean isBlank(String s) {

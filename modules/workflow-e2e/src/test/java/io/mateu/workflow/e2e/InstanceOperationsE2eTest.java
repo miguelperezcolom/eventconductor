@@ -491,4 +491,39 @@ class InstanceOperationsE2eTest extends AbstractE2eTest {
                 .sorted(java.util.Comparator.comparing(LogMessage::getTimestamp).reversed())
                 .toList();
     }
+
+    /** The cancel turned the timeout into CANCELLED, and a retry of a cancelled process revives what was cancelled. */
+    @Test
+    void retryingACancelledProcessDoesNotRunAgainTheTimeoutTheFlowAlreadyRoutedOnFrom() {
+        worker.on("charge", TestWorker.succeed());
+        worker.on("review", TestWorker.deferForever()); // times out after 500 ms, and routes to ship
+        worker.on("ship", TestWorker.deferForever());
+        createProcess("timeout-route-saga", "ops-cancel-routed");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(worker.invocationsOf("ship")).isEqualTo(1));
+        var id = process("ops-cancel-routed").getId();
+
+        operations.cancel(id, ALICE);
+        assertThat(process("ops-cancel-routed").getStatus()).isEqualTo(ProcessStatus.CANCELLED);
+        assertThat(step("ops-cancel-routed", "review").getStatus()).isEqualTo(StepExecutionStatus.TIMEOUT);
+        operations.retry(id, ALICE);
+
+        assertThat(worker.invocationsOf("ship")).isEqualTo(2);
+        assertThat(worker.invocationsOf("review")).as("the flow left it by its onTimeout route").isEqualTo(1);
+    }
+
+    /** It was the use case that refused, with an exception no door translates: a 500. */
+    @Test
+    void resumingAProcessWhoseAgentIsUnderReviewIsAConflictThatSaysWhy() {
+        worker.on("a", TestWorker.deferForever());
+        createProcess("ops-linear", "ops-review");
+        var id = process("ops-review").getId();
+        operations.pause(id, ALICE);
+        var step = step("ops-review", "a");
+        step.holdAgent("EFFECTS_UNKNOWN");
+        stepExecutionRepository.save(step);
+
+        assertThatThrownBy(() -> operations.resume(id, ALICE)).isInstanceOf(ProcessStateConflictException.class)
+                .hasMessageContaining("under review");
+        assertThat(process("ops-review").getStatus()).isEqualTo(ProcessStatus.PAUSED);
+    }
 }

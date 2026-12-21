@@ -14,6 +14,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **`eventconductor.steps.stalled` and `eventconductor.processes.stalled` are measured**, with their warnings in the log. They always read zero before, so an alert on them may fire for work that was already stuck.
   - **Batch operations and the retention purge run on one node at a time.** Each node ran them, so a batch could be applied twice to a process.
   - **A rate-limited task survives its node dying while dispatching it.** It was no longer waiting and never dispatched, and its step stayed PENDING. It is now dispatched again after a minute, so a worker may see it twice.
+  - **A start held back by a debounce or a throttle survives its node dying while it is released.** It was taken off the queue before its process was created. The next node now creates it, once.
+  - **A definition or task contract deployed, disabled or deleted at one node is seen by the others** within a second. They read them only as they started, so another node went on starting processes of a disabled definition.
+  - **Schedules created at two nodes at the same time are all kept**; one write could undo the other.
+  - **The `Idempotency-Key` of a synchronous invocation is free again when the node died before creating its process.** Every retry was answered `202` for a process that did not exist. It can be used again a minute later.
+- **Work is undone in three cases where it was left done:**
+  - another branch reached the `END` while a failed step group was compensating: the compensation in flight (or a compensation's fallback) was cancelled and the rest never ran. It now finishes, as a cleanup.
+  - a step completed after its run had ended with a `CONTINUE_AS_NEW`. It is compensated, as after an `END`.
+  - *Cancel*, then *Retry*, on a process that had gone on from a timeout by its route ran the timed-out step again beside that route.
+- **A `forEach` that runs out of its group's time takes the group's `onTimeout`**, not its `onError`.
+- **A migration is refused when the process went on from a failure by a route the target version does not have.** It was accepted, and the old failure then failed the process.
+- **A `startPolicy` singleton recognises two more running processes:** one released by a debounce without a business key, and one that continued as new.
+- **Retries of a call get the first call's answer in two more cases:** a synchronous invocation whose definition was disabled since, and an update-with-start whose process ended or whose business key another process took over (it started another process). Two synchronous invocations whose values differ only in where a line ends are no longer taken for the same request; if you retry a call with such values across the upgrade, it is refused as a reused key.
+- **Two operations answer `409` with the reason:** resuming a process whose agent is under review (it was a `500`), and retrying a failed iteration while its `forEach` still runs (it was accepted and did nothing).
+- **The lock dialect is taken from the scheme of the JDBC url when the database is down as the engine starts.** A host or database name containing `h2` or `oracle` selected the wrong one; with `h2` the locks were each node's own, so two nodes could work on one process. Affects several nodes with `workflow.persistence=jpa`.
+- **Oracle: an event receipt with a long detail in a non-Latin script is stored**, cut to what the column takes. It was lost.
+- **In memory mode, two simultaneous saves with one business key can no longer both hold it.**
+
+### Upgrade notes
+
+- **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
+- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
 
 ## [2.54.1] - 2026-12-21
 

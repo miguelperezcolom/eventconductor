@@ -442,6 +442,11 @@ A group with no route for what happened — no `onError`, or a timeout with neit
 process exactly as its step would have, and the whole-process rollback undoes everything, the group
 included.
 
+If another branch reaches an `END` while a failed group is still undoing its work, the undoing goes on:
+the compensation (or fallback) that is running finishes, and what of the group is left to undo is
+compensated after it, as the cleanup of an abandoned branch. A `forEach` member that runs out of the
+group's time takes the group's `onTimeout`, whatever its `onIterationFailure`.
+
 **The group's timeout** is a business limit, not a per-attempt budget: when it fires, the step of the
 group that is running times out **without spending its retries**, and the step's own
 `onTimeoutStepId`, if it has one, is not taken — the group's route is. A `TIMER` inside a group is not
@@ -451,6 +456,9 @@ Rules the validation enforces:
 
 - A step names a group the definition declares; every group has at least one step; group ids are unique.
 - `onError` and `onTimeout` name steps **outside** the group, and not compensations.
+- They do not name the `START`, nor a step every step of the group waits for: that step has already run
+  when the group fails. And groups do not route into each other (`a` to a step of `b`, `b` back to a step
+  of `a`, directly or through other groups): the second failure would reach a group that has already failed.
 - `START`, `END` and `CONTINUE_AS_NEW` are not members, nor is a compensation or a fallback (the
   recovery runs those, not the flow).
 - No `loopBack` re-runs part of a group: a group fails and recovers once per process.

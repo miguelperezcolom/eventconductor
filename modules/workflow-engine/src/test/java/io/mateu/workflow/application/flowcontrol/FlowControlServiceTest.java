@@ -33,7 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
-class FlowControlServiceTest {
+public class FlowControlServiceTest {
 
     static final Instant T0 = Instant.parse("2026-10-19T10:00:00Z");
 
@@ -278,5 +278,91 @@ class FlowControlServiceTest {
         service.releaseDue();
         assertThat(routed.getFirst().variables()).filteredOn(v -> FlowStart.FOLDED_STARTS_VARIABLE.equals(v.name()))
                 .singleElement().satisfies(v -> assertThat(v.value()).isEqualTo("mine"));
+    }
+
+    /** Without a key there was nothing to know the last start by, and the next one started beside it. */
+    @Test
+    void aSingletonKnowsADebouncedStartThatCameWithoutABusinessKey() {
+        var policy = new StartPolicy("${k}", "PT10S", null, "skip");
+        assertThat(admit(start(policy, "a", null, Map.of())).businessKey()).startsWith("wf-flow-");
+        at(T0.plusSeconds(10));
+        service.releaseDue();
+        assertThat(routed).hasSize(1);
+        var key = routed.getFirst().businessKey();
+        when(processes.findByBusinessKey(key)).thenReturn(Optional.of(Process.builder().id("p").businessKey(key)
+                .status(ProcessStatus.RUNNING).build()));
+
+        at(T0.plusSeconds(11));
+        admit(start(policy, "a", null, Map.of()));
+        at(T0.plusSeconds(30));
+        service.releaseDue();
+
+        assertThat(routed).as("the first one is still running").hasSize(1);
+        verify(metrics).flowControlDecision(any(), any(), eq("skipped"));
+    }
+
+    @Test
+    void aSingletonFollowsARunThatContinuedAsNew() {
+        var skip = new StartPolicy("${a}", null, null, "skip");
+        assertThat(admit(start(skip, "a", "bk-1", Map.of())).outcome()).isEqualTo(STARTED);
+        var first = Process.builder().id("p-bk-1").businessKey("bk-1").status(ProcessStatus.COMPLETED)
+                .continuedAsProcessId("p-2").build();
+        when(processes.findById("p-bk-1")).thenReturn(Optional.of(first));
+        var next = Process.builder().id("p-2").businessKey("bk-1").status(ProcessStatus.RUNNING).build();
+        when(processes.findById("p-2")).thenReturn(Optional.of(next));
+
+        var skipped = admit(start(skip, "a", "bk-2", Map.of()));
+        assertThat(skipped.outcome()).isEqualTo(SKIPPED);
+        assertThat(skipped.processId()).isEqualTo("p-2");
+
+        when(processes.findById("p-2")).thenReturn(Optional.of(next.withStatus(ProcessStatus.COMPLETED)));
+        assertThat(admit(start(skip, "a", "bk-3", Map.of())).outcome()).isEqualTo(STARTED);
+    }
+
+    /** A crash is not an exception: nothing is undone. {@code Error} stands for the process dying there. */
+    static class Crash extends Error {
+    }
+
+    /** What is still waiting when the node dies is what the next one releases. */
+    public static void aStartSurvivesTheNodeDyingWhileItIsReleased(FlowControlStore store) {
+        at(T0);
+        var processes = mock(ProcessRepository.class);
+        when(processes.findById(any())).thenReturn(Optional.empty());
+        when(processes.findByBusinessKey(any())).thenReturn(Optional.empty());
+        var router = mock(IngressRouter.class);
+        @SuppressWarnings("unchecked") ObjectProvider<IngressRouter> provider = mock(ObjectProvider.class);
+        when(provider.getObject()).thenReturn(router);
+        var service = new FlowControlService(store, processes, null, provider, mock(WorkflowMetrics.class));
+        var debounce = new StartPolicy("${k}", "PT10S", null, "skip");
+        var throttle = new StartPolicy("${k}", null, new StartPolicy.Throttle(1, "PT10S", null), null);
+        FlowControlService.Starter direct = s -> new FlowControlService.Started(null, s.businessKey());
+        service.admit(new FlowStart("s", "d", "wf", null, Map.of(), AuthorizationContext.SYSTEM, FlowStart.START, null,
+                debounce, false), direct, FlowControlService.Mode.DEFAULT);
+        for (var key : List.of("t-1", "t-2")) {
+            service.admit(new FlowStart("s", "t", "wf", key, Map.of(), AuthorizationContext.SYSTEM, FlowStart.START, null,
+                    throttle, false), direct, FlowControlService.Mode.DEFAULT);
+        }
+        at(T0.plusSeconds(20));
+        doThrow(new Crash()).when(router).route(any());
+        for (int i = 0; i < 2; i++) {
+            try {
+                service.releaseDue();
+            } catch (Crash died) {
+                // The next node goes on.
+            }
+        }
+        var routed = new ArrayList<ProcessCreationRequested>();
+        doAnswer(inv -> routed.add(inv.getArgument(0))).when(router).route(any());
+        service.releaseDue();
+
+        assertThat(routed).extracting(ProcessCreationRequested::businessKey).hasSize(2).contains("t-2")
+                .anyMatch(key -> key.startsWith("wf-flow-"));
+        assertThat(service.releaseDue()).isZero();
+        assertThat(store.pending(FlowControlStore.Kind.DEBOUNCE) + store.pending(FlowControlStore.Kind.THROTTLE)).isZero();
+    }
+
+    @Test
+    void aStartSurvivesTheNodeDyingWhileItIsReleased() {
+        aStartSurvivesTheNodeDyingWhileItIsReleased(store);
     }
 }

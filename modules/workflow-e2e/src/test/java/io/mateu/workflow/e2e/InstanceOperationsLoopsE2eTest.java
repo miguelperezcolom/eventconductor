@@ -162,4 +162,20 @@ class InstanceOperationsLoopsE2eTest extends AbstractE2eTest {
         return process(businessKey).getVariables().stream().filter(v -> name.equals(v.name()))
                 .map(Variable::value).findFirst().orElse(null);
     }
+
+    /** An iteration is retried through its container, which is not a failed one yet: it was accepted, and nothing ran. */
+    @Test
+    void retryingAFailedIterationOfAForEachThatStillRunsIsAConflictNotASilentNothing() {
+        worker.on("book", (request, callback, n) -> {
+            if (n == 1) callback.fail("no such room");
+        });
+        createProcess("foreach-continue", "ops-fe-6", new io.mateu.workflow.dtos.Variable("rooms", "[\"101\",\"102\"]"));
+        var failed = steps("ops-fe-6").stream()
+                .filter(i -> i.isIteration() && i.getStatus() == StepExecutionStatus.ERROR).findFirst().orElseThrow();
+        assertThat(process("ops-fe-6").getStatus()).isEqualTo(ProcessStatus.RUNNING);
+
+        assertThatThrownBy(() -> operations.retryStep(process("ops-fe-6").getId(), failed.getId(), ALICE))
+                .isInstanceOf(ProcessStateConflictException.class).hasMessageContaining("forEach step is PENDING");
+        assertThat(worker.invocationsOf("book")).isEqualTo(2);
+    }
 }

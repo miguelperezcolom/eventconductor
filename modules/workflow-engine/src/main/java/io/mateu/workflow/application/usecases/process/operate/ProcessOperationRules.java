@@ -362,10 +362,14 @@ public class ProcessOperationRules {
 
     /** Whether the flow has a route for this failure, and took it: the failure does not hold the process. */
     public static boolean alreadyHandled(StepExecution failed) {
+        return alreadyHandled(failed, stepOf(failed));
+    }
+
+    /** The same, were {@code step} the definition of the step that failed. */
+    static boolean alreadyHandled(StepExecution failed, Step step) {
         if (!StepExecutionStatus.ERROR.equals(failed.getStatus()) && !StepExecutionStatus.TIMEOUT.equals(failed.getStatus())) {
             return false;
         }
-        var step = stepOf(failed);
         return step != null && !failed.isCleanupCompensation()
                 && (!io.mateu.workflow.domain.services.StepGroups.isFinalFailure(failed, step)
                 || io.mateu.workflow.domain.services.StepGroups.handledByGroup(failed, step));

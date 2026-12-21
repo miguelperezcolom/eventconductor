@@ -1476,7 +1476,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         var scope = new java.util.LinkedHashMap<String, String>(scope());
         scope.put("cleanup", reason);
         this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
-        send(new TaskLogEmitted(id, MessageType.Info, "Cleanup compensation of step " + compensatedStepId()
+        send(new TaskLogEmitted(id, MessageType.Info, compensatedStepId() == null
+                ? "Cleanup (" + reason + "): step " + stepId + " goes on undoing the completed work of an abandoned branch."
+                : "Cleanup compensation of step " + compensatedStepId()
                 + " (" + reason + "): undoing the completed work of an abandoned branch."));
     }
 

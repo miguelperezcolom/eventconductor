@@ -1,0 +1,13 @@
+id: foreach-continue
+name: Book every room, going on past a failure
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: book
+    type: ACTION
+    name: Book a room
+    topic: work
+    retries: 0
+    preconditionStepId: start
+    forEach: { items: rooms, as: room, onIterationFailure: continue }
+  - { id: end, type: END, name: End, preconditionStepId: book }
