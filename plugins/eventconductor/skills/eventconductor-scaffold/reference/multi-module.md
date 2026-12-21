@@ -28,7 +28,7 @@ the root builds and tests all; `mvn -pl app spring-boot:run` runs the app.
   <packaging>pom</packaging>
   <properties>
     <java.version>21</java.version>
-    <eventconductor.version>2.54.0</eventconductor.version>
+    <eventconductor.version>2.54.1</eventconductor.version>
   </properties>
   <modules>
     <module>tasks</module>
