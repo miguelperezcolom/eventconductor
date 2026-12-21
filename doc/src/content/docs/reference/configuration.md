@@ -406,7 +406,7 @@ A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/s
 | Property | Default | Description |
 |---|---|---|
 | `workflow.lock.lease-ms` | `900000` | How long a hold lasts (ms) before the reaper may evict it. Generous by design — long enough that a merely-slow holder is never evicted. |
-| `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (jpa mode; one pod at a time via an advisory lock). |
+| `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (`jpa` only; one pod at a time via an advisory lock). |
 | `workflow.lock.wait-timeout-seconds` | `10` | How long an acquire/release waits for the per-key row lock before giving up (jpa mode). |
 
 Only relevant to definitions that declare locks; one that uses none pays nothing. See [Step types — LOCK / UNLOCK](/reference/step-types/#lock).
@@ -787,6 +787,20 @@ Also kept in MongoDB in this mode:
   `rules.persistence=mongo` (`ec_rule`). These can be on `mongo` whatever `workflow.persistence` is, as long as
   the application configures `spring.mongodb.uri`.
 
+**What does not work yet with `workflow.persistence=mongo`** (up to 2.54; the fix is planned for 2.55):
+
+- **An expired lock is never passed on.** The lease reaper (`workflow.lock.lease-ms`) does not run, so if a node
+  dies holding a `LOCK` or a `processLock`, the processes waiting for that key wait for ever. A fault between a
+  release and the wake of the next process leaves that process waiting too. Cancelling the process that holds
+  the lock passes it on.
+- **The stalled gauges are not measured.** `eventconductor.steps.stalled` and `eventconductor.processes.stalled`
+  report nothing. Do not rely on them; give worker steps a timeout.
+- **With several nodes, each one runs the batch operations and the retention purge.** Two nodes may apply a batch
+  operation to the same process, and its counts come out too high. Leave the runner on in one node only:
+  `workflow.batch-operations.enabled=false` on the others.
+- **A rate-limited task is lost if its node dies while dispatching it.** Its step stays `PENDING`, and its timeout
+  has not started. Cancel the process and start it again.
+
 What `mongo` does not cover:
 
 - **Embedded mode only.** The distributed mode (`workflow.mode=kafka`, sharding) needs `jpa`, and that is a
@@ -799,7 +813,7 @@ What `mongo` does not cover:
 - **Version history of a definition** (the admin UI's version pages, deploying a version other than the
   latest): MongoDB keeps the latest version of each definition, as memory mode does.
 - **Analytics are computed from the stores** on every request, as in memory mode: there are no daily
-  rollups (`workflow.analytics.rollups`), which are `jpa` only — fine for thousands of processes, slow for
+  rollups (`workflow.analytics.rollup`), which are `jpa` only — fine for thousands of processes, slow for
   millions.
 
 ## Kafka (when `workflow.mode=kafka`)
