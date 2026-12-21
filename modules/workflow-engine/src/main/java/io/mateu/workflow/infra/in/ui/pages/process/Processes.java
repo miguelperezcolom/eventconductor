@@ -267,6 +267,10 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      * may be out of date by the time the click lands.
      */
     @ListToolbarButton(rowsSelectedRequired = true, confirmationRequired = true)
+    // No message: the dialog says how many processes are selected.
+    @io.mateu.uidl.annotations.Action(confirmationRequired = true, rowsSelectedRequired = true,
+            confirmationTitle = "Cancel processes", confirmationText = "Cancel processes",
+            confirmationDenialText = "Keep running")
     @Label("Cancel")
     public void cancel(List<ProcessRow> selectedRows) {
         selectedRows.forEach(row ->

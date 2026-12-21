@@ -158,6 +158,38 @@ class InstanceOperationsJourneyTest extends AbstractUiE2eTest {
         }
     }
 
+    /** The dialog refuses an empty reason, and its button says what it is doing until the batch exists. */
+    @Test
+    void migratingTheInstancesOfADefinitionAsksForAReasonAndShowsItIsBusy() {
+        startProcess("ui-long-running", "migrate-all-1");
+        page.navigate("http://localhost:" + port + "/workflow/definitions/ui-long-running");
+        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Migrate instances…")).first().click();
+        var dialog = page.getByRole(AriaRole.DIALOG).first();
+        var migrate = dialog.getByRole(AriaRole.BUTTON,
+                new com.microsoft.playwright.Locator.GetByRoleOptions().setName("Migrate instances"));
+
+        migrate.click();
+        assertThat(dialog.getByText("Cannot be empty").first()).isVisible();
+
+        dialog.getByLabel("Reason").first().fill("v2 renames the wait");
+        var held = new java.util.concurrent.atomic.AtomicReference<com.microsoft.playwright.Route>();
+        page.route("**/*", route -> {
+            if ("POST".equals(route.request().method())
+                    && String.valueOf(route.request().postData()).contains("\"actionId\":\"apply\"")) {
+                held.set(route);
+            } else {
+                route.resume();
+            }
+        });
+        migrate.click();
+        assertThat(dialog.getByText("Creating batch…").first()).isVisible();
+
+        page.waitForCondition(() -> held.get() != null);
+        held.get().resume();
+        assertThat(page.getByText(java.util.regex.Pattern.compile("^Batch operation .* migrates the 1 live process"))
+                .first()).isVisible();
+    }
+
     /**
      * The header's buttons once the toolbar has laid itself out: the back control and at least one
      * action, and two reads in a row that agree (the toolbar moves what does not fit behind its "⋯"

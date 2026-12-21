@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Mateu 3.2.0** (from 3.1.1). What it changes in the console:
+  - **Small grids inside a form are edited in their own rows.** A form field's options (value, label) and the variables and values of a form task are now typed in the grid; "Add row" no longer opens a form beside it. A row added and left empty is dropped on save. The form editor's field list keeps its form, as a field has too many settings for a row.
+  - **Confirmations are named after the action.** The confirm button says "Cancel process", "Restart from the beginning" or "Delete" instead of "Yes", and the text says how many records it applies to. A browser test that clicks "Yes" has to click the action's name.
+  - The buttons under an editable grid say "Add row" and "Remove row", a search with no hits says so and offers to clear it, and a validation message goes once the form is corrected.
+  - While an action runs, the button that was pressed shows a spinner and the rest of the page stays usable. "Migrate instances" also reads "Creating batch…" until its batch is created.
+- **Console: cancelling a process says what it does** (the process stops where it is and its live steps are cancelled). The button that declines says "Keep running", here and when cancelling the selected processes.
+
 ## [2.54.0] - 2026-12-21
 
 A security and bug-fix release: the fixes of the second adversarial test campaign. Upgrading is recommended for everyone; it is strongly recommended if you use namespace isolation, git imports, `HTTP_CALL` with connections, the HTTP worker API or sensitive variables.
