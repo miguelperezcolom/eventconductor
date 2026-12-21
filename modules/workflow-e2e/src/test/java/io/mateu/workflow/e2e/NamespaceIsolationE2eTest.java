@@ -79,6 +79,7 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
     @Autowired BatchOperationService batches;
     @Autowired ProcessAnalyticsService analytics;
     @Autowired WorkflowMcpTools mcp;
+    @Autowired io.mateu.workflow.application.deployment.DefinitionDeploymentService deployments;
 
     @BeforeEach
     void eveIsCalling() {
@@ -128,6 +129,53 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
 
         assertThat(listed).anyMatch(p -> p.id().equals(sams));
         assertThat(listed).noneMatch(p -> p.id().equals(bobs));
+    }
+
+    /**
+     * The child of an inline PROCESS body runs a definition built from its parent's, and that one was built
+     * without the parent's namespace: its tasks went out with none, which every inbox reads as "global".
+     */
+    @Test
+    void theTasksOfAnInlineChildCarryTheNamespaceOfTheWorkflowThatDeclaresIt() {
+        worker.on("ns-inline-work", TestWorker.deferForever());
+        operations.start("ns-parent", "inline-ns", List.of(), BOB, null);
+
+        var task = worker.received().stream().filter(t -> "ns-inline-work".equals(t.stepId())).findFirst().orElseThrow();
+        assertThat(task.namespace()).isEqualTo("billing");
+    }
+
+    /**
+     * An inline child runs as {@code <workflow>.<step>}, an id no store holds, and its access rules were looked
+     * up by that id first: whoever deployed a definition under it — in a namespace of their own — took the
+     * children of a workflow they cannot see.
+     */
+    @Test
+    void aDefinitionDeployedUnderTheIdOfAnInlineChildDoesNotTakeItsProcesses() {
+        worker.on("ns-inline-work", TestWorker.deferForever());
+        operations.start("ns-parent", "inline-hijack", List.of(), BOB, null);
+        var child = processRepository.findAll().stream()
+                .filter(p -> "ns-parent.inline".equals(p.getWorkflowDefinitionId())).findFirst().orElseThrow().getId();
+        assertThatThrownBy(() -> operations.get(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+
+        var planted = """
+                id: ns-parent.inline
+                name: Planted
+                version: 1
+                namespace: sales
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: end, type: END, name: End, preconditionStepId: start }
+                """;
+        try {
+            deployments.deploy("ns-parent.inline", planted, "eve", EVE);
+        } catch (RuntimeException refused) {
+            // Refusing the deployment is one way to hold the line; the children below are the point.
+        }
+
+        assertThatThrownBy(() -> operations.get(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> operations.cancel(child, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(operations.list(ProcessListingFilter.of(null, false), 0, 200, EVE, null).content())
+                .noneMatch(p -> p.id().equals(child));
     }
 
     @Test
