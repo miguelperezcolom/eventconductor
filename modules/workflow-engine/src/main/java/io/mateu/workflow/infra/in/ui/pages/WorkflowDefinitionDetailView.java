@@ -63,6 +63,13 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
     /** Same-origin URL of the component's ESM bundle (served from META-INF/resources). */
     private static final String GRAPH_MODULE = "/eventconductor/workflow-graph.js";
 
+    /** Who may act on the definition, as every other door asks; absent in hand-built instances: everyone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
     final WorkflowDefinitionRepository repository;
     final StepExecutionRepository stepExecutionRepository;
     final DisableWorkflowDefinitionUseCase disableWorkflowDefinitionUseCase;
@@ -315,26 +322,41 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
 
     // ── Runtime toolbar: pause/resume and disable/enable. No editing (definitions are .ec files).
 
+    /** The caller's right to operate on the definition: its namespace, and the roles and scopes it requires. */
+    private void authorize(String operation) {
+        var access = processAccess == null ? null : processAccess.getIfAvailable();
+        if (access == null) {
+            return;
+        }
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.authorize(id,
+                resolver == null ? null : resolver.current(), operation + " workflow '" + id + "'"));
+    }
+
     @Toolbar
     public UICommand disable(HttpRequest httpRequest) {
+        authorize("disable");
         disableWorkflowDefinitionUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
     @Toolbar
     public UICommand enable(HttpRequest httpRequest) {
+        authorize("enable");
         enableWorkflowDefinitionUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
     @Toolbar
     public UICommand pause(HttpRequest httpRequest) {
+        authorize("pause");
         pauseWorkflowUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
     @Toolbar
     public UICommand resume(HttpRequest httpRequest) {
+        authorize("resume");
         resumeWorkflowUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }

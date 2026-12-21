@@ -593,4 +593,14 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
         assertThat(worker.invocationsOf("ns-child-work")).isEqualTo(1);
         assertThat(worker.invocationsOf("ns-inline-work")).isEqualTo(1);
     }
+
+    @Test
+    void aBusinessKeyHeldInAHiddenNamespaceDoesNotNameTheWorkflowThatHoldsIt() {
+        bobsProcess("ns-billing", "key-of-billing");
+        assertThatThrownBy(() -> operations.start("sequential-3", "key-of-billing", List.of(), EVE, null))
+                .isInstanceOf(ProcessOperationsService.BusinessKeyTakenException.class)
+                .hasMessageContaining("already taken").hasMessageNotContaining("ns-billing");
+        assertThatThrownBy(() -> operations.start("sequential-3", "key-of-billing", List.of(), BOB, null))
+                .hasMessageContaining("ns-billing");
+    }
 }
