@@ -6,9 +6,11 @@ import io.mateu.uidl.annotations.GeneratedValue;
 import io.mateu.uidl.annotations.Help;
 import io.mateu.uidl.annotations.HiddenInCreate;
 import io.mateu.uidl.annotations.HiddenInList;
-import io.mateu.uidl.annotations.MasterDetail;
+import io.mateu.uidl.annotations.InlineEditing;
 import io.mateu.uidl.annotations.Section;
+import io.mateu.uidl.annotations.Stereotype;
 import io.mateu.uidl.annotations.Style;
+import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.uidl.interfaces.Identifiable;
 import io.mateu.workflow.dtos.Variable;
 
@@ -83,21 +85,31 @@ public record TaskOverride(
         boolean ignoreCancellation,
 
         @Section("Variables and logs")
+        // Typed in the grid's own rows (name, value): "+" adds a row to fill in, no form beside it.
         @Colspan(2)
-        @MasterDetail(minHeightWhenDetailVisible = "18rem;")
+        @InlineEditing
+        @Stereotype(FieldStereotype.grid)
         @Help("Reported back with the reply, and merged into the process")
         @HiddenInList
         List<Variable> variables,
 
+        // Three simple columns (type, message, atMs), typed in the row like the variables above.
         @Colspan(2)
-        @MasterDetail(minHeightWhenDetailVisible = "18rem;")
+        @InlineEditing
+        @Stereotype(FieldStereotype.grid)
         @Help("Emitted while the task runs. atMs is milliseconds into the task; blank means at the start")
         @HiddenInList
         List<LogLine> logs) implements Identifiable {
 
     public TaskOverride {
-        variables = variables == null ? List.of() : List.copyOf(variables);
-        logs = logs == null ? List.of() : List.copyOf(logs);
+        // Rows left empty in the grid are not variables or log lines.
+        variables = List.copyOf(EditedRows.variables(variables));
+        logs = List.copyOf(EditedRows.logs(logs));
+    }
+
+    /** Refuses a variable with a value but no name, or a log line with no message. Called on save. */
+    public void checkRows() {
+        EditedRows.check(variables, logs);
     }
 
     /** How many of the three matchers this row states. The most specific match wins. */

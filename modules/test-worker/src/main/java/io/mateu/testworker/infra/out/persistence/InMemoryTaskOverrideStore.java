@@ -37,6 +37,7 @@ public class InMemoryTaskOverrideStore implements TaskOverrideStore {
 
     @Override
     public String save(TaskOverride row) {
+        row.checkRows();
         var id = row.id() == null || row.id().isBlank() ? UUID.randomUUID().toString() : row.id();
         rows.put(id, new TaskOverride(id, row.name(), row.workflowDefinitionId(), row.stepId(),
                 row.taskId(), row.enabled(), row.durationMs(), row.outcome(), row.reason(),
