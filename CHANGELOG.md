@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Mateu 3.1.1** (from 3.0.27), a security and correctness release. What it changes for the console: the bulk actions of the Steps, Polling and form-task listings now act on the selected rows as stored, read again by id, not as the browser posted them. A row the caller may no longer read is left out. EventConductor has no exports, uploads, `@EyesOnly` fields or REST sources, so the other changes in Mateu's list do not apply. The demo shell stays on 3.0-beta.51 (it signs in through `@KeycloakSecured`).
+- **Test worker: an override's variables and log lines are typed in the grids' own rows.** "+" adds a row to fill in instead of opening a form beside the grid, as the console's variable grids have done since 2.53.1. Empty rows are left out, and a log line typed with no type is an Info line. Saving refuses a value with no name or a log line with no message instead of keeping it.
+- The form editor's field list keeps its form beside the grid: a field has too many settings to edit in a row. The read-only variable grids of a received task and of the `Process` aggregate drop a `@MasterDetail` that opened nothing.
+
 ## [2.53.1] - 2026-12-20
 
 ### Changed

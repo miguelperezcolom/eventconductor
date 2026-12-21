@@ -11,7 +11,6 @@ import io.mateu.uidl.annotations.Colspan;
 import io.mateu.uidl.annotations.GeneratedValue;
 import io.mateu.uidl.annotations.HiddenInCreate;
 import io.mateu.uidl.annotations.KPI;
-import io.mateu.uidl.annotations.MasterDetail;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -42,8 +41,9 @@ public class Process extends AggregateRoot implements Identifiable {
     private String workflowDefinitionJson;
     @ReadOnly
     private String businessKey;
+    // Not edited through this class: the console shows a process through SimpleProcessViewModel, and
+    // the aggregate is @ReadOnly, so the @MasterDetail that stood here opened no form anywhere.
     @Colspan(2)
-    @MasterDetail(minHeightWhenDetailVisible = "16rem;")
     private List<Variable> variables;
     @KPI
     private ProcessStatus status;
