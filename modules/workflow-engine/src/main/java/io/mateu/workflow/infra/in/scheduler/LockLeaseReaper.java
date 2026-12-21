@@ -1,28 +1,25 @@
 package io.mateu.workflow.infra.in.scheduler;
 
 import io.mateu.workflow.application.usecases.lock.ExpireLockLeasesUseCase;
-import io.mateu.workflow.infra.out.persistence.DbLockDialect;
+import io.mateu.workflow.infra.config.ConditionalOnJpaOrMongo;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /**
  * Periodically evicts held locks whose lease has expired — the crash backstop for a pod that took a
- * lock and died before releasing it. Only active in JPA mode (needs the JdbcTemplate for the
- * advisory lock); memory mode is a single JVM whose locks die with it. One pod at a time holds the
- * advisory lock, so the eviction query runs once per cluster per tick.
+ * lock and died before releasing it. Runs with a store that outlives the pod (JPA, MongoDB); memory
+ * mode is a single JVM whose locks die with it. One pod at a time runs it ({@link SchedulerLock}), so
+ * the eviction query runs once per cluster per tick.
  *
  * <p>Deliberately infrequent: the lease is generous (15 min by default), so scanning every minute is
  * ample and keeps this off the hot path.
  */
 @Service
-@ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
+@ConditionalOnJpaOrMongo
 @RequiredArgsConstructor
 @Slf4j
 public class LockLeaseReaper implements SchedulerPass {
@@ -32,8 +29,7 @@ public class LockLeaseReaper implements SchedulerPass {
     private static final long LOCK_ID = 888999111L;
 
     final ExpireLockLeasesUseCase expireLockLeasesUseCase;
-    final JdbcTemplate jdbcTemplate;
-    final DbLockDialect dbLockDialect;
+    final SchedulerLock lock;
 
     @Value("${workflow.lock.lease-scan-interval-ms:60000}")
     long scanIntervalMs;
@@ -71,18 +67,10 @@ public class LockLeaseReaper implements SchedulerPass {
         thread.start();
     }
 
-    /** One reaping pass under the cluster-wide advisory lock (reports zero: the use case logs what it reaped). */
+    /** One reaping pass under the cluster-wide lock (reports zero: the use case logs what it reaped). */
     @Override
     public int runOnce() {
-        jdbcTemplate.execute((ConnectionCallback<Void>) con -> {
-            if (!dbLockDialect.tryLock(con, LOCK_ID)) return null;
-            try {
-                expireLockLeasesUseCase.handle();
-            } finally {
-                dbLockDialect.unlock(con, LOCK_ID);
-            }
-            return null;
-        });
+        lock.runExclusively(LOCK_ID, expireLockLeasesUseCase::handle);
         return 0;
     }
 

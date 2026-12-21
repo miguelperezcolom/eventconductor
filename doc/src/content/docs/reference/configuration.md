@@ -397,7 +397,9 @@ Separately, the **singleton background jobs** — the timeout/timer scan, cron-s
 | MariaDB / MySQL | `GET_LOCK(name, 0)` / `RELEASE_LOCK(name)` |
 | Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE`, handle from `ALLOCATE_UNIQUE_AUTONOMOUS` (via PL/SQL) |
 
-These locks are held only for the length of one scan and are session-scoped, so a crashed pod's locks are released automatically by the database when its JDBC connection closes — no watchdog needed.
+With `workflow.persistence=mongo` (since 2.55) the lease reaper, the batch operations runner and the retention purge run on one node at a time through a lease document in `ec_scheduler_lock`, renewed while the pass works; the cron scan has one of its own. Every node runs the timeout scan and the outbox relay there: a due step is judged again under its process's lock, and an outbox row is claimed by one node.
+
+These database locks are held only for the length of one scan and are session-scoped, so a crashed pod's locks are released automatically by the database when its JDBC connection closes — no watchdog needed.
 
 ### Serialization locks (`workflow.lock.*`)
 
@@ -406,7 +408,7 @@ A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/s
 | Property | Default | Description |
 |---|---|---|
 | `workflow.lock.lease-ms` | `900000` | How long a hold lasts (ms) before the reaper may evict it. Generous by design — long enough that a merely-slow holder is never evicted. |
-| `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (`jpa` only; one pod at a time via an advisory lock). |
+| `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (`jpa`, and `mongo` since 2.55; one pod at a time). |
 | `workflow.lock.wait-timeout-seconds` | `10` | How long an acquire/release waits for the per-key row lock before giving up (jpa mode). |
 
 Only relevant to definitions that declare locks; one that uses none pays nothing. See [Step types — LOCK / UNLOCK](/reference/step-types/#lock).
@@ -787,21 +789,16 @@ Also kept in MongoDB in this mode:
   `rules.persistence=mongo` (`ec_rule`). These can be on `mongo` whatever `workflow.persistence` is, as long as
   the application configures `spring.mongodb.uri`.
 
-**What does not work yet with `workflow.persistence=mongo`** (up to 2.54; the fix is planned for 2.55):
-
-- **An expired lock is never passed on.** The lease reaper (`workflow.lock.lease-ms`) does not run, so if a node
-  dies holding a `LOCK` or a `processLock`, the processes waiting for that key wait for ever. A fault between a
-  release and the wake of the next process leaves that process waiting too. Cancelling the process that holds
-  the lock passes it on.
-- **The stalled gauges are not measured.** `eventconductor.steps.stalled` and `eventconductor.processes.stalled`
-  report nothing. Do not rely on them; give worker steps a timeout.
-- **With several nodes, each one runs the batch operations and the retention purge.** Two nodes may apply a batch
-  operation to the same process, and its counts come out too high. Leave the runner on in one node only:
-  `workflow.batch-operations.enabled=false` on the others.
-- **A rate-limited task is lost if its node dies while dispatching it.** Its step stays `PENDING`, and its timeout
-  has not started. Cancel the process and start it again.
+**Before 2.55**, the background jobs that rescue stuck work were incomplete with `workflow.persistence=mongo`: an
+expired lock was never passed on, the stalled gauges were not measured, each node ran the batch operations and the
+retention purge, and a rate-limited task was lost if its node died while dispatching it. Upgrade if you use locks,
+batch operations or several nodes. After it, `workflow.lock.lease-ms` applies here too: a critical section that
+lasts longer loses its lock, as with `jpa`.
 
 What `mongo` does not cover:
+
+- **A start held back by flow control** (`startPolicy` debounce or throttle) is lost if the node dies in the instant
+  between taking it off the queue and creating its process. An error, as opposed to a crash, puts it back.
 
 - **Embedded mode only.** The distributed mode (`workflow.mode=kafka`, sharding) needs `jpa`, and that is a
   design choice rather than a missing piece: there, a command's state change, its outbox rows, its event

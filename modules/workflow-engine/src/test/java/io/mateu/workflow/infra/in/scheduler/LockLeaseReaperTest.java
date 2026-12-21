@@ -19,7 +19,7 @@ class LockLeaseReaperTest {
 
     private final ExpireLockLeasesUseCase expire = mock(ExpireLockLeasesUseCase.class);
     private final FakeLeaderLock lock = new FakeLeaderLock();
-    private final LockLeaseReaper reaper = new LockLeaseReaper(expire, lock.jdbcTemplate, lock);
+    private final LockLeaseReaper reaper = new LockLeaseReaper(expire, lock.asSchedulerLock());
 
     @AfterEach
     void tearDown() {

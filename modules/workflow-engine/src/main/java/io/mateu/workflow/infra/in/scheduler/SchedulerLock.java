@@ -11,7 +11,7 @@ package io.mateu.workflow.infra.in.scheduler;
  * asked whether a template exists. That made spring-jdbc a hidden requirement of
  * {@code workflow.persistence=memory}, which has no database at all. The lock now lives behind this
  * port: {@link #LOCAL} when nothing else is registered, the JDBC one ({@code JdbcSchedulerLock}) in
- * {@code workflow.persistence=jpa}.
+ * {@code workflow.persistence=jpa}, a lease document ({@code MongoSchedulerLock}) in {@code mongo}.
  */
 public interface SchedulerLock {
 

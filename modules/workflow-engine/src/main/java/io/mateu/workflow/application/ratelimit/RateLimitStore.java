@@ -45,6 +45,14 @@ public interface RateLimitStore {
     boolean claim(String stepExecutionId);
 
     /**
+     * The task claimed has been dispatched. For a store with no transaction around the claim and the dispatch,
+     * whose claim only sets the task aside for a while: it forgets it now, and a task whose dispatcher died in
+     * between waits again. Where the claim already removed it there is nothing to do.
+     */
+    default void dispatched(String stepExecutionId) {
+    }
+
+    /**
      * Priority first; within a priority, round-robin across processes (each process's oldest first), so every
      * process waiting at that priority gets a task out before any gets a second one. Processes take their turn
      * in the order of their oldest waiting task.

@@ -6,10 +6,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,6 +26,12 @@ public class MongoRateLimitStore implements RateLimitStore {
 
     static final String WINDOWS = "ec_rate_window";
     static final String DEFERRED = "ec_rate_deferred";
+
+    /** Until when a claimed task is its claimer's; past it, it waits again. */
+    static final String CLAIMED_UNTIL = "claimedUntil";
+
+    /** Far longer than a dispatch takes; a node that dies during one delays its task this much. */
+    long claimLeaseMs = 60_000;
 
     final MongoTemplate mongo;
 
@@ -74,18 +82,19 @@ public class MongoRateLimitStore implements RateLimitStore {
             mongo.insert(MongoDocuments.of(task.stepExecutionId(), task, "topic", task.topic(),
                     "priority", task.priority(), "deferredAt", task.deferredAt()), DEFERRED);
         } catch (org.springframework.dao.DuplicateKeyException already) {
-            // putIfAbsent
+            // putIfAbsent; a dispatch that failed gives back the task it had claimed
+            mongo.updateFirst(MongoDocuments.byId(task.stepExecutionId()), new Update().unset(CLAIMED_UNTIL), DEFERRED);
         }
     }
 
     @Override
     public boolean hasDeferred(String topic) {
-        return mongo.exists(Query.query(Criteria.where("topic").is(topic)), DEFERRED);
+        return mongo.exists(Query.query(waiting().and("topic").is(topic)), DEFERRED);
     }
 
     @Override
     public List<String> deferredTopics() {
-        return mongo.findDistinct(new Query(), "topic", DEFERRED, String.class).stream().sorted().toList();
+        return mongo.findDistinct(Query.query(waiting()), "topic", DEFERRED, String.class).stream().sorted().toList();
     }
 
     @Override
@@ -95,19 +104,36 @@ public class MongoRateLimitStore implements RateLimitStore {
         }
         // Fair over all the topic's waiting tasks (see RateLimitStore#deferred): read whole, ordered in the heap.
         // The limiter only asks when the topic has a permit to give, about once per window.
-        var waiting = mongo.find(Query.query(Criteria.where("topic").is(topic)), Document.class, DEFERRED)
+        var waiting = mongo.find(Query.query(waiting().and("topic").is(topic)), Document.class, DEFERRED)
                 .stream().map(d -> MongoDocuments.read(d, Deferred.class)).toList();
         return RateLimitStore.fairOrder(waiting).stream().limit(max).toList();
     }
 
+    /**
+     * Sets the task aside rather than removing it: removed before the dispatch, and with no transaction around the
+     * two, a node that died in between left a step neither waiting nor dispatched, for good.
+     */
     @Override
     public boolean claim(String stepExecutionId) {
-        return mongo.remove(MongoDocuments.byId(stepExecutionId), DEFERRED).getDeletedCount() > 0;
+        return mongo.updateFirst(Query.query(waiting().and("_id").is(stepExecutionId)),
+                Update.update(CLAIMED_UNTIL, new Date(System.currentTimeMillis() + claimLeaseMs)), DEFERRED)
+                .getModifiedCount() > 0;
+    }
+
+    @Override
+    public void dispatched(String stepExecutionId) {
+        mongo.remove(MongoDocuments.byId(stepExecutionId), DEFERRED);
+    }
+
+    /** Claimed by nobody, or by a node that did not get to dispatch it. */
+    private static Criteria waiting() {
+        // $not: absent matches too.
+        return Criteria.where(CLAIMED_UNTIL).not().gt(new Date());
     }
 
     @Override
     public long deferredCount() {
-        return mongo.count(new Query(), DEFERRED);
+        return mongo.count(Query.query(waiting()), DEFERRED);
     }
 
 }

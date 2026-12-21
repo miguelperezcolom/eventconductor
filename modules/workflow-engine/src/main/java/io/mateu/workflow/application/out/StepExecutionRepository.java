@@ -116,7 +116,7 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
      * that — but a number that can be alerted on is the difference between a stuck process and a
      * silently stuck process.
      *
-     * @return zero from implementations that cannot answer cheaply; the caller only reports it
+     * @return zero from implementations that cannot answer cheaply (memory); the caller only reports it
      */
     default long countStalled(LocalDateTime startedBefore) {
         return 0;

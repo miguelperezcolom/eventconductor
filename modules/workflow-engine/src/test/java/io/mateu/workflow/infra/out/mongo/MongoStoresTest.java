@@ -56,6 +56,7 @@ class MongoStoresTest {
         assertThat(locks.release("room", "101", "p1"))
                 .contains(new LockService.Grant("room", "101", "p2", "s2"));
         assertThat(locks.releaseAll("p2")).containsExactly(new LockService.Grant("room", "101", "p3", "s3"));
+        locks.woken(new LockService.Grant("room", "101", "p3", "s3"));
         assertThat(locks.expireLeases(LocalDateTime.now().plusDays(1))).isEmpty();
         assertThat(locks.holdsOrAwaitsAny(List.of("p3"))).isFalse();
         assertThat(locks.tryAcquire("room", "101", "p4")).isEqualTo(LockService.Outcome.ACQUIRED);
@@ -147,6 +148,95 @@ class MongoStoresTest {
         assertThat(store.claim("s2")).isTrue();
         assertThat(store.claim("s2")).isFalse();
         assertThat(store.deferredCount()).isEqualTo(1);
+    }
+
+    /** No transaction holds the claim and the dispatch together: a node may die between the two. */
+    @Test
+    void aTaskClaimedByANodeThatDiedBeforeDispatchingItWaitsAgain() {
+        var store = new MongoRateLimitStore(MongoTestDatabase.fresh());
+        store.claimLeaseMs = -1; // the claimer's time is up at once
+        store.defer(new RateLimitStore.Deferred("s1", "p1", "t", 0, T0));
+        assertThat(store.claim("s1")).isTrue();
+        assertThat(store.deferred("t", 10)).extracting(RateLimitStore.Deferred::stepExecutionId).containsExactly("s1");
+
+        assertThat(store.claim("s1")).isTrue();
+        store.dispatched("s1");
+        assertThat(store.hasDeferred("t")).isFalse();
+    }
+
+    @Test
+    void aClaimedTaskWhoseDispatchFailedWaitsAgainAtOnce() {
+        var store = new MongoRateLimitStore(MongoTestDatabase.fresh());
+        var task = new RateLimitStore.Deferred("s1", "p1", "t", 0, T0);
+        store.defer(task);
+        assertThat(store.claim("s1")).isTrue();
+        assertThat(store.hasDeferred("t")).isFalse();
+        store.defer(task);
+        assertThat(store.hasDeferred("t")).isTrue();
+    }
+
+    @Test
+    void aWaiterHandedTheLockIsOfferedForWakingUntilItIsWoken() {
+        var locks = new MongoLockService(MongoTestDatabase.fresh());
+        locks.init();
+        var grant = new LockService.Grant("room", "101", "p2", "s2");
+        locks.acquire("room", "101", "p1", "s1");
+        locks.acquire("room", "101", "p2", "s2");
+        locks.acquire("room", "101", "p3", "s3");
+        var later = LocalDateTime.now().plusDays(1);
+        locks.expireLeases(later, g -> {
+            assertThat(g).isEqualTo(grant);
+            throw new org.springframework.dao.DataAccessResourceFailureException("gone");
+        });
+
+        // It never ran, so its lease does not count, however late it is.
+        assertThat(locks.expireLeases(later)).containsExactly(grant);
+        // Woken: from now on it is a holder like any other.
+        assertThat(locks.expireLeases(LocalDateTime.now())).isEmpty();
+        assertThat(locks.expireLeases(later)).containsExactly(new LockService.Grant("room", "101", "p3", "s3"));
+    }
+
+    @Test
+    void aWaiterThatCanNeverBeWokenDoesNotKeepTheLockForEver() {
+        var locks = new MongoLockService(MongoTestDatabase.fresh());
+        locks.init();
+        locks.acquire("room", "101", "p1", "s1");
+        locks.acquire("room", "101", "p2", "gone");
+        var later = LocalDateTime.now().plusDays(1);
+        locks.expireLeases(later, g -> {
+            throw new IllegalArgumentException("no such step");
+        });
+        assertThat(locks.expireLeases(later)).isEmpty();
+        assertThat(locks.tryAcquire("room", "101", "p9")).isEqualTo(LockService.Outcome.ACQUIRED);
+    }
+
+    /** Two nodes, and a pass that takes longer than the lease. */
+    @Test
+    void oneNodeRunsAJobAtATimeHoweverLongItTakes() throws Exception {
+        var mongo = MongoTestDatabase.fresh();
+        var first = new MongoSchedulerLock(mongo, 300);
+        var second = new MongoSchedulerLock(mongo, 300);
+        var inside = new CountDownLatch(1);
+        var leave = new CountDownLatch(1);
+        var thread = new Thread(() -> first.runExclusively(7, () -> {
+            inside.countDown();
+            try {
+                leave.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        thread.start();
+        assertThat(inside.await(5, TimeUnit.SECONDS)).isTrue();
+        Thread.sleep(1_000);
+
+        assertThat(second.runExclusively(7, () -> { })).isFalse();
+        assertThat(second.runExclusively(8, () -> { })).as("another job").isTrue();
+        leave.countDown();
+        thread.join(5_000);
+        assertThat(second.runExclusively(7, () -> { })).isTrue();
+        first.stop();
+        second.stop();
     }
 
     @Test

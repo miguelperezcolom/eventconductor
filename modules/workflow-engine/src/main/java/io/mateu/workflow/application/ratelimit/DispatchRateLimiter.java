@@ -118,6 +118,7 @@ public class DispatchRateLimiter {
                 if (!dispatched) {
                     continue;   // another pod dispatched it; the permit goes to the next task
                 }
+                store.dispatched(task.stepExecutionId());
                 permit = limit == null;
                 metrics.rateLimited(topic, "released");
                 released++;

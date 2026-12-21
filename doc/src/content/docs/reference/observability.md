@@ -93,8 +93,8 @@ the gauge permanently non-zero in every deployment with human tasks.
 
 The number is **cluster-wide and reported by every pod**: it counts rows in a shared table rather
 than one pod's share of the work. Alert on `max()` across replicas, not `sum()`, which multiplies
-it by the replica count. It reads zero in `workflow.persistence=memory`, which keeps no such
-table — there it means "not measured", not "nothing stalled".
+it by the replica count. It is measured with `workflow.persistence=jpa` and, since 2.55, `mongo`. In `memory`
+it reads zero, which there means "not measured", not "nothing stalled".
 
 **Watch an integration with `eventconductor.incidents.open`.** `eventconductor.process.errored` counts
 failures as they happen; this gauge says how many are still waiting for someone, so it is what a

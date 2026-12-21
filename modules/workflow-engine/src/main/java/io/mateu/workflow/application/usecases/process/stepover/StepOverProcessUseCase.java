@@ -652,6 +652,7 @@ public class StepOverProcessUseCase {
             // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs.
             self.getObject().handle(new StepOverProcessCommand(grant.processId()));
         }
+        lockService.woken(grant);
     }
 
     /**
