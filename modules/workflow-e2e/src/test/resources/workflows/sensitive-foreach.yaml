@@ -1,0 +1,18 @@
+# One charge per card of a sensitive list: each iteration gets its card as `card`.
+id: sensitive-foreach
+name: Charge every card of a sensitive list
+version: 1
+sensitiveVariables: [cards]
+steps:
+  - { id: start, type: START, name: Start }
+  - id: charge-each
+    type: ACTION
+    name: Charge a card
+    topic: work
+    preconditionStepId: start
+    forEach:
+      items: cards
+      as: card
+      label: "'Card ' + card"
+  - { id: hold, type: WAIT_FOR_MESSAGE, name: Hold, messageName: sensitive-foreach-go, correlationExpression: businessKey, preconditionStepId: charge-each }
+  - { id: end, type: END, name: End, preconditionStepId: hold }

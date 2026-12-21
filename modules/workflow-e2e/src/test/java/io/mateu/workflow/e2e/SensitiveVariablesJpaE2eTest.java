@@ -53,4 +53,27 @@ class SensitiveVariablesJpaE2eTest extends AbstractJpaE2eTest {
                 .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD))
                 .anySatisfy(row -> assertThat(String.valueOf(row)).contains("could not book card ••••"));
     }
+
+    /**
+     * Sealing goes by variable name, and a forEach hands each item of the list to its iteration under another
+     * one ({@code as}): the items of a sensitive list were written in clear with every iteration, and its label.
+     */
+    @Test
+    void theItemsOfASensitiveListAreSealedInTheirIterationsToo() {
+        worker.on("charge-each", TestWorker.succeed());
+
+        createProcess("sensitive-foreach", "jpa-cards-1", dto("cards", "[\"" + CARD + "\", \"4000000000000002\"]"));
+        org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() -> assertThat(worker.invocationsOf("charge-each")).isEqualTo(2));
+        org.awaitility.Awaitility.await().atMost(TIMEOUT).untilAsserted(() -> assertThat(step("jpa-cards-1", "hold").getStatus())
+                .isNotEqualTo(io.mateu.workflow.domain.aggregates.StepExecutionStatus.CREATED));
+
+        // The worker, in process, got each card in clear.
+        assertThat(worker.received().stream().flatMap(task -> task.variables().stream())
+                .filter(variable -> "card".equals(variable.name())).map(io.mateu.workflow.dtos.Variable::value))
+                .containsExactlyInAnyOrder(CARD, "4000000000000002");
+        for (var table : java.util.List.of("step_execution_entity", "process_entity", "outbox_message_entity", "log_message_entity")) {
+            assertThat(jdbc.queryForList("select * from " + table)).as(table)
+                    .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD).doesNotContain("4000000000000002"));
+        }
+    }
 }

@@ -138,6 +138,35 @@ public final class SensitiveVariableRules {
         return List.copyOf(all);
     }
 
+    /** The name a forEach hands each item to its iteration under when it declares none. */
+    private static final String DEFAULT_FOR_EACH_ITEM = "item";
+
+    /**
+     * {@code patterns} plus the item variable of every forEach that iterates over something they protect.
+     * Sealing goes by name, and a forEach copies each element of its list to the iteration under another one
+     * ({@code as}, {@code item} by default): a list that is sensitive would otherwise be written in clear, one
+     * element per iteration. Each entry of {@code forEaches} is {@code [items, as]}.
+     */
+    public static List<String> withForEachItems(List<String> patterns, Collection<String[]> forEaches) {
+        if (patterns == null || patterns.isEmpty() || forEaches == null || forEaches.isEmpty()) {
+            return patterns == null ? List.of() : patterns;
+        }
+        var all = new LinkedHashSet<>(patterns);
+        var sensitive = matcher(patterns);
+        for (var forEach : forEaches) {
+            if (forEach == null || forEach.length == 0 || forEach[0] == null) {
+                continue;
+            }
+            if (!sensitiveReferences(forEach[0], sensitive).isEmpty()) {
+                var as = forEach.length < 2 || forEach[1] == null || forEach[1].isBlank()
+                        ? DEFAULT_FOR_EACH_ITEM : forEach[1].trim();
+                all.add(as);
+                all.add(as + ".*");
+            }
+        }
+        return List.copyOf(all);
+    }
+
     /**
      * The effective patterns of a definition in its generic (parsed JSON/YAML) form: {@code sensitiveVariables}
      * plus the {@code outputVariables} (and {@code output} keys) of each step with {@code sensitiveOutputs: true}.
@@ -151,6 +180,7 @@ public final class SensitiveVariableRules {
             list.stream().filter(String.class::isInstance).map(String.class::cast).forEach(declared::add);
         }
         var outputs = new ArrayList<List<String>>();
+        var forEaches = new ArrayList<String[]>();
         if (definition.get("steps") instanceof Collection<?> steps) {
             for (var step : steps) {
                 if (step instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("sensitiveOutputs"))) {
@@ -159,9 +189,13 @@ public final class SensitiveVariableRules {
                             : List.<String>of();
                     outputs.add(stepOutputNames(names, map.get("output")));
                 }
+                if (step instanceof Map<?, ?> map && map.get("forEach") instanceof Map<?, ?> forEach
+                        && forEach.get("items") instanceof String items) {
+                    forEaches.add(new String[] {items, forEach.get("as") instanceof String as ? as : null});
+                }
             }
         }
-        return effectivePatterns(declared, outputs);
+        return withForEachItems(effectivePatterns(declared, outputs), forEaches);
     }
 
     /** A matcher over the patterns; matches nothing when there are none. */
