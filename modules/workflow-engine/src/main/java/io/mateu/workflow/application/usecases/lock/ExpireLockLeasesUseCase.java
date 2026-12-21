@@ -18,7 +18,8 @@ import java.util.List;
 /**
  * Force-releases held locks whose lease has expired and wakes whoever each one is handed to — the
  * crash backstop for a lock whose holder died without reaching its UNLOCK or a terminal state. The
- * eviction and the waiter promotion are one transaction inside {@link LockService#expireLeases}; the
+ * eviction, the waiter promotion and the waking are one transaction per lock inside
+ * {@link LockService#expireLeases}: a waiter promoted and never woken would wait forever. The
  * waking reuses the ordinary paths, so a step-level waiter's parked step is completed and a
  * process-level waiter is simply stepped over.
  */
@@ -33,11 +34,11 @@ public class ExpireLockLeasesUseCase {
     final ObjectProvider<StepOverProcessUseCase> stepOverProcessUseCase;
 
     public void handle() {
-        var grants = lockService.expireLeases(EngineClock.now());
-        if (!grants.isEmpty()) {
-            log.warn("Reaped {} expired lock lease(s); admitting the next waiter for each", grants.size());
-        }
-        grants.forEach(this::wake);
+        lockService.expireLeases(EngineClock.now(), grant -> {
+            log.warn("The lease on lock '{}' on '{}' expired; admitting process {}, the next waiter",
+                    grant.lockName(), grant.lockKey(), grant.processId());
+            wake(grant);
+        });
     }
 
     private void wake(LockService.Grant grant) {

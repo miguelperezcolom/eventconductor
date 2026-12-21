@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A retry could be lost when the database went away at the moment its backoff elapsed**, leaving its step CREATED and its process RUNNING forever. Affects `workflow.mode=embedded` with every database (PostgreSQL, MariaDB, Oracle, MongoDB); Kafka mode was not affected. The step's release and its dispatch are now stored together, so a fault leaves the retry due and the next scan dispatches it. A process already stuck this way is not repaired by the upgrade.
+- **A step or process waiting for a lock could wait forever when the lease expired and the database went away at that moment.** The lock was handed to the waiter and the waiter was woken separately, so a fault in between left it holding the lock without running; the other locks that had expired in the same pass were not passed on either. Both now happen in one transaction per lock, and a lock whose waiter could not be woken is tried again in the next pass. Affects `workflow.persistence=jpa`. A process already stuck this way is not repaired by the upgrade.
 
 ## [2.54.0] - 2026-12-21
 
