@@ -143,4 +143,21 @@ class ProcessRestApiE2eTest extends AbstractE2eTest {
         assertThat(passes).extracting(step -> step.path("iteration").asInt() + ":" + step.path("superseded").asBoolean())
                 .containsExactlyInAnyOrder("0:true", "1:false");
     }
+
+    /**
+     * The text search reads "name businessKey", and a process without a business key had the word "null"
+     * there: in memory (and on MongoDB) searching for "null", or "ull", listed every process started without
+     * a key. JPA, which reads the column, never did.
+     */
+    @Test
+    void theTextSearchDoesNotMatchTheWordNullOnAProcessWithoutABusinessKey() throws Exception {
+        var http = new ProcessesHttp(processOperationsService);
+        var keyless = ProcessesHttp.json(http.start("{\"definitionId\": \"sequential-3\"}")).path("id").asText();
+
+        var found = ProcessesHttp.json(http.get("?q=null&size=500"));
+
+        assertThat(found.path("content")).noneMatch(row -> keyless.equals(row.path("id").asText()));
+        assertThat(ProcessesHttp.json(http.get("?q=Sequential&size=500")).path("content"))
+                .anyMatch(row -> keyless.equals(row.path("id").asText()));
+    }
 }
