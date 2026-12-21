@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.in.ui.pages.process.operate;
 
+import io.mateu.uidl.annotations.Action;
 import io.mateu.uidl.annotations.Button;
 import io.mateu.uidl.annotations.Colspan;
 import io.mateu.uidl.annotations.FormLayout;
@@ -82,7 +83,9 @@ public class MigrateInstancesForm implements OptionsSupplier {
                 .map(v -> new Option(String.valueOf(v), "v" + v)).toList();
     }
 
+    // validationRequired: a bare @Button validates the form; with an @Action it is asked for.
     @Button
+    @Action(validationRequired = true, busyLabel = "Creating batch…")
     @Label("Migrate instances")
     public Object apply() {
         try {

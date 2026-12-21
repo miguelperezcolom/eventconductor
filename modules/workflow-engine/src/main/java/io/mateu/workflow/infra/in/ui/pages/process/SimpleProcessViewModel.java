@@ -695,7 +695,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     }
 
     @Toolbar(buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
-    @Action(confirmationRequired = true)
+    @Action(confirmationRequired = true,
+            confirmationMessage = "The process stops where it is and its live steps are cancelled.",
+            confirmationDenialText = "Keep running")
     //@Hidden("state.status.type == 'SUCCESS' || state.status.type == 'DANGER'")
     public Object cancelProcess(HttpRequest httpRequest) {
         // Requested, not performed here: this pod is whichever one served the click, and the

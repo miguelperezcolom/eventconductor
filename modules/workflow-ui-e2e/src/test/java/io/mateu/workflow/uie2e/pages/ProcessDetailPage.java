@@ -436,10 +436,13 @@ public class ProcessDetailPage {
         return this;
     }
 
-    /** Confirms the dialog that {@code @Action(confirmationRequired = true)} puts up. */
-    public ProcessDetailPage confirm() {
-        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions()
-                .setName(java.util.regex.Pattern.compile("(Confirm|OK|Yes|Accept)"))).first().click();
+    /**
+     * Confirms the dialog that {@code @Action(confirmationRequired = true)} puts up. Its button carries
+     * the action's own name, as the toolbar's does, so it is looked for inside the dialog.
+     */
+    public ProcessDetailPage confirm(String label) {
+        page.getByRole(AriaRole.ALERTDIALOG).getByRole(AriaRole.BUTTON,
+                new com.microsoft.playwright.Locator.GetByRoleOptions().setName(label)).click();
         return this;
     }
 
