@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A retry could be lost when the database went away at the moment its backoff elapsed**, leaving its step CREATED and its process RUNNING forever. Affects `workflow.mode=embedded` with every database (PostgreSQL, MariaDB, Oracle, MongoDB); Kafka mode was not affected. The step's release and its dispatch are now stored together, so a fault leaves the retry due and the next scan dispatches it. A process already stuck this way is not repaired by the upgrade.
+- **Forms console: a form can be created through "New" again.** The form for a new field had no Id input, and a field without an id is refused. The id of a field that already exists is now read-only there; the visual editor still changes it.
+- **Processes console: "Retry all matching" and "Cancel all matching" no longer ask for a selected row.** They act on every process the filter matches, so they only need a filter.
 
 ## [2.54.0] - 2026-12-21
 

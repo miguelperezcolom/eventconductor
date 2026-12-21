@@ -56,6 +56,12 @@
             <artifactId>integration-polling</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- The forms engine's administration pages: creating a form definition by hand. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>forms-engine</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- The UI is a web application and reads the JPA entity repositories directly, so it
              only runs on the jpa persistence path. H2 keeps that a real database with nothing
              to install. -->

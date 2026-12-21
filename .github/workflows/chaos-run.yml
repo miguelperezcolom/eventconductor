@@ -63,6 +63,8 @@ jobs:
           SEED="${GIVEN:-$(( RUN_ID % 100000 ))}"
           echo "seed=$SEED" >> "$GITHUB_OUTPUT"
           echo "::notice title=Chaos seed::$SEED"
+      - name: Test the campaign's own code
+        run: python3 -m unittest discover -s modules/workflow-chaos/campaign
       - name: Build the jars and the five images
         run: bash modules/workflow-chaos/campaign/build.sh
       - name: Save the images
