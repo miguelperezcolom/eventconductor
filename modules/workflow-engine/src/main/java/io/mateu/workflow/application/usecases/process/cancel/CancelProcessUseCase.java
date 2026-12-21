@@ -162,7 +162,10 @@ public class CancelProcessUseCase {
         var cancelledSteps = new ArrayList<StepExecution>();
         for (var stepExecution : stepExecutions) {
             if (!StepExecutionStatus.ERROR.equals(stepExecution.getStatus()) && !StepExecutionStatus.COMPLETED.equals(stepExecution.getStatus())
-                    && !StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())) {
+                    && !StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())
+                    // A timeout the flow took its route from is history, as a failure is: CANCELLED, a retry of
+                    // the cancelled process would run the step again beside that route.
+                    && !io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.alreadyHandled(stepExecution)) {
                 if (stepExecution.getStatus().isInFlightAtAWorker()) {
                     downstreamEventPublisher.publish(stepExecution.cancellation(),
                             stepExecution.topic());

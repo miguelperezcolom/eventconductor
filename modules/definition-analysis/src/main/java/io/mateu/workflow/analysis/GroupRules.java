@@ -121,6 +121,10 @@ public final class GroupRules {
                             + "', which is in the group: the flow goes on outside it once the group failed.");
                 } else if (compensations.contains(target.id())) {
                     errors.add(where + "'s " + route.getKey() + " is step '" + route.getValue() + "', a compensation.");
+                } else if ("START".equals(target.type())
+                        || !of.isEmpty() && of.stream().allMatch(member -> waitsFor(member, target.id(), nodes))) {
+                    errors.add(where + "'s " + route.getKey() + " is step '" + route.getValue()
+                            + "', which has already run when the group fails, so nothing would handle the failure.");
                 }
             }
         }
@@ -179,6 +183,23 @@ public final class GroupRules {
         if (!isBlank(group.onError())) routes.add(Map.entry("onError", group.onError()));
         if (!isBlank(group.onTimeout())) routes.add(Map.entry("onTimeout", group.onTimeout()));
         return routes;
+    }
+
+    /** Whether the step waits, directly or not, for {@code target}. */
+    private static boolean waitsFor(String stepId, String target, Map<String, Node> nodes) {
+        var seen = new java.util.HashSet<String>();
+        var pending = new java.util.ArrayDeque<>(List.of(stepId));
+        while (!pending.isEmpty()) {
+            var node = nodes.get(pending.poll());
+            if (node == null || !seen.add(node.id())) {
+                continue;
+            }
+            if (node.preconditions().contains(target)) {
+                return true;
+            }
+            pending.addAll(node.preconditions());
+        }
+        return false;
     }
 
     private static boolean isBlank(String s) {

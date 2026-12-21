@@ -47,8 +47,28 @@ public class MongoInvocationRepository implements InvocationRepository {
 
     @Override
     public Optional<Invocation> findByKey(String workflowDefinitionId, String idempotencyKey) {
-        return Optional.ofNullable(read(mongo.findOne(Query.query(Criteria.where("key")
-                .is(key(workflowDefinitionId, idempotencyKey))), Document.class, COLLECTION)));
+        var document = mongo.findOne(Query.query(Criteria.where("key")
+                .is(key(workflowDefinitionId, idempotencyKey))), Document.class, COLLECTION);
+        return document == null || abandoned(document) ? Optional.empty() : Optional.of(read(document));
+    }
+
+    /** Since when the invocation's process is being created; gone once it is. */
+    static final String CREATING = "creatingSince";
+    /** Longer than any creation takes: past it, the node that was at it is gone. */
+    static final long CREATION_MS = 60_000;
+
+    /**
+     * Whether the node that reserved this key died before it created the process: then the key answers for
+     * nothing, and a retry with it must start the process. Taken out, so that retry can have it.
+     */
+    private boolean abandoned(Document document) {
+        var since = document.getDate(CREATING);
+        if (since == null || System.currentTimeMillis() - since.getTime() < CREATION_MS
+                || mongo.exists(MongoDocuments.byId(document.getString("processId")), MongoProcessRepository.COLLECTION)) {
+            return false;
+        }
+        mongo.remove(Query.query(Criteria.where("_id").is(document.getString("_id")).and(CREATING).is(since)), COLLECTION);
+        return true;
     }
 
     @Override
@@ -62,7 +82,8 @@ public class MongoInvocationRepository implements InvocationRepository {
         try {
             mongo.insert(MongoDocuments.of(invocation.id(), invocation,
                     "key", key(invocation.workflowDefinitionId(), invocation.idempotencyKey()),
-                    "processId", invocation.processId(), "expiresAt", invocation.expiresAt()), COLLECTION);
+                    "processId", invocation.processId(), "expiresAt", invocation.expiresAt(),
+                    CREATING, new java.util.Date()), COLLECTION);
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw new DuplicateInvocationException("Idempotency key already used: " + invocation.idempotencyKey(), e);
         }
@@ -72,6 +93,8 @@ public class MongoInvocationRepository implements InvocationRepository {
             mongo.remove(MongoDocuments.byId(invocation.id()), COLLECTION);
             throw e;
         }
+        mongo.getCollection(COLLECTION).updateOne(new Document("_id", invocation.id()),
+                new Document("$unset", new Document(CREATING, "")));
     }
 
     public int deleteByProcessIds(Collection<String> processIds) {

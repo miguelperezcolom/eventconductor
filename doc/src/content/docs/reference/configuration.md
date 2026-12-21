@@ -363,7 +363,7 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 - **Dependencies.** Next to `flyway-core`, add `org.flywaydb:flyway-mysql` (Flyway's MariaDB support) and the driver, `org.mariadb.jdbc:mariadb-java-client`. Without `flyway-mysql` startup fails and says so. The standalone images ship both.
 - **`READ COMMITTED`.** MariaDB defaults to `REPEATABLE READ`, whose gap locks make the engine's concurrent claims (`FOR UPDATE SKIP LOCKED` on the outbox and the HTTP task queue) deadlock each other under load. Set `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`, or `transaction-isolation=READ-COMMITTED` on the server; the engine warns at startup otherwise. The standalone apps set it (`DB_TRANSACTION_ISOLATION`).
 - **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL. A database whose default collation is case-insensitive does not affect them.
-- **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone.
+- **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone. That includes their column types: text columns `ddl-auto` made `TEXT` hold 64 KB, and a longer value is refused. To store more, change them to `LONGTEXT`.
 
 ### Oracle
 
@@ -778,6 +778,7 @@ Also kept in MongoDB in this mode:
 - **Definitions and task contracts** deployed through the API or the editor, or imported from git or a
   directory (`ec_workflow_definition`, `ec_task_contract`). The classpath's are read again at every start, as
   in memory mode; a kept definition wins over the classpath copy of the same id when it is a later version.
+  What one node deploys, disables or deletes, the others see within a second (before 2.55, when they restarted).
 - **The HTTP workers' task queue** (`ec_http_task`): a task leased by a worker, or waiting, survives a restart,
   and several nodes share the queue (every change is a compare-and-set).
 - **Polling triggers' state** (`ec_poll_state`, `ec_poll_seen`) when `workflow.poll.persistence` is `auto`
@@ -792,13 +793,11 @@ Also kept in MongoDB in this mode:
 **Before 2.55**, the background jobs that rescue stuck work were incomplete with `workflow.persistence=mongo`: an
 expired lock was never passed on, the stalled gauges were not measured, each node ran the batch operations and the
 retention purge, and a rate-limited task was lost if its node died while dispatching it. Upgrade if you use locks,
-batch operations or several nodes. After it, `workflow.lock.lease-ms` applies here too: a critical section that
+batch operations or several nodes. A start held back by a `startPolicy` was also lost if its node died while
+releasing it. After the upgrade, `workflow.lock.lease-ms` applies here too: a critical section that
 lasts longer loses its lock, as with `jpa`.
 
 What `mongo` does not cover:
-
-- **A start held back by flow control** (`startPolicy` debounce or throttle) is lost if the node dies in the instant
-  between taking it off the queue and creating its process. An error, as opposed to a crash, puts it back.
 
 - **Embedded mode only.** The distributed mode (`workflow.mode=kafka`, sharding) needs `jpa`, and that is a
   design choice rather than a missing piece: there, a command's state change, its outbox rows, its event

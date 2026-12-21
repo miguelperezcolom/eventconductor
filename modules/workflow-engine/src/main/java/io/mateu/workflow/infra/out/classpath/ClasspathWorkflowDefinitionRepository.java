@@ -182,6 +182,15 @@ public class ClasspathWorkflowDefinitionRepository implements WorkflowDefinition
                 : fromFile.withRuntimeStateOf(kept));
     }
 
+    /** Takes a definition another node deployed or changed, as it stored it; null when it deleted it. */
+    protected void takeOver(String id, WorkflowDefinition def) {
+        if (def == null) {
+            definitions.remove(id);
+        } else {
+            definitions.put(id, def);
+        }
+    }
+
     @Override
     public Optional<WorkflowDefinition> findById(String id) {
         return Optional.ofNullable(definitions.get(id));

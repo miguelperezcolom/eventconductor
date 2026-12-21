@@ -59,4 +59,21 @@ abstract class FreeTextColumnsContract {
         assertThat(jdbc.queryForObject("SELECT rollback_reason FROM process_entity WHERE id = ?",
                 String.class, "p-long-reason")).isEqualTo(LONG_TEXT);
     }
+
+    /** 2000 characters fit the column, and 6000 bytes do not fit Oracle's: the receipt was not written. */
+    @Test
+    void aReceiptsDetailOfManyByteCharactersIsCutToWhatTheColumnTakes() {
+        for (var text : java.util.List.of("\u5bbf".repeat(3000), "\ud83c\udfe8".repeat(3000), "x".repeat(3000))) {
+            var cut = JpaEventReceiptRepository.cut(text, 2000);
+            assertThat(text).startsWith(cut);
+            assertThat(cut.length()).isGreaterThan(1300).isLessThanOrEqualTo(2000);
+            assertThat(Character.isHighSurrogate(cut.charAt(cut.length() - 1))).as("no character halved").isFalse();
+            var key = "r-" + text.codePointAt(0);
+            jdbc.update("INSERT INTO inbound_event_receipt (receipt_key, receiver, receiver_kind, outcome, received_at, detail) "
+                    + "VALUES (?, ?, ?, ?, ?, ?)", key, "r", "DISCARDED", "DISCARDED",
+                    java.sql.Timestamp.valueOf("2026-12-21 10:00:00"), cut);
+            assertThat(jdbc.queryForObject("SELECT detail FROM inbound_event_receipt WHERE receipt_key = ?",
+                    String.class, key)).isEqualTo(cut);
+        }
+    }
 }

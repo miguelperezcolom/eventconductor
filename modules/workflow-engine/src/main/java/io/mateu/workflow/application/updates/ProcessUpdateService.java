@@ -282,6 +282,14 @@ public class ProcessUpdateService {
                         "Workflow '" + definition.id() + "' declares no update '" + request.updateName() + "'."));
         // Judged before the key is resolved: whether a process holds it is not for a caller who may not start one.
         authorize(definition, definition.id(), request.caller(), "start '" + definition.id() + "' with an update");
+        var earlier = appliedBefore(definition, request);
+        if (earlier != null) {
+            // A retry: its first call's process may have ended since, and the policy would start another one, or
+            // apply the update again to the run that holds the key now.
+            var submitted = submit(new UpdateRequest(earlier.processId(), null, request.updateName(), request.payload(),
+                    request.idempotencyKey(), request.requestedWait(), request.caller()), inline);
+            return new StartSubmitted(submitted.update(), submitted.update().withStart(), submitted.timeToWait());
+        }
         for (int attempt = 0; ; attempt++) {
             var resolution = policy.getIfAvailable(() -> new DefaultUpdateWithStartPolicy(processRepository))
                     .resolve(definition, request.businessKey());
@@ -307,6 +315,17 @@ public class ProcessUpdateService {
                 }
             }
         }
+    }
+
+    /** The update this idempotency key already recorded on one of the business key's runs, or null. */
+    private ProcessUpdate appliedBefore(WorkflowDefinition definition, StartRequest request) {
+        if (request.idempotencyKey() == null) {
+            return null;
+        }
+        return processRepository.findAllByBusinessKey(request.businessKey()).stream()
+                .filter(run -> definition.id().equals(run.getWorkflowDefinitionId()))
+                .flatMap(run -> updateRepository.findByKey(run.getId(), request.idempotencyKey()).stream())
+                .findFirst().orElse(null);
     }
 
     /** Starts the process with its update applied; null when a concurrent start took the key first. */

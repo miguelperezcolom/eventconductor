@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.Optional;
+import java.util.Map;
+import java.util.HashMap;
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import io.mateu.workflow.infra.out.classpath.ClasspathWorkflowDefinitionRepository;
@@ -39,9 +43,69 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
         this.mongo = mongo;
     }
 
+    /** Which save a document is of. */
+    static final String STAMP = "stamp";
+    /** How long a definition another node changed may go unnoticed here. */
+    static final long REFRESH_MS = 1_000;
+
+    private final Map<String, String> known = new HashMap<>();
+    private final ReentrantLock storing = new ReentrantLock();
+    private volatile long lookedAt = System.nanoTime();
+
+    /** Takes what other nodes deployed, changed or deleted since the last look; at most one look per second. */
+    private void refresh() {
+        if (System.nanoTime() - lookedAt < REFRESH_MS * 1_000_000 || !storing.tryLock()) {
+            return;
+        }
+        try {
+            lookedAt = System.nanoTime();
+            var query = new Query();
+            query.fields().include(STAMP);
+            var kept = new HashMap<String, String>();
+            mongo.find(query, Document.class, COLLECTION).forEach(d -> kept.put(d.getString("_id"), stampOf(d)));
+            for (var id : List.copyOf(known.keySet())) {
+                if (!kept.containsKey(id)) {
+                    takeOver(id, null);
+                    known.remove(id);
+                }
+            }
+            for (var id : kept.keySet()) {
+                if (!kept.get(id).equals(known.get(id))) {
+                    var document = mongo.findById(id, Document.class, COLLECTION);
+                    if (document != null) {
+                        known.put(id, stampOf(document));
+                        takeOver(id, fromDocument(document));
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not look for definitions other nodes changed; going on with the ones known", e);
+        } finally {
+            storing.unlock();
+        }
+    }
+
+    private static String stampOf(Document document) {
+        var stamp = document.getString(STAMP);
+        return stamp == null ? "" : stamp;
+    }
+
+    @Override
+    public Optional<WorkflowDefinition> findById(String id) {
+        refresh();
+        return super.findById(id);
+    }
+
+    @Override
+    public List<WorkflowDefinition> findAll() {
+        refresh();
+        return super.findAll();
+    }
+
     @PostConstruct
     void restoreKept() {
         for (var document : mongo.findAll(Document.class, COLLECTION)) {
+            known.put(document.getString("_id"), stampOf(document));
             try {
                 restore(fromDocument(document));
             } catch (Exception e) {
@@ -52,10 +116,17 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
 
     @Override
     public String save(WorkflowDefinition def) {
-        var id = super.save(def);
-        // What the store holds — validated, its steps stamped — is what is kept, not what was handed in.
-        mongo.save(toDocument(findById(id).orElse(def)), COLLECTION);
-        return id;
+        storing.lock();
+        try {
+            var id = super.save(def);
+            // What the store holds — validated, its steps stamped — is what is kept, not what was handed in.
+            var document = toDocument(super.findById(id).orElse(def));
+            mongo.save(document, COLLECTION);
+            known.put(id, stampOf(document));
+            return id;
+        } finally {
+            storing.unlock();
+        }
     }
 
     static final String RUNTIME_STATUS = "runtimeStatus";
@@ -68,7 +139,8 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
     static Document toDocument(WorkflowDefinition def) {
         return new Document("_id", def.id()).append(MongoDocuments.JSON, JsonSerializer.toJson(def))
                 .append("version", def.version())
-                .append(RUNTIME_STATUS, def.runtimeStatus().name());
+                .append(RUNTIME_STATUS, def.runtimeStatus().name())
+                .append(STAMP, java.util.UUID.randomUUID().toString());
     }
 
     /** The definition a document holds; one written before the runtime status was kept reads as active. */
@@ -80,7 +152,13 @@ public class MongoWorkflowDefinitionRepository extends ClasspathWorkflowDefiniti
 
     @Override
     public void deleteAllById(List<String> ids) {
-        mongo.remove(Query.query(Criteria.where("_id").in(ids)), COLLECTION);
-        super.deleteAllById(ids);
+        storing.lock();
+        try {
+            mongo.remove(Query.query(Criteria.where("_id").in(ids)), COLLECTION);
+            super.deleteAllById(ids);
+            ids.forEach(known::remove);
+        } finally {
+            storing.unlock();
+        }
     }
 }

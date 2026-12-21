@@ -103,4 +103,16 @@ class GroupRulesTest {
                 ? new GroupRules.Node("release", "ACTION", null, List.of(), null, "ghost", null) : n);
         assertThat(GroupRules.check(RESERVE, missing)).anyMatch(e -> e.contains("'ghost', which does not exist"));
     }
+
+    /** The process went on at a step that had run already: nothing ran, and it ended COMPLETED. */
+    @Test
+    void aRouteBackToAStepThatHasAlreadyRunIsRefused() {
+        assertThat(GroupRules.check(List.of(new GroupRules.Group("reserve", "start", null)), valid()))
+                .anyMatch(e -> e.contains("has already run"));
+        var nodes = new ArrayList<>(valid());
+        nodes.set(1, compensable("hold", "reserve", "release", "quote"));
+        nodes.add(step("quote", "ACTION", null, "start"));
+        assertThat(GroupRules.check(List.of(new GroupRules.Group("reserve", null, "quote")), nodes))
+                .anyMatch(e -> e.contains("onTimeout is step 'quote'") && e.contains("has already run"));
+    }
 }

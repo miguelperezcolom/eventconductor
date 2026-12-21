@@ -347,4 +347,62 @@ class MongoStoresTest {
         return new BatchOperation(id, null, null, Map.of(), status, 0, 0, 0, 0, Map.of(), null, List.of(), null,
                 created, null, null, created, null);
     }
+
+    /** MongoDB undoes what fails, not what dies half way: the start was deleted first, and never made. */
+    @Test
+    void aWaitingStartSurvivesTheNodeDyingWhileItIsReleased() {
+        var store = new MongoFlowControlStore(MongoTestDatabase.fresh());
+        store.init();
+        try {
+            io.mateu.workflow.application.flowcontrol.FlowControlServiceTest.aStartSurvivesTheNodeDyingWhileItIsReleased(store);
+        } finally {
+            io.mateu.workflow.time.EngineClock.reset();
+        }
+    }
+
+    /** The key was taken before the process was made: a retry was told "not yet" for a process nobody would make. */
+    @Test
+    void anIdempotencyKeyWhoseNodeDiedBeforeItsProcessWasMadeIsFreeAgain() {
+        var mongo = MongoTestDatabase.fresh();
+        var invocations = new MongoInvocationRepository(mongo);
+        class Crash extends Error {
+        }
+        var orphan = new Invocation("i1", "wf", "key", "h", "p1", T0, T0, T0.plusHours(1), null);
+        assertThatThrownBy(() -> invocations.createWith(orphan, () -> {
+            throw new Crash();
+        })).isInstanceOf(Crash.class);
+        assertThat(invocations.findByKey("wf", "key")).as("it may still be at it").contains(orphan);
+
+        mongo.getCollection(MongoInvocationRepository.COLLECTION).updateOne(new org.bson.Document("_id", "i1"),
+                new org.bson.Document("$set", new org.bson.Document(MongoInvocationRepository.CREATING,
+                        new java.util.Date(System.currentTimeMillis() - 2 * MongoInvocationRepository.CREATION_MS))));
+        assertThat(invocations.findByKey("wf", "key")).isEmpty();
+        var retry = new Invocation("i2", "wf", "key", "h", "p2", T0, T0, T0.plusHours(1), null);
+        invocations.createWith(retry, () -> {
+        });
+        assertThat(invocations.findByKey("wf", "key")).contains(retry);
+    }
+
+    /** One document read, changed and written back: two nodes at once, and one's schedules were gone. */
+    @Test
+    void schedulesSavedByTwoNodesAtOnceAreAllKept() throws Exception {
+        var mongo = MongoTestDatabase.fresh();
+        var nodes = List.of(new MongoCronScheduleRepository(mongo), new MongoCronScheduleRepository(mongo));
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var saving = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int n = 0; n < 2; n++) {
+                int node = n;
+                saving.add(pool.submit(() -> {
+                    for (int i = 0; i < 30; i++) {
+                        nodes.get(node).save(new CronFileSchedule(Schedule.API_SOURCE, 0, "wf",
+                                new CronSchedule("n" + node + "-" + i, "0 1 * * *", null, Map.of())));
+                    }
+                }));
+            }
+            for (var one : saving) {
+                one.get(60, TimeUnit.SECONDS);
+            }
+        }
+        assertThat(nodes.getFirst().findAll()).hasSize(60);
+    }
 }

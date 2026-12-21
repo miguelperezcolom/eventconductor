@@ -25,19 +25,22 @@ public class MongoCronScheduleRepository implements CronScheduleRepository {
     };
 
     final MongoTemplate mongo;
+    // The engine's schedules are one document, read and written back: between nodes too, one at a time.
+    private final MongoMutex mutex;
 
     public MongoCronScheduleRepository(MongoTemplate mongo) {
         this.mongo = mongo;
+        this.mutex = new MongoMutex(mongo, "ec_scheduler_lock", 60_000);
     }
 
     @Override
-    public synchronized List<CronFileSchedule> findAll() {
+    public List<CronFileSchedule> findAll() {
         return mongo.find(new Query().with(Sort.by("_id")), Document.class, COLLECTION).stream()
                 .flatMap(d -> MongoDocuments.fromJson(d.getString(MongoDocuments.JSON), LIST).stream()).toList();
     }
 
     @Override
-    public synchronized void replace(String source, List<CronFileSchedule> schedules) {
+    public void replace(String source, List<CronFileSchedule> schedules) {
         if (Schedule.API_SOURCE.equals(source)) {
             throw new IllegalArgumentException("'" + source + "' holds the schedules created through the engine; no import replaces it");
         }
@@ -45,20 +48,27 @@ public class MongoCronScheduleRepository implements CronScheduleRepository {
     }
 
     @Override
-    public synchronized void save(CronFileSchedule schedule) {
+    public void save(CronFileSchedule schedule) {
         var id = schedule.schedule().id();
-        var api = new ArrayList<>(source(Schedule.API_SOURCE));
-        api.removeIf(s -> s.schedule().id().equals(id));
-        api.add(schedule);
-        write(Schedule.API_SOURCE, api);
+        changeApiSchedules(api -> {
+            api.removeIf(s -> s.schedule().id().equals(id));
+            return api.add(schedule);
+        });
+    }
+
+    private void changeApiSchedules(java.util.function.Predicate<List<CronFileSchedule>> change) {
+        mutex.with("schedules:" + Schedule.API_SOURCE, () -> {
+            var api = new ArrayList<>(source(Schedule.API_SOURCE));
+            if (change.test(api)) {
+                write(Schedule.API_SOURCE, api);
+            }
+            return null;
+        });
     }
 
     @Override
-    public synchronized void deleteApiSchedules(Collection<String> scheduleIds) {
-        var api = new ArrayList<>(source(Schedule.API_SOURCE));
-        if (api.removeIf(s -> scheduleIds.contains(s.schedule().id()))) {
-            write(Schedule.API_SOURCE, api);
-        }
+    public void deleteApiSchedules(Collection<String> scheduleIds) {
+        changeApiSchedules(api -> api.removeIf(s -> scheduleIds.contains(s.schedule().id())));
     }
 
     private List<CronFileSchedule> source(String source) {

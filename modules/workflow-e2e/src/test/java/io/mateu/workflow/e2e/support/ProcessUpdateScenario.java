@@ -298,6 +298,22 @@ public class ProcessUpdateScenario {
         assertThat(processes.findByBusinessKey("uws-reuse-1").orElseThrow().getId()).isEqualTo(secondId);
         assertThat(processes.findAllByBusinessKey("uws-reuse-1")).hasSize(2);
 
+        // A retry of the call that started a run answers with that run's update, though the run has ended since
+        // and the key is another run's, or nobody's.
+        var body = """
+                {"businessKey": "uws-reuse-2", "variables": {"address": "Initial 1"}, "update": "changeAddress",
+                 "payload": {"address": "First 2"}}""";
+        var once = json(http.updateWithStart("order-updates-reuse", body, "uws-key-1"));
+        var onceId = once.path("processId").asText();
+        cancel.handle(new io.mateu.workflow.application.usecases.process.cancel.CancelProcessCommand(onceId));
+        await().atMost(TIMEOUT).until(() -> processes.findById(onceId).orElseThrow().getStatus() == ProcessStatus.CANCELLED);
+        var retry = json(http.updateWithStart("order-updates-reuse", body, "uws-key-1"));
+        assertThat(retry.path("processId").asText()).isEqualTo(onceId);
+        assertThat(processes.findAllByBusinessKey("uws-reuse-2")).hasSize(1);
+        http.updateWithStart("order-updates-reuse", body, "uws-key-2");
+        assertThat(processes.findAllByBusinessKey("uws-reuse-2")).as("another call starts another run").hasSize(2);
+        assertThat(json(http.updateWithStart("order-updates-reuse", body, "uws-key-1")).path("processId").asText()).isEqualTo(onceId);
+
         // unique (order-updates): the ended holder is the target, and it refuses.
         var kept = http.updateWithStart(DEFINITION, """
                 {"businessKey": "uws-unique-1", "variables": {"address": "Initial 1"}, "update": "changeAddress",

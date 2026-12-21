@@ -115,6 +115,15 @@ public class SyncInvocationService {
         // Before anything is looked up or created: a retry with a known key answers with the first call's reply,
         // so it is a read of that process as much as a start.
         access().authorizeStart(definition, request.caller(), "invoke workflow '" + definition.id() + "'");
+        var wait = waitFor(definition, request.requestedWait());
+        var hash = encryption.fingerprint(canonicalOf(request));
+
+        // Before asking whether the definition takes new instances: a retry starts none, and its reply is there
+        // whatever became of the definition since.
+        var existing = invocationRepository.findByKey(definition.id(), request.idempotencyKey());
+        if (existing.isPresent()) {
+            return retried(existing.get(), request, wait);
+        }
         if (!definition.isSyncInvocable()) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.NOT_SYNC_INVOCABLE,
                     "Workflow '" + definition.id() + "' cannot be invoked synchronously"
@@ -123,13 +132,6 @@ public class SyncInvocationService {
         if (!definition.status().accceptsNewInstances()) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.NOT_ACCEPTING,
                     "Workflow '" + definition.id() + "' is " + definition.status() + " and accepts no new instances.");
-        }
-        var wait = waitFor(definition, request.requestedWait());
-        var hash = encryption.fingerprint(canonicalOf(request));
-
-        var existing = invocationRepository.findByKey(definition.id(), request.idempotencyKey());
-        if (existing.isPresent()) {
-            return retried(existing.get(), request, wait);
         }
 
         placeOnThisShardOrRefuse(definition.id(), request);
@@ -448,9 +450,15 @@ public class SyncInvocationService {
     /** The request in the canonical form its fingerprint is computed over. */
     static String canonicalOf(StartRequest request) {
         var canonical = new StringBuilder();
-        canonical.append("bk=").append(request.businessKey() == null ? "" : request.businessKey()).append('\n');
+        canonical.append("bk=").append(request.businessKey() == null ? "" : escaped(request.businessKey())).append('\n');
         new TreeMap<>(request.variables() == null ? Map.<String, String>of() : request.variables())
-                .forEach((name, value) -> canonical.append(name).append('=').append(value).append('\n'));
+                .forEach((name, value) -> canonical.append(escaped(name).replace("=", "\\e")).append('=')
+                        .append(escaped(value)).append('\n'));
         return canonical.toString();
+    }
+
+    /** With no line end in it, so a value cannot read as another variable. A plain one is written as it is. */
+    private static String escaped(String text) {
+        return text == null ? null : text.replace("\\", "\\\\").replace("\n", "\\n");
     }
 }

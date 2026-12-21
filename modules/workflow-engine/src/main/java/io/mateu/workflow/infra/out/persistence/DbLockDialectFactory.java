@@ -34,7 +34,7 @@ public class DbLockDialectFactory {
             var url = jdbcUrl();
             log.warn("Database unreachable while choosing the lock dialect, inferring it from "
                     + "JDBC url {} ({})", url, e.getMessage());
-            return forProductName(url == null ? "" : url.toLowerCase());
+            return forProductName(vendorOf(url));
         }
     }
 
@@ -42,7 +42,16 @@ public class DbLockDialectFactory {
         return dataSource instanceof HikariDataSource hikari ? hikari.getJdbcUrl() : null;
     }
 
-    private static DbLockDialect forProductName(String dbProduct) {
+    /**
+     * The database a JDBC url names, from its scheme only: a host or a database called {@code auth2} is not an H2,
+     * whose locks are this JVM's and would let two nodes into one process.
+     */
+    static String vendorOf(String url) {
+        var parts = (url == null ? "" : url.toLowerCase(java.util.Locale.ROOT)).split(":", 3);
+        return parts.length < 2 || !"jdbc".equals(parts[0]) ? "" : parts[1];
+    }
+
+    static DbLockDialect forProductName(String dbProduct) {
         if (dbProduct.contains("oracle")) {
             log.info("Distributed lock dialect: Oracle DBMS_LOCK");
             return new OracleDbLockDialect();

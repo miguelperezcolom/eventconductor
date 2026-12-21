@@ -32,7 +32,8 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  *       process had already finished — reports COMPLETED after the process ended, and that work must
  *       be undone: it is compensated, always. With {@code compensateAbandoned: true} on the END, the
  *       compensable steps that completed <em>in time</em> on the branches it cut short are compensated
- *       too.</li>
+ *       too. A CONTINUE_AS_NEW, which ends its run, is an END in this; and a step group that had failed
+ *       and was still undoing its work when the END came has the rest of it undone here.</li>
  *   <li><b>An XOR join went on with another branch</b> — only with {@code compensateLosers: true} on
  *       the join (without it the other branches run on, as they always have). The losing branches are
  *       cancelled where they stand, and every compensable step of theirs that completed, in time or
@@ -89,6 +90,8 @@ public class AbandonedBranchService {
         }
         var graph = new Graph(steps);
 
+        var failedGroups = StepGroups.failures(current).keySet();
+
         // Units to undo, by compensable step, with what abandoned them.
         Map<String, String> reasonByStep = new HashMap<>();
         Map<String, List<StepExecution>> unitsByStep = new HashMap<>();
@@ -114,12 +117,16 @@ public class AbandonedBranchService {
                 lostPerPass(execution, step, losing, executions, graph).forEach((stepId, lost) ->
                         collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, lost));
             }
-            if (step.type() == StepType.END) {
+            // A CONTINUE_AS_NEW ends its run as an END does.
+            if (step.type() == StepType.END || step.type() == StepType.CONTINUE_AS_NEW) {
                 var kept = graph.ancestorsInclusive(Set.of(step.id()));
                 var endedAt = execution.getFinishedAt();
                 var reason = "end:" + step.id();
                 for (var stepId : steps.keySet()) {
-                    if (step.compensatesAbandoned() && !kept.contains(stepId) && graph.descendants(stepId).stream()
+                    if (failedGroups.contains(steps.get(stepId).group())) {
+                        // A group that failed undoes its work, and the END came before it was done with it.
+                        collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, u -> true);
+                    } else if (step.compensatesAbandoned() && !kept.contains(stepId) && graph.descendants(stepId).stream()
                             .map(byStepId::get)
                             .anyMatch(d -> d != null && d.getStatus() == StepExecutionStatus.CANCELLED)) {
                         // Opted in: what a branch the END cut short completed in time.

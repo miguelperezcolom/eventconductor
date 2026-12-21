@@ -454,7 +454,9 @@ public class ProcessOperationsService {
     }
 
     public void resume(String processId, AuthorizationContext caller) {
-        request(processId, "resume", ResumeProcessUseCase::acceptsFrom, ResumeProcessRequested::new, caller);
+        request(processId, "resume", ResumeProcessUseCase::acceptsFrom, ResumeProcessRequested::new, caller,
+                (process, steps) -> io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                        .agentUnderReview(steps));
     }
 
     /**
@@ -525,6 +527,10 @@ public class ProcessOperationsService {
                     ? stepExecutionRepository.findById(step.getParentExecutionId()).orElse(step) : step;
             var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
                     .whyNotRetryStep(local, target, stepExecutionRepository.findByProcess(local));
+            if (why == null && !RetryStepExecutionUseCase.retriesStepFrom(target.getStatus())) {
+                why = "its forEach step is " + target.getStatus() + ": an iteration is run again by retrying a forEach that"
+                        + " failed";
+            }
             if (why == null) {
                 why = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, local);
             }

@@ -37,6 +37,7 @@ public class MongoTaskContractRepository extends ClasspathTaskContractRepository
         restoring = true;
         try {
             for (var document : mongo.findAll(Document.class, COLLECTION)) {
+                known.put(document.getString("_id"), stampOf(document));
                 try {
                     super.save(JSON.readValue(document.getString(MongoDocuments.JSON), TaskContract.class));
                 } catch (Exception e) {
@@ -48,12 +49,67 @@ public class MongoTaskContractRepository extends ClasspathTaskContractRepository
         }
     }
 
+    private final java.util.Map<String, String> known = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong lookedAt = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+
+    /** Takes the contracts other nodes registered since the last look; at most one look per second. */
+    private void refresh() {
+        var last = lookedAt.get();
+        if (mongo == null || restoring || System.nanoTime() - last < MongoWorkflowDefinitionRepository.REFRESH_MS * 1_000_000
+                || !lookedAt.compareAndSet(last, System.nanoTime())) {
+            return;
+        }
+        try {
+            var query = new org.springframework.data.mongodb.core.query.Query();
+            query.fields().include(MongoWorkflowDefinitionRepository.STAMP);
+            for (var kept : mongo.find(query, Document.class, COLLECTION)) {
+                var ref = kept.getString("_id");
+                var stamp = stampOf(kept);
+                if (!stamp.equals(known.get(ref))) {
+                    var document = mongo.findById(ref, Document.class, COLLECTION);
+                    if (document != null) {
+                        super.save(JSON.readValue(document.getString(MongoDocuments.JSON), TaskContract.class));
+                        known.put(ref, stampOf(document));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not look for task contracts other nodes registered; going on with the ones known", e);
+        }
+    }
+
+    private static String stampOf(Document document) {
+        var stamp = document.getString(MongoWorkflowDefinitionRepository.STAMP);
+        return stamp == null ? "" : stamp;
+    }
+
+    @Override
+    public java.util.Optional<TaskContract> find(String id, int version) {
+        refresh();
+        return super.find(id, version);
+    }
+
+    @Override
+    public java.util.Optional<TaskContract> findLatest(String id) {
+        refresh();
+        return super.findLatest(id);
+    }
+
+    @Override
+    public java.util.List<TaskContract> findAll() {
+        refresh();
+        return super.findAll();
+    }
+
     @Override
     public String save(TaskContract contract) {
         var ref = super.save(contract);
         if (mongo != null && !restoring) {
             try {
-                mongo.save(new Document("_id", ref).append(MongoDocuments.JSON, JSON.writeValueAsString(contract)), COLLECTION);
+                var stamp = java.util.UUID.randomUUID().toString();
+                mongo.save(new Document("_id", ref).append(MongoDocuments.JSON, JSON.writeValueAsString(contract))
+                        .append(MongoWorkflowDefinitionRepository.STAMP, stamp), COLLECTION);
+                known.put(ref, stamp);
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 throw new IllegalStateException("Cannot keep task contract " + ref, e);
             }
