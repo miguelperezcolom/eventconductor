@@ -49,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestPropertySource(properties = {
         "workflow.security.namespaces.enabled=true",
         "workflow.security.flow-authorization.enabled=true",
+        "workflow.test-runs.required-roles=billing-admins",
 })
 @Import(NamespaceIsolationE2eTest.Callers.class)
 class NamespaceIsolationE2eTest extends AbstractE2eTest {
@@ -79,6 +80,8 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
     @Autowired BatchOperationService batches;
     @Autowired ProcessAnalyticsService analytics;
     @Autowired WorkflowMcpTools mcp;
+    @Autowired io.mateu.workflow.application.services.WorkflowTestRunService testRuns;
+    @Autowired io.mateu.workflow.application.out.WorkflowDefinitionRepository definitionRepository;
     @Autowired io.mateu.workflow.application.deployment.DefinitionDeploymentService deployments;
 
     @BeforeEach
@@ -316,6 +319,25 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
                 null, "application/json", "{}", Map.of()), SAM);
         assertThat(billingRuns()).isEqualTo(before + 1);
         assertThat(sams.started()).isEqualTo(1);
+    }
+
+    /**
+     * A test run executes under a private id no store holds, so its namespace was read as "none": the run of a
+     * document that declares {@code namespace: billing} was refused to Eve at the start, and open to her after.
+     */
+    @Test
+    void aTestRunStaysInTheNamespaceItsDocumentDeclares() {
+        worker.on("ns-work", TestWorker.deferForever());
+        var runId = java.util.UUID.randomUUID().toString();
+        var document = definitionRepository.findById("ns-billing").orElseThrow();
+        assertThatThrownBy(() -> testRuns.start(java.util.UUID.randomUUID().toString(), document, List.of(), "d0", EVE))
+                .isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(testRuns.start(runId, document, List.of(), "d1", BOB).created()).isTrue();
+
+        assertThatThrownBy(() -> operations.get(runId, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThatThrownBy(() -> operations.cancel(runId, EVE)).isInstanceOf(FlowAuthorizationDeniedException.class);
+        assertThat(statusOf(runId)).isEqualTo(ProcessStatus.RUNNING);
+        assertThat(operations.get(runId, BOB).getId()).isEqualTo(runId);
     }
 
     @Test

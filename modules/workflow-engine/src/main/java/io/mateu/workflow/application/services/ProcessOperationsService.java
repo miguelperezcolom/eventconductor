@@ -154,10 +154,15 @@ public class ProcessOperationsService {
     /** Apply the frozen test's requirements as well as any published requirements under its id. */
     public void authorizeRead(Process process, AuthorizationContext caller) {
         authorize(process.getWorkflowDefinitionId(), caller, "read process '" + process.getId() + "'");
-        if (!flowAuthorizationEnabled || !process.isTestRun()) return;
+        if (!process.isTestRun()) return;
+        var namespaces = access().namespaces();
+        if (!flowAuthorizationEnabled && !namespaces.policy().enabled()) return;
         var reader = testRunSnapshots == null ? null : testRunSnapshots.getIfAvailable();
         if (reader == null) throw new IllegalStateException("Test run snapshot reader is unavailable.");
         var snapshot = reader.read(process.getWorkflowDefinitionJson());
+        // A run's private id is in no store, so its namespace is the one its document declared — the frozen one.
+        namespaces.refuseIfHidden(snapshot, caller, "read test run '" + process.getId() + "'");
+        if (!flowAuthorizationEnabled) return;
         var decision = FlowAuthorizationService.authorize(caller, snapshot.requiredScopes(), snapshot.requiredRoles());
         if (!decision.allowed()) throw FlowAuthorizationDeniedException.of("read test run", caller == null ? null : caller.subject(),
                 decision.missingScopes(), decision.missingRoles());
