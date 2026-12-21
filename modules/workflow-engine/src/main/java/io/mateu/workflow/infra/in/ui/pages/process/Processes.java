@@ -282,7 +282,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      * batch operation, walked in the background (see the Batch operations page for its progress). Asks
      * first. A filter is required: an unfiltered list is never "all of them" by accident.
      */
-    @ListToolbarButton
+    @ListToolbarButton(rowsSelectedRequired = false)
     @io.mateu.uidl.annotations.Action(confirmationRequired = true, confirmationTitle = "Retry all matching",
             confirmationMessage = "Retry every process this filter matches, in the background?",
             confirmationText = "Retry all", confirmationDenialText = "Cancel")
@@ -292,7 +292,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     }
 
     /** Cancels every process the filter on screen matches, as a batch operation. Asks first. */
-    @ListToolbarButton
+    @ListToolbarButton(rowsSelectedRequired = false)
     @io.mateu.uidl.annotations.Action(confirmationRequired = true, confirmationTitle = "Cancel all matching",
             confirmationMessage = "Cancel every process this filter matches, in the background?",
             confirmationText = "Cancel all", confirmationDenialText = "Keep them")

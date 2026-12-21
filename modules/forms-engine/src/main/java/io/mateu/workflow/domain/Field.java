@@ -1,5 +1,6 @@
 package io.mateu.workflow.domain;
 
+import io.mateu.uidl.annotations.EditableOnlyWhenCreating;
 import io.mateu.uidl.data.FieldDataType;
 import io.mateu.uidl.data.FieldStereotype;
 
@@ -7,6 +8,13 @@ import java.util.List;
 import java.util.Map;
 
 public record Field(
+        /**
+         * The name of the process variable the answer becomes, chosen by whoever writes the form. The
+         * annotation says so to the console: without it Mateu takes a new row's {@code id} for one the
+         * store assigns, and draws no input for it. An existing field shows it read-only; the visual
+         * editor renames it.
+         */
+        @EditableOnlyWhenCreating
         String id,
         String label,
         FieldDataType dataType,

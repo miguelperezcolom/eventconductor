@@ -1203,7 +1203,8 @@ def main():
         # Markdown for a CI job summary: one line per report in the folder.
         print("| cell | verdict | seed | started | faults | served by transport | failures |\n|---|---|---|---|---|---|---|")
         for name in sorted(os.listdir(a.path or REPORTS)):
-            if name.endswith(".json") and not name.endswith(".procs.json"):
+            # A cell's compose file is in the folder too (.compose-<cell>.json): it is not a report.
+            if name.endswith(".json") and not name.startswith(".") and not name.endswith(".procs.json"):
                 with open(os.path.join(a.path or REPORTS, name)) as f:
                     rep = json.load(f)
                 fl = "; ".join(f"{k} ({v['count']})" for k, v in rep.get("failures", {}).items()) or "-"
