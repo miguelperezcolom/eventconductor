@@ -196,6 +196,9 @@ public class MongoProcessRepository implements ProcessRepository {
         return mongo.count(Query.query(Criteria.where("status").is(status.name())), COLLECTION);
     }
 
+    private static final List<String> IN_FLIGHT = java.util.Arrays.stream(io.mateu.workflow.domain.aggregates.StepExecutionStatus.values())
+            .filter(io.mateu.workflow.domain.aggregates.StepExecutionStatus::keepsTheProcessInFlight).map(Enum::name).toList();
+
     /** The JPA query's semantics; see {@code ProcessEntityRepository#findStalled}. */
     @Override
     public List<String> findStalled(LocalDateTime idleBefore, int limit) {
@@ -205,13 +208,22 @@ public class MongoProcessRepository implements ProcessRepository {
         }
         record Candidate(String id, LocalDateTime lastMoved) {
         }
-        return mongo.find(Query.query(Criteria.where("status").is(ProcessStatus.RUNNING.name())), Document.class, COLLECTION)
-                .stream()
-                .map(d -> d.getString("_id"))
+        var running = Query.query(Criteria.where("status").is(ProcessStatus.RUNNING.name()));
+        running.fields().include("_id");
+        var ids = mongo.find(running, Document.class, COLLECTION).stream().map(d -> d.getString("_id")).toList();
+        var candidates = new java.util.ArrayList<String>();
+        // The healthy ones, nearly all, are ruled out by the index a batch at a time; only the rest are read.
+        for (int from = 0; from < ids.size(); from += 500) {
+            var batch = ids.subList(from, Math.min(ids.size(), from + 500));
+            var inFlight = new java.util.HashSet<>(mongo.findDistinct(Query.query(Criteria.where("processId").in(batch)
+                            .and("status").in(IN_FLIGHT)), "processId", MongoStepExecutionRepository.COLLECTION, String.class));
+            batch.stream().filter(id -> !inFlight.contains(id)).forEach(candidates::add);
+        }
+        return candidates.stream()
                 .map(id -> {
                     var executions = steps.findByProcessId(id);
                     if (executions.stream().anyMatch(se -> se.getStatus().keepsTheProcessInFlight())) {
-                        return null;
+                        return null; // it moved on since the batch was read
                     }
                     var lastMoved = executions.stream().map(StepExecution::getFinishedAt).filter(Objects::nonNull)
                             .max(Comparator.naturalOrder()).orElse(null);

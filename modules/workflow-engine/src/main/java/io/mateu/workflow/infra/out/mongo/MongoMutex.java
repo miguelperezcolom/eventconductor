@@ -77,6 +77,12 @@ public final class MongoMutex {
         }
     }
 
+    /** Prolongs this node's lease on {@code name}, for a hold that may outlast it; nothing if it is not held. */
+    void renew(String name) {
+        mongo.getCollection(collection).updateOne(new Document("_id", name).append("owner", owner),
+                new Document("$set", new Document("until", new Date(System.currentTimeMillis() + leaseMillis))));
+    }
+
     private boolean lease(String name, long deadline) {
         var documents = mongo.getCollection(collection);
         long backoff = 2;

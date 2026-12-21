@@ -93,4 +93,12 @@ public interface LockService {
      * the environment (the database going away) stays expired, for the next pass; the others go on.
      */
     void expireLeases(java.time.LocalDateTime now, java.util.function.Consumer<Grant> wake);
+
+    /**
+     * The new holder of {@code grant} has been woken. For a store with no transaction around the hand-over and
+     * the wake: it remembers a grant as unwoken until told, and {@link #expireLeases} wakes the ones a fault
+     * left so. Waking is idempotent, so one woken and not told of is only woken again.
+     */
+    default void woken(Grant grant) {
+    }
 }

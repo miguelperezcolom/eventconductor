@@ -294,4 +294,27 @@ class MongoProcessStoresTest {
         assertThat(processes.findStalled(T0.plusMinutes(1), 10)).containsExactly("p1");
         assertThat(processes.findChildIdsByParentStepExecutionIds(List.of("s1"))).isEmpty();
     }
+
+    /** The gauge counts what a worker owes, not what waits for a person, nor what a deadline will rescue. */
+    @Test
+    void aStalledStepIsOneAWorkerOwesAnAnswerForWithNoDeadline() {
+        steps.save(live("action", "ACTION").startedAt(T0).build());
+        steps.save(live("recent", "ACTION").startedAt(T0.plusHours(1)).build());
+        steps.save(live("human", "USER_TASK").startedAt(T0).build());
+        steps.save(live("timed", "ACTION").startedAt(T0).deadlineAt(T0.plusHours(1)).build());
+        steps.save(live("container", "ACTION").startedAt(T0).scopeJson("{}").build());
+        steps.save(live("done", "ACTION").startedAt(T0).status(StepExecutionStatus.COMPLETED).build());
+        assertThat(steps.countStalled(T0.plusMinutes(1))).isEqualTo(1);
+
+        // One stored by a version that did not mark them.
+        steps.save(live("old", "RULE").startedAt(T0).build());
+        mongo.updateFirst(Query.query(Criteria.where("_id").is("old")), new org.springframework.data.mongodb.core.query.Update()
+                .unset(MongoStepExecutionRepository.AWAITS_WORKER).unset("startedAt"), MongoStepExecutionRepository.COLLECTION);
+        assertThat(steps.countStalled(T0.plusMinutes(1))).isEqualTo(2);
+    }
+
+    private static StepExecution.StepExecutionBuilder live(String id, String type) {
+        return StepExecution.builder().id(id).processId("p1").stepId(id).order(1).status(StepExecutionStatus.PENDING)
+                .stepJson("{\"id\":\"" + id + "\",\"type\":\"" + type + "\"}");
+    }
 }

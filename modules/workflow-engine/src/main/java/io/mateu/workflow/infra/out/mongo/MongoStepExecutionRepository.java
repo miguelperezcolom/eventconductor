@@ -5,6 +5,7 @@ import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.services.VariableProtection;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.StepType;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Step executions in MongoDB ({@code ec_step_execution}), queried by the fields the memory store filters on
@@ -33,6 +35,12 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
     static final String COLLECTION = "ec_step_execution";
     private static final List<String> SEALED_BLOBS = List.of("agentRequest", "scopeJson", "outputJson", "itemLabel");
     private static final List<String> LIVE = List.of(StepExecutionStatus.PENDING.name(), StepExecutionStatus.RUNNING.name());
+
+    /** On a live step with no deadline: whether a worker owes it an answer, for {@link #countStalled}. */
+    static final String AWAITS_WORKER = "awaitsWorker";
+    /** The step types {@code StepExecutionDBRepository#countStalled} counts. */
+    private static final Set<String> AWAITING_A_WORKER = Set.of(StepType.ACTION.name(), StepType.RULE.name(),
+            StepType.HTTP_CALL.name(), StepType.LLM_CALL.name());
 
     final MongoTemplate mongo;
     final MongoIdentityMap<StepExecution> identities = new MongoIdentityMap<>();
@@ -76,6 +84,10 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         document.put("deadlineAt", MongoDocuments.bson(stepExecution.getDeadlineAt()));
         document.put("awaitingMessageName", stepExecution.getAwaitingMessageName());
         document.put("awaitingCorrelationKey", stepExecution.getAwaitingCorrelationKey());
+        if (hasNoDeadline(stepExecution)) {
+            document.put(AWAITS_WORKER, awaitsWorker(stepExecution));
+            document.put("startedAt", MongoDocuments.bson(stepExecution.getStartedAt()));
+        }
         var staged = outbox.stage(events, sensitive);
         identities.saving(stepExecution.id(), stepExecution, document);
         try {
@@ -162,6 +174,29 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         var statuses = new java.util.ArrayList<>(LIVE);
         statuses.add(StepExecutionStatus.AWAITING_RETRY.name());
         return find(Criteria.where("status").in(statuses).and("deadlineAt").lte(MongoDocuments.bson(now)));
+    }
+
+    /** The JPA query's semantics; see {@code StepExecutionEntityRepository#countStalled}. */
+    @Override
+    public long countStalled(LocalDateTime startedBefore) {
+        var counted = mongo.count(Query.query(Criteria.where("status").in(LIVE).and("deadlineAt").is(null)
+                .and(AWAITS_WORKER).is(true).and("startedAt").lt(MongoDocuments.bson(startedBefore))), COLLECTION);
+        // Written before the field existed: judged one by one, until they are saved again or finish.
+        var unmarked = find(Criteria.where("status").in(LIVE).and("deadlineAt").is(null).and(AWAITS_WORKER).exists(false))
+                .stream().filter(MongoStepExecutionRepository::awaitsWorker)
+                .filter(se -> se.getStartedAt() != null && se.getStartedAt().isBefore(startedBefore)).count();
+        return counted + unmarked;
+    }
+
+    private static boolean hasNoDeadline(StepExecution se) {
+        return se.getDeadlineAt() == null && se.getStatus() != null && LIVE.contains(se.getStatus().name());
+    }
+
+    /** A forEach container owes nothing itself: its iterations, which are counted, are the work. */
+    private static boolean awaitsWorker(StepExecution se) {
+        var type = se.stepTypeName();
+        return (type == null || AWAITING_A_WORKER.contains(type))
+                && !(se.getParentExecutionId() == null && se.getScopeJson() != null);
     }
 
     @Override

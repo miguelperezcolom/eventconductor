@@ -1,15 +1,18 @@
 package io.mateu.workflow.infra.out.mongo;
 
 import io.mateu.workflow.application.out.LockService;
+import io.mateu.workflow.application.services.EventFailures;
 import io.mateu.workflow.time.EngineClock;
 import jakarta.annotation.PostConstruct;
 import org.bson.Document;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -26,10 +29,13 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
+@Slf4j
 public class MongoLockService implements LockService {
 
     static final String HOLDERS = "ec_lock_holder";
     static final String WAITERS = "ec_lock_waiter";
+    /** On a holder that was handed the lock and, for all this store knows, does not know it yet. */
+    static final String UNWOKEN = "unwoken";
     private static final char SEP = '\u0000';
 
     final MongoTemplate mongo;
@@ -61,9 +67,13 @@ public class MongoLockService implements LockService {
     }
 
     private void hold(String id, String lockName, String lockKey, String processId, String stepExecutionId) {
-        mongo.save(new Document("_id", id).append("lockName", lockName).append("lockKey", lockKey)
+        mongo.save(holderDocument(id, lockName, lockKey, processId, stepExecutionId), HOLDERS);
+    }
+
+    private Document holderDocument(String id, String lockName, String lockKey, String processId, String stepExecutionId) {
+        return new Document("_id", id).append("lockName", lockName).append("lockKey", lockKey)
                 .append("processId", processId).append("stepExecutionId", stepExecutionId)
-                .append("leaseDeadline", MongoDocuments.bson(newLease())), HOLDERS);
+                .append("leaseDeadline", MongoDocuments.bson(newLease()));
     }
 
     @Override
@@ -110,7 +120,7 @@ public class MongoLockService implements LockService {
             if (current == null || !processId.equals(current.getString("processId"))) {
                 return Optional.<Grant>empty();
             }
-            return reassignOrFree(id, lockName, lockKey);
+            return reassignOrFree(current);
         });
     }
 
@@ -128,7 +138,7 @@ public class MongoLockService implements LockService {
             mutex.with(id, () -> {
                 var current = holder(id);
                 if (current != null && processId.equals(current.getString("processId"))) {
-                    reassignOrFree(id, current.getString("lockName"), current.getString("lockKey")).ifPresent(grants::add);
+                    reassignOrFree(current).ifPresent(grants::add);
                 }
                 return null;
             });
@@ -137,32 +147,78 @@ public class MongoLockService implements LockService {
         return grants;
     }
 
+    /**
+     * Passes on every expired lock, then wakes every holder that was handed one and not woken yet: by this pass,
+     * or by a release or an earlier pass whose wake a fault prevented. There is no transaction to put the hand-over
+     * and the wake in, so the hand-over leaves {@link #UNWOKEN} on the lock, in the same write, until the wake is
+     * done. An unwoken holder's lease does not expire: it never got to run.
+     */
     @Override
     public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
-        var grants = new ArrayList<Grant>();
-        for (var held : mongo.find(Query.query(Criteria.where("leaseDeadline").lt(MongoDocuments.bson(now))), Document.class, HOLDERS)) {
+        var expired = Criteria.where("leaseDeadline").lt(MongoDocuments.bson(now)).and(UNWOKEN).ne(true);
+        for (var held : mongo.find(Query.query(expired), Document.class, HOLDERS)) {
             var id = held.getString("_id");
             mutex.with(id, () -> {
                 var current = holder(id);
                 var deadline = current == null ? null : MongoDocuments.localDateTime(current.getDate("leaseDeadline"));
-                if (deadline != null && deadline.isBefore(now)) {
-                    reassignOrFree(id, current.getString("lockName"), current.getString("lockKey")).ifPresent(grants::add);
+                if (deadline != null && deadline.isBefore(now) && !current.getBoolean(UNWOKEN, false)) {
+                    log.warn("The lease on lock '{}' on '{}' expired; process {} loses it", current.getString("lockName"),
+                            current.getString("lockKey"), current.getString("processId"));
+                    reassignOrFree(current);
                 }
                 return null;
             });
         }
-        grants.forEach(wake);
+        // Outside the lock's mutex: a wake takes the process's own lock, and whoever has that may want this one.
+        for (var held : mongo.find(Query.query(Criteria.where(UNWOKEN).is(true)), Document.class, HOLDERS)) {
+            var grant = grantOf(held);
+            try {
+                wake.accept(grant);
+            } catch (RuntimeException e) {
+                if (EventFailures.isRetryable(e)) {
+                    log.warn("Process {} holds lock '{}' on '{}' but could not be woken; the next pass tries again",
+                            grant.processId(), grant.lockName(), grant.lockKey(), e);
+                    continue;
+                }
+                // It can never be woken (its step is gone): its lease passes the lock on when it expires.
+                log.error("Process {} holds lock '{}' on '{}' and cannot be woken", grant.processId(),
+                        grant.lockName(), grant.lockKey(), e);
+            }
+            woken(grant);
+        }
     }
 
-    /** Hands the lock to the earliest waiter (a {@link Grant}) or frees it if none wait; under the lock's mutex. */
-    private Optional<Grant> reassignOrFree(String id, String lockName, String lockKey) {
-        var next = mongo.findAndRemove(Query.query(Criteria.where("lockId").is(id)).with(Sort.by("enqueuedAt", "seq")),
+    @Override
+    public void woken(Grant grant) {
+        mongo.updateFirst(Query.query(Criteria.where("_id").is(id(grant.lockName(), grant.lockKey()))
+                        .and("processId").is(grant.processId()).and("stepExecutionId").is(grant.stepExecutionId())
+                        .and(UNWOKEN).is(true)),
+                new Update().unset(UNWOKEN).set("leaseDeadline", MongoDocuments.bson(newLease())), HOLDERS);
+    }
+
+    private static Grant grantOf(Document holder) {
+        return new Grant(holder.getString("lockName"), holder.getString("lockKey"), holder.getString("processId"),
+                holder.getString("stepExecutionId"));
+    }
+
+    /**
+     * Hands the lock to the earliest waiter (a {@link Grant}) or frees it if none wait; under the lock's mutex. The
+     * waiter leaves the queue only once it holds the lock: a fault in between leaves it in both, never in neither,
+     * and what it left in the queue goes when it gives the lock up.
+     */
+    private Optional<Grant> reassignOrFree(Document current) {
+        var id = current.getString("_id");
+        mongo.remove(Query.query(Criteria.where("lockId").is(id).and("processId").is(current.getString("processId"))), WAITERS);
+        var next = mongo.findOne(Query.query(Criteria.where("lockId").is(id)).with(Sort.by("enqueuedAt", "seq")),
                 Document.class, WAITERS);
-        if (next != null) {
-            hold(id, lockName, lockKey, next.getString("processId"), next.getString("stepExecutionId"));
-            return Optional.of(new Grant(lockName, lockKey, next.getString("processId"), next.getString("stepExecutionId")));
+        if (next == null) {
+            mongo.remove(MongoDocuments.byId(id), HOLDERS);
+            return Optional.empty();
         }
-        mongo.remove(MongoDocuments.byId(id), HOLDERS);
-        return Optional.empty();
+        var holder = holderDocument(id, current.getString("lockName"), current.getString("lockKey"),
+                next.getString("processId"), next.getString("stepExecutionId")).append(UNWOKEN, true);
+        mongo.save(holder, HOLDERS);
+        mongo.remove(MongoDocuments.byId(next.getString("_id")), WAITERS);
+        return Optional.of(grantOf(holder));
     }
 }

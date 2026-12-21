@@ -53,4 +53,14 @@ final class FakeLeaderLock implements DbLockDialect {
     public String claimPendingOutboxSql() {
         throw new UnsupportedOperationException();
     }
+
+    /** The same lock behind the port. */
+    @SuppressWarnings("unchecked")
+    SchedulerLock asSchedulerLock() {
+        org.springframework.beans.factory.ObjectProvider<JdbcTemplate> template = mock(org.springframework.beans.factory.ObjectProvider.class);
+        org.springframework.beans.factory.ObjectProvider<DbLockDialect> dialect = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(template.getIfAvailable()).thenReturn(jdbcTemplate);
+        when(dialect.getIfAvailable()).thenReturn(this);
+        return new io.mateu.workflow.infra.out.persistence.JdbcSchedulerLock(template, dialect);
+    }
 }
