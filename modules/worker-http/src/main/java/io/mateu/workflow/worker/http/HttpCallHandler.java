@@ -433,6 +433,15 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     + "'): list the hosts it may reach in workflow.http.auth." + auth.name()
                     + ".hosts (or restrict workflow.http.allowed-hosts), or call through a connection";
         }
+        // An inline token endpoint is an absolute URL its author chose, whatever the call itself goes through:
+        // with allowed-hosts empty (set, it is checked against them when the token is fetched) the client
+        // secret goes to the connection's own host or nowhere.
+        if (!allowedHostsSet && "oauth2-client-credentials".equals(profile.getType()) && referencesSecrets(profile)
+                && !sameHost(profile.getTokenUri(), connection)) {
+            return "an inline auth block's ${secret:…} credentials may not be sent to its token endpoint (host '"
+                    + hostOf(profile.getTokenUri()) + "') while workflow.http.allowed-hosts is empty: restrict it,"
+                    + " or use an auth profile (workflow.http.auth)";
+        }
         if (connection != null || allowedHostsSet || !(referencesSecrets(profile) || "on-behalf-of".equals(profile.getType()))) {
             return null;
         }
@@ -442,6 +451,21 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         }
         return "an inline auth block's ${secret:…} credentials may not be sent to an absolute URL (host '" + host
                 + "') while workflow.http.allowed-hosts is empty: restrict it, or call through a connection";
+    }
+
+    private static String hostOf(String url) {
+        try {
+            var host = url == null ? null : URI.create(url.trim()).getHost();
+            return host == null ? "" : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    /** Whether {@code url} is on the host the connection is bound to; never without a connection. */
+    private static boolean sameHost(String url, HttpWorkerProperties.Connection connection) {
+        var host = hostOf(url);
+        return connection != null && !host.isEmpty() && host.equals(hostOf(connection.getBaseUrl()));
     }
 
     private static boolean referencesSecrets(HttpWorkerProperties.AuthProfile profile) {
