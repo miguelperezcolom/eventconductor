@@ -151,6 +151,6 @@ public class EventTriggerMcpTools implements McpTools, McpSystemContext {
                 source == null || source.isBlank() ? CALLER : source, type, subject, null, key, "application/json", data,
                 Map.of());
         log.info("MCP domain event {} ({}) on '{}'", event.id(), type, destination);
-        return inboundEventService.receive(event);
+        return inboundEventService.receive(event, callerContext());
     }
 }

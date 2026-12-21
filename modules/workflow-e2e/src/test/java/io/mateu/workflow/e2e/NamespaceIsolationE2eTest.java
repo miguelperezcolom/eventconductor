@@ -291,6 +291,33 @@ class NamespaceIsolationE2eTest extends AbstractE2eTest {
         assertThat(triggers.received(50, null, null, BOB)).anyMatch(r -> "ns-billing".equals(r.workflowId()));
     }
 
+    /**
+     * An event from the broker is the engine's to act on. One a caller injects at a door (REST, MCP) is that
+     * caller's: it started the workflows of any namespace whose trigger matched, and its answer listed them.
+     */
+    @Test
+    void anEventInjectedByACallerReachesOnlyTheTriggersOfItsNamespaces() {
+        worker.on("ns-work", TestWorker.deferForever());
+        triggers.create(new EventTriggerService.TriggerDraft("ns-injected", "ns-billing", "e2e-injected",
+                "com.acme.injected", null, "inj-${id}", null), BOB);
+        long before = billingRuns();
+
+        var eves = inbound.receive(new InboundEvent("e2e-injected", "I1", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), EVE);
+        assertThat(billingRuns()).as("Eve's event starts nothing in billing").isEqualTo(before);
+        assertThat(eves.receipts()).as("and tells her nothing about it").isEmpty();
+
+        var nobodys = inbound.receive(new InboundEvent("e2e-injected", "I2", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), null);
+        assertThat(billingRuns()).as("nor does an unidentified caller's").isEqualTo(before);
+        assertThat(nobodys.receipts()).isEmpty();
+
+        var sams = inbound.receive(new InboundEvent("e2e-injected", "I3", "acme/src", "com.acme.injected", null, null,
+                null, "application/json", "{}", Map.of()), SAM);
+        assertThat(billingRuns()).isEqualTo(before + 1);
+        assertThat(sams.started()).isEqualTo(1);
+    }
+
     @Test
     void incidentsShowOnlyTheFailuresTheCallerMayRead() {
         worker.on("ns-work", TestWorker.failWith("card 4111-1111 of customer ACME declined"));
