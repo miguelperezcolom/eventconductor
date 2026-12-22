@@ -39,8 +39,8 @@ class JdbcCredentialRepositoryTest {
         assertThat(jdbc.queryForObject("SELECT ciphertext FROM workflow_credential WHERE name = 'stripe'", String.class))
                 .doesNotContain("sk_live_1");
         assertThat(service.access("stripe").value()).isEqualTo("Bearer sk_live_1");
-        service.rotate("stripe", Map.of("value", "Bearer sk_live_2"), "bo");
-        service.update("stripe", new CredentialService.CredentialChanges(null, List.of("api.stripe.com", "files.stripe.com"), null), "bo");
+        service.update("stripe", new CredentialService.CredentialChanges(null, List.of("api.stripe.com", "files.stripe.com"), null,
+                Map.of("value", "Bearer sk_live_2")), "bo");
         var read = service.get("stripe");
         assertThat(read.hosts()).containsExactly("api.stripe.com", "files.stripe.com");
         assertThat(read.settings()).containsEntry("header", "Authorization");

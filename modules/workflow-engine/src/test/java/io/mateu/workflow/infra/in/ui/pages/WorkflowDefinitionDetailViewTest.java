@@ -165,4 +165,34 @@ class WorkflowDefinitionDetailViewTest {
         // Summed over the whole window, the histogram reproduces this step's live count.
         assertThat(java.util.Arrays.stream(buckets).sum()).isEqualTo(3);
     }
+
+    /** The page was refused to who may not see the workflow, and its buttons asked nothing. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void theToolbarAsksForTheGrantsTheDefinitionRequires() {
+        var definition = new io.mateu.workflow.domain.aggregates.WorkflowDefinition("payroll", "Payroll", 1, null, false, 0,
+                false, null, 0, List.of()).withRequirements(List.of(), List.of("payroll-admin"));
+        var definitions = mock(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class);
+        when(definitions.findById("payroll")).thenReturn(java.util.Optional.of(definition));
+        var disable = mock(io.mateu.workflow.application.usecases.lifecycle.DisableWorkflowDefinitionUseCase.class);
+        var enable = mock(io.mateu.workflow.application.usecases.lifecycle.EnableWorkflowDefinitionUseCase.class);
+        var pause = mock(io.mateu.workflow.application.usecases.lifecycle.PauseWorkflowUseCase.class);
+        var resume = mock(io.mateu.workflow.application.usecases.lifecycle.ResumeWorkflowUseCase.class);
+        var view = new WorkflowDefinitionDetailView(definitions, null, disable, enable, pause, resume, null, null, null);
+        view.id = "payroll";
+        view.processAccess = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(view.processAccess.getIfAvailable()).thenReturn(
+                io.mateu.workflow.application.services.ProcessAccess.of(definitions, true));
+        var resolver = mock(io.mateu.workflow.security.CallerResolver.class);
+        when(resolver.current()).thenReturn(new io.mateu.workflow.security.AuthorizationContext("eve", List.of(), List.of()));
+        view.callers = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(view.callers.getIfAvailable()).thenReturn(resolver);
+
+        for (org.assertj.core.api.ThrowableAssert.ThrowingCallable button : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> view.disable(null), () -> view.enable(null), () -> view.pause(null), () -> view.resume(null))) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(button)
+                    .isInstanceOf(io.mateu.uidl.UserFacingException.class).hasMessageContaining("payroll-admin");
+        }
+        org.mockito.Mockito.verifyNoInteractions(disable, enable, pause, resume);
+    }
 }

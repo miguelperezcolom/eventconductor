@@ -65,7 +65,7 @@ public class FormsInProcessTaskRoute implements InProcessTaskRoute {
             createTaskUseCase.handle(new CreateTaskCommand(task.taskExecutionId(), task.processId(),
                     task.workflowDefinitionId(), task.stepId(), formId,
                     variables.stream().map(variable -> new Variable(variable.name(), variable.value())).toList(),
-                    task.namespace()));
+                    task.namespace(), task.attempt()));
             return true;
         }
         if (event instanceof HumanTaskEscalationRequested escalation) {

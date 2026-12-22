@@ -50,6 +50,7 @@ message Complete {
   string task_id = 1;            // Task.id
   optional int32 attempt = 2;    // Task.attempt, echoed
   string variables_json = 3;
+  string lease_token = 4;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
 // The task failed: "code: message" is logged on the process; retryable=false fails the step at once.
@@ -59,6 +60,7 @@ message Fail {
   string code = 3;
   string message = 4;
   bool retryable = 5;
+  string lease_token = 6;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
 // Extends the lease to now + extend_ms (0: the default lease). Answered with Ack{kind: "heartbeat",
@@ -81,6 +83,7 @@ message Log {
   optional int32 attempt = 2;
   Level level = 3;
   string message = 4;
+  string lease_token = 5;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
 // Something the task produced, by link (a document, a report).
@@ -89,6 +92,7 @@ message Resource {
   optional int32 attempt = 2;
   string name = 3;
   string url = 4;
+  string lease_token = 5;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
 // Variables the task updates before it ends; variables_json as in Complete.
@@ -96,6 +100,7 @@ message Variables {
   string task_id = 1;
   optional int32 attempt = 2;
   string variables_json = 3;
+  string lease_token = 4;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
 }
 
 // --- engine -> worker ----------------------------------------------------------------------------
@@ -120,7 +125,7 @@ message Task {
   string variables_json = 7;         // JSON object of the process variables, name -> string value
   optional int32 attempt = 8;        // echo it on Complete/Fail/Log/Resource/Variables
   int32 delivery = 9;                // above 1: a redelivery
-  string lease_token = 10;           // present it on Heartbeat
+  string lease_token = 10;           // echo it on Heartbeat, Complete, Fail, Log, Resource and Variables
   string deadline = 11;              // when the lease expires, ISO-8601 instant (UTC)
   string initiator_json = 12;        // who the process runs for (type, subject, roles, scopes, claims) as JSON; empty: none
   string assertion = 13;             // the engine's signature over the task (compact JWS, verifiable with /workflow/.well-known/jwks.json); empty: none
@@ -138,7 +143,7 @@ message Ack {
 // The message with request_id was refused. code, as the HTTP API's reason:
 //   NOT_FOUND      the task is gone (answered already, cancelled and dropped, never queued) - drop it
 //   STALE_ATTEMPT  the reply is for an attempt the engine has replaced - drop it
-//   LEASE_LOST     the lease expired and the task went to another worker - drop it
+//   LEASE_LOST     the lease expired and the task went to another worker, or was never yours - drop it
 //   CANCELLED      the engine cancelled the task - drop it
 //   INVALID        the message is malformed
 //   UNAVAILABLE    the engine could not take it right now - send it again

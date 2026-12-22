@@ -121,6 +121,11 @@ public final class JdbcOAuth2Repository implements OAuth2Repository {
     }
 
     @Override
+    public void discardAuthorizations(String app) {
+        jdbc.update("DELETE FROM workflow_oauth2_authorization WHERE app = ?", app);
+    }
+
+    @Override
     public void purgeAuthorizations(Instant now) {
         jdbc.update("DELETE FROM workflow_oauth2_authorization WHERE expires_at < ?", ts(now));
     }

@@ -60,7 +60,8 @@ public final class MongoOAuth2Repository implements OAuth2Repository {
 
     @Override
     public void insertAuthorization(PendingAuthorization authorization) {
-        mongo.save(MongoDocuments.of(authorization.stateHash(), authorization, "expiresAt", authorization.expiresAt()),
+        mongo.save(MongoDocuments.of(authorization.stateHash(), authorization, "expiresAt", authorization.expiresAt(),
+                        "app", authorization.app()),
                 AUTHORIZATIONS);
     }
 
@@ -68,6 +69,11 @@ public final class MongoOAuth2Repository implements OAuth2Repository {
     public Optional<PendingAuthorization> takeAuthorization(String stateHash) {
         return Optional.ofNullable(MongoDocuments.read(
                 mongo.findAndRemove(MongoDocuments.byId(stateHash), Document.class, AUTHORIZATIONS), PendingAuthorization.class));
+    }
+
+    @Override
+    public void discardAuthorizations(String app) {
+        mongo.remove(Query.query(Criteria.where("app").is(app)), AUTHORIZATIONS);
     }
 
     @Override

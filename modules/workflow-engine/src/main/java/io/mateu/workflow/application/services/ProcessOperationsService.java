@@ -340,7 +340,9 @@ public class ProcessOperationsService {
 
     private StartOutcome replay(Process existing, String definitionId, AuthorizationContext caller) {
         if (!definitionId.equals(existing.getWorkflowDefinitionId())) {
-            throw new BusinessKeyTakenException(existing.getBusinessKey(), existing.getWorkflowDefinitionId());
+            // Which workflow holds it is told to who may see that workflow.
+            throw new BusinessKeyTakenException(existing.getBusinessKey(),
+                    access().permits(existing.getWorkflowDefinitionId(), caller) ? existing.getWorkflowDefinitionId() : null);
         }
         if (existing.isTestRun()) authorizeRead(existing, caller);
         else authorize(existing.getWorkflowDefinitionId(), caller, "start workflow '" + definitionId + "'");
@@ -915,8 +917,8 @@ public class ProcessOperationsService {
     /** The business key already names a process of another definition. */
     public static class BusinessKeyTakenException extends RuntimeException {
         public BusinessKeyTakenException(String businessKey, String definitionId) {
-            super("Business key '" + businessKey + "' is already taken by a process of workflow '"
-                    + definitionId + "'.");
+            super("Business key '" + businessKey + "' is already taken by a process of "
+                    + (definitionId == null ? "another workflow." : "workflow '" + definitionId + "'."));
         }
     }
 

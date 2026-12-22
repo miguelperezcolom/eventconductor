@@ -41,7 +41,7 @@ public class ScrapeUseCase {
         log.info("Scraping site with code {}", command.siteId());
 
         WorkerReply.send(streamBridge, new TaskStatusChanged(
-                command.taskExecutionId(), TaskStatus.RUNNING, List.of(), command.processId()));
+                command.taskExecutionId(), TaskStatus.RUNNING, List.of(), command.processId(), false, command.attempt()));
 
         var site = siteRepository.findById(new SiteId(command.siteId())).orElseThrow(() -> new IllegalArgumentException("Site not found"));
         var pages = pageRepository.findBySiteId(new SiteId(command.siteId()));
@@ -82,7 +82,7 @@ public class ScrapeUseCase {
                 })));
 
         WorkerReply.send(streamBridge, new TaskStatusChanged(
-                command.taskExecutionId(), TaskStatus.COMPLETED, List.of(), command.processId()));
+                command.taskExecutionId(), TaskStatus.COMPLETED, List.of(), command.processId(), false, command.attempt()));
     }
 
     private void saveRoute(ScrapeCommand command, LanguageCode languageCode, CountryCode countryCode, Page page, String routeUrl, Site site, String path) {

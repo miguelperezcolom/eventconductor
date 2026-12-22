@@ -67,7 +67,8 @@ public class FormsEngineKafkaConsumerConfig {
                         variables.stream()
                                 .map(variable -> new Variable(variable.name(), variable.value()))
                                 .toList(),
-                        task.namespace()));
+                        task.namespace(),
+                        task.attempt()));
             }
             if (event instanceof io.mateu.workflow.dtos.humantasks.HumanTaskEscalationRequested escalation) {
                 escalateTaskUseCase.handle(escalation);

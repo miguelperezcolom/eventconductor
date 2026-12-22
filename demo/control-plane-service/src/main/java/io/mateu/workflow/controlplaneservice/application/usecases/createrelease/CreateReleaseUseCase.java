@@ -48,7 +48,7 @@ public class CreateReleaseUseCase {
                 List.of(
                         new Variable("releaseId", releaseId.id().toString())
                 ),
-                command.processId()));
+                command.processId(), false, command.attempt()));
     }
 
 }

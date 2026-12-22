@@ -21,7 +21,7 @@ import java.util.Map;
  *
  * <p>One form for every type: fill the fields your type uses (the help says which) and leave the rest empty.
  * Secrets go in and never come back — editing shows them empty, and a secret left empty keeps its value, so
- * typing one is rotating it. An {@code oauth2-authorization-code} credential is the result of a person consenting:
+ * typing one is rotating it; changing where it is sent (hosts, token URI) needs it typed again. An {@code oauth2-authorization-code} credential is the result of a person consenting:
  * creating one here leads to the provider's consent page, and it exists once the provider sends the browser back.
  */
 @FormLayout(columns = 2)
@@ -59,7 +59,7 @@ public class CredentialForm {
     @NotNull
     @Label("Hosts")
     @Help("Where it may be sent, comma separated: api.example.com, *.example.com. A step calling any other host"
-            + " fails instead of sending it.")
+            + " fails instead of sending it. Changing them on a saved credential needs its secret typed again.")
     String hosts;
 
     @Label("Username")
@@ -94,7 +94,7 @@ public class CredentialForm {
     String app;
 
     @Label("Token URI")
-    @Help("oauth2-client-credentials")
+    @Help("oauth2-client-credentials. Changing it on a saved credential needs the client id and secret typed again.")
     String tokenUri;
 
     @Label("Scope")
@@ -118,6 +118,7 @@ public class CredentialForm {
         form.description = credential.description();
         form.hosts = String.join(", ", credential.hosts());
         var settings = credential.settings() == null ? Map.<String, String>of() : credential.settings();
+        form.app = settings.get("app");
         form.header = settings.get("header");
         form.in = settings.get("in");
         form.tokenUri = settings.get("tokenUri");
@@ -142,7 +143,7 @@ public class CredentialForm {
     }
 
     CredentialService.CredentialChanges changes(CredentialType kind) {
-        return new CredentialService.CredentialChanges(description, hostList(), pick(kind.settings()));
+        return new CredentialService.CredentialChanges(description, hostList(), pick(kind.settings()), typedSecrets(kind));
     }
 
     /** The secrets typed in this form: empty when none was, which leaves the stored ones alone. */
@@ -160,6 +161,7 @@ public class CredentialForm {
         all.put("username", username);
         all.put("password", password);
         all.put("token", token);
+        all.put("app", app);
         all.put("header", header);
         all.put("in", in);
         all.put("value", value);

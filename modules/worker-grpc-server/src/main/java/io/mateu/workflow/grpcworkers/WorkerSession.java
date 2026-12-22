@@ -77,8 +77,8 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
     /** The tasks this stream holds leased and unanswered, by id. */
     private final Map<String, Held> held = new LinkedHashMap<>();
 
-    /** A task pushed to this stream: the attempt it was pushed with, and its lease expiry (the service's clock). */
-    private record Held(Integer attempt, LocalDateTime until) {
+    /** A task pushed to this stream: the attempt and lease token it was pushed with, and its lease expiry (the service's clock). */
+    private record Held(Integer attempt, String leaseToken, LocalDateTime until) {
     }
     private String workerId;
     private Set<String> topics;
@@ -116,14 +116,14 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
             case COMPLETE -> {
                 var m = message.getComplete();
                 answer(id, "complete", m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, true, () -> {
-                    service.complete(m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, variables(m.getVariablesJson()));
+                    service.complete(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null, variables(m.getVariablesJson()));
                     return null;
                 });
             }
             case FAIL -> {
                 var m = message.getFail();
                 answer(id, "fail", m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, true, () -> {
-                    service.fail(m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, m.getCode(), m.getMessage(),
+                    service.fail(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null, m.getCode(), m.getMessage(),
                             m.getRetryable());
                     return null;
                 });
@@ -137,21 +137,21 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                         case WARNING -> MessageType.Warning;
                         default -> MessageType.Info;
                     };
-                    service.log(m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, type, m.getMessage());
+                    service.log(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null, type, m.getMessage());
                     return null;
                 });
             }
             case RESOURCE -> {
                 var m = message.getResource();
                 answer(id, "resource", m.getTaskId(), null, false, () -> {
-                    service.resource(m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null, m.getName(), m.getUrl());
+                    service.resource(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null, m.getName(), m.getUrl());
                     return null;
                 });
             }
             case VARIABLES -> {
                 var m = message.getVariables();
                 answer(id, "variables", m.getTaskId(), null, false, () -> {
-                    service.variables(m.getTaskId(), m.hasAttempt() ? m.getAttempt() : null,
+                    service.variables(m.getTaskId(), leaseOf(m.getTaskId(), m.getLeaseToken()), m.hasAttempt() ? m.getAttempt() : null,
                             variables(m.getVariablesJson()));
                     return null;
                 });
@@ -216,7 +216,7 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                         .setRequestId(requestId)).build());
             } else {
                 synchronized (this) {
-                    held.computeIfPresent(taskId, (k, h) -> new Held(h.attempt(), result.leaseUntil()));
+                    held.computeIfPresent(taskId, (k, h) -> new Held(h.attempt(), h.leaseToken(), result.leaseUntil()));
                 }
                 send(EngineMessage.newBuilder().setAck(Ack.newBuilder().setTaskId(taskId).setKind("heartbeat")
                         .setRequestId(requestId).setDeadline(instant(result.leaseUntil()))).build());
@@ -275,6 +275,18 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                 && !java.util.Objects.equals(mine.attempt(), attempt);
     }
 
+    /**
+     * The lease a message comes from: the one it names, or — a worker older than 2.55 names none — the one of the
+     * task this very stream holds. Null when it names none and the stream does not hold the task.
+     */
+    private synchronized String leaseOf(String taskId, String named) {
+        if (named != null && !named.isBlank()) {
+            return named;
+        }
+        var mine = held.get(taskId);
+        return mine == null ? null : mine.leaseToken();
+    }
+
     private static boolean gone(HttpTaskException.Reason reason) {
         return switch (reason) {
             // REJECTED: the engine failed the task over a completion it will never accept — it is gone too.
@@ -325,7 +337,7 @@ final class WorkerSession implements StreamObserver<WorkerMessage> {
                 giveBack.addAll(tasks);
             } else {
                 for (var task : tasks) {
-                    held.put(task.id(), new Held(task.attempt(), task.leaseUntil()));
+                    held.put(task.id(), new Held(task.attempt(), task.leaseToken(), task.leaseUntil()));
                     if (!send(EngineMessage.newBuilder().setTask(toTask(task)).build())) {
                         held.remove(task.id());
                         giveBack.add(task);

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.55.0] - 2026-12-22
+
+A security and bug-fix release. Upgrading is recommended for everyone; it is strongly recommended if you use the HTTP worker API, stored credentials (`integration-credentials`), namespace isolation with IDE test runs, or flow authorization with the console. Security advisories: https://github.com/miguelperezcolom/eventconductor/security/advisories. Read the upgrade notes first.
+
+### Upgrade notes
+
+- **HTTP workers send the task's `leaseToken` with every reply.** Upgrade HTTP workers (`worker-remote`, the Python SDK, your own) before the engine, or set `workflow.workers.accept-unbound-replies=true` meanwhile. A worker of your own has to send `leaseToken` on every reply, and a task that takes longer than its lease has to heartbeat. A reply without it is `400`; one with another worker's lease is `409 LEASE_LOST`. A Kafka worker of your own has to echo the task's `attempt` in its `TaskStatusChanged` (`WorkerReply` does): a reply without it is no longer taken for a step that was dispatched again (the same property takes such replies meanwhile).
+- **Changing where a stored credential is sent needs its secret again.** A script that changes `hosts` or `settings.tokenUri` with `PATCH` has to send `secrets` too. An OAuth2 app's token endpoint cannot be changed while credentials are granted through it.
+- **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
+- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
+
+### Security
+
+- **A worker's reply is only taken from the worker that holds the task.** Over the HTTP worker API a task was answered by its id and attempt, which the processes API shows: any caller of the engine API could complete or fail a step as if it were its worker, past `workflow.security.operations.required-roles` and the reason that completing a step by hand requires, and a worker whose lease had expired could answer over the one that held the task now. Replies must now present the `leaseToken` the task was handed over with (`400` without it, `409 LEASE_LOST` with another one). Over Kafka, a reply that does not say its attempt is no longer taken for a step that was dispatched again, one that names another process than its step's is ignored, and the late injection of a `DYNAMIC` step's abandoned attempt injects nothing. A form task's answer now says which dispatch of the step it was opened for. Refused and ignored replies are logged.
+- **Namespace isolation: IDE test runs stay in the namespace their document declares, everywhere.** A test run executes under a private id that no repository holds, so the listings that judge each row by its definition took it for a global one: its incidents (with the error text), its steps in the console, MCP's in-flight list and counts, and correlated messages were open to callers of every namespace, while the process listing hid it from its own. Every surface now judges a run by its own document, and a run whose document is gone is shown only to who sees every namespace. The same goes for the child of an inline `PROCESS` body, which the listings now show to its workflow's namespace. Affects `workflow.security.namespaces.enabled=true` together with `workflow.test-runs.enabled=true`.
+- **Credentials: changing where a stored secret is sent needs the secret again.** Whoever could edit a credential could change its `hosts`, or an OAuth2 client's token endpoint, keep the stored secret, and receive it on a server of theirs. Such a change is now refused (`400`) unless the secrets are sent with it, over REST (`PATCH` now takes `secrets`, and `clientSecret` for an app) and in the console; any other change keeps the secret. The hosts of an `oauth2-authorization-code` credential change with another consent (`reauthorize` now takes `hosts`), and an OAuth2 app's token endpoint cannot change while credentials are granted to it (`409`). A client-credentials token cached by another node is no longer used after the credential changes. Affects deployments with a credential store (`workflow.credentials.master-key`).
+- **Console: Pause, Resume, Disable and Enable on a workflow's page ask for the grants the workflow requires**, as the MCP tools do. Affects `workflow.security.flow-authorization.enabled=true` and namespace isolation: someone who could open the page, and lacked the role the workflow requires, could stop it.
+- **Namespace isolation: starting a process with a business key held by a workflow you may not see no longer names that workflow.**
+- **Namespace isolation and flow authorization: the console's step list counts and searches only the steps you may read.** It left the others out of the page but counted them, so a search told how many steps a hidden process had.
+
 ### Fixed
 
 - **MongoDB (`workflow.persistence=mongo`): the background jobs that rescue stuck work now run there too.**
@@ -31,11 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Oracle: an event receipt with a long detail in a non-Latin script is stored**, cut to what the column takes. It was lost.
 - **In memory mode, two simultaneous saves with one business key can no longer both hold it.**
 
-### Upgrade notes
-
-- **A step group whose `onError` or `onTimeout` names the `START`, or a step every step of the group waits for, is refused.** That step has already run when the group fails, so the failure was swallowed and the process ended `COMPLETED`. Such a definition has to name another step.
-- **Step groups whose routes lead into each other** (group `a` routes to a step of group `b`, and `b`, directly or through other groups, to a step of `a`) **are refused.** The second failure reached a group that had already failed, whose steps were cancelled, so it went unhandled. Route one of them outside the cycle.
-
 ## [2.54.1] - 2026-12-21
 
 A bug-fix release. Upgrading is recommended if you run `workflow.mode=embedded` or use locks with `workflow.persistence=jpa`: two faults of the database at the wrong moment could leave a process waiting for ever.
@@ -53,6 +68,7 @@ A bug-fix release. Upgrading is recommended if you run `workflow.mode=embedded` 
 
 - **A retry could be lost when the database went away at the moment its backoff elapsed**, leaving its step CREATED and its process RUNNING forever. Affects `workflow.mode=embedded` with every database (PostgreSQL, MariaDB, Oracle, MongoDB); Kafka mode was not affected. The step's release and its dispatch are now stored together, so a fault leaves the retry due and the next scan dispatches it. A process already stuck this way is not repaired by the upgrade.
 - **A step or process waiting for a lock could wait forever when the lease expired and the database went away at that moment.** The lock was handed to the waiter and the waiter was woken separately, so a fault in between left it holding the lock without running; the other locks that had expired in the same pass were not passed on either. Both now happen in one transaction per lock, and a lock whose waiter could not be woken is tried again in the next pass. Affects `workflow.persistence=jpa`. A process already stuck this way is not repaired by the upgrade.
+- **Credentials console: an `oauth2-authorization-code` credential can be edited.** The form left its app out, so saving any change was refused.
 - **Forms console: a form can be created through "New" again.** The form for a new field had no Id input, and a field without an id is refused. The id of a field that already exists is now read-only there; the visual editor still changes it.
 - **Processes console: "Retry all matching" and "Cancel all matching" no longer ask for a selected row.** They act on every process the filter matches, so they only need a filter.
 

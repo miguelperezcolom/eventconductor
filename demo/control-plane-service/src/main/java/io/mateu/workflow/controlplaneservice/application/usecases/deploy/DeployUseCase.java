@@ -36,7 +36,7 @@ public class DeployUseCase {
                 command.taskExecutionId(),
                 TaskStatus.RUNNING,
                 List.of(new Variable("deploymentId", command.deploymentId())),
-                command.processId()));
+                command.processId(), false, command.attempt()));
 
         publisher.setReleaseAndPublishToGitHub(command.taskExecutionId(), command.deploymentId(), command.releaseId());
 
@@ -45,7 +45,7 @@ public class DeployUseCase {
                 command.taskExecutionId(),
                 TaskStatus.COMPLETED,
                 List.of(),
-                command.processId()));
+                command.processId(), false, command.attempt()));
 
     }
 

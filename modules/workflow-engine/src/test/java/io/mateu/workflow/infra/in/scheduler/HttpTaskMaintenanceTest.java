@@ -92,7 +92,7 @@ class HttpTaskMaintenanceTest {
         assertThat(queue.find("old-finished")).isEmpty();
         assertThat(queue.find("old-waiting")).isPresent();
         assertThat(service.heartbeat("old-running", held.leaseToken(), Duration.ofSeconds(60)).cancelled()).isFalse();
-        service.complete("old-running", 1, java.util.Map.of("paid", "true"));
+        service.complete("old-running", queue.find("old-running").orElseThrow().leaseToken(), 1, java.util.Map.of("paid", "true"));
         assertThat(queue.find("old-running")).isEmpty();
     }
 

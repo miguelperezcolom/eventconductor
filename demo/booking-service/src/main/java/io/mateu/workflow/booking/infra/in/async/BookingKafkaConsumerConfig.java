@@ -47,7 +47,7 @@ public class BookingKafkaConsumerConfig {
 
     private void changeStatus(TaskExecutionRequested task, BookingStatus status) {
         changeBookingStatusUseCase.handle(new ChangeBookingStatusCommand(
-                bookingId(task), status, task.taskExecutionId(), task.processId()));
+                bookingId(task), status, task.taskExecutionId(), task.processId(), task.attempt()));
     }
 
     private String bookingId(TaskExecutionRequested task) {

@@ -40,7 +40,7 @@ public class OAuth2RestController {
     public record AppView(OAuth2App app, List<String> credentials) {
     }
 
-    public record ReauthorizeRequest(List<String> scopes) {
+    public record ReauthorizeRequest(List<String> scopes, List<String> hosts) {
     }
 
     @GetMapping("/oauth2/apps")
@@ -80,7 +80,10 @@ public class OAuth2RestController {
     }
 
     @PatchMapping("/oauth2/apps/{name}")
-    @Operation(operationId = "updateOAuth2App", summary = "Change an OAuth2 app's endpoints, scopes, parameters or hosts")
+    @Operation(operationId = "updateOAuth2App", summary = "Change an OAuth2 app's endpoints, scopes, parameters or hosts",
+            description = "Null fields are left as they are, and so is the client secret - unless tokenUri changes: that sends"
+                    + " the secret somewhere else, and it is refused (400) without clientSecret, and (409) while credentials are"
+                    + " granted to the app.")
     public OAuth2App updateApp(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                @PathVariable("name") String name, @RequestBody OAuth2Service.AppChanges changes) {
         EngineApiAccess.verify(apiProperties, apiKey);
@@ -119,12 +122,13 @@ public class OAuth2RestController {
 
     @PostMapping("/credentials/{name}/reauthorize")
     @Operation(operationId = "reauthorizeCredential", summary = "Start a consent flow that renews an oauth2-authorization-code credential",
-            description = "After NEEDS_REAUTH, or to change its scopes. Returns authorizationUrl, as for a new one.")
+            description = "After NEEDS_REAUTH, or to change its scopes or its hosts. Returns authorizationUrl, as for a new one.")
     public OAuth2Service.AuthorizationStart reauthorize(
             @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @PathVariable("name") String name, @RequestBody(required = false) ReauthorizeRequest request) {
         EngineApiAccess.verify(apiProperties, apiKey);
-        return service.reauthorize(name, request == null ? null : request.scopes(), actor(), callbackUrl());
+        return service.reauthorize(name, request == null ? null : request.scopes(),
+                request == null ? null : request.hosts(), actor(), callbackUrl());
     }
 
     private static String callbackUrl() {

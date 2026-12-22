@@ -55,8 +55,8 @@ class MongoCredentialStoresTest {
         var raw = mongo.findById("stripe", Document.class, MongoCredentialRepository.CREDENTIALS);
         assertThat(raw.toJson()).doesNotContain("sk_live_1");
         assertThat(service.access("stripe").value()).isEqualTo("Bearer sk_live_1");
-        service.rotate("stripe", Map.of("value", "Bearer sk_live_2"), "bo");
-        service.update("stripe", new CredentialService.CredentialChanges(null, List.of("api.stripe.com", "files.stripe.com"), null), "bo");
+        service.update("stripe", new CredentialService.CredentialChanges(null, List.of("api.stripe.com", "files.stripe.com"), null,
+                Map.of("value", "Bearer sk_live_2")), "bo");
         var read = service.get("stripe");
         assertThat(read.hosts()).containsExactly("api.stripe.com", "files.stripe.com");
         assertThat(read.lastUsedAt()).isNotNull();
@@ -91,5 +91,18 @@ class MongoCredentialStoresTest {
         assertThat(repository.takeAuthorization("h1")).isEmpty();
         repository.purgeAuthorizations(now.plusSeconds(120));
         assertThat(repository.takeAuthorization("h2")).isEmpty();
+    }
+
+    @Test
+    void theConsentsOfOneAppAreDiscarded() {
+        var repository = new MongoOAuth2Repository(freshDatabase());
+        var now = Instant.parse("2026-12-17T10:00:00Z");
+        for (var app : List.of("app", "other")) {
+            repository.insertAuthorization(new OAuth2Repository.PendingAuthorization("h-" + app, "c", app, "create", null,
+                    List.of("a.com"), "s", "https://x/cb", null, "ana", now, now.plusSeconds(600)));
+        }
+        repository.discardAuthorizations("app");
+        assertThat(repository.takeAuthorization("h-app")).isEmpty();
+        assertThat(repository.takeAuthorization("h-other")).isPresent();
     }
 }

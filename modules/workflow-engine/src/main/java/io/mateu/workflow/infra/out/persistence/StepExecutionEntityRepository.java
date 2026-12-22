@@ -69,10 +69,13 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             where (:onlyErrors = false or s.status in ('ERROR', 'TIMEOUT'))
               and (:pattern is null
                    or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern escape '!')
+              and (:anyDefinition = true or s.workflowDefinitionId in :definitionIds)
             order by s.startedAt desc nulls last
             """)
     List<StepExecutionSummaryView> searchSummaries(@Param("onlyErrors") boolean onlyErrors,
                                                    @Param("pattern") String pattern,
+                                                   @Param("anyDefinition") boolean anyDefinition,
+                                                   @Param("definitionIds") java.util.Collection<String> definitionIds,
                                                    Pageable pageable);
 
     /** How many step executions the same filter matches — see {@code ProcessEntityRepository}. */
@@ -82,8 +85,11 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
             where (:onlyErrors = false or s.status in ('ERROR', 'TIMEOUT'))
               and (:pattern is null
                    or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern escape '!')
+              and (:anyDefinition = true or s.workflowDefinitionId in :definitionIds)
             """)
-    long countSummaries(@Param("onlyErrors") boolean onlyErrors, @Param("pattern") String pattern);
+    long countSummaries(@Param("onlyErrors") boolean onlyErrors, @Param("pattern") String pattern,
+                        @Param("anyDefinition") boolean anyDefinition,
+                        @Param("definitionIds") java.util.Collection<String> definitionIds);
 
     /**
      * Every step execution whose process was created inside the window, as the columns analytics

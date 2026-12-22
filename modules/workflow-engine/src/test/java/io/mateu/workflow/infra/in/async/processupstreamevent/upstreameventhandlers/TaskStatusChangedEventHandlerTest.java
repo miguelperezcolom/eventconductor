@@ -29,7 +29,7 @@ class TaskStatusChangedEventHandlerTest {
     void delegatesToUpdateStepExecutionUseCase() {
         var event = new TaskStatusChanged("se-1", TaskStatus.COMPLETED, List.of(new Variable("k", "v")));
         handler.handle(event);
-        verify(updateStepExecutionUseCase).handle(any());
+        verify(updateStepExecutionUseCase).handleReply(any(), org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
@@ -38,7 +38,7 @@ class TaskStatusChangedEventHandlerTest {
 
         var command = org.mockito.ArgumentCaptor.forClass(
                 io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand.class);
-        verify(updateStepExecutionUseCase).handle(command.capture());
+        verify(updateStepExecutionUseCase).handleReply(command.capture(), org.mockito.ArgumentMatchers.eq("p-1"));
         org.assertj.core.api.Assertions.assertThat(command.getValue().workerId()).isEqualTo("py-1");
         org.assertj.core.api.Assertions.assertThat(command.getValue().attempt()).isEqualTo(2);
         org.assertj.core.api.Assertions.assertThat(command.getValue().log()).isEqualTo("Running on worker py-1");
@@ -52,7 +52,7 @@ class TaskStatusChangedEventHandlerTest {
 
         var command = org.mockito.ArgumentCaptor.forClass(
                 io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand.class);
-        verify(updateStepExecutionUseCase).handle(command.capture());
+        verify(updateStepExecutionUseCase).handleReply(command.capture(), org.mockito.ArgumentMatchers.eq("p-1"));
         org.assertj.core.api.Assertions.assertThat(command.getValue().workerId()).isNull();
         org.assertj.core.api.Assertions.assertThat(command.getValue().log()).isEmpty();
     }

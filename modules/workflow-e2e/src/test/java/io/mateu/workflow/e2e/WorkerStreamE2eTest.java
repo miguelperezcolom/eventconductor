@@ -168,7 +168,8 @@ class WorkerStreamE2eTest extends AbstractE2eTest {
     }
 
     private int complete(JsonNode task, Map<String, Object> variables) throws Exception {
-        var body = JSON.writeValueAsString(Map.of("attempt", task.path("attempt").asInt(), "variables", variables));
+        var body = JSON.writeValueAsString(Map.of("leaseToken", task.path("leaseToken").asText(),
+                "attempt", task.path("attempt").asInt(), "variables", variables));
         return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/workflow/api/workers/tasks/"
                                 + task.path("id").asText() + "/complete"))
                         .header("X-Api-Key", "remote-key").header("Content-Type", "application/json")

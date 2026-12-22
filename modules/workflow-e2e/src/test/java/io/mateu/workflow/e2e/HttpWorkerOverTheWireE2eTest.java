@@ -108,12 +108,12 @@ class HttpWorkerOverTheWireE2eTest {
         assertThat(JSON.readTree(beat.body()).path("cancelled").asBoolean()).isFalse();
 
         var stale = post("/tasks/" + task.path("id").asText() + "/complete", "wire-key",
-                "{\"attempt\": 99, \"variables\": {}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": 99, \"variables\": {}}");
         assertThat(stale.statusCode()).isEqualTo(409);
         assertThat(JSON.readTree(stale.body()).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
 
         var done = post("/tasks/" + task.path("id").asText() + "/complete", "wire-key",
-                "{\"attempt\": " + task.path("attempt").asInt() + ", \"variables\": {\"chargeId\": \"ch-9\", \"n\": 3}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + task.path("attempt").asInt() + ", \"variables\": {\"chargeId\": \"ch-9\", \"n\": 3}}");
         assertThat(done.statusCode()).isEqualTo(204);
         await().atMost(Duration.ofSeconds(10)).until(() -> status("wire-1") == ProcessStatus.COMPLETED);
     }
@@ -139,11 +139,11 @@ class HttpWorkerOverTheWireE2eTest {
 
         // A mid-task report over the limits is the worker's mistake, and the task goes on.
         var report = post(path + "/variables", "wire-key",
-                "{\"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
         assertThat(report.statusCode()).isEqualTo(400);
 
         var refused = post(path + "/complete", "wire-key",
-                "{\"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
 
         assertThat(refused.statusCode()).isEqualTo(422);
         assertThat(refused.headers().firstValue("Retry-After")).isEmpty();
@@ -151,7 +151,7 @@ class HttpWorkerOverTheWireE2eTest {
         assertThat(problem.path("reason").asText()).isEqualTo("REJECTED");
         assertThat(problem.path("detail").asText()).contains("variable 'blob'").contains("failed the task");
         await().atMost(Duration.ofSeconds(10)).until(() -> status("wire-oversized") == ProcessStatus.ERROR);
-        assertThat(post(path + "/complete", "wire-key", "{\"attempt\": " + attempt + ", \"variables\": {}}").statusCode())
+        assertThat(post(path + "/complete", "wire-key", "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {}}").statusCode())
                 .as("the task is gone: nothing to redeliver").isEqualTo(404);
     }
 
@@ -162,7 +162,7 @@ class HttpWorkerOverTheWireE2eTest {
         var task = activate();
 
         var failed = post("/tasks/" + task.path("id").asText() + "/fail", "wire-key",
-                "{\"attempt\": " + task.path("attempt").asInt() + ", \"code\": \"BOOM\", \"message\": \""
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + task.path("attempt").asInt() + ", \"code\": \"BOOM\", \"message\": \""
                         + "x".repeat(1_100_000) + "\", \"retryable\": false}");
 
         assertThat(failed.statusCode()).isEqualTo(204);

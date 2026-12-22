@@ -90,7 +90,34 @@ class WorkerApiControllerMvcTest {
                 List.of(new Variable("amount", "42")), attempt), "payments");
     }
 
+    /** A reply that names no lease is sent with the task's current one, as its holder does. */
     private MvcResult call(String path, String key, String body) throws Exception {
+        if (path.startsWith("/tasks/") && body.startsWith("{\"attempt\"") && !body.contains("leaseToken")) {
+            var token = queue.find(path.split("/")[2]).map(io.mateu.workflow.application.httpworkers.HttpTask::leaseToken).orElse("none");
+            body = "{\"leaseToken\": \"" + token + "\", " + body.substring(1);
+        }
+        return send(path, key, body);
+    }
+
+    @Test
+    void aReplyHasToPresentTheLeaseItsTaskWasHandedOverWith() throws Exception {
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+
+        for (var endpoint : new String[]{"complete", "fail", "inject", "log", "resources", "variables"}) {
+            var rest = "\"attempt\": 1, \"steps\": [], \"message\": \"m\", \"name\": \"n\", \"url\": \"https://e.com\","
+                    + " \"variables\": {\"a\": 1}}";
+            var without = send("/tasks/se-1/" + endpoint, WORKER_KEY, "{" + rest);
+            assertThat(without.getResponse().getStatus()).as(endpoint).isEqualTo(400);
+            assertThat(without.getResponse().getContentAsString()).contains("leaseToken is required");
+            var foreign = send("/tasks/se-1/" + endpoint, WORKER_KEY, "{\"leaseToken\": \"guessed\", " + rest);
+            assertThat(foreign.getResponse().getStatus()).as(endpoint).isEqualTo(409);
+            assertThat(json(foreign).path("reason").asText()).isEqualTo("LEASE_LOST");
+        }
+        assertThat(published).isEmpty();
+    }
+
+    private MvcResult send(String path, String key, String body) throws Exception {
         var request = post("/workflow/api/workers" + path).contentType("application/json").content(body);
         if (key != null) {
             request = request.header("X-Api-Key", key);

@@ -2214,8 +2214,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2263,8 +2263,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2358,8 +2358,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2410,8 +2410,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2491,8 +2491,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2543,8 +2543,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2875,6 +2875,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         variables:
           type: object
           additionalProperties: {}
@@ -3006,6 +3008,8 @@ components:
           type: integer
           format: int32
         code:
+          type: string
+        leaseToken:
           type: string
         message:
           type: string
@@ -3255,6 +3259,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         steps: {}
     InvocationResponse:
       type: object
@@ -3299,6 +3305,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         level:
           type: string
         message:
@@ -3636,6 +3644,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         name:
           type: string
         url:
@@ -4118,6 +4128,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         variables:
           type: object
           additionalProperties: {}

@@ -98,11 +98,12 @@ TASK=$(curl -s -X POST $ENGINE/activate -H "X-Api-Key: $KEY" -H 'Content-Type: a
   -d '{"workerId":"sh-1","topics":["payments"],"maxTasks":1,"leaseMs":60000,"waitMs":20000}' | jq '.tasks[0]')
 
 ID=$(echo "$TASK" | jq -r .id); ATTEMPT=$(echo "$TASK" | jq .attempt)
+LEASE=$(echo "$TASK" | jq -r .leaseToken)
 
 # ... do the work ...
 
 curl -s -X POST $ENGINE/tasks/$ID/complete -H "X-Api-Key: $KEY" -H 'Content-Type: application/json' \
-  -d "{\"attempt\": $ATTEMPT, \"variables\": {\"chargeId\": \"ch-1\"}}"
+  -d "{\"leaseToken\": \"$LEASE\", \"attempt\": $ATTEMPT, \"variables\": {\"chargeId\": \"ch-1\"}}"
 ```
 
 The full contract — every field, status and reason code — is in the
@@ -160,7 +161,15 @@ retries. The engine protects itself:
 - every reply carries the `attempt` it was handed. When a step runs again (a retry after a failure
   or a timeout, a restarted process) it gets a new attempt, and a reply for the old one is refused
   with `409 STALE_ATTEMPT` — it never reaches the process;
-- within one attempt, the first reply wins; a second finds the task gone (`404`).
+- every reply carries the `leaseToken` it was handed (required since 2.55). Within one attempt only the worker that
+  holds the lease can answer: one whose lease expired and whose task another worker has taken gets
+  `409 LEASE_LOST`, so **a task that takes longer than its lease has to heartbeat**, or ask for a longer `leaseMs`;
+- the same reply sent twice is taken once; the second finds the task gone (`404`).
+
+**Upgrading to 2.55.** `worker-remote`, the gRPC worker and the Python SDK send the `leaseToken` since 2.55. An
+older one, or a worker of your own that does not send it on `complete` and `fail`, gets `400 INVALID`: upgrade the
+workers first (a 2.55 worker works with an older engine), or set `workflow.workers.accept-unbound-replies=true` on
+the engine until they are. gRPC workers of any version keep working: their stream says which tasks they hold.
 
 **Cancellation.** When the engine gives up on a task — the step timed out, the process was
 cancelled, a saga rolled back, an operator [completed the step by hand or retried from an earlier

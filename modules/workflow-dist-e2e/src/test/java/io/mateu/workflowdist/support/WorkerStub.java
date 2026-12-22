@@ -69,7 +69,9 @@ public final class WorkerStub {
     public static void complete(TaskExecutionRequested request, Variable... extraVariables) {
         var variables = new java.util.ArrayList<>(request.variables());
         variables.addAll(List.of(extraVariables));
-        sendStatus(request.taskExecutionId(), TaskStatus.COMPLETED, variables, request.processId());
+        // Echoing the attempt, as WorkerReply does: a reply that does not say it is not taken for a retried step.
+        streamBridge.send("upstream", new TaskStatusChanged(request.taskExecutionId(), TaskStatus.COMPLETED, variables,
+                request.processId(), false, request.attempt(), null, false, null, null));
     }
 
     /** Sends a raw status report on the upstream topic, exactly like a real worker. */

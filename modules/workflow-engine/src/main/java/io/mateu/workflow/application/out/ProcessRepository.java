@@ -111,6 +111,15 @@ public interface ProcessRepository extends CrudStore<Process> {
         return replied;
     }
 
+    /** The workflow definition ids of the test runs' processes, newest process first, at most {@code limit}. */
+    default List<String> findTestRunDefinitionIds(int limit) {
+        return findAll().stream().filter(Process::isTestRun)
+                .sorted(java.util.Comparator.comparing(Process::getCreated,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .limit(Math.max(0, limit))
+                .map(Process::getWorkflowDefinitionId).toList();
+    }
+
     default long countByStatus(ProcessStatus status) {
         return findAll().stream().filter(process -> status.equals(process.getStatus())).count();
     }

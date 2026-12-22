@@ -41,7 +41,7 @@ Answer `200`, possibly with no tasks when the wait ran out:
     "variables": { "amount": "42", "currency": "EUR" },
     "attempt": 1,                      // echo it on every reply
     "delivery": 1,                     // how many times it was handed out; > 1 = redelivered
-    "leaseToken": "c0d3…",             // present it on heartbeats
+    "leaseToken": "c0d3…",             // echo it on every reply and heartbeat
     "deadline": "2026-10-18T10:01:00Z", // when the lease expires
     "initiator": {                     // who the process runs for; absent when it has none
       "type": "user", "subject": "ana", "roles": ["agent"], "scopes": [], "claims": {"tenant": "acme"}
@@ -92,8 +92,14 @@ after `sse.max-duration`; reconnect. See [Workers over HTTP → Task streams](/g
 ## `POST /tasks/{id}/complete`
 
 ```json
-{ "attempt": 1, "variables": { "chargeId": "ch-1", "total": 42.5, "lines": [ { "sku": "A" } ] } }
+{ "leaseToken": "c0d3…", "attempt": 1, "variables": { "chargeId": "ch-1", "total": 42.5, "lines": [ { "sku": "A" } ] } }
 ```
+
+Every reply — this one and the ones below — says which hold of the task it comes from: the `leaseToken` and the
+`attempt` of the activation. **Since 2.55 the `leaseToken` is required** (`400` without it), and one that is not the
+task's current one is refused with `409 LEASE_LOST`: the lease expired and another worker has the task, or the
+caller never had it. A task's `id` and `attempt` are shown by the processes API, so they prove nothing; the token is
+only given to the worker that leased the task. A lease that expired and that nobody has taken since is still yours.
 
 Output variables may be any JSON: strings are kept as they are, anything else is stored as its JSON
 text (what a Java worker's output becomes). `204`.
@@ -107,7 +113,7 @@ from the queue and answers `422 REJECTED`. Do not send it again; there is nothin
 ## `POST /tasks/{id}/fail`
 
 ```json
-{ "attempt": 1, "code": "CARD_DECLINED", "message": "insufficient funds", "retryable": true }
+{ "leaseToken": "c0d3…", "attempt": 1, "code": "CARD_DECLINED", "message": "insufficient funds", "retryable": true }
 ```
 
 The reason `CARD_DECLINED: insufficient funds` is logged on the process. `retryable` (default
@@ -162,7 +168,7 @@ third of the lease or so; a lease that expires hands the task to another worker.
 For DYNAMIC steps: add steps to the process, then `complete` the task.
 
 ```json
-{ "attempt": 1, "steps": [ { "id": "ship-a", "type": "ACTION", "topic": "shipping", "preconditionStepId": "plan" } ] }
+{ "leaseToken": "c0d3…", "attempt": 1, "steps": [ { "id": "ship-a", "type": "ACTION", "topic": "shipping", "preconditionStepId": "plan" } ] }
 ```
 
 The batch is validated engine-side; a rejected batch fails the DYNAMIC step with the reason. See
@@ -171,15 +177,15 @@ The batch is validated engine-side; a rejected batch fails the DYNAMIC step with
 ## Reporting while the task runs (2.50)
 
 While it holds a task, a worker can tell the engine more than "done" or "failed". Each call echoes the
-`attempt`, is checked like `complete` (an unknown task `404`, a replaced attempt `409 STALE_ATTEMPT`, a
-cancelled task `409 CANCELLED`, the engine unavailable `503`), answers `204`, and leaves the task the
+`leaseToken` and the `attempt`, is checked like `complete` (an unknown task `404`, a replaced attempt
+`409 STALE_ATTEMPT`, a lease that is not yours `409 LEASE_LOST`, a cancelled task `409 CANCELLED`, the engine unavailable `503`), answers `204`, and leaves the task the
 worker's to complete or fail afterwards. They are visibility, not the outcome: a worker that cannot
 send one should log it and carry on.
 
 ### `POST /tasks/{id}/log`
 
 ```json
-{ "attempt": 1, "level": "Warning", "message": "the gateway answered in 9 s" }
+{ "leaseToken": "c0d3…", "attempt": 1, "level": "Warning", "message": "the gateway answered in 9 s" }
 ```
 
 A line in the step's log, beside the engine's own: the process's *Messages* tab (`Info`, `Warning`) or
@@ -190,7 +196,7 @@ Lines longer than 8 192 characters are cut; a sensitive variable's value is mask
 ### `POST /tasks/{id}/resources`
 
 ```json
-{ "attempt": 1, "name": "Receipt", "url": "https://pay.example.com/receipts/ch-1" }
+{ "leaseToken": "c0d3…", "attempt": 1, "name": "Receipt", "url": "https://pay.example.com/receipts/ch-1" }
 ```
 
 A named link on the process — its *Resources* tab and `GET /workflow/api/processes/{id}/resources` — for
@@ -200,7 +206,7 @@ a document the task produced, a ticket it opened, a dashboard. `url` must be an 
 ### `POST /tasks/{id}/variables`
 
 ```json
-{ "attempt": 1, "variables": { "progress": 50, "stage": "authorised" } }
+{ "leaseToken": "c0d3…", "attempt": 1, "variables": { "progress": 50, "stage": "authorised" } }
 ```
 
 Merged into the process now, while the step still runs (the *Variables* tab and the API show them),
@@ -227,7 +233,7 @@ Errors are RFC 9457 problem details with a `reason`:
 | `401` | — | Missing or wrong `X-Api-Key`. | Fix the credential. |
 | `404` | `NOT_FOUND` | No such task waiting for a reply: answered already (by another worker after a redelivery), cancelled and dropped, or never served over HTTP. | Drop the task. |
 | `409` | `STALE_ATTEMPT` | The step ran again; this reply is for an attempt the engine abandoned. | Drop the task. |
-| `409` | `LEASE_LOST` | Heartbeat: the lease expired and the task was given to another worker. | Stop; drop the task. |
+| `409` | `LEASE_LOST` | The `leaseToken` is not the task's current one: the lease expired and the task was given to another worker, or it was never yours. | Stop; drop the task. |
 | `409` | `CANCELLED` | The engine cancelled the task; the reply is not wanted. | Drop the task. |
 | `422` | `REJECTED` | `complete`: the output is over the engine's input limits. The engine failed the task with that reason and removed it. | Drop the task. |
 | `429` | `OVERLOADED` | Too many activations waiting on this node. `Retry-After: 1`. | Retry after a second. |
@@ -244,7 +250,9 @@ Errors are RFC 9457 problem details with a `reason`:
   new holder and is logged on the process.
 - **No lost replies.** A reply the engine cannot take right now answers `503` and the task stays queued.
   A reply it will never take is not answered `503`: see `422` and `400` above.
-- **No late replies.** A reply for an abandoned attempt never reaches the process.
+- **No late or foreign replies.** A reply for an abandoned attempt, or from anyone but the holder of the task's
+  lease, never reaches the process; the engine logs it. The same reply sent twice is taken once (the second gets a
+  `404`).
 - **No lost tasks.** A task stays queued until it is answered, cancelled, or its step no longer waits for
   it — never for its age alone: a step may wait as long as it takes for a worker, and a worker may hold a
   task, heartbeating, as long as it needs. A cancellation takes the dispatch it names (or an earlier one),

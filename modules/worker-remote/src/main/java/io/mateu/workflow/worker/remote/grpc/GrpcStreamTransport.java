@@ -227,6 +227,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome complete(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
         var complete = Complete.newBuilder().setTaskId(task.id()).setVariablesJson(json(toMap(variables)));
+        if (task.leaseToken() != null) {
+            complete.setLeaseToken(task.leaseToken());
+        }
         if (task.attempt() != null) {
             complete.setAttempt(task.attempt());
         }
@@ -240,6 +243,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
         var text = retryable || reason == null ? reason : reason.substring(FailureMarkers.NON_RETRYABLE.length());
         var fail = Fail.newBuilder().setTaskId(task.id()).setCode(text == null || text.isBlank() ? "ERROR" : text)
                 .setRetryable(retryable);
+        if (task.leaseToken() != null) {
+            fail.setLeaseToken(task.leaseToken());
+        }
         if (task.attempt() != null) {
             fail.setAttempt(task.attempt());
         }
@@ -279,6 +285,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
             default -> Log.Level.INFO;
         };
         var builder = Log.newBuilder().setTaskId(task.id()).setLevel(level).setMessage(message == null ? "" : message);
+        if (task.leaseToken() != null) {
+            builder.setLeaseToken(task.leaseToken());
+        }
         if (task.attempt() != null) {
             builder.setAttempt(task.attempt());
         }
@@ -289,6 +298,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     public ReplyOutcome resource(RemoteTask task, String name, String url) throws RemoteTransportException {
         var builder = Resource.newBuilder().setTaskId(task.id()).setName(name == null ? "" : name)
                 .setUrl(url == null ? "" : url);
+        if (task.leaseToken() != null) {
+            builder.setLeaseToken(task.leaseToken());
+        }
         if (task.attempt() != null) {
             builder.setAttempt(task.attempt());
         }
@@ -298,6 +310,9 @@ public final class GrpcStreamTransport implements RemoteTaskTransport {
     @Override
     public ReplyOutcome variables(RemoteTask task, List<Variable> variables) throws RemoteTransportException {
         var builder = Variables.newBuilder().setTaskId(task.id()).setVariablesJson(json(toMap(variables)));
+        if (task.leaseToken() != null) {
+            builder.setLeaseToken(task.leaseToken());
+        }
         if (task.attempt() != null) {
             builder.setAttempt(task.attempt());
         }

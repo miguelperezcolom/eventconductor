@@ -151,7 +151,7 @@ class Task:
         """Injects steps into the process (DYNAMIC steps only); return from the handler to complete."""
         if self._client is None:
             raise RuntimeError("This task is not bound to an engine client")
-        self._client.inject(self.id, self.attempt, steps)
+        self._client.inject(self.id, self.attempt, steps, lease_token=self.lease_token)
 
 
 @dataclass
@@ -338,20 +338,23 @@ class Worker:
             handler = self._handlers.get(task.topic)
             if handler is None:
                 self._reply(task, "fail", lambda: self.client.fail(
-                    task.id, task.attempt, "NO_HANDLER", f"No handler for topic {task.topic!r}", True))
+                    task.id, task.attempt, "NO_HANDLER", f"No handler for topic {task.topic!r}", True,
+                    lease_token=task.lease_token))
                 return
             try:
                 output = handler(task)
             except TaskError as failure:
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, failure.code, _cut(failure.message), failure.retryable))
+                        task.id, task.attempt, failure.code, _cut(failure.message), failure.retryable,
+                        lease_token=task.lease_token))
                 return
             except Exception as error:  # noqa: BLE001 - any handler error fails the task, retryably
                 log.exception("Handler for task %s (step %s) failed", task.id, task.step_id)
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, type(error).__name__, _cut(str(error) or repr(error)), True))
+                        task.id, task.attempt, type(error).__name__, _cut(str(error) or repr(error)), True,
+                        lease_token=task.lease_token))
                 return
             if task.cancelled:
                 log.info("Task %s was cancelled while it ran; not reporting it done", task.id)
@@ -364,9 +367,10 @@ class Worker:
                 log.error("Handler for task %s (step %s) returned an output that cannot be sent: %s", task.id,
                           task.step_id, error)
                 self._reply(task, "fail", lambda: self.client.fail(
-                    task.id, task.attempt, "INVALID_OUTPUT", _cut(str(error)), False))
+                    task.id, task.attempt, "INVALID_OUTPUT", _cut(str(error)), False, lease_token=task.lease_token))
                 return
-            self._reply(task, "complete", lambda: self.client.complete(task.id, task.attempt, variables))
+            self._reply(task, "complete", lambda: self.client.complete(
+                task.id, task.attempt, variables, lease_token=task.lease_token))
         finally:
             with self._lock:
                 self._in_flight.pop(task.id, None)
@@ -391,7 +395,7 @@ class Worker:
                         self._reply(task, "fail", lambda: self.client.fail(
                             task.id, task.attempt, "WORKER_REPLY_REJECTED",
                             "the task ran, but the engine refused its completion and would refuse it again: "
-                            + _cut(error.detail, 2_000), False))
+                            + _cut(error.detail, 2_000), False, lease_token=task.lease_token))
                     return False
                 failure: Exception = error
             except TypeError as error:

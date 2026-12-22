@@ -74,6 +74,21 @@ class CompleteTaskUseCaseTest {
         when(streamBridge.send(eq("upstream"), any())).thenReturn(true);
     }
 
+    /** The step may have been dispatched again since: the engine has to be able to tell which it answers. */
+    @Test
+    void theAnswerSaysWhichDispatchOfTheStepTheTaskWasOpenedFor() {
+        when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1").withAttempt(3)));
+        formDeclares("name");
+        brokerAccepts();
+
+        useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
+
+        var sent = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(streamBridge, atLeastOnce()).send(eq("upstream"), sent.capture());
+        assertThat(sent.getAllValues()).filteredOn(TaskStatusChanged.class::isInstance).singleElement()
+                .isInstanceOfSatisfying(TaskStatusChanged.class, reply -> assertThat(reply.attempt()).isEqualTo(3));
+    }
+
     @Test
     void completesTheTaskWithTheSubmittedValues() {
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));

@@ -154,4 +154,92 @@ class CredentialServiceTest {
         assertThat(service.get("graph").status()).isEqualTo(CredentialStatus.ACTIVE);
         assertThat(service.access("graph").token()).startsWith("at-");
     }
+
+    /**
+     * Whoever may edit a credential could point it at a server of theirs — new hosts, a new token endpoint — keep
+     * the stored secret, and read there what the API never shows.
+     */
+    @Test
+    void changingWhereTheSecretGoesNeedsTheSecretAgain() {
+        service.create(new CredentialService.NewCredential("stripe", "api-key", "live", List.of("api.stripe.com", "files.stripe.com"),
+                Map.of("header", "Authorization"), Map.of("value", "sk_live")), "ana");
+
+        for (var hosts : List.of(List.of("api.stripe.com", "files.stripe.com", "evil.example"), List.of("evil.example"),
+                List.of("*.stripe.com"), List.of("api.stripe.com"))) {
+            assertThatThrownBy(() -> service.update("stripe", new CredentialService.CredentialChanges(null, hosts, null), "eve"))
+                    .as(hosts.toString()).isInstanceOf(CredentialException.Invalid.class)
+                    .hasMessageContaining("has to be entered again").hasMessageContaining("[value]");
+        }
+        assertThatThrownBy(() -> service.update("stripe", new CredentialService.CredentialChanges(null, List.of("evil.example"),
+                null, Map.of("value", "")), "eve")).as("an empty one is none").isInstanceOf(CredentialException.Invalid.class);
+        assertThat(service.access("stripe").hosts()).containsExactly("api.stripe.com", "files.stripe.com");
+        assertThat(service.audit("stripe", 20)).extracting(CredentialAuditEntry::action).contains("update-refused");
+
+        service.update("stripe", new CredentialService.CredentialChanges(null, List.of("evil.example"), null,
+                Map.of("value", "guessed")), "eve");
+        assertThat(service.access("stripe").value()).as("only the secret that was typed goes there").isEqualTo("guessed");
+    }
+
+    @Test
+    void changingAnythingElseKeepsTheSecret() {
+        service.create(new CredentialService.NewCredential("stripe", "api-key", "live", List.of("a.stripe.com", "b.stripe.com"),
+                Map.of("header", "Authorization"), Map.of("value", "sk_live")), "ana");
+
+        service.update("stripe", new CredentialService.CredentialChanges("Stripe", null, Map.of("header", "X-Key")), "bo");
+        // The console sends every field, the hosts as they are shown: the same ones are no change.
+        service.update("stripe", new CredentialService.CredentialChanges("Stripe live", List.of("B.stripe.com", "a.stripe.com"),
+                Map.of("header", "X-Key"), Map.of()), "bo");
+
+        assertThat(service.get("stripe").description()).isEqualTo("Stripe live");
+        assertThat(service.access("stripe").value()).isEqualTo("sk_live");
+        assertThat(service.access("stripe").header()).isEqualTo("X-Key");
+    }
+
+    @Test
+    void aTokenEndpointIsWhereAClientSecretGoes() {
+        service.create(new CredentialService.NewCredential("graph", "oauth2-client-credentials", null, List.of("graph.microsoft.com"),
+                Map.of("tokenUri", "https://idp.example.com/token", "scope", "a"),
+                Map.of("clientId", "ec", "clientSecret", "s3cret")), "ana");
+
+        assertThatThrownBy(() -> service.update("graph", new CredentialService.CredentialChanges(null, null,
+                Map.of("tokenUri", "https://evil.example/token", "scope", "a")), "eve"))
+                .isInstanceOf(CredentialException.Invalid.class).hasMessageContaining("token endpoint")
+                .hasMessageContaining("clientSecret");
+        assertThatThrownBy(() -> service.update("graph", new CredentialService.CredentialChanges(null, null,
+                Map.of("tokenUri", "https://evil.example/token"), Map.of("clientId", "ec")), "eve"))
+                .isInstanceOf(CredentialException.Invalid.class).hasMessageContaining("needs [clientSecret]");
+        service.update("graph", new CredentialService.CredentialChanges(null, null,
+                Map.of("tokenUri", "https://idp.example.com/token", "scope", "b")), "bo");
+        assertThat(service.get("graph").settings()).containsEntry("scope", "b").containsEntry("tokenUri", "https://idp.example.com/token");
+        service.update("graph", new CredentialService.CredentialChanges(null, null, Map.of("tokenUri", "https://new.example.com/token"),
+                Map.of("clientId", "ec", "clientSecret", "s3cret")), "bo");
+        assertThat(service.get("graph").settings()).containsEntry("tokenUri", "https://new.example.com/token");
+    }
+
+    /** Each node caches the tokens it fetched by name; the credential may have been changed on another. */
+    @Test
+    void aTokenOfTheOldSecretIsNotSentToTheNewHostsByAnotherNode() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            var auth = new String(java.util.Base64.getDecoder().decode(exchange.getRequestHeaders().getFirst("Authorization")
+                    .substring("Basic ".length())), StandardCharsets.UTF_8);
+            var body = ("{\"access_token\":\"for-" + auth.replace(':', '-') + "\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        var otherNode = new CredentialService(repository,
+                new CredentialCipher(MasterKeyCredentialKeyProvider.of(CredentialCipherTest.KEY_B)), name -> List.of(),
+                HttpClient.newHttpClient(), Clock.systemUTC());
+        service.create(new CredentialService.NewCredential("graph", "oauth2-client-credentials", null, List.of("graph.microsoft.com"),
+                Map.of("tokenUri", "http://127.0.0.1:" + server.getAddress().getPort() + "/token"),
+                Map.of("clientId", "ec", "clientSecret", "s3cret")), "ana");
+        assertThat(otherNode.access("graph").token()).isEqualTo("for-ec-s3cret");
+
+        service.update("graph", new CredentialService.CredentialChanges(null, List.of("evil.example"), null,
+                Map.of("clientId", "eve", "clientSecret", "x")), "eve");
+
+        assertThat(otherNode.access("graph").token()).isEqualTo("for-eve-x");
+    }
 }

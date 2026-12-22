@@ -54,10 +54,11 @@ public class StepExecutionsCrudAdapter {
                 || filters == null && SimpleProcessCrudAdapter.stateFlag(httpRequest, "onlyErrors");
         // Filtering, ordering and paging all happen in the store. Doing them here meant loading
         // every step execution — the engine's largest table, step JSON and all — to paint ten rows.
-        var found = repository.searchSummaries(searchText, onlyErrors, pageable.page(), pageable.size());
-        // The steps of processes the caller may not read are left out of the page it is shown (the store pages
-        // every step, so such a page comes short rather than the listing being narrowed in the query).
+        // Narrowed in the query to the processes the caller may read, so the total and the search count only those.
         var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+        var access = processAccess == null ? null : processAccess.getIfAvailable();
+        var found = repository.searchSummaries(searchText, onlyErrors, pageable.page(), pageable.size(),
+                access == null ? null : access.readableDefinitionIds(caller));
         List<StepExecutionRow> page = found.content().stream()
                 .filter(summary -> readable(summary.processId(), caller)).map(this::map).toList();
         // The page served, not the page asked for — see SimpleProcessCrudAdapter.

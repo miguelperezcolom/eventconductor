@@ -49,6 +49,9 @@ public interface OAuth2Repository {
      */
     Optional<PendingAuthorization> takeAuthorization(String stateHash);
 
+    /** Forgets the flows started for an app: it is not the app they were started for any more. */
+    void discardAuthorizations(String app);
+
     /** Forgets the flows that expired before {@code now}. */
     void purgeAuthorizations(Instant now);
 }
