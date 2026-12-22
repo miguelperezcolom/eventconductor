@@ -6,7 +6,17 @@ name: Chaos smoke
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ["doc/**", "**/*.md", "media/**"]
+    # Only what the chaos cells run: the engine, its apps and the harness (informational check, so a
+    # workflow-level filter cannot block a PR).
+    paths:
+      - 'modules/**'
+      - 'apps/**'
+      - 'parents/**'
+      - 'pom.xml'
+      - 'sdks/**'
+      - 'scripts/chaos/**'
+      - '.github/workflows/chaos-pr.yml'
+      - '.github/workflows/chaos-run.yml'
 
 permissions:
   contents: read

@@ -9,13 +9,121 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its previous run; runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# What runs on a pull request depends on what it changes (the `changes` job). Pushes to main, a PR
+# labelled `full-ci` (label it, then push — a re-run reuses the old labels) and a PR that changes this
+# file run everything. The required checks (Build & test, Distributed suite, Browser suite, Helm chart
+# lint, Trivy) are plain jobs gated by a job-level `if`: when skipped they report as passing, so a
+# docs-only PR is never left waiting. Never move them behind a workflow-level `paths:` filter.
+# What a skipped leg would have caught on a PR is still caught on main and by the nightly chaos matrix
+# (H2, PostgreSQL, MariaDB, Oracle, Mongo; it gates every release).
+
 env:
   # Empty when the secret is not available (pull requests from forks): the Docker Hub login below is then skipped.
   DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # paths-filter lists a pull request's files through the API
+    outputs:
+      full: ${{ steps.full.outputs.full }}
+      engine: ${{ steps.filter.outputs.engine || 'false' }}
+      docs: ${{ steps.filter.outputs.docs || 'false' }}
+      sql: ${{ steps.filter.outputs.sql || 'false' }}
+      mongo: ${{ steps.filter.outputs.mongo || 'false' }}
+      vscode: ${{ steps.filter.outputs.vscode || 'false' }}
+      video: ${{ steps.filter.outputs.video || 'false' }}
+      workshop: ${{ steps.filter.outputs.workshop || 'false' }}
+      remote: ${{ steps.filter.outputs.remote || 'false' }}
+      empty: ${{ steps.filter.outputs.empty || 'false' }}
+      helm: ${{ steps.filter.outputs.helm || 'false' }}
+      claude: ${{ steps.filter.outputs.claude || 'false' }}
+    steps:
+      - name: Which areas the pull request touches
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            ci:
+              - '.github/workflows/ci.yml'
+            # Everything the Maven reactor builds (Build & test, the Distributed and Browser suites,
+            # the Quick Start project).
+            engine:
+              - 'modules/**'
+              - 'apps/**'
+              - 'parents/**'
+              - 'examples/greetings-tasks/**'
+              - 'pom.xml'
+              - '.mvn/**'
+              - 'mvnw*'
+            # Read by tests (doc examples, OpenAPI spec, connector guide, the AI reference and skills):
+            # a docs-only PR still runs those tests.
+            docs:
+              - 'doc/**'
+              - 'plugins/eventconductor/skills/**'
+            sql:
+              - 'modules/**/db/**'
+              - 'modules/**/infra/out/persistence/**'
+              - 'modules/**/jpa/**'
+              - 'modules/**/*Jpa*'
+              - 'modules/workflow-e2e/**'
+              - 'scripts/db/**'
+              - 'pom.xml'
+            mongo:
+              - 'modules/**/mongo/**'
+              - 'modules/**/*Mongo*'
+              - 'modules/workflow-e2e/**'
+              - 'pom.xml'
+            vscode:
+              - 'plugins/vscode-eventconductor/**'
+              - 'modules/workflow-engine/frontend/**'
+            video:
+              - 'examples/video-series/**'
+              - 'modules/workflow-maven-plugin/**'
+              - 'modules/workflow-test/**'
+            workshop:
+              - 'examples/workshop-hotel-booking/**'
+              - 'modules/workflow-maven-plugin/**'
+              - 'modules/workflow-test/**'
+            remote:
+              - 'examples/remote-worker/**'
+              - 'modules/worker-remote/**'
+              - 'modules/worker-api/**'
+            empty:
+              - 'examples/empty-embedded/**'
+            helm:
+              - 'charts/**'
+            claude:
+              - '.claude-plugin/**'
+              - '.claude/skills/**'
+              - 'plugins/eventconductor/**'
+
+      - name: Run everything?
+        id: full
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          CI_CHANGED: ${{ steps.filter.outputs.ci }}
+        run: |
+          if [ "$EVENT" != pull_request ] || [ "$FULL_LABEL" = true ] || [ "$CI_CHANGED" = true ]; then
+            echo full=true >> "$GITHUB_OUTPUT"
+          else
+            echo full=false >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build & test
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.docs == 'true'
     # GitHub-hosted: on the self-hosted Hetzner runner the Mongo Testcontainers container (mongo:8.0)
     # died mid-suite, twice at the same point (MongoHttpTaskQueueTest), so this job stays here until that
     # is understood on the host.
@@ -44,7 +152,18 @@ jobs:
         uses: ./.github/actions/maven
 
       - name: Build, test & verify (JaCoCo enforces each module's line-coverage floor)
+        if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
         run: mvn -B -ntp verify
+
+      # Docs-only pull request: only the tests that read doc/ and the skills (every example block
+      # schema-checked and loaded by the engine, the committed OpenAPI spec, the connector guide).
+      - name: Doc-reading tests (docs-only change)
+        if: needs.changes.outputs.full != 'true' && needs.changes.outputs.engine != 'true'
+        run: >-
+          mvn -B -ntp -Djacoco.skip=true test
+          -pl modules/workflow-engine,modules/connectors,modules/workflow-maven-plugin,modules/workflow-test -am
+          '-Dtest=EngineOpenApiSpecTest,AiReferenceExamples*Test,ConnectorPackTest,BuiltInTaskStubsTest'
+          -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Upload JaCoCo coverage reports
         if: always()
@@ -57,6 +176,8 @@ jobs:
 
   database-e2e:
     name: JPA suite on ${{ matrix.database }}
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -116,6 +237,8 @@ jobs:
 
   mongo-e2e:
     name: Embedded suite on MongoDB
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.mongo == 'true'
     runs-on: ubuntu-latest
     services:
       mongo:
@@ -150,6 +273,8 @@ jobs:
 
   vscode-plugin:
     name: VS Code execution and editor tests
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.vscode == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,6 +290,8 @@ jobs:
 
   ui-e2e:
     name: Browser suite (Playwright)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     # TESTING.md §7: the engine's UI driven in a real Chromium. Kept out of the
     # default `mvn verify` reactor because the first run downloads a browser and
@@ -201,6 +328,8 @@ jobs:
 
   video-series-example:
     name: Series app (examples/video-series)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.video == 'true'
     runs-on: ubuntu-latest
     # The app the video series is recorded from: its definitions, scenarios, coverage floors
     # (eventconductor:verify) and an end-to-end run of the whole app. It builds against the engine
@@ -226,6 +355,8 @@ jobs:
 
   workshop-example:
     name: Workshop app (examples/workshop-hotel-booking)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.workshop == 'true'
     runs-on: ubuntu-latest
     # The app the workshop pages are written from: its definitions, tests, scenarios and coverage
     # floors (eventconductor:verify, bound to verify). It builds against the engine of this commit,
@@ -251,6 +382,8 @@ jobs:
 
   empty-embedded:
     name: Empty embedded project (examples/empty-embedded)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.empty == 'true'
     runs-on: ubuntu-latest
     # The Quick Start, verbatim: a Spring Boot project whose only addition is workflow-engine, with
     # memory persistence. Built outside the reactor on purpose, as a user's project is, so an optional
@@ -277,6 +410,8 @@ jobs:
 
   dist-e2e:
     name: Distributed suite (Testcontainers)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
     # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
     # pull request never reaches it.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
@@ -323,6 +458,8 @@ jobs:
 
   remote-worker-example:
     name: Remote worker example (examples/remote-worker)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.remote == 'true'
     runs-on: ubuntu-latest
     # One tasks module run embedded (worker-embedded) and as a remote worker (worker-remote): built
     # outside the reactor, as a user's project is, against the engine and SDK of this commit.
@@ -347,6 +484,8 @@ jobs:
 
   claude-plugin:
     name: Claude Code plugin (marketplace, skills, links)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.claude == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -371,6 +510,8 @@ jobs:
 
   helm-lint:
     name: Helm chart lint
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.helm == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -382,6 +523,11 @@ jobs:
 
   trivy-config:
     name: Trivy IaC + secret scan
+    # Runs on every pull request. It also stands guard for the change detection: if `changes` fails,
+    # every job gated on it is skipped (and a skipped required check counts as passing), so this
+    # required check fails instead.
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # SCA for Java/npm dependencies is intentionally out of scope here —
     # Dependabot (see .github/dependabot.yml) handles those. We restrict
@@ -394,6 +540,13 @@ jobs:
     # Maven Central, which rate-limits the runner IP (HTTP 429) and
     # produces flaky builds.
     steps:
+      - name: Change detection succeeded
+        if: needs.changes.result != 'success'
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::The change-detection job ended '$RESULT': the gated jobs did not run."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run Trivy on the repository
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
