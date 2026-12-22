@@ -101,6 +101,10 @@ Highlights:
 
 ### Fixed
 
+- **A schedule skips its missed occurrences in one jump, not one at a time.** A schedule that missed many
+  occurrences (an every-second one after a day without scans, or after the engine clock moved) kept the cron
+  scheduler's only thread busy stepping through each of them — minutes after a long gap — and no other schedule
+  fired meanwhile. Which occurrences start is unchanged (`misfire: fireOnce`, `skip`; `fireAll` still steps).
 - **A message wait whose correlation key moves re-announces its subscription.** When a variable the
   `correlationExpression` reads changed while the step waited, the stored key moved but the routing subscription
   (sharded message routing, the per-shard waiting filter) kept the old one.

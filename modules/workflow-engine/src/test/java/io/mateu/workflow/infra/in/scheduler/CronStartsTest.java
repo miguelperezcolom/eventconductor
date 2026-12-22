@@ -359,4 +359,74 @@ class CronStartsTest {
 
         assertThat(fired).hasSize(2);
     }
+
+    /** The latest occurrence after {@code last} and before {@code bound}, one occurrence at a time. */
+    private static ZonedDateTime latestByStepping(CronStarts.ScheduledStart start, ZonedDateTime last, Instant bound) {
+        ZonedDateTime latest = null;
+        for (var next = start.next(last); next.isPresent() && next.get().toInstant().isBefore(bound);
+             next = start.next(next.get())) {
+            latest = next.get();
+        }
+        return latest;
+    }
+
+    @Test
+    void jumpingToTheLatestMissedOccurrenceFindsTheOneSteppingWould() {
+        var expressions = List.of("* * * * * *", "*/7 * * * * *", "0 * * * * *", "30 15 * * * *", "0 0 9 * * MON-FRI",
+                "0 0 2 * * *", "0 30 1 * * SUN", "*/10 * 9-17 * * MON-FRI");
+        var zones = List.of("UTC", "Europe/Madrid", "America/New_York", "Asia/Kolkata");
+        var lasts = List.of("2026-03-28T23:59:59Z", "2026-10-24T22:00:00.250Z", "2027-01-01T00:00:00Z");
+        var gaps = List.of(java.time.Duration.ofSeconds(3), java.time.Duration.ofMinutes(5), java.time.Duration.ofHours(7),
+                java.time.Duration.ofDays(2));
+        int compared = 0;
+        for (var cron : expressions) {
+            for (var zone : zones) {
+                var start = CronStarts.scheduledStarts(List.of(definition("j", null,
+                        List.of(new CronSchedule(cron, zone, null)))), List.of()).get(0);
+                for (var lastText : lasts) {
+                    var last = Instant.parse(lastText).atZone(ZoneId.of(zone));
+                    for (var gap : gaps) {
+                        var bound = last.toInstant().plus(gap);
+                        var expected = latestByStepping(start, last, bound);
+                        if (expected == null) {
+                            continue;   // nothing missed in that gap: the jump is not taken
+                        }
+                        assertThat(CronStarts.latestBefore(start, last, bound))
+                                .as("%s in %s, from %s, %s later", cron, zone, lastText, gap)
+                                .isEqualTo(expected);
+                        compared++;
+                    }
+                }
+            }
+        }
+        assertThat(compared).isGreaterThan(200);
+    }
+
+    @Test
+    void yearsWithoutAScanStartTheLatestOccurrenceOnceAndQuickly() {
+        // An every-second schedule after a five-year gap (a node down, or the engine clock moved): stepping through
+        // its 158 million occurrences kept the scheduler's only thread busy for minutes.
+        var defs = List.of(definition("busy", null, List.of(new CronSchedule("* * * * * *", "UTC", null))));
+        scan(defs, List.of(), "2026-12-22T21:00:00Z");
+
+        var began = System.nanoTime();
+        scan(defs, List.of(), "2031-12-22T21:00:00Z");
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - began)).isLessThan(java.time.Duration.ofSeconds(2));
+        // fireOnce: the on-time occurrences of the last minute (the grace) make up for the missed ones, as before
+        assertThat(fired).hasSize(61);
+        assertThat(fired.get(0).businessKey()).contains("2031-12-22T20:59:00");
+        assertThat(fired.get(60).businessKey()).contains("2031-12-22T21:00:00");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void aLongGapWithNothingOnTimeStartsOnlyTheLatestMissedOccurrence() {
+        var defs = List.of(definition("hourly", null, List.of(new CronSchedule("0 0 * * * *", "UTC", null))));
+        scan(defs, List.of(), "2026-12-22T21:30:00Z");
+
+        scan(defs, List.of(), "2029-06-01T10:30:00Z");
+
+        assertThat(fired).singleElement().satisfies(p -> assertThat(p.businessKey()).contains("2029-06-01T10:00"));
+    }
 }
