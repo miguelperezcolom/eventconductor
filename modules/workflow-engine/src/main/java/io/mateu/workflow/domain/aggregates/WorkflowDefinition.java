@@ -1390,6 +1390,17 @@ public record WorkflowDefinition(
                             "Message step '" + step.id() + "' must define a correlationExpression.");
                 }
             }
+            if (step.buffer() != null) {
+                if (!StepType.WAIT_FOR_MESSAGE.equals(step.type())) {
+                    throw new IllegalStateException("Step '" + step.id() + "' declares a buffer, which only a"
+                            + " WAIT_FOR_MESSAGE has (an awaitReply is armed before its request is sent, so its reply"
+                            + " never arrives early).");
+                }
+                if (step.bufferTtl() == null) {
+                    throw new IllegalStateException("Step '" + step.id() + "' buffer '" + step.buffer()
+                            + "' is not a positive ISO-8601 duration (PT24H, P2D).");
+                }
+            }
             if (step.onEvent() != null) {
                 var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.EventTriggerRules
                         .onEventPlacementViolations(step.id(), step.type() == null ? null : step.type().name(), true));

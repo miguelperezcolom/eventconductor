@@ -346,9 +346,33 @@ A message matches a waiting step when the message name is equal and the message'
 
 Delivery semantics:
 
-- **Not buffered.** A message that matches no waiting step is ignored (and logged). Upstream delivery is at-least-once, so the sender retries — or sends again once the process reaches the waiting step.
+- **Not buffered, unless the step asks for it.** A message that matches no waiting step is ignored (and logged). Upstream delivery is at-least-once, so the sender retries — or sends again once the process reaches the waiting step. A step with a `buffer` keeps such a message for itself; see [Messages that arrive early](#messages-that-arrive-early).
 - **Idempotent.** A duplicate delivery of an already-correlated message is ignored: the step only completes once.
 - **Broadcast.** If several processes are waiting on the same `messageName` and correlation key, all of them are resumed.
+
+### Messages that arrive early
+
+A payment can be captured while the booking process is still checking the booking; a room can be cleaned while check-in is still deciding whether to queue the guest. Without help, that message finds no step waiting and is lost. Give the wait a `buffer` — an ISO-8601 duration — and the engine keeps it:
+
+```yaml
+- id: wait-deposit
+  type: WAIT_FOR_MESSAGE
+  name: Wait for the deposit
+  messageName: deposit-paid
+  correlationExpression: bookingId
+  buffer: PT24H
+  preconditionStepId: check-booking
+```
+
+- A message that matches no waiting step is **kept** when some deployed definition has a `WAIT_FOR_MESSAGE` on its name with a `buffer` — stored by message name and correlation key, with its variables (sensitive ones encrypted, as in a process), for the longest `buffer` declared for that name. Messages of other names are ignored as before.
+- When a step with a `buffer` **starts waiting** — or its correlation key **moves** because the variable it reads changed — it takes the **newest** message kept for its name and key that arrived within its own `buffer`. The message completes the step exactly as if it had arrived while the step was waiting (its variables merge into the process), and it is gone: a kept message completes **one** wait, not every wait that arms later.
+- A message nobody takes is forgotten when its time is up (`workflow.messages.buffer.purge-interval`, a minute by default, removes the expired ones).
+- A message made from a domain event (`onEvent`) keeps its origin: its receipt is written when a step takes it, and a redelivery of an event a step already took is not taken again.
+- Under namespace isolation a kept message is taken only by a step in a namespace its sender is granted.
+- `GET /workflow/api/messages/buffered?messageName=&limit=` lists what is kept (name, key, received, expires — never the variables). It is refused under namespace isolation, since a kept message belongs to no process yet.
+- With sharding, a message broadcast to every shard is kept by each shard that has no step waiting for it; each shard's copy can be taken by a step of that shard. Route messages by business key ([sharding](/guides/sharding/)) when one copy matters.
+
+Only a `WAIT_FOR_MESSAGE` may declare a `buffer`: a step with `awaitReply` arms its wait in the same transaction that sends the request, so its reply never arrives early.
 
 **Fed by a domain event.** With an `onEvent` block, a CloudEvent arriving on a destination becomes the step's message — no one has to call the message API:
 

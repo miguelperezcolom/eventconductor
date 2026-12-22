@@ -1,0 +1,13 @@
+id: message-buffered-short
+name: Wait that keeps an early message for one second only
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: wait
+    type: WAIT_FOR_MESSAGE
+    name: Wait for the signal
+    messageName: short-lived-signal
+    correlationExpression: businessKey
+    buffer: PT1S
+    preconditionStepId: start
+  - { id: end, type: END, name: End, preconditionStepId: wait }

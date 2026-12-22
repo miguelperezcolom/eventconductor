@@ -75,7 +75,7 @@
 - **`onTimeoutStepId` target reachable on the happy path** — guard it with
   `preconditions: [{stepId: <origin>, expression: "false"}]` so only the timeout route reaches it.
 - **Request then WAIT_FOR_MESSAGE** — a fast reply arrives before the wait is armed and is dropped
-  (messages are not buffered). Use `awaitReply` on the request step (or FORK the wait and the request).
+  (messages are not buffered unless the `WAIT_FOR_MESSAGE` declares `buffer`). Use `awaitReply` on the request step (or FORK the wait and the request).
   `messageName`/`correlationExpression` written directly on an HTTP_CALL/PUBLISH_EVENT are ignored (warning).
 - **Correlating on an id the other side returns** — choose the correlation id before sending (business key).
 - **Business keys are unique across ALL workflows** — include the workflow in trigger keys

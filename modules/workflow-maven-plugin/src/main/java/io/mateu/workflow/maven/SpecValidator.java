@@ -768,6 +768,22 @@ public class SpecValidator {
                         text(onEvent, "destination"), text(onEvent, "type"), where));
                 checkEventReading(onEvent, "correlationKey", where, violations);
             }
+            String buffer = text(step, "buffer");
+            if (isSet(buffer)) {
+                if (!"WAIT_FOR_MESSAGE".equals(type)) {
+                    violations.add("Step '" + id + "' declares a buffer, which only a WAIT_FOR_MESSAGE has.");
+                } else {
+                    try {
+                        var ttl = java.time.Duration.parse(buffer.trim());
+                        if (ttl.isNegative() || ttl.isZero()) {
+                            violations.add("Step '" + id + "' buffer '" + buffer + "' must be a positive duration.");
+                        }
+                    } catch (java.time.format.DateTimeParseException e) {
+                        violations.add("Step '" + id + "' buffer '" + buffer
+                                + "' is not an ISO-8601 duration (PT24H, P2D).");
+                    }
+                }
+            }
             // awaitReply: the engine's own rules (definition-analysis), then its expression and templates.
             JsonNode awaitReply = step.get("awaitReply");
             boolean hasAwaitReply = awaitReply != null && awaitReply.isObject();

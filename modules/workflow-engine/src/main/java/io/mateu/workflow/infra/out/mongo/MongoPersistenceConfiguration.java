@@ -81,6 +81,10 @@ public class MongoPersistenceConfiguration {
         var receipts = mongo.getCollection(MongoEventReceiptRepository.COLLECTION);
         receipts.createIndex(Indexes.ascending("workflowId", "receivedAt"));
         receipts.createIndex(Indexes.ascending("flowKey", "receivedAt"));
+        var buffered = mongo.getCollection(MongoBufferedMessageRepository.COLLECTION);
+        buffered.createIndex(Indexes.ascending("subscriptionKey", "receivedAt"));
+        buffered.createIndex(Indexes.ascending("messageName", "receivedAt"));
+        buffered.createIndex(Indexes.ascending("expiresAt"));
         mongo.getCollection(MongoAiUsageRepository.COLLECTION).createIndex(Indexes.ascending("processId"));
         mongo.getCollection(MongoAiUsageRepository.COLLECTION).createIndex(Indexes.ascending("workflowDefinitionId", "recordedAt"));
         var updates = mongo.getCollection(MongoProcessUpdateRepository.COLLECTION);

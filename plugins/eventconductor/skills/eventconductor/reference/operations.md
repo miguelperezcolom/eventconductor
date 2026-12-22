@@ -34,7 +34,7 @@ Java: `ProcessUpstreamEventUseCase` (start), `CancelProcessUseCase`, `RetryProce
 
 | Call | Purpose |
 |---|---|
-| `POST /messages` `{messageName, correlationKey, variables}` | resume a `WAIT_FOR_MESSAGE`/`awaitReply` (202; unmatched messages are dropped, not buffered) |
+| `POST /messages` `{messageName, correlationKey, variables}` | resume a `WAIT_FOR_MESSAGE`/`awaitReply` (202; unmatched messages are dropped, or kept for a wait with `buffer`; `GET /messages/buffered` lists them) |
 | `POST /events/{destination}` (structured CloudEvent) | trigger workflows / resume `onEvent` waits |
 | `POST /definitions/{id}/invocations` (`Idempotency-Key`, `Prefer: wait=N`) | synchronous invocation → 200 reply / 202 + Location / 502 failure |
 | `POST /processes/{id}/updates/{name}` (optional `Idempotency-Key`, `Prefer: wait=N`) | process update → 200 result / 202 / 400 schema / 409 not accepting / 422 refused |
