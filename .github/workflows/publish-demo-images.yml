@@ -50,7 +50,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # The demo is its own reactor, but five of its services compile against
       # io.mateu.workflow:shared:1.0-SNAPSHOT — a module of the main one, and a version that is
