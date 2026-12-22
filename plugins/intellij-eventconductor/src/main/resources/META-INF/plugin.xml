@@ -6,7 +6,7 @@
     <description><![CDATA[
         Edit EventConductor workflow definitions (<code>*.ec.yaml</code> recommended;
         <code>.ec</code> and <code>*.workflow.yaml</code> too) as an interactive graph and form
-        definitions (<code>.ecform</code>) as a visual editor, or as YAML/JSON with schema validation.
+        definitions (<code>*.form.yaml</code>, or <code>.ecform</code>) as a visual editor, or as YAML/JSON with schema validation.
         The graph and form editors are the same components used inside the EventConductor app,
         embedded via JCEF, backed by the text document so both views stay in sync.
     ]]></description>
@@ -41,12 +41,12 @@
              filetypes.xml used to strip .ec from YAML on every start, whatever this plugin declared
              — see EcFileType. (.ecform, not .form: .form is reserved by IntelliJ's built-in Swing
              GUI Designer, which would suppress our editor.)
-             *.workflow.yaml / *.ec.yaml (and .yml) need no entry: they are YAML files already, and
+             *.workflow.yaml / *.ec.yaml / *.form.yaml (and .yml) need no entry: they are YAML files already, and
              the workflow schema provider and graph editor recognise them by name. -->
         <fileType name="EventConductor" implementationClass="com.eventconductor.intellij.EcFileType"
                   fieldName="INSTANCE" extensions="ec;ecform;ecrule;ectask"/>
         <!-- Split editors: text (YAML/JSON) on one side, the interactive JCEF view on the other.
-             Workflow files (.ec, *.workflow.yaml, *.ec.yaml, ...) get the graph; .ecform gets the
+             Workflow files (.ec, *.workflow.yaml, *.ec.yaml, ...) get the graph; *.form.yaml and .ecform get the
              visual form editor. Each provider's accept() is scoped to its own file names. -->
         <fileEditorProvider implementation="com.eventconductor.intellij.EcFileEditorProvider"/>
         <fileEditorProvider implementation="com.eventconductor.intellij.FormFileEditorProvider"/>
@@ -108,6 +108,15 @@
                 text="EventConductor Worker"
                 description="Create a worker service that asks an EventConductor engine for tasks over HTTP: Spring Boot, plain Java, Micronaut or Quarkus.">
             <add-to-group group-id="NewGroup" anchor="last"/>
+        </action>
+        <!-- The .ui.yaml next to a form: how it looks, drawn in Mateu's visual editor. -->
+        <action id="eventconductor.drawForm"
+                class="com.eventconductor.intellij.DrawFormAction"
+                text="EventConductor: Draw with Mateu"
+                description="Create the .ui.yaml that arranges this form, if it has none, and open it.">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
         </action>
         <!-- Run a whole workflow on the test engine: opens the graph's execution dock (input variables, live
              monitor, Stop execution), the same as the graph's own "Run workflow" button. -->

@@ -41,7 +41,10 @@ public class Forms extends AutoCrud<Form> {
 
             @Override
             public String save(Form form) {
-                return formRepository.save(form);
+                // this page edits the definition: how the form looks comes with its file, and stays
+                var layout = form.id() == null ? null : formRepository.findById(form.id()).map(Form::layout).orElse(null);
+                return formRepository.save(new Form(form.id(), form.name(), form.description(), form.fields(),
+                        form.requiredScopes(), form.requiredRoles(), layout));
             }
 
             @Override

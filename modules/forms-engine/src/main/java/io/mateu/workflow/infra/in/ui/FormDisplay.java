@@ -1,18 +1,27 @@
 package io.mateu.workflow.infra.in.ui;
 
+import io.mateu.core.infra.JsonSerializer;
+import io.mateu.uidl.data.AccordionLayout;
+import io.mateu.uidl.data.AccordionPanel;
 import io.mateu.uidl.data.Badge;
 import io.mateu.uidl.data.Card;
+import io.mateu.uidl.data.Details;
 import io.mateu.uidl.data.Div;
 import io.mateu.uidl.data.Element;
 import io.mateu.uidl.data.Image;
 import io.mateu.uidl.data.Markdown;
 import io.mateu.uidl.data.Notice;
 import io.mateu.uidl.data.Separator;
+import io.mateu.uidl.data.Tab;
+import io.mateu.uidl.data.TabLayout;
 import io.mateu.uidl.data.Text;
 import io.mateu.uidl.data.TextContainer;
+import io.mateu.uidl.data.VerticalLayout;
 import io.mateu.uidl.fluent.Component;
+import io.mateu.workflow.analysis.FormDrawing;
 import io.mateu.workflow.crypto.VariableEnvelope;
 import io.mateu.workflow.domain.Field;
+import io.mateu.workflow.domain.Form;
 import io.mateu.workflow.domain.FormElement;
 import io.mateu.workflow.domain.FormExecution;
 
@@ -51,6 +60,7 @@ import java.util.regex.Pattern;
  *   is checked on submission like any field's value ({@code FormSubmission}).</li>
  * </ul>
  */
+@lombok.extern.slf4j.Slf4j
 public final class FormDisplay {
 
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{\\s*([A-Za-z_][A-Za-z0-9_.-]*)\\s*}");
@@ -165,15 +175,115 @@ public final class FormDisplay {
             }
             var cells = new ArrayList<Component>();
             while (i < fields.size() && row.equals(fields.get(i).row())) {
-                cells.add(new Div(null, List.of(render.apply(fields.get(i))),
-                        "flex: 1 1 14rem; min-width: min(14rem, 100%);", null));
+                cells.add(render.apply(fields.get(i)));
                 i++;
             }
-            out.add(new Div(null, cells,
-                    "display: flex; flex-wrap: wrap; gap: 0 var(--lumo-space-l, 1.5rem); align-items: flex-start; width: 100%;",
-                    null));
+            out.add(sideBySide(cells));
         }
         return out;
+    }
+
+    /**
+     * The form as the page shows it: as its drawing arranges it, when it has one, and what the drawing
+     * leaves out below — a required field nobody can see would make the task impossible to complete.
+     *
+     * @param render the component of one entry (a display element or an input field)
+     */
+    public static List<Component> layout(Form form, Function<Field, Component> render) {
+        FormDrawing.Node drawing = null;
+        try {
+            drawing = form.layout() == null || form.layout().isBlank() ? null
+                    : JsonSerializer.pojoFromJson(form.layout(), FormDrawing.Node.class);
+        } catch (Exception e) {
+            log.warn("The drawing of form '{}' could not be read; its entries are shown in order", form.id(), e);
+        }
+        if (drawing == null) {
+            return layout(form.fields(), render);
+        }
+        var pending = new LinkedHashMap<String, Field>();
+        form.fields().forEach(field -> pending.put(field.id(), field));
+        var out = new ArrayList<Component>();
+        drawn(drawing, pending, render).ifPresent(out::add);
+        out.addAll(layout(List.copyOf(pending.values()), render));
+        return out;
+    }
+
+    private static Optional<Component> drawn(FormDrawing.Node node, Map<String, Field> pending,
+                                             Function<Field, Component> render) {
+        if (node.type().equals("field")) {
+            // gone from the form since it was drawn: nothing to show
+            return Optional.ofNullable(pending.remove(node.id())).map(render);
+        }
+        var title = node.text() == null ? "" : escapeTemplate(node.text());
+        var content = new ArrayList<Component>();
+        if (!node.type().equals("TabLayout") && !node.type().equals("AccordionLayout")) {
+            node.content().forEach(child -> drawn(child, pending, render).ifPresent(content::add));
+        }
+        return Optional.of(switch (node.type()) {
+            case "Text" -> Text.builder().text(title).container(TextContainer.p).build();
+            case "Separator" -> new Separator();
+            case "HorizontalLayout", "FormRow" -> sideBySide(content);
+            case "FormLayout" -> columns(content, node.columns() == null ? 2 : node.columns());
+            case "FormSection", "FormSubSection" -> titled(title, node.type().equals("FormSection") ? TextContainer.h3 : TextContainer.h4, content);
+            case "Card" -> Card.builder()
+                    .title(title.isEmpty() ? null : Text.builder().text(title).container(TextContainer.h4).build())
+                    .content(stacked(content))
+                    .style("width: 100%;")
+                    .build();
+            case "Details" -> Details.builder()
+                    .summary(Text.builder().text(title).build())
+                    .content(stacked(content))
+                    .opened(true)
+                    .style("width: 100%;")
+                    .build();
+            case "TabLayout" -> TabLayout.builder()
+                    .tabs(node.content().stream().map(tab -> Tab.builder()
+                            .label(tab.text() == null ? "" : escapeTemplate(tab.text()))
+                            .content(stacked(all(tab, pending, render)))
+                            .build()).toList())
+                    .style("width: 100%;")
+                    .build();
+            case "AccordionLayout" -> AccordionLayout.builder()
+                    .panels(node.content().stream().map(panel -> AccordionPanel.builder()
+                            .label(panel.text() == null ? "" : escapeTemplate(panel.text()))
+                            .content(stacked(all(panel, pending, render)))
+                            .build()).toList())
+                    .style("width: 100%;")
+                    .build();
+            default -> stacked(content);
+        });
+    }
+
+    private static List<Component> all(FormDrawing.Node node, Map<String, Field> pending, Function<Field, Component> render) {
+        return node.content().stream().flatMap(child -> drawn(child, pending, render).stream()).toList();
+    }
+
+    private static Component stacked(List<Component> content) {
+        return VerticalLayout.builder().content(content).style("width: 100%;").build();
+    }
+
+    private static Component titled(String title, TextContainer heading, List<Component> content) {
+        var out = new ArrayList<Component>();
+        if (!title.isEmpty()) {
+            out.add(Text.builder().text(title).container(heading).build());
+        }
+        out.addAll(content);
+        return stacked(out);
+    }
+
+    /** Each on its share of the line, and below one another on a narrow screen. */
+    private static Component sideBySide(List<Component> content) {
+        return new Div(null, content.stream()
+                .map(cell -> (Component) new Div(null, List.of(cell), "flex: 1 1 14rem; min-width: min(14rem, 100%);", null))
+                .toList(),
+                "display: flex; flex-wrap: wrap; gap: 0 var(--lumo-space-l, 1.5rem); align-items: flex-start; width: 100%;",
+                null);
+    }
+
+    private static Component columns(List<Component> content, int columns) {
+        // at most that many: a column narrower than 12rem moves to the next line
+        return new Div(null, content, "display: grid; width: 100%; gap: 0 var(--lumo-space-l, 1.5rem); grid-template-columns:"
+                + " repeat(auto-fill, minmax(max(min(12rem, 100%), calc((100% - " + (columns - 1) * 1.5 + "rem) / " + columns + ")), 1fr));", null);
     }
 
     private static String badgeColor(String theme) {

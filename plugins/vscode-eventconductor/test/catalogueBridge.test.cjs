@@ -101,6 +101,7 @@ function extensionHost({ trusted = true, endpoint = 'http://127.0.0.1:18105/api/
         }),
       };
       if (name === "./newWorker") return { registerNewWorker() {} };
+      if (name === "./formDrawing") return require("../out/formDrawing.js");
       if (name === "./execution") return {
         registerWorkflowExecution() {}, executionMarkup:()=> '<section id="execution-dock" hidden></section>',
         GraphExecutionController: class {

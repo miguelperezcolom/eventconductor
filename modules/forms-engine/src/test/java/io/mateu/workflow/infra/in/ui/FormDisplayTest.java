@@ -205,4 +205,30 @@ class FormDisplayTest {
         assertThat(FormDisplay.answered(Map.of("value", Map.of("x", 1)))).isNull();
         assertThat(FormDisplay.answered(null)).isNull();
     }
+
+    private static List<io.mateu.uidl.fluent.Component> shown(String layout) {
+        var fields = java.util.stream.Stream.of("a", "b", "c")
+                .map(id -> new Field(id, id, FieldDataType.string, FieldStereotype.regular, true, null)).toList();
+        return FormDisplay.layout(new io.mateu.workflow.domain.Form("f", "F", null, fields, List.of(), List.of(), layout),
+                field -> Text.builder().text(field.id()).build());
+    }
+
+    @Test
+    void aDrawingArrangesTheFieldsAndWhatItLeavesOutIsBelow() {
+        var shown = shown("""
+                {"type":"TabLayout","content":[{"type":"Tab","text":"${x}","content":[
+                  {"type":"field","id":"c"},{"type":"field","id":"gone"}]}]}""");
+
+        assertThat(shown).hasSize(3);
+        var tab = ((io.mateu.uidl.data.TabLayout) shown.getFirst()).tabs().getFirst();
+        assertThat(tab.label()).isEqualTo("\\${x}");
+        assertThat(((io.mateu.uidl.data.VerticalLayout) tab.content()).content()).hasSize(1);
+        assertThat(shown.subList(1, 3)).extracting(c -> ((Text) c).text()).containsExactly("a", "b");
+    }
+
+    @Test
+    void withoutADrawingOrWithOneThatCannotBeReadTheFieldsFollowEachOther() {
+        assertThat(shown(null)).extracting(c -> ((Text) c).text()).containsExactly("a", "b", "c");
+        assertThat(shown("{not json")).hasSize(3);
+    }
 }

@@ -1,5 +1,6 @@
 package io.mateu.workflow.maven;
 
+import io.mateu.workflow.analysis.FormDrawing;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -23,7 +24,7 @@ import java.util.stream.Stream;
  * published specifications, failing the build on any violation.
  *
  * <p>By default it scans, under the project's resources, {@code workflows/}, {@code forms/}
- * and {@code rules/} for {@code *.ec}, {@code *.ecform}, {@code *.ecrule}, {@code *.json},
+ * and {@code rules/} for {@code *.ec}, {@code *.form.yaml}, {@code *.ecform}, {@code *.ecrule}, {@code *.json},
  * {@code *.yaml} and {@code *.yml} files — the same six the engine imports. Workflows, rules and task
  * contracts are also what the engines load from the classpath; forms are not — the forms engine reads them
  * through {@code forms.directory-import} or {@code forms.git-import} — so {@code forms/} is simply where a
@@ -201,7 +202,10 @@ public class ValidateMojo extends AbstractMojo {
                 failures.add(file + ": could not parse (" + e.getMessage() + ")");
                 continue;
             }
-            List<String> violations = validator.validate(kind, document);
+            List<String> violations = new java.util.ArrayList<>(validator.validate(kind, document));
+            if (kind == SpecValidator.Kind.FORM) {
+                violations.addAll(drawingViolations(file, document));
+            }
             if (violations.isEmpty()) {
                 getLog().debug("Valid " + kind + ": " + file);
             } else {
@@ -225,6 +229,25 @@ public class ValidateMojo extends AbstractMojo {
         }
     }
 
+    /** What keeps the {@code .ui.yaml} next to a form from arranging it — what the engine's import refuses. */
+    static List<String> drawingViolations(Path form, JsonNode document) {
+        var fields = new java.util.ArrayList<String>();
+        document.path("fields").forEach(field -> fields.add(field.path("id").asText()));
+        for (var name : FormDrawing.namesFor(form.getFileName().toString())) {
+            var drawing = form.resolveSibling(name);
+            if (!Files.isRegularFile(drawing)) {
+                continue;
+            }
+            try {
+                FormDrawing.read(JSON.convertValue(parse(drawing), java.util.Map.class), fields);
+            } catch (IOException | IllegalArgumentException e) {
+                return List.of("its drawing " + name + " cannot be used: " + e.getMessage());
+            }
+            break;
+        }
+        return List.of();
+    }
+
     /**
      * The extensions a definition is written with.
      *
@@ -240,12 +263,13 @@ public class ValidateMojo extends AbstractMojo {
      * through {@code .yaml}/{@code .yml} anyway; they are listed so the two lists stay the same list.
      */
     private static final List<String> DEFINITION_EXTENSIONS =
-            List.of(".workflow.yaml", ".workflow.yml",
+            List.of(".workflow.yaml", ".workflow.yml", ".form.yaml", ".form.yml",
                     ".ec", ".ecform", ".ecrule", ".ectask", ".json", ".yaml", ".yml");
 
     static boolean isDefinitionFile(Path path) {
         String name = path.getFileName().toString().toLowerCase();
         return DEFINITION_EXTENSIONS.stream().anyMatch(name::endsWith)
+                && !FormDrawing.isDrawing(name)
                 && !io.mateu.workflow.analysis.ScheduleRules.isCronFileName(name)
                 && !io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(name);
     }
@@ -374,7 +398,7 @@ public class ValidateMojo extends AbstractMojo {
         String relative = root.relativize(file).toString().replace('\\', '/');
         for (boolean stripped = true; stripped; ) {
             stripped = false;
-            for (String extension : List.of(".ec", ".ecform", ".ecrule", ".json", ".yaml", ".yml")) {
+            for (String extension : DEFINITION_EXTENSIONS) {
                 if (relative.length() > extension.length() && relative.endsWith(extension)) {
                     relative = relative.substring(0, relative.length() - extension.length());
                     stripped = true;

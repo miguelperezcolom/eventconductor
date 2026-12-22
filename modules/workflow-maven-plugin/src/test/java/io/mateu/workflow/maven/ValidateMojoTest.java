@@ -210,4 +210,18 @@ class ValidateMojoTest {
         // editor/workflows holds one of each; a parse failure is reported as a failure, not skipped.
         assertThatCode(mojo::execute).doesNotThrowAnyException();
     }
+
+    @Test
+    void aFormAndItsDrawingAreCheckedTogether(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        java.nio.file.Files.writeString(dir.resolve("a.form.yaml"),
+                "name: A\nfields:\n  - { id: x, label: X, dataType: string }\n");
+        java.nio.file.Files.writeString(dir.resolve("a.ui.yaml"), "layout: { type: FormField, id: x }\n");
+        java.nio.file.Files.writeString(dir.resolve("other.ui.yaml"), "type: UI\n");
+        var mojo = mojo("valid");
+        set(mojo, "formsDirectory", dir.toFile());
+        assertThatCode(mojo::execute).doesNotThrowAnyException();
+
+        java.nio.file.Files.writeString(dir.resolve("a.ui.yaml"), "layout: { type: Button, actionId: x }\n");
+        assertThatThrownBy(mojo::execute).hasMessageContaining("a.ui.yaml").hasMessageContaining("'Button'");
+    }
 }

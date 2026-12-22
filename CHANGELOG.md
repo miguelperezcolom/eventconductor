@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A form is a `*.form.yaml`, and can be drawn with Mateu.** The IDE plugins open `*.form.yaml` in the form editor and
+  validate it, as they do `.ecform`, which is still read. The file only defines the form. How it looks goes in a
+  `.ui.yaml` with the same name next to it, a Mateu page that arranges the form's fields in columns, cards, tabs or
+  sections; **Draw with Mateu** in both plugins creates it. The form stays the authority on what is asked, and a field
+  the drawing leaves out is shown below it. The Maven plugin validates both together. Needs the `V15` forms migration.
+  Two changes to know about: a `*.form.yaml` or `.ecform` without `name` and `fields` is now an import error instead of
+  being skipped, and `x.form.yaml` without an `id` is now imported as `x`, where it used to be `x.form`.
 - **A forEach follows its list when the list changes.** Give the items a key (`forEach.itemKey`, JEXL over the item)
   and name the step in an update's `replan`: once the update writes its `set`, the items are read again and compared
   by key — iterations of items no longer there are cancelled (a running PROCESS iteration's child is rolled back),

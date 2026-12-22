@@ -8,6 +8,7 @@ import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
 import { registerImplementations } from "./implementationsHost";
 import { registerNewWorker } from "./newWorker";
+import { drawingName, firstDrawing, isFormFile } from "./formDrawing";
 import {
   applicationYaml,
   artifactIdFor,
@@ -40,7 +41,7 @@ export function activate(context: vscode.ExtensionContext) {
   implementations = registerImplementations(context);
   registerNewWorker(context);
   context.subscriptions.push(
-    // The .ec graph editor and the .ecform visual editor share the same webview machinery, differing
+    // The .ec graph editor and the form visual editor share the same webview machinery, differing
     // only in the component they host and the default new-document body — see EditorConfig.
     vscode.window.registerCustomEditorProvider(GRAPH_VIEW_TYPE, new EventConductorEditorProvider(context, GRAPH_CONFIG), {
       webviewOptions: { retainContextWhenHidden: true },
@@ -63,10 +64,11 @@ export function activate(context: vscode.ExtensionContext) {
       if (e.key.startsWith(CATALOGUE_SECRET_PREFIX)) reloadAgentCatalogues();
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => reloadAgentCatalogues()),
-    // .ecform visual editor commands (mirrors the .ec ones).
+    // form visual editor commands (mirrors the .ec ones).
     vscode.commands.registerCommand("eventconductor.form.openAsText", () => reopenActive("default")),
     vscode.commands.registerCommand("eventconductor.form.openAsForm", () => reopenActive(FORM_VIEW_TYPE)),
     vscode.commands.registerCommand("eventconductor.form.showTextBeside", () => openActiveBeside()),
+    vscode.commands.registerCommand("eventconductor.form.draw", (uri?: vscode.Uri) => drawForm(uri)),
     // Task-contract scaffolding: from a .ectask, generate a worker project or wire a module to it.
     vscode.commands.registerCommand("eventconductor.createTaskModule", (uri?: vscode.Uri) => createTaskProject("module", uri)),
     vscode.commands.registerCommand("eventconductor.createTaskService", (uri?: vscode.Uri) => createTaskProject("service", uri)),
@@ -266,7 +268,7 @@ function isWorkflowFile(path: string): boolean {
 /**
  * Bind the bundled JSON schemas through the Red Hat YAML extension's API, so YAML (and JSON, a
  * YAML subset) definition files get validation and completion in the text view: workflow files
- * (`*.ec`, `*.workflow.yaml`, `*.ec.yaml`, ...) against the workflow-definition schema, `*.ecform`
+ * (`*.ec`, `*.workflow.yaml`, `*.ec.yaml`, ...) against the workflow-definition schema, `*.form.yaml`
  * against the form schema, `*.ecrule` and `*.ectask` against theirs.
  *
  * The same associations are declared in package.json under `yamlValidation`, which is what the YAML
@@ -289,7 +291,7 @@ async function registerYamlSchema(context: vscode.ExtensionContext) {
       (resource: string) => {
         if (isWorkflowFile(resource)) return ecSchemaUri;
         const r = resource.toLowerCase();
-        if (r.endsWith(".ecform")) return formSchemaUri;
+        if (isFormFile(r)) return formSchemaUri;
         if (r.endsWith(".ecrule")) return ruleSchemaUri;
         if (r.endsWith(".ectask")) return taskSchemaUri;
         return undefined;
@@ -333,6 +335,30 @@ function reopenActive(viewType: string) {
   if (uri) vscode.commands.executeCommand("vscode.openWith", uri, viewType);
 }
 
+/** Create the `.ui.yaml` of a form, if it has none, and open it: in Mateu's visual editor when it is installed. */
+async function drawForm(uri?: vscode.Uri) {
+  const form = uri ?? activeUri();
+  if (!form || !isFormFile(form.path)) {
+    void vscode.window.showErrorMessage("Open a form (*.form.yaml) to draw it.");
+    return;
+  }
+  const drawing = form.with({ path: drawingName(form.path) });
+  try {
+    await vscode.workspace.fs.stat(drawing);
+  } catch {
+    const document = await vscode.workspace.openTextDocument(form);
+    try {
+      await vscode.workspace.fs.writeFile(drawing, Buffer.from(firstDrawing(parseDefinition(document.getText())), "utf8"));
+    } catch (e: any) {
+      void vscode.window.showErrorMessage(`Could not create ${drawing.path}: ${e?.message ?? e}`);
+      return;
+    }
+  }
+  const mateu = vscode.extensions.all.some((e) =>
+    (e.packageJSON?.contributes?.customEditors ?? []).some((c: any) => c.viewType === "mateu.visualEditor"));
+  await vscode.commands.executeCommand("vscode.openWith", drawing, mateu ? "mateu.visualEditor" : "default");
+}
+
 /** Open the raw YAML/JSON in a text editor beside the visual editor, so both show the same file. */
 function openActiveBeside() {
   const uri = activeUri();
@@ -340,7 +366,7 @@ function openActiveBeside() {
 }
 
 /**
- * What differs between the .ec graph editor and the .ecform visual editor: the hosted web component,
+ * What differs between the .ec graph editor and the form visual editor: the hosted web component,
  * the bundle + bridge scripts, the new-document body and the labels shown to the user. Everything
  * else (the YAML<->JSON round-trip, the document sync, the CSP) is identical and lives in the
  * provider below.
@@ -370,7 +396,7 @@ const FORM_CONFIG: EditorConfig = {
   tag: "eventconductor-form-editor",
   bundle: "form-editor.js",
   main: "form-main.js",
-  ext: ".ecform",
+  ext: ".form.yaml",
   emptyValue: () => ({ name: "New Form", fields: [] }),
 };
 

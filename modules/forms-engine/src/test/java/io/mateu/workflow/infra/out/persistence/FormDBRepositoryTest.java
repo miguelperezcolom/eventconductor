@@ -53,6 +53,14 @@ class FormDBRepositoryTest {
         assertThat(found.fields()).extracting(Field::id).containsExactly("name");
     }
 
+    @Test
+    void roundTripsHowItLooks() {
+        var layout = "{\"type\":\"field\",\"id\":\"name\"}";
+        repository.save(new Form("f1", "Contact", "d", List.of(field("name", "Name")), List.of(), List.of(), layout));
+
+        assertThat(repository.findById("f1").orElseThrow().layout()).isEqualTo(layout);
+    }
+
     @Autowired
     FormEntityRepository formEntityRepository;
 

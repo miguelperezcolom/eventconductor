@@ -57,7 +57,7 @@ public class FormValidator {
         // passing and then behaving arbitrarily at submission time.
         form.checkInvariants();
         try {
-            var violations = schema().validate(objectMapper.writeValueAsString(form), InputFormat.JSON);
+            var violations = schema().validate(definition(form), InputFormat.JSON);
             if (!violations.isEmpty()) {
                 String details = violations.stream()
                         .map(v -> v.getInstanceLocation() + ": " + v.getMessage())
@@ -71,6 +71,13 @@ public class FormValidator {
             throw new FormValidationException(
                     "Could not validate form: " + e.getMessage(), e);
         }
+    }
+
+    /** The form as its file has it: its drawing is another file, checked when it was read. */
+    private String definition(Form form) throws IOException {
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.valueToTree(form);
+        tree.remove("layout");
+        return objectMapper.writeValueAsString(tree);
     }
 
     public static class FormValidationException extends RuntimeException {
