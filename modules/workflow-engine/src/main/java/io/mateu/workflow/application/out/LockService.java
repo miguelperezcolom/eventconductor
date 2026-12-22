@@ -74,6 +74,16 @@ public interface LockService {
     List<Grant> releaseAll(String processId);
 
     /**
+     * The locks {@code processId} holds stop having a lease: no reaper takes them away, only the process lets
+     * them go. For a process that failed and keeps its locks until an operator settles it
+     * ({@code processLock.holdOnError}). Idempotent.
+     */
+    void pin(String processId);
+
+    /** The pinned locks of {@code processId} get a fresh lease again: the process runs again. Idempotent. */
+    void unpin(String processId);
+
+    /**
      * Force-release every held lock whose lease has expired, admitting the next waiter for each and
      * returning the grants to wake. The crash backstop: a lock is normally released by its UNLOCK
      * step or when its process reaches a terminal state, but a pod that dies mid-hold reaches

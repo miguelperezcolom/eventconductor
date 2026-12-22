@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an occurrence being missed when a scan sees it later than `misfireGrace` (default `PT1M`). `overlap: skip` leaves an
   occurrence out while the process the schedule started last has not finished. In definitions' `schedules` and in
   `cron.yaml` entries.
+- **`processLock.holdOnError`: a failed run keeps its locks until an operator settles it.** By default a process that
+  fails lets its locks go and the next process for the key runs on what it left half done. With `holdOnError: true`
+  the process keeps them — the process lock and any LOCK it holds — while it waits in `ERROR`, with no lease running
+  out; retried or completed by hand it runs on under them, cancelled (or purged) it releases them.
 - **A message that arrives before its wait is no longer lost — when the wait asks for it.** A `WAIT_FOR_MESSAGE`
   declares `buffer: PT24H` (an ISO-8601 duration): a message that matches no waiting step is then kept by message
   name and correlation key (variables encrypted when sensitive) for the longest buffer declared for that name, and

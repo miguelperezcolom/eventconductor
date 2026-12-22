@@ -215,6 +215,13 @@
           "type": "string",
           "description": "A JEXL expression over the process variables giving the key to serialize by — e.g. bookingId to serialize by reservation.",
           "minLength": 1
+        },
+        "holdOnError": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, a process that fails and waits for an operator (ERROR with no rollback to run) keeps this lock, and any LOCK it holds, until it is retried to an end, completed by hand or cancelled; its lease does not run out meanwhile, so the next process for the key waits for the failure to be settled. Absent or false: an ERROR process releases its locks at once."
         }
       }
     },

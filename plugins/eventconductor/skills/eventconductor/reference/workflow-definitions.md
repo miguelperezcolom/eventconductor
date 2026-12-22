@@ -24,7 +24,7 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 | `updates` | `[{name, description?, accepts (JSON Schema), acceptedWhile: [stepIds], validate: [{expression, message}], set: {var: JEXL}, completes: <WAIT_FOR_MESSAGE id>, reply \| replyTemplate, sensitive: [fields], allowSensitiveVariables?}]` |
 | `startPolicy` | `{key?, debounce?, maxWait?, throttle?: {limit, period, onLimit: queue\|drop}, singleton?: skip\|replace}` for REST starts and sync invocations (triggers may have their own); no definition-level `debounce` with `syncInvocation` |
 | `businessKeyPolicy` | `unique` (default) \| `allowAfterFinished` \| `allowAfterFailed` \| `terminateRunning` |
-| `processLock` | `{name?, key}` — serialize whole instances by a JEXL key |
+| `processLock` | `{name?, key, holdOnError?}` — serialize whole instances by a JEXL key; `holdOnError: true` keeps the locks while the process waits in ERROR for an operator (released on cancel; retry/complete-by-hand runs on under them) |
 | `retention` | `P30D` \| `{completed, cancelled, error, compensated, compensationFailed: <duration>\|forever}` |
 | `searchAttributes` | `{name: "${expr}"}` or `{name: {value: "${expr}", type: keyword\|text\|number\|date\|bool}}`, ≤ 20 |
 | `sensitiveVariables` | names or globs; needs `workflow.encryption.keys.*` ([security.md](security.md)) |

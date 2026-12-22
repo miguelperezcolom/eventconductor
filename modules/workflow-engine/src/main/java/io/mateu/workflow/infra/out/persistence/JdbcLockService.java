@@ -177,6 +177,18 @@ public class JdbcLockService implements LockService {
     }
 
     @Override
+    public void pin(String processId) {
+        jdbcTemplate.update("UPDATE process_lock SET lease_deadline_at = NULL WHERE holder_process_id = ?"
+                + " AND lease_deadline_at IS NOT NULL", processId);
+    }
+
+    @Override
+    public void unpin(String processId) {
+        jdbcTemplate.update("UPDATE process_lock SET lease_deadline_at = ? WHERE holder_process_id = ?"
+                + " AND lease_deadline_at IS NULL", newLease(), processId);
+    }
+
+    @Override
     public List<Grant> releaseAll(String processId) {
         migrateLegacyRowIds();
         return transactionTemplate.execute(status -> {

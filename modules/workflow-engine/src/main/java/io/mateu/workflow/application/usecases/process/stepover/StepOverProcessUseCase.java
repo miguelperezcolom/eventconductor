@@ -268,7 +268,14 @@ public class StepOverProcessUseCase {
         // rollback ends (COMPENSATED or COMPENSATION_FAILED, which this same check then releases).
         if (endsHoldingNothing(result.getUpdatedProcess().getStatus())
                 && !rollingBack(result.getUpdatedProcess(), stepExecutions)) {
-            releaseLocksOf(process.getId());
+            if (result.getUpdatedProcess().getStatus() == ProcessStatus.ERROR && holdsLocksOnError(process)) {
+                // processLock.holdOnError: the failure waits for an operator with its locks held — the next
+                // process for the key must not run on what this one left half done. Retried or completed by
+                // hand it runs again under them; cancelled, it releases them (CancelProcessUseCase).
+                lockService.pin(process.getId());
+            } else {
+                releaseLocksOf(process.getId());
+            }
         }
 
         if (result.isProcessErrored()) {
@@ -690,7 +697,26 @@ public class StepOverProcessUseCase {
                     processLock.key(), process.getId());
             return true;
         }
-        return lockService.acquire(name, key, process.getId(), null) == LockService.Outcome.ACQUIRED;
+        var acquired = lockService.acquire(name, key, process.getId(), null) == LockService.Outcome.ACQUIRED;
+        if (acquired && processLock.holdsOnError()) {
+            // Running again after a failure that kept its locks (retried, completed by hand): they get a lease.
+            lockService.unpin(process.getId());
+        }
+        return acquired;
+    }
+
+    /** Whether the process's definition keeps its locks while it waits in ERROR for an operator. */
+    private static boolean holdsLocksOnError(Process process) {
+        var json = process.getWorkflowDefinitionJson();
+        if (json == null || json.isBlank()) {
+            return false;
+        }
+        try {
+            var processLock = pojoFromJson(json, WorkflowDefinition.class).processLock();
+            return processLock != null && processLock.holdsOnError();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
 }
