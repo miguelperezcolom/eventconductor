@@ -328,6 +328,8 @@ class BookingSagaTest {
   `POST /definitions/{id}/update-with-start`.
 - Repair (audited, `reason` required): `POST /processes/{id}/variables {set, remove, reason}`,
   `/steps/{stepExecutionId}/complete`, `/retry-from/{stepId}`; incidents `GET /incidents`, `POST /incidents/{key}/retry`.
+- Failure alerts: `workflow.events.lifecycle.destination=<destination>` → CloudEvent `io.eventconductor.process.failed`
+  / `compensation-failed` (more via `workflow.events.lifecycle.statuses`), key = process id, no variables.
 - Batch: `POST /batch-operations {type: CANCEL|RETRY|RESTART|PAUSE|RESUME|SET_VARIABLES|RETRY_FROM_STEP|MIGRATE, filter, …}`.
 - Migration: `POST /processes/{id}/migrate/dry-run` then `/migrate {targetVersion, stepMapping, reason}`.
 - Search query language: `customerId = "C-9" AND amount > 100` (ops `= > >= < <=`, AND only).

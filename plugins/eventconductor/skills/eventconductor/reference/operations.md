@@ -59,6 +59,11 @@ Failed steps grouped by definition + step + error family.
 `GET /incidents?definitionId=`, `GET /incidents/{key}/processes`, `POST /incidents/{key}/retry {reason}`
 (runs as a RETRY batch). Console: Incidents page.
 
+To be told of failures: `workflow.events.lifecycle.destination=<destination>` → a CloudEvent
+`io.eventconductor.process.failed` (and `compensation-failed`; add `COMPENSATED,COMPLETED,CANCELLED` to
+`workflow.events.lifecycle.statuses` for the other ends) per transition, from the outbox; key = process id, data =
+process id/business key/definition/status (no variables). Embedded: to the `ExternalEventPublisher` + loopback triggers.
+
 ## Search attributes and queries
 
 ```yaml

@@ -1,0 +1,7 @@
+id: lifecycle-charge
+name: Charge a deposit (its failures are announced)
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: charge, type: ACTION, name: Charge the deposit, topic: charge, retries: 0, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: charge }

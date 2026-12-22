@@ -717,6 +717,12 @@ negation; ≤ 10 conditions.
 - **Incidents** — failed steps grouped by definition + step + error family: `GET /workflow/api/incidents`,
   `GET /incidents/{key}/processes`, `POST /incidents/{key}/retry {reason}` (a RETRY batch); MCP
   `listIncidents`, `getIncidentProcesses`, `retryIncident`.
+- **Failure events** — `workflow.events.lifecycle.destination=<destination>` (one of `workflow.events.destinations`):
+  each time a process reaches `ERROR` or `COMPENSATION_FAILED` (`workflow.events.lifecycle.statuses`; also
+  `COMPENSATED`, `COMPLETED`, `CANCELLED`) the engine sends a CloudEvent `io.eventconductor.process.failed` /
+  `.compensation-failed` / … from the outbox of that transition, key = process id, data = `{processId, businessKey,
+  name, workflowDefinitionId, workflowDefinitionVersion, status, previousStatus, parentStepExecutionId, started,
+  finished}` (never variables). Embedded mode: to the `ExternalEventPublisher` and, with loopback, this engine's triggers.
 - **Batch operations** — `POST /workflow/api/batch-operations {type, filter, variables?, remove?, stepId?, reason?,
   targetVersion?, fromVersion?, stepMapping?}`; types `CANCEL`, `RETRY`, `RESTART`, `PAUSE`, `RESUME`,
   `SET_VARIABLES` (reason), `RETRY_FROM_STEP` (stepId, reason), `MIGRATE` (targetVersion, stepMapping,

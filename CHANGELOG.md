@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the step takes it). `GET /workflow/api/messages/buffered` lists what is kept; expired messages are purged every
   `workflow.messages.buffer.purge-interval`. Stored in memory, in `buffered_message` with `jpa` (Flyway V69, with
   MariaDB and Oracle twins) and in `ec_buffered_message` with `mongo`. Without `buffer` nothing changes.
+- **The engine announces a failed process.** `workflow.events.lifecycle.destination=<destination>` sends a CloudEvent
+  each time a process reaches `ERROR` (`io.eventconductor.process.failed`) or `COMPENSATION_FAILED`
+  (`…compensation-failed`) — and, listed in `workflow.events.lifecycle.statuses`, `COMPENSATED`, `COMPLETED` or
+  `CANCELLED` — from the outbox of the transition: to the destination's topic in kafka mode, to the
+  `ExternalEventPublisher` (and this engine's own triggers) in embedded mode. Keyed by the process id, it names the
+  process, its definition and its statuses, never its variables. For alerts, incident queues and failure-handling
+  workflows.
 
 ### Changed
 

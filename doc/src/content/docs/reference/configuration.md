@@ -567,6 +567,9 @@ With `workflow.persistence=jpa` the state is in `flow_control_key`, `flow_contro
 | `workflow.events.destinations.<name>.format` | `binary` | `binary` / `structured` CloudEvents, or `plain`; a step may override. |
 | `workflow.events.max-payload-bytes` | `262144` | Largest event payload; larger fails the step. |
 | `workflow.events.trusted-authcontext-sources` | — (none) | CloudEvents sources (exact, or `prefix*`) whose unsigned authcontext (`authtype`/`authid`) is believed: a process their events trigger runs for that identity. A signed one (`ecauth`) needs no listing. Only list sources nobody else can send as. |
+| `workflow.events.lifecycle.destination` | — (off) | The destination the engine announces process ends on ([process lifecycle events](/guides/publishing-events/#when-a-process-fails)): one of the `destinations` above. |
+| `workflow.events.lifecycle.statuses` | `ERROR,COMPENSATION_FAILED` | Which ends are announced: any of `ERROR`, `COMPENSATION_FAILED`, `COMPENSATED`, `COMPLETED`, `CANCELLED`. |
+| `workflow.events.lifecycle.type-prefix` | `io.eventconductor.process.` | The start of the events' CloudEvents type: `…failed`, `…compensation-failed`, `…compensated`, `…completed`, `…cancelled`. |
 | `workflow.events.loopback` | `true` | Embedded mode: a `PUBLISH_EVENT` of this engine is also received by its own event triggers and `onEvent` waits. |
 | `workflow.events.worker.enabled` | `true` | In whatever runs `worker-events` (the orchestrator, `worker-embedded`): register the built-in `publish-event@1` task that sends a `PUBLISH_EVENT`'s event — to the destination's topic in kafka mode (from the `destinations` above), to the `ExternalEventPublisher` and the loopback in embedded mode. |
 | `workflow.events.worker.topic` | `event-publications` | The Kafka topic the built-in worker serves — where the engine dispatches the tasks of `PUBLISH_EVENT` steps that name no `topic`. |

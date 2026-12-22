@@ -40,9 +40,20 @@ public class ProcessStatusAnnouncer {
         this.shardId = (shardId == null || shardId.isBlank()) ? null : shardId;
     }
 
-    /** Whether the read model is on. Lets a repository skip the prior-state read entirely when off. */
+    /** What else is told at this chokepoint: a process's failure (or other end) to the outside world. */
+    private ProcessLifecycleEvents lifecycleEvents;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLifecycleEvents(ProcessLifecycleEvents lifecycleEvents) {
+        this.lifecycleEvents = lifecycleEvents;
+    }
+
+    /**
+     * Whether the read model or the lifecycle events are on. Lets a repository skip the prior-state read entirely
+     * when both are off.
+     */
     public boolean isEnabled() {
-        return enabled;
+        return enabled || (lifecycleEvents != null && lifecycleEvents.isEnabled());
     }
 
     /**
@@ -92,6 +103,9 @@ public class ProcessStatusAnnouncer {
      */
     public void announceIfChanged(Process process, ProcessStatus previousStatus,
                                   SearchAttributeIndexer.Indexed searchAttributes) {
+        if (lifecycleEvents != null) {
+            lifecycleEvents.emitIfChanged(process, previousStatus);
+        }
         var indexed = searchAttributes == null ? SearchAttributeIndexer.Indexed.NONE : searchAttributes;
         if (!enabled || (previousStatus == process.getStatus() && !indexed.changed())) {
             return;
