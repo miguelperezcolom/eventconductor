@@ -122,35 +122,95 @@ public class MongoFormExecutionRepository implements FormExecutionRepository {
 
     @Override
     public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
-        for (int attempt = 0; attempt < 50; attempt++) {
-            var stored = mongo.findById(taskId, Document.class, COLLECTION);
-            var task = read(stored);
-            var changed = task == null ? null : change.apply(task);
-            if (changed == null) {
-                return Optional.empty();
+        return inTurn(taskId, () -> {
+            var contention = new Contention(taskId);
+            while (true) {
+                var stored = mongo.findById(taskId, Document.class, COLLECTION);
+                var task = read(stored);
+                var changed = task == null ? null : change.apply(task);
+                if (changed == null) {
+                    return Optional.empty();
+                }
+                // Conditional on the document as read, like a claim: a change in between makes this one read again.
+                if (replace(stored, changed)) {
+                    return Optional.of(changed);
+                }
+                contention.lost();
             }
-            // Conditional on the document as read, like a claim: any change in between makes this one retry.
-            if (mongo.getCollection(COLLECTION).replaceOne(stored, document(changed)).getMatchedCount() > 0) {
-                return Optional.of(changed);
-            }
-        }
-        throw new java.util.ConcurrentModificationException("Task " + taskId + " kept changing while it was updated");
+        });
     }
 
     @Override
     public boolean claim(String taskId, String userId) {
-        for (int attempt = 0; attempt < 50; attempt++) {
-            var stored = mongo.findById(taskId, Document.class, COLLECTION);
-            var task = read(stored);
-            if (task == null || task.isAssigned() || !task.isOpen()) {
-                return false;
+        return inTurn(taskId, () -> {
+            var contention = new Contention(taskId);
+            while (true) {
+                var stored = mongo.findById(taskId, Document.class, COLLECTION);
+                var task = read(stored);
+                if (task == null || task.isAssigned() || !task.isOpen()) {
+                    return false;
+                }
+                // Conditional on the document as read: a concurrent claim (or any change) makes this one read again.
+                if (replace(stored, task.withUserId(userId).withStatus(FormExecutionStatus.ASSIGNED))) {
+                    return true;
+                }
+                contention.lost();
             }
-            var claimed = task.withUserId(userId).withStatus(FormExecutionStatus.ASSIGNED);
-            // Conditional on the document as read: a concurrent claim (or any change) makes this one retry.
-            if (mongo.getCollection(COLLECTION).replaceOne(stored, document(claimed)).getMatchedCount() > 0) {
-                return true;
+        });
+    }
+
+    private boolean replace(Document stored, FormExecution changed) {
+        return mongo.getCollection(COLLECTION).replaceOne(stored, document(changed)).getMatchedCount() > 0;
+    }
+
+    /*
+     * Why writers take turns. Every write is conditional on the document as its writer read it, so of two
+     * writers at once one loses and reads again. Racing freely, the writer that has just won gets the new
+     * state back first and tends to win the next round too, so under a burst a writer could lose every round
+     * until it ran out of attempts ("kept changing", or a claim reported taken while it was still open).
+     * Writers in this engine therefore queue, in arrival order, on the task they write; the conditional write
+     * only has to settle what other engines do, and against those a loser waits a short, random, growing
+     * moment before reading again, which takes away the winner's head start.
+     */
+
+    private static final int STRIPES = 64;
+    private final java.util.concurrent.locks.ReentrantLock[] turns = java.util.stream.IntStream.range(0, STRIPES)
+            .mapToObj(i -> new java.util.concurrent.locks.ReentrantLock(true))
+            .toArray(java.util.concurrent.locks.ReentrantLock[]::new);
+
+    private <T> T inTurn(String taskId, java.util.function.Supplier<T> work) {
+        var turn = turns[Math.floorMod(java.util.Objects.hashCode(taskId), STRIPES)];
+        turn.lock();
+        try {
+            return work.get();
+        } finally {
+            turn.unlock();
+        }
+    }
+
+    /** Writes lost to other engines: a jittered, growing pause, and a give-up only after a long stretch of them. */
+    static final class Contention {
+        static final java.time.Duration GIVE_UP_AFTER = java.time.Duration.ofSeconds(30);
+        private final String taskId;
+        private final long deadline = System.nanoTime() + GIVE_UP_AFTER.toNanos();
+        private int lost;
+
+        Contention(String taskId) {
+            this.taskId = taskId;
+        }
+
+        void lost() {
+            if (System.nanoTime() - deadline > 0) {
+                throw new java.util.ConcurrentModificationException(
+                        "Task " + taskId + " kept changing while it was updated (" + lost + " writes lost)");
+            }
+            var ceiling = 1L << Math.min(++lost, 6); // 2, 4 … 64 ms
+            try {
+                Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextLong(ceiling + 1));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new java.util.ConcurrentModificationException("Interrupted while updating task " + taskId);
             }
         }
-        return false;
     }
 }
