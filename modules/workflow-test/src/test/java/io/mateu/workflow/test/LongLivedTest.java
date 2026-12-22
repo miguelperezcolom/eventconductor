@@ -21,8 +21,12 @@ class LongLivedTest {
         var first = runtime.start("subscription", "sub-C1", Map.of("customerId", "C1", "period", 0));
         assertThat(first).isWaitingAt("period").hasVariable("period", "1");
 
-        // 30-day timers, read on the wall clock: a day of slack covers a DST change on the way.
-        runtime.advanceTime(Duration.ofDays(31));
+        // The period ends when its 30-day timer falls due. The timer is read on the wall clock, so with a DST change
+        // inside the period it is 30 days and an hour less (or more) of real time. Earlier tests in the module move
+        // the shared test clock months ahead, so this test may start anywhere in the year: a fixed 31 days across a
+        // spring-forward lands a day and an hour after the first run ended, past its P1D retention, and the run is
+        // purged before it can be looked at. Move to the moment this run's timer is due instead.
+        runtime.advanceTimeTo(first.stepExecutions("period").getFirst().getDeadlineAt());
         var second = runtime.process("sub-C1");
         assertThat(second.id()).isNotEqualTo(first.id());
         assertThat(second).isWaitingAt("period").hasVariable("period", "2").hasVariable("customerId", "C1");
