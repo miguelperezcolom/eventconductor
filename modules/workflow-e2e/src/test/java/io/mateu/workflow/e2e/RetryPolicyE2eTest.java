@@ -21,10 +21,10 @@ class RetryPolicyE2eTest extends AbstractE2eTest {
         worker.on("fetch-rate", TestWorker.failThenSucceed(2));
         long started = System.nanoTime();
 
-        createProcess("retry-policy", "rp-1");
+        createProcess("retry-policy", "retry-policy-1");
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThat(process("rp-1").getStatus()).isEqualTo(ProcessStatus.COMPLETED));
+                assertThat(process("retry-policy-1").getStatus()).isEqualTo(ProcessStatus.COMPLETED));
         assertThat(worker.invocationsOf("fetch-rate")).isEqualTo(3);
         // Two waits of 400 ms (multiplier 1), not the engine's 50 ms.
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofMillis(750));
@@ -34,10 +34,10 @@ class RetryPolicyE2eTest extends AbstractE2eTest {
     void aStepRunsOutOfItsPolicysRetries() {
         worker.on("fetch-rate", TestWorker.fail());
 
-        createProcess("retry-policy", "rp-2");
+        createProcess("retry-policy", "retry-policy-2");
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThat(process("rp-2").getStatus()).isEqualTo(ProcessStatus.ERROR));
+                assertThat(process("retry-policy-2").getStatus()).isEqualTo(ProcessStatus.ERROR));
         assertThat(worker.invocationsOf("fetch-rate")).isEqualTo(4);
     }
 
@@ -46,10 +46,10 @@ class RetryPolicyE2eTest extends AbstractE2eTest {
         worker.on("fetch-tax", TestWorker.fail());
         worker.on("fetch-fx", TestWorker.failThenSucceed(1));
 
-        createProcess("retry-policy-group", "rp-3");
+        createProcess("retry-policy-group", "retry-policy-3");
 
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThat(process("rp-3").getStatus()).isEqualTo(ProcessStatus.ERROR));
+                assertThat(process("retry-policy-3").getStatus()).isEqualTo(ProcessStatus.ERROR));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             assertThat(worker.invocationsOf("fetch-tax")).as("the group's 2 retries").isEqualTo(3);
             // Its own retries: 1 — enough for one failure; it completes on the second attempt.

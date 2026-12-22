@@ -18,10 +18,10 @@ class RetryPolicyJpaE2eTest extends AbstractJpaE2eTest {
         worker.on("fetch-rate", TestWorker.failThenSucceed(2));
         long started = System.nanoTime();
 
-        createProcess("retry-policy", "rpj-1");
+        createProcess("retry-policy", "retry-policy-jpa-1");
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(process("rpj-1").getStatus()).isEqualTo(ProcessStatus.COMPLETED));
+                assertThat(process("retry-policy-jpa-1").getStatus()).isEqualTo(ProcessStatus.COMPLETED));
         assertThat(worker.invocationsOf("fetch-rate")).isEqualTo(3);
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofMillis(750));
     }
@@ -31,10 +31,10 @@ class RetryPolicyJpaE2eTest extends AbstractJpaE2eTest {
         worker.on("fetch-tax", TestWorker.fail());
         worker.on("fetch-fx", TestWorker.succeed());
 
-        createProcess("retry-policy-group", "rpj-2");
+        createProcess("retry-policy-group", "retry-policy-jpa-2");
 
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
-                assertThat(process("rpj-2").getStatus()).isEqualTo(ProcessStatus.ERROR));
+                assertThat(process("retry-policy-jpa-2").getStatus()).isEqualTo(ProcessStatus.ERROR));
         assertThat(worker.invocationsOf("fetch-tax")).isEqualTo(3);
     }
 }
