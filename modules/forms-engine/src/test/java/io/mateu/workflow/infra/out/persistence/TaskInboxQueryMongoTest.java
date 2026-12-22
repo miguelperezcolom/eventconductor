@@ -10,6 +10,7 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.mongodb.MongoDBContainer;
 
 import javax.sql.DataSource;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -83,5 +84,52 @@ class TaskInboxQueryMongoTest extends TaskInboxQueryContract {
         forms.save(new io.mateu.workflow.domain.Form("long-label-form", "Long label", null, java.util.List.of(field)));
         org.assertj.core.api.Assertions.assertThat(forms.findById("long-label-form").orElseThrow().fields().get(0).label())
                 .isEqualTo(label);
+    }
+
+    /**
+     * Writers in one engine take turns on a task instead of racing for it. Each of them reads, decides and
+     * writes conditionally on what it read; racing, the writer that just won reads the new state first and
+     * tends to win again, so one that keeps losing used to run out of attempts and fail with "kept changing"
+     * (or, in a claim, report the task taken). Eight writers, each holding its read a moment before writing.
+     */
+    @org.junit.jupiter.api.Test
+    void eightWritersHoldingTheirReadAllLandWithoutRunningOutOfAttempts() throws Exception {
+        assertEveryUpdateLands(java.util.Collections.nCopies(8, db), 30);
+    }
+
+    /** Two engines on one database do not share their turns: there the conditional write and the pause settle it. */
+    @org.junit.jupiter.api.Test
+    void writersInTwoEnginesAllLandToo() throws Exception {
+        var other = new MongoFormExecutionRepository(mongo);
+        assertEveryUpdateLands(List.of(db, other, db, other, db, other, db, other), 25);
+    }
+
+    private void assertEveryUpdateLands(List<FormExecutionRepository> writers, int rounds) throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(writers.size());
+        try {
+            var done = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (var store : writers) {
+                done.add(pool.submit(() -> {
+                    for (int i = 0; i < rounds; i++) {
+                        store.update("t-cand-group", task -> {
+                            try {
+                                Thread.sleep(1); // holds what it read a moment before writing
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return task.withEscalationLevel(task.escalations() + 1);
+                        });
+                    }
+                    return null;
+                }));
+            }
+            for (var writer : done) {
+                writer.get(120, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        org.assertj.core.api.Assertions.assertThat(db.findById("t-cand-group").orElseThrow().escalations())
+                .isEqualTo(writers.size() * rounds);
     }
 }

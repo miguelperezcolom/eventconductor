@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **MongoDB: a task transition no longer fails with "kept changing" when many arrive at once.** Writes to a task
+  were conditional on what each writer read, and of several racing writers the last winner tended to win again, so
+  one could lose every round until it gave up (a claim then answered "taken" for a task still open). Writers in one
+  engine now take turns on the task, and against other engines a loser pauses a short random moment before reading
+  again, giving up only after 30 seconds of losing.
 - **Console: a process's Messages, Errors, Operations, Updates and AI usage keep the seconds of their times.** With Mateu 3.3.0 a date-time column is written in the browser's language without seconds, so log lines a second apart showed the same time. They are written as in the Steps tab (`2026-12-22 03:58:52`).
 - **Console: the buttons of a record page keep their order** (process, workflow, schedule, event trigger, batch operation and credential pages). They followed the order reflection returned the methods in, which can change from one start of the application to the next.
 
