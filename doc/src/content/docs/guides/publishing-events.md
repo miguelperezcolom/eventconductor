@@ -81,6 +81,43 @@ An application with a broker provides its own `ExternalEventPublisher` bean (Kaf
 
 An event that is a request — someone else answers it later — can wait for its answer in the same step: give the `PUBLISH_EVENT` an `awaitReply` (`messageName`, `correlationExpression` and an optional `onEvent`, as on a `WAIT_FOR_MESSAGE`). The wait is armed in the transaction that dispatches the task, so an answer cannot come back before the step is waiting for it; the worker's report leaves the step waiting (as for an `HTTP_CALL`), the step completes when the answer is correlated, and its `timeout` and `onTimeoutStepId` cover the wait. See [Asynchronous Request/Response](/guides/request-response/#b-ec-asks-and-waits).
 
+## When a process fails
+
+The engine itself can tell the outside world that a process failed — for an on-call alert, an incident queue or a
+workflow that handles failures — without a `PUBLISH_EVENT` in every definition. Name a destination:
+
+```properties
+workflow.events.destinations.ops.topic=ops-events
+workflow.events.lifecycle.destination=ops
+# default: ERROR,COMPENSATION_FAILED — add COMPENSATED, COMPLETED, CANCELLED for the other ends
+workflow.events.lifecycle.statuses=ERROR,COMPENSATION_FAILED
+```
+
+Each time a process reaches one of those statuses one CloudEvent is sent, from the transaction that changed the status
+(the outbox, as for every event): to the destination's topic in kafka mode, to the `ExternalEventPublisher` — and this
+engine's own triggers — in embedded mode.
+
+| Status | Type (`workflow.events.lifecycle.type-prefix`, default `io.eventconductor.process.`) |
+|---|---|
+| `ERROR` — failed and waiting for an operator, or rolling back | `io.eventconductor.process.failed` |
+| `COMPENSATION_FAILED` — the rollback itself failed | `io.eventconductor.process.compensation-failed` |
+| `COMPENSATED` | `io.eventconductor.process.compensated` |
+| `COMPLETED` | `io.eventconductor.process.completed` |
+| `CANCELLED` | `io.eventconductor.process.cancelled` |
+
+The key is the process id; the id is unique per transition (a process that fails, is retried and fails again sends
+two). The data names the process and never carries its variables:
+
+```json
+{"processId": "6f1c…", "businessKey": "ORDER-1042", "name": "Order 1042", "workflowDefinitionId": "order-fulfilment",
+ "workflowDefinitionVersion": 3, "status": "ERROR", "previousStatus": "RUNNING", "parentStepExecutionId": null,
+ "started": "2026-12-22T10:15:02", "finished": "2026-12-22T10:15:09"}
+```
+
+A failed process with a rollback to run is `ERROR` first: the `failed` event comes then, and `compensated` or
+`compensation-failed` when the rollback ends (if those are listed). To act on a failure with a workflow, give it a
+[trigger](/guides/domain-event-triggers/) on the destination and type `io.eventconductor.process.failed`.
+
 ## Listening to events
 
 The other direction — a workflow started by a domain event, or a `WAIT_FOR_MESSAGE` waiting for one — uses the same destinations and CloudEvents conventions: see [Starting on and waiting for domain events](/guides/domain-event-triggers/). In embedded mode an event published here is also received by this engine's own triggers and waits (`workflow.events.loopback`, default `true`).
