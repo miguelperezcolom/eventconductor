@@ -73,6 +73,9 @@ jobs:
         run: |
           # the local Maven repository the step above installed into (per runner on the self-hosted ones)
           repo=$(grep -o -- '-Dmaven.repo.local=[^ ]*' <<< "${MAVEN_OPTS:-}" | tail -1 || true)
+          # the self-hosted runners live in a network namespace of their own: the host's published ports are at
+          # TESTCONTAINERS_HOST_OVERRIDE (set in the runner's .env), not at 127.0.0.1
+          export E2E_DEVTOOLS_HOST=${TESTCONTAINERS_HOST_OVERRIDE:-127.0.0.1}
           E2E_GRADLE_ARGS="$repo" plugins/intellij-eventconductor/e2e/run.sh
 
       - name: Screenshots and IDE log
