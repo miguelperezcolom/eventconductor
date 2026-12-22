@@ -27,9 +27,9 @@ import java.util.List;
 
 @UI("/_control-plane")
 @Title("")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Control Plane")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Style(HomeStyles.PAGE)
 @RequiredArgsConstructor
 @Service

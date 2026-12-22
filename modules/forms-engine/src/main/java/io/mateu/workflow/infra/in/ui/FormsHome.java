@@ -6,9 +6,9 @@ import io.mateu.workflow.infra.in.ui.pages.FormExecutions;
 import io.mateu.workflow.infra.in.ui.pages.Forms;
 
 @UI("/_forms")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Forms")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Title("Forms")
 public class FormsHome {
 

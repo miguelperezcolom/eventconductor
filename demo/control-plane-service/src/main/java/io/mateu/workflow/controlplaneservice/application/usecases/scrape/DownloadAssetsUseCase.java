@@ -130,7 +130,7 @@ public class DownloadAssetsUseCase {
     }
 
     private String readHtml(String url, String code) {
-        // read from url, setting country code as cookie X-RIU-GP
+        // read from url, setting country code as cookie X-SITE-GP
         try {
             var client = java.net.http.HttpClient.newBuilder()
                     .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
@@ -140,7 +140,7 @@ public class DownloadAssetsUseCase {
                     .uri(java.net.URI.create(url))
                     .header("User-Agent", "Mozilla/5.0")
                     .header("Accept", "text/html,application/xhtml+xml")
-                    .header("Cookie", "X-RIU-GP=" + code)
+                    .header("Cookie", "X-SITE-GP=" + code)
                     .GET()
                     .build();
 

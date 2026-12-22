@@ -10,9 +10,9 @@ import io.mateu.uidl.annotations.UI;
 import io.mateu.uidl.data.FieldStereotype;
 
 @UI("/_rules")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Rules")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Title("Rules")
 public class RulesHome {
 

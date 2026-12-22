@@ -261,8 +261,8 @@ test('where it goes: the nearest module upward, the pom\'s generator settings, t
   assert.deepEqual(plain(parseRef('/a/b:c/D.java:12')), { path: '/a/b:c/D.java', line: 12 });
 });
 
-// The workshop's real code, when it is on this machine (read only).
-const DEMO = path.join(process.env.HOME || '', 'IdeaProjects/riu-local-run');
+// The workshop's real code, when it is on this machine (read only): EC_WORKSHOP_DEMO_DIR points at it.
+const DEMO = process.env.EC_WORKSHOP_DEMO_DIR || path.join(process.env.HOME || '', 'IdeaProjects/workshop-local-run');
 test('the workshop demo: hola-embebido\'s steps and the workshop worker', { skip: !fs.existsSync(path.join(DEMO, 'demo/hola-embebido')) }, () => {
   const files = [];
   const walk = dir => {

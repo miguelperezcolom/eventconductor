@@ -7,9 +7,9 @@ import org.springframework.stereotype.Service;
 
 @UI("/_booking")
 @Title("")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Booking")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Style(StyleConstants.CONTAINER)
 @RequiredArgsConstructor
 @Service

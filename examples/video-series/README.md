@@ -6,6 +6,10 @@ step type the series shows. Nothing leaves the laptop — the hotel, the channel
 are **local stand-ins** under `/fake/**`, and the agent catalogue and runtime are a **demo stand-in** (rules, not
 a model), so every run is deterministic.
 
+The hotel brand on the consoles, **Ficta Hotels**, is invented: its logo is
+`src/main/resources/static/images/brand.svg`, which replaces the EventConductor mark the engine ships at the same
+path. Keep demos, screenshots and videos free of real hotel and travel brands.
+
 ## Run it
 
 ```bash

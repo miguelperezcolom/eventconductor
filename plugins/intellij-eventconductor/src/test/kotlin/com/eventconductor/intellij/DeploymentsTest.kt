@@ -21,7 +21,7 @@ class DeploymentsTest : TestCase() {
     override fun tearDown() { OAuth2.forget(); OAuth2.clock = Clock.systemUTC(); super.tearDown() }
 
     fun testTheIdIsTheDeclaredOneElseTheFileName() {
-        assertEquals("riu-reserva", Deployments.idFor("reserva.ec.yaml", "id: riu-reserva\nname: Reserva\nsteps: []\n"))
+        assertEquals("hotel-booking", Deployments.idFor("reserva.ec.yaml", "id: hotel-booking\nname: Reserva\nsteps: []\n"))
         assertEquals("quoted", Deployments.idFor("x.ec", "name: X\nid: \"quoted\"  # comment\nsteps: []\n"))
         assertEquals("from-json", Deployments.idFor("x.ec", """{"name":"X","id":"from-json","steps":[]}"""))
         assertEquals("reserva", Deployments.idFor("reserva.ec.yaml", "name: Reserva\nsteps:\n  - id: start\n"))
