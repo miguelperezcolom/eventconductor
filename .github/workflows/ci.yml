@@ -16,10 +16,15 @@ env:
 jobs:
   build:
     name: Build & test
-    runs-on: ubuntu-latest
+    # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
+    # pull request never reaches it.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # self-hosted only: Maven, a per-runner Maven repository (no-op on GitHub-hosted runners)
+      - uses: ./.github/actions/self-hosted-setup
 
       # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
       # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for
@@ -36,7 +41,8 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+          # the self-hosted runner keeps its own Maven repository between runs
+          cache: ${{ runner.environment == 'self-hosted' && '' || 'maven' }}
 
       - name: Build, test & verify (JaCoCo enforces each module's line-coverage floor)
         run: mvn -B -ntp verify
@@ -260,12 +266,17 @@ jobs:
 
   dist-e2e:
     name: Distributed suite (Testcontainers)
-    runs-on: ubuntu-latest
+    # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
+    # pull request never reaches it.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
     # PostgreSQL and Kafka via Testcontainers. Kept out of the default
     # `mvn verify` reactor because it needs Docker and takes minutes.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # self-hosted only: Maven, a per-runner Maven repository (no-op on GitHub-hosted runners)
+      - uses: ./.github/actions/self-hosted-setup
 
       # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
       # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for
@@ -282,7 +293,8 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+          # the self-hosted runner keeps its own Maven repository between runs
+          cache: ${{ runner.environment == 'self-hosted' && '' || 'maven' }}
 
       # test-worker too: DIST-13 drives a saga through the real worker, so the module has to be in
       # the local repository before the suite resolves its dependencies. And the built-in workers:
