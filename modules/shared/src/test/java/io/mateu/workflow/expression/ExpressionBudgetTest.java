@@ -87,8 +87,6 @@ class ExpressionBudgetTest {
             "big.replace('', big)",
             "regexReplace(big, 'b', '$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0')",
             "big.replaceAll('b', '$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0')",
-            // Linear in the text, once per item.
-            "count(map(1..300000, x -> big =~ '.*c'))",
     })
     void theTextAnExpressionProducesIsCountedBeforeItFillsTheHeap(String expression) {
         assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
@@ -97,6 +95,22 @@ class ExpressionBudgetTest {
                         .hasRootCauseInstanceOf(ExpressionBudget.BudgetExceededException.class)
                         .hasMessageContaining("characters of text")
                         .hasMessageContaining("eventconductor.expression.max-text"));
+    }
+
+    /**
+     * Linear in the text, once per item: the text budget is reached after ~16.8 million characters of
+     * RE2J matching, which is about the CPU-time budget's 2 s on a slower core (it was, on the
+     * self-hosted CI runner). Whichever of the two stops it first, it is stopped, within bounds.
+     */
+    @Test
+    void aRegexMatchedOncePerItemIsStoppedByTheTextOrTheTimeBudget() {
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
+                assertThatThrownBy(() -> eval("count(map(1..300000, x -> big =~ '.*c'))"))
+                        .isInstanceOf(Templates.TemplateException.class)
+                        .hasRootCauseInstanceOf(ExpressionBudget.BudgetExceededException.class)
+                        .satisfiesAnyOf(
+                                e -> assertThat(e).hasMessageContaining("eventconductor.expression.max-text"),
+                                e -> assertThat(e).hasMessageContaining("eventconductor.expression.max-millis")));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
