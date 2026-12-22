@@ -124,9 +124,12 @@ jobs:
     name: Build & test
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.docs == 'true'
-    # On the self-hosted runners only with Docker's default nofile raised (ci-runners vm-tools.sh): at the
-    # stock soft limit of 1024 the shared mongo:8.0 container hit EMFILE after ~200 test databases and died.
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    # Self-hosted while SELF_HOSTED is 'true'; with SELF_HOSTED_TMP 'true' too, on the hetzner-tmp machines,
+    # which are not oversubscribed: ExpressionBudgetTest checks that a regex-heavy expression meets the text
+    # budget before the 2 s CPU one, and on a host at load 40 (JIT threads starved) the CPU budget won.
+    # Docker's default nofile is raised on every VM (ci-runners vm-tools.sh): at 1024 the shared mongo:8.0
+    # container hit EMFILE after ~200 test databases and died.
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.SELF_HOSTED_TMP == 'true' && '["self-hosted","hetzner-tmp"]' || '["self-hosted","hetzner"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
