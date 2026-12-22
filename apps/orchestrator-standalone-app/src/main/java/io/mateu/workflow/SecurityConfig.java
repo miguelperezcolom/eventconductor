@@ -70,6 +70,10 @@ public class SecurityConfig {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SecurityConfig.class);
 
+    /** Origins whose pages may call this app's API from a browser (comma-separated, e.g. https://ops.example.com). */
+    @Value("${eventconductor.security.trusted-origins:}")
+    private java.util.List<String> trustedOrigins = java.util.List.of();
+
     @Value("${eventconductor.security.enabled:true}")
     private boolean enabled;
 
@@ -150,9 +154,12 @@ public class SecurityConfig {
                 .build();
         }
         http
-            // The engine is a service exposed over JSON/SSE — no browser-form
-            // login flow — so CSRF tokens would only get in the way.
+            // No CSRF tokens: the API is for machines. But a browser that signed in to the consoles with HTTP Basic
+            // sends those credentials with whatever another site makes it post, so state-changing requests a browser
+            // sends for another site are refused (Sec-Fetch-Site / Origin); machine clients send neither header.
             .csrf(csrf -> csrf.disable())
+            .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(trustedOrigins),
+                org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
