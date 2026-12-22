@@ -425,8 +425,10 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
             tokens = endpoint.exchange(app, client(app), code, pending.redirectUri(), verifier);
         } catch (OAuth2TokenEndpoint.Refused | CredentialException e) {
             credentials.recordAudit(name, "authorization-failed", pending.createdBy(), e.getMessage());
-            return new Completion(name, false, e instanceof OAuth2TokenEndpoint.Refused r ? r.error() : "invalid_app",
-                    "The code could not be exchanged: " + e.getMessage());
+            // The browser gets the error code only; the exception's text stays in the audit log.
+            var reason = e instanceof OAuth2TokenEndpoint.Refused r ? r.error() : "invalid_app";
+            return new Completion(name, false, reason, "The code could not be exchanged (" + reason
+                    + "). The credential's audit log has the details.");
         }
         var secrets = secrets(tokens, null, now);
         var scope = blank(tokens.scope()) ? pending.scope() : tokens.scope();
