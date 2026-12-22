@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Nothing changes for the sticky record header or for amounts: no console page has key figures or an `Amount`.
 - **The consoles carry the EventConductor mark.** The workflow, forms and rules consoles show it as logo and favicon,
   served at `/images/brand.svg`; an app that ships its own `static/images/brand.svg` puts its brand there instead (the
-  series app does, with an invented hotel brand). `/images/riu.svg` is gone.
+  series app does, with an invented hotel brand). The previous hardcoded customer logo is gone.
 
 ### Fixed
 
