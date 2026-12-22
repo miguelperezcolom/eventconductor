@@ -1,0 +1,105 @@
+{
+  "eyebrow": "EventConductor · seguridad 1",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Cómo se construye **con seguridad**",
+  "sub": "requisitos · amenazas · comprobaciones · respuesta",
+  "close.line": "Seguro por diseño, **comprobado en cada cambio**",
+  "close.next": "Siguiente · Informar de una vulnerabilidad",
+  "close.guide": "Guías · Ciclo de desarrollo seguro",
+  "thumb.title": "**Con seguridad**",
+  "thumb.sub": "el ciclo, con honestidad",
+  "lifecycle.head": "El ciclo",
+  "lifecycle.items": [
+    [
+      "Requisitos",
+      "cada funcionalidad",
+      "quién puede hacerlo · qué **no es de fiar** · cerrado por defecto",
+      "c0"
+    ],
+    [
+      "Diseño",
+      "STRIDE",
+      "un **modelo de amenazas**, área por área",
+      "c1"
+    ],
+    [
+      "Revisión",
+      "lista",
+      "los cambios sensibles responden **seis preguntas**",
+      "c1"
+    ],
+    [
+      "Verificación",
+      "CI",
+      "comprobaciones en **cada pull request**",
+      "c2"
+    ],
+    [
+      "Publicación",
+      "puertas",
+      "sin comprobaciones en verde, **no hay release**",
+      "c3"
+    ],
+    [
+      "Respuesta",
+      "en privado",
+      "informes, arreglos, **avisos**",
+      "c3"
+    ]
+  ],
+  "schedule.head": "Siempre en marcha",
+  "schedule.items": [
+    [
+      "Revisión de dependencias",
+      "cada PR",
+      "una dependencia nueva con un aviso **alto**, o una licencia fuera de la lista, se rechaza",
+      "c0"
+    ],
+    [
+      "OWASP ZAP",
+      "semanal",
+      "un análisis pasivo de la app de la serie **en marcha**",
+      "c1"
+    ],
+    [
+      "Scorecard",
+      "semanal",
+      "las comprobaciones de OpenSSF sobre el propio repositorio",
+      "c1"
+    ],
+    [
+      "Dependabot · secretos",
+      "siempre",
+      "avisos sobre lo que usamos · **protección al subir** secretos",
+      "c2"
+    ]
+  ],
+  "ssdf.head": "NIST SSDF · hecho, y lo siguiente",
+  "ssdf.items": [
+    [
+      "Preparar",
+      "PO",
+      "política, modelo de amenazas, lista ✓ · siguiente: **notas de seguridad para agentes**",
+      "c1"
+    ],
+    [
+      "Proteger",
+      "PS",
+      "imágenes firmadas, procedencia, SBOM, acciones fijadas ✓",
+      "c1"
+    ],
+    [
+      "Producir",
+      "PW",
+      "CodeQL, tests adversarios, caos ✓ · siguiente: **más análisis estático, fuzzing del parser de definiciones, DAST activo**",
+      "c2"
+    ],
+    [
+      "Responder",
+      "RV",
+      "informes privados, CVSS, avisos ✓ · siguiente: **un procedimiento de incidentes escrito**",
+      "c3"
+    ]
+  ]
+}

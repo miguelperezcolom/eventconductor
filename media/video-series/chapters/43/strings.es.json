@@ -1,0 +1,39 @@
+{
+  "eyebrow": "EventConductor · seguridad 3",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Verificar **una release**",
+  "sub": "firmas · procedencia · SBOM",
+  "close.line": "No te fíes de la descarga. **Verifícala.**",
+  "close.next": "Siguiente · Seguro por defecto",
+  "close.guide": "Guías · Verificar una release",
+  "thumb.title": "**Verifícala**",
+  "thumb.sub": "cosign · procedencia · SBOM",
+  "carries.head": "Qué lleva cada release",
+  "carries.items": [
+    [
+      "Maven Central",
+      "GPG",
+      "cada jar firmado con **la clave del proyecto**",
+      "c0"
+    ],
+    [
+      "Imágenes",
+      "cosign",
+      "firmadas **sin clave** por el flujo de release",
+      "c1"
+    ],
+    [
+      "Procedencia",
+      "SLSA",
+      "qué flujo, commit y tag **lo construyó**",
+      "c2"
+    ],
+    [
+      "SBOM",
+      "CycloneDX",
+      "todo lo que lleva dentro, **en la GitHub Release**",
+      "c3"
+    ]
+  ]
+}

@@ -425,7 +425,7 @@ public final class ProcessGraphProjection {
         if (status == StepExecutionStatus.RUNNING) entry.put("active", true);
         if (error != null) entry.put("error", error);
         if (se.getAttemptCount() > 0) entry.put("attempt", se.getAttemptCount());
-        if (step != null && step.retries() > 0) entry.put("maxRetries", step.retries());
+        if (step != null && step.maxRetries() > 0) entry.put("maxRetries", step.maxRetries());
         if (se.getAwaitingMessageName() != null) entry.put("awaitingMessage", se.getAwaitingMessageName());
         if (se.getAwaitingCorrelationKey() != null) entry.put("correlationKey", se.getAwaitingCorrelationKey());
         if (se.getDeadlineAt() != null) entry.put("deadlineAt", se.getDeadlineAt().toString());

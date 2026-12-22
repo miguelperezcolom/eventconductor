@@ -578,6 +578,7 @@ One per workflow (recommended; the process also completes when nothing is runnab
 | `messageVariables` | string[] | — | Process-variable names the outgoing message carries (SEND_MESSAGE); empty/absent = none |
 | `timeout` | duration | `0` | ISO-8601 (`PT30S`, `PT5M`, `PT1H30M`) or ms integer; `0` = none |
 | `retries` | integer | `0` | Auto-retry attempts on ERROR/TIMEOUT |
+| `retryPolicy` | object | — | `{retries?, backoff?, multiplier?, max?}` (ISO durations; multiplier ≥ 1): how this step is retried; also on a group as the default of its steps. Field by field: step's policy → step's `retries` → group's policy → `workflow.retry.backoff-*`. Jitter stays the engine's; not on AGENT |
 | `compensable` | boolean | `false` | Enable saga compensation on failure |
 | `compensationStepId` | string | — | Compensation step (needs `compensable: true`) |
 | `maxSuccessfulExecutions` | integer | `0` | Cap on successful runs of this step per process; enforced when a loop would run it again (the step fails); `0` inherits `defaultMaxStepExecutions` |

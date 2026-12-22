@@ -566,6 +566,7 @@ public class SpecValidator {
                 for (String route : new String[] {text(group, "onError"), text(group, "onTimeout")}) {
                     if (isSet(route)) compensationTargets.add(route);
                 }
+                retryPolicyViolations(group.get("retryPolicy"), "Group '" + text(group, "id") + "'", violations);
             }
         }
         String workflowId = text(wf, "id");
@@ -789,6 +790,7 @@ public class SpecValidator {
                     }
                 }
             }
+            retryPolicyViolations(step.get("retryPolicy"), "Step '" + id + "'", violations);
             // awaitReply: the engine's own rules (definition-analysis), then its expression and templates.
             JsonNode awaitReply = step.get("awaitReply");
             boolean hasAwaitReply = awaitReply != null && awaitReply.isObject();
@@ -1099,6 +1101,34 @@ public class SpecValidator {
             }
         }
         return io.mateu.workflow.analysis.GroupRules.check(groups, nodes);
+    }
+
+    /** The engine's RetryPolicy rules: durations that parse and are positive, a max no shorter than the backoff. */
+    private static void retryPolicyViolations(JsonNode policy, String where, List<String> violations) {
+        if (policy == null || !policy.isObject()) {
+            return;
+        }
+        java.time.Duration backoff = positiveDuration(text(policy, "backoff"), where + ": retryPolicy.backoff", violations);
+        java.time.Duration max = positiveDuration(text(policy, "max"), where + ": retryPolicy.max", violations);
+        if (backoff != null && max != null && max.compareTo(backoff) < 0) {
+            violations.add(where + ": retryPolicy.max is shorter than its backoff");
+        }
+    }
+
+    private static java.time.Duration positiveDuration(String text, String where, List<String> violations) {
+        if (!isSet(text)) {
+            return null;
+        }
+        try {
+            var duration = java.time.Duration.parse(text.trim());
+            if (!duration.isNegative() && !duration.isZero()) {
+                return duration;
+            }
+        } catch (java.time.format.DateTimeParseException e) {
+            // reported below
+        }
+        violations.add(where + " '" + text + "' is not a positive ISO-8601 duration");
+        return null;
     }
 
         private static java.util.Map<?, ?> block(JsonNode step, String field) {

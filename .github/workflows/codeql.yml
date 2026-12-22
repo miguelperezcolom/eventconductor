@@ -19,6 +19,11 @@ on:
   schedule:
     - cron: '18 11 * * 6'
 
+# A new push to a pull request cancels its previous analysis; main and the weekly run are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
@@ -39,6 +44,9 @@ jobs:
       actions: read
       contents: read
 
+      # paths-filter lists a pull request's files through the API
+      pull-requests: read
+
     strategy:
       fail-fast: false
       matrix:
@@ -55,12 +63,31 @@ jobs:
         # see https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/customizing-your-advanced-setup-for-code-scanning.
         # If you are analyzing a compiled language, you can modify the 'build-mode' for that language to customize how
         # your codebase is analyzed, see https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/codeql-code-scanning-for-compiled-languages
+    # Analyze (java-kotlin) and Analyze (javascript-typescript) are required checks, and a skipped
+    # matrix job reports under its unexpanded name; so the job always runs and, on a pull request that
+    # only touches docs (doc/, media/, design/, Markdown), skips the analysis steps instead.
     steps:
+    - name: Code changed?
+      id: changes
+      if: github.event_name == 'pull_request'
+      uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      with:
+        predicate-quantifier: every
+        filters: |
+          code:
+            - '**'
+            - '!doc/**'
+            - '!media/**'
+            - '!design/**'
+            - '!**/*.md'
+
     - name: Checkout repository
+      if: steps.changes.outputs.code != 'false'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
+      if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
         languages: ${{ matrix.language }}
@@ -84,7 +111,7 @@ jobs:
     # to build your code.
     # ℹ️ Command-line programs to run using the OS shell.
     # 📚 See https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#jobsjob_idstepsrun
-    - if: matrix.build-mode == 'manual'
+    - if: matrix.build-mode == 'manual' && steps.changes.outputs.code != 'false'
       shell: bash
       run: |
         echo 'If you are using a "manual" build mode for one or more of the' \
@@ -95,6 +122,7 @@ jobs:
         exit 1
 
     - name: Perform CodeQL Analysis
+      if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
         category: "/language:${{matrix.language}}"

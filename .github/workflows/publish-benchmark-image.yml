@@ -33,7 +33,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # Built here rather than inside the image: Maven caching works, and the jar is bytecode, so
       # the same one serves whatever architecture the image targets.

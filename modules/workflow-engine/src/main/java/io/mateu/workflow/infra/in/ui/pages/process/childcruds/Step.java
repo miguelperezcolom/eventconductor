@@ -43,7 +43,7 @@ public record Step(@Hidden String processId, @Hidden String id, String name, Sta
     /** {@link #attempts(int, int, boolean)} for an execution, its retries read from the step it ran. */
     public static String attempts(io.mateu.workflow.domain.aggregates.StepExecution se) {
         var step = io.mateu.workflow.infra.in.monitoring.ProcessGraphProjection.safeStep(se.getStepJson());
-        return attempts(se.getAttemptCount(), step == null ? 0 : step.retries(), tried(se.getStatus(), se.getStartedAt()));
+        return attempts(se.getAttemptCount(), step == null ? 0 : step.maxRetries(), tried(se.getStatus(), se.getStartedAt()));
     }
 
     /** Whether a step in this status has been tried: it started, or reached an outcome. */

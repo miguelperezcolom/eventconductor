@@ -1,0 +1,87 @@
+{
+  "eyebrow": "EventConductor · seguridad 4",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Seguro **por defecto**",
+  "sub": "secretos · acceso · para quién corre un proceso",
+  "close.line": "Cerrado hasta que **tú** lo abras.",
+  "close.next": "Vuelta a · Seguridad 1: el ciclo",
+  "close.guide": "Guías · Seguro por defecto",
+  "thumb.title": "**Seguro por defecto**",
+  "thumb.sub": "secretos · identidad",
+  "doors.head": "Nadie anónimo",
+  "doors.items": [
+    [
+      "Una clave de API",
+      "X-Api-Key",
+      "`workflow.message-api.api-key`",
+      "c0"
+    ],
+    [
+      "Spring Security",
+      "cualquier cadena",
+      "tu inicio de sesión, tus reglas",
+      "c0"
+    ],
+    [
+      "allow-anonymous",
+      "solo portátil",
+      "un taller, una suite de tests · **nunca en una red**",
+      "c1"
+    ],
+    [
+      "Si no",
+      "401 · 403",
+      "la API responde 401 · las consolas y MCP, 403",
+      "c2"
+    ]
+  ],
+  "initiator.head": "Para quién corre un proceso",
+  "initiator.items": [
+    [
+      "El iniciador",
+      "una identidad",
+      "sujeto, roles, scopes · **nunca un token**",
+      "c0"
+    ],
+    [
+      "De una credencial verificada",
+      "solo",
+      "un token verificado, un login, un mensaje firmado · o `system`",
+      "c1"
+    ],
+    [
+      "Tareas firmadas",
+      "JWS",
+      "cada tarea firmada por el motor · los workers pueden **verificarla** (opcional)",
+      "c2"
+    ]
+  ],
+  "switches.head": "Los interruptores de portátil · todos apagados",
+  "switches.items": [
+    [
+      "allow-anonymous",
+      "false",
+      "abre la API, las consolas y MCP",
+      "c0"
+    ],
+    [
+      "trust-forwarded-token",
+      "false",
+      "se cree un token que nadie verificó",
+      "c0"
+    ],
+    [
+      "secrets-from-environment",
+      "false",
+      "deja a una definición leer **cualquier** variable",
+      "c1"
+    ],
+    [
+      "credentials-to-any-host",
+      "false",
+      "manda credenciales **a cualquier sitio**",
+      "c1"
+    ]
+  ]
+}

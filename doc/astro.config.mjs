@@ -142,13 +142,19 @@ export default defineConfig({
 						{ label: 'Process Analytics', slug: 'guides/analytics' },
 						{ label: 'Searching and Bulk Operations', slug: 'guides/searching-and-bulk-operations' },
 						{ label: 'Namespaces', slug: 'guides/namespaces' },
+						{ label: 'Process Index (CQRS Read Model)', slug: 'guides/process-index' },
+						{ label: 'Sharding', slug: 'guides/sharding' },
+						{ label: 'Event Storming', slug: 'guides/event-storming' },
+					],
+				},
+				{
+					label: 'Security',
+					items: [
+						{ label: 'Overview', slug: 'guides/security' },
 						{ label: 'Secure by Default', slug: 'guides/security-defaults' },
 						{ label: 'Sensitive Data and Encryption', slug: 'guides/sensitive-data-and-encryption' },
 						{ label: 'Secure Development Lifecycle', slug: 'guides/secure-development-lifecycle' },
 						{ label: 'Verifying a Release', slug: 'guides/verifying-releases' },
-						{ label: 'Process Index (CQRS Read Model)', slug: 'guides/process-index' },
-						{ label: 'Sharding', slug: 'guides/sharding' },
-						{ label: 'Event Storming', slug: 'guides/event-storming' },
 					],
 				},
 				{

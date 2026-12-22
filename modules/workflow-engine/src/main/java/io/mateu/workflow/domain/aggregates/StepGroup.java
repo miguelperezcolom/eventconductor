@@ -27,8 +27,15 @@ public record StepGroup(
         @JsonInclude(JsonInclude.Include.NON_DEFAULT)
         long timeout,
         String onError,
-        String onTimeout
+        String onTimeout,
+        /** The retry policy of the group's steps that declare none of their own (see {@link RetryPolicy}). */
+        RetryPolicy retryPolicy
 ) {
+
+    /** A group without a retry policy: the shape before it had one. */
+    public StepGroup(String id, String name, String description, long timeout, String onError, String onTimeout) {
+        this(id, name, description, timeout, onError, onTimeout, null);
+    }
 
     /** Whether the group has a time limit of its own. */
     public boolean hasTimeout() {

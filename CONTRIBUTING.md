@@ -84,6 +84,31 @@ See the top-level `README.md` for a complete map. Brief summary:
 - We aim for ≥85% line coverage on the engine modules. JaCoCo enforces this
   on every build — see `pom.xml`.
 
+## What CI downloads from Maven
+
+Maven Central answers `429 Too Many Requests` to GitHub's runners, which share their addresses with everybody else's.
+CI therefore asks it for as little as possible, with nothing of our own to keep running:
+
+1. **One shared local repository.** `warm-maven-cache.yml` fills `~/.m2/repository` on `main`, when a `pom.xml` changes
+   and once a week, and saves it in GitHub's cache. Every other job only reads it. A pull request that changes a
+   `pom.xml` starts from the latest one and downloads the difference.
+   The self-hosted runners keep their own between runs instead.
+2. **Google's mirror of Maven Central first**, and Central for what the mirror does not have yet, such as a release of
+   an hour ago.
+3. **Retries.** A 429 is waited out, up to 8 times, instead of failing the job.
+
+What to do about it:
+
+- **A new job that runs Maven** adds `- uses: ./.github/actions/maven` after `setup-java`, and leaves `cache: maven` out:
+  that one saves a copy per pull request, and those evict the shared one from the 10 GB GitHub gives a repository.
+- **A new Maven profile, or an example outside the reactor**, goes in `.github/scripts/warm-maven.sh`. Forgetting it
+  breaks nothing; that job downloads the rest every time.
+- **A 429 again?** Look in the job's *Maven downloads* step for the cache it restored. If there is none, run
+  *Warm the Maven cache* by hand from the Actions tab.
+- **The mirror down or closed?** Delete its profile from `.github/actions/maven/settings.xml`. Everything else stands.
+
+None of this touches a build on your machine.
+
 ## Pull request checklist
 
 Before opening a PR:

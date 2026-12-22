@@ -85,10 +85,12 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
           server-id: central
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Pin Maven 3.9
         # The runner image ships Maven 3.10, whose resolver writes maven-metadata-local.xml,

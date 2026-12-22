@@ -63,6 +63,10 @@ step's own fields (retries, timeout, deadline, compensation).
 | 21 | 38 | **CONTINUE_AS_NEW**: long-lived processes that stay small | `member-account`: one run per month | 7 |
 | 22 | 39 | **Relations**: sequence, compensation, on timeout, loop back | `spa-visit`, its relations drawn live | 7 |
 | 23 | 40 | **How EventConductor is tested**: the chaos campaign (DBs × modes × transports, seeded faults, invariants, soak), `scripts/chaos/run.sh`, the CI tiers, a pointer to ch. 12 for testing your own workflows. Recorded **last**, only after 2.53 is released and #867 is merged with the campaign clean | the campaign itself | 8 |
+| 24 | 41 | **Security 1 · How EventConductor is built securely**: the four requirement questions, the trust boundaries, the checks main requires, the weekly scans, an honest NIST SSDF map (done / next) | no app: SDL guide + branch protection, real output | 9 |
+| 25 | 42 | **Security 2 · Reporting a vulnerability, and how advisories work**: SECURITY.md (private reporting, 72 h, CVSS, 7/30/90), report → private fix → release with neutral commits → advisory without a recipe → CVE, supported versions | no app: SECURITY.md + published advisories (state=published only) | 9 |
+| 26 | 43 | **Security 3 · Verifying a release**: cosign verify + digest pinning, gh attestation verify on the runner jar, Trivy on the image SBOM, the `.sha256` | no app: the published 2.55.0 release, verified for real | 9 |
+| 27 | 44 | **Security 4 · Secure defaults: secrets, sign-in, who a process runs for**: nobody anonymous, a literal credential refused at load and a secret refused for an absolute URL (released runner), the initiator, signed tasks, on-behalf-of, the laptop switches | no app: the released 2.55.0 local runner on two definitions next to the script | 9 |
 
 Incidents, workers and testing were added by the owner on 2026-12-18. Incidents is brought forward to batch 3.
 
@@ -74,3 +78,20 @@ element changes in a release (re-record against the release it ships in: `record
 - `workflows/take-deposit.ec.yaml`, `workflows/room-key.ec.yaml`, `workflows/late-checkout.ec.yaml`
 - `workers/DeepDiveHandlers.java` (deterministic workers), `fakes/FakePaymentProvider.java`
   (`GET /fake/payments/last` — what the deposit worker received, to show what crossed)
+
+## Batch 9 — security (owner, 2026-12-22)
+
+Four chapters from the secure-development-lifecycle work (`design/secure-development-lifecycle.md`), English (ES narration
+written too, in `script.json`), no app: terminal scenes run real commands — the SDL guide, `SECURITY.md`, GitHub's branch
+protection and published advisories, the published 2.55.0 release (cosign, gh attestation, trivy) and the released local
+runner. Each chapter has `FACTS.md` and a `linkedin.md` with the EN and ES post **drafts** (never posted by an agent; the
+coordinator publishes once the video is public). Same publishing rule as the season: unlisted → docs embed PR → public →
+LinkedIn. Needs on the recording machine: `gh` signed in as the owner (branch protection is owner-readable), `cosign`,
+`trivy`, Java 21, network.
+
+| Ch. | Status (2026-12-22) |
+|---|---|
+| 41–44 | rendered EN from the SDL PR's branch (`build/out/ch41-en.mp4` … `ch44-en.mp4`), frame-checked; NOT uploaded |
+
+Docs pages to embed them: 41 `guides/secure-development-lifecycle`, 42 the Response section of the same page (or the new
+Security overview), 43 `guides/verifying-releases`, 44 `guides/security-defaults`.

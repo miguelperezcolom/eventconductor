@@ -56,10 +56,14 @@ public class AutoRetryService {
             return false;
         }
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
-        if (stepExecution.getAttemptCount() >= step.retries()) {
+        // The step's retry policy, its retries, its group's policy — in that order (Step#effectiveRetryPolicy).
+        var policy = step.effectiveRetryPolicy();
+        if (stepExecution.getAttemptCount() >= policy.retries()) {
             return false;
         }
-        stepExecution.scheduleRetry(backoffPolicy.nextDelay(stepExecution.getAttemptCount() + 1));
+        int retry = stepExecution.getAttemptCount() + 1;
+        stepExecution.scheduleRetry(policy.shapesTheWait() ? backoffPolicy.nextDelay(retry, policy)
+                : backoffPolicy.nextDelay(retry));
         workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
                 WorkflowMetrics.RetryTrigger.AUTO);
         return true;

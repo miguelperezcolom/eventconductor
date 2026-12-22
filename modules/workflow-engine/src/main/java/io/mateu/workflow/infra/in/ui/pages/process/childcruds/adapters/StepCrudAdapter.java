@@ -70,7 +70,7 @@ public class StepCrudAdapter  {
         } catch (RuntimeException e) {
             status = StepExecutionStatus.CREATED;
         }
-        return Step.attempts(entity.getAttemptCount(), step == null ? 0 : step.retries(),
+        return Step.attempts(entity.getAttemptCount(), step == null ? 0 : step.maxRetries(),
                 Step.tried(status, entity.getStartedAt()));
     }
 
