@@ -49,7 +49,8 @@ A browser attaches the credentials it holds for a site — the HTTP Basic creden
 consoles' prompt, a session cookie — to the requests other sites make it send. The engine's API is for machines and
 carries no CSRF tokens, so a request is judged by the headers browsers add and pages cannot forge:
 
-- **The standalone apps** refuse (`403`) a request that changes state (anything but `GET`, `HEAD`, `OPTIONS`) when the
+- **The standalone apps** — with security on or off (`SECURITY_ENABLED=false` needs no credentials, so any page in
+  a browser that reaches the app could otherwise post to it) — refuse (`403`) a request that changes state (anything but `GET`, `HEAD`, `OPTIONS`) when the
   browser says it comes from another site (`Sec-Fetch-Site: cross-site` or `same-site`), or — in a browser without
   fetch metadata — when its `Origin` is not the app's own host (`Host`, or `X-Forwarded-Host` / `Forwarded: host=`
   behind a proxy). Opening a worker task stream counts as a change. Requests that carry neither header pass: workers,

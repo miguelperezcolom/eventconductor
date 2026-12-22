@@ -152,8 +152,10 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http, Environment environment,
             ObjectProvider<HttpWorkersProperties> httpWorkers) throws Exception {
         if (!enabled) {
+            // Open to anyone, so open to any page in a browser on a machine that reaches it: the same check applies.
             return http
                 .csrf(csrf -> csrf.disable())
+                .addFilterBefore(crossSiteGuard(), org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .build();
         }
@@ -162,9 +164,7 @@ public class SecurityConfig {
             // sends those credentials with whatever another site makes it post, so state-changing requests a browser
             // sends for another site are refused (Sec-Fetch-Site / Origin); machine clients send neither header.
             .csrf(csrf -> csrf.disable())
-            .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(
-                java.util.stream.Stream.concat(trustedOrigins.stream(), mateuAllowedOrigins.stream()).toList()),
-                org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
+            .addFilterBefore(crossSiteGuard(), org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
@@ -238,5 +238,11 @@ public class SecurityConfig {
             return java.util.Arrays.stream(text.split("[ ,]+")).filter(v -> !v.isBlank()).toList();
         }
         return List.of();
+    }
+
+    /** Refuses state-changing requests a browser sends for another site; trusted: ours and Mateu's CORS list. */
+    private io.mateu.workflow.security.browser.CrossSiteRequestGuard crossSiteGuard() {
+        return new io.mateu.workflow.security.browser.CrossSiteRequestGuard(
+                java.util.stream.Stream.concat(trustedOrigins.stream(), mateuAllowedOrigins.stream()).toList());
     }
 }
