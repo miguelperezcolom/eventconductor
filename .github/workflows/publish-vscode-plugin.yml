@@ -27,6 +27,10 @@ on:
           - open-vsx
         default: all
 
+# Read-only: the extension goes to the marketplaces with their own tokens.
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest

@@ -20,6 +20,10 @@ on:
         required: false
         default: dev
 
+# Read-only: the image goes to Docker Hub with its own credentials, nothing is written to this repository.
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
