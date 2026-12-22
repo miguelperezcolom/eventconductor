@@ -16,6 +16,9 @@ env:
 jobs:
   build:
     name: Build & test
+    # GitHub-hosted: on the self-hosted Hetzner runner the Mongo Testcontainers container (mongo:8.0)
+    # died mid-suite, twice at the same point (MongoHttpTaskQueueTest), so this job stays here until that
+    # is understood on the host.
     runs-on: ubuntu-latest
 
     steps:
@@ -274,12 +277,17 @@ jobs:
 
   dist-e2e:
     name: Distributed suite (Testcontainers)
-    runs-on: ubuntu-latest
+    # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
+    # pull request never reaches it.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
     # PostgreSQL and Kafka via Testcontainers. Kept out of the default
     # `mvn verify` reactor because it needs Docker and takes minutes.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # self-hosted only: Maven, a per-runner Maven repository (no-op on GitHub-hosted runners)
+      - uses: ./.github/actions/self-hosted-setup
 
       # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
       # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for

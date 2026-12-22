@@ -29,7 +29,9 @@ runs:
         echo "key=$KEY" >> "$GITHUB_OUTPUT"
         echo "MAVEN_ARGS=-gs $GITHUB_WORKSPACE/.github/actions/maven/settings.xml" \
           -Daether.{connector,transport}.http.retryHandler.{count=8,interval=5000,intervalMax=60000} >> "$GITHUB_ENV"
+    # a self-hosted runner keeps a repository of its own between runs (self-hosted-setup)
     - id: restore
+      if: runner.environment != 'self-hosted'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.m2/repository

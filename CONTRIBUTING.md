@@ -92,6 +92,7 @@ CI therefore asks it for as little as possible, with nothing of our own to keep 
 1. **One shared local repository.** `warm-maven-cache.yml` fills `~/.m2/repository` on `main`, when a `pom.xml` changes
    and once a week, and saves it in GitHub's cache. Every other job only reads it. A pull request that changes a
    `pom.xml` starts from the latest one and downloads the difference.
+   The self-hosted runners keep their own between runs instead.
 2. **Google's mirror of Maven Central first**, and Central for what the mirror does not have yet, such as a release of
    an hour ago.
 3. **Retries.** A 429 is waited out, up to 8 times, instead of failing the job.
