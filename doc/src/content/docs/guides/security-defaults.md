@@ -43,6 +43,39 @@ The standalone apps (`apps/*-standalone-app`) run Spring Security with HTTP Basi
 `SECURITY_PASSWORD`); with `SECURITY_ENABLED=false` their filter chain permits everything, so their API is open —
 set an api key if they are reachable.
 
+## Requests a browser sends for another site
+
+A browser attaches the credentials it holds for a site — the HTTP Basic credentials an operator typed at the
+consoles' prompt, a session cookie — to the requests other sites make it send. The engine's API is for machines and
+carries no CSRF tokens, so a request is judged by the headers browsers add and pages cannot forge:
+
+- **The standalone apps** refuse (`403`) a request that changes state (anything but `GET`, `HEAD`, `OPTIONS`) when the
+  browser says it comes from another site (`Sec-Fetch-Site: cross-site` or `same-site`), or — in a browser without
+  fetch metadata — when its `Origin` is not the app's own host (`Host`, or `X-Forwarded-Host` / `Forwarded: host=`
+  behind a proxy). Opening a worker task stream counts as a change. Requests that carry neither header pass: workers,
+  the IDE plugins, scripts, webhooks. The consoles' own pages pass, and Mateu's endpoints (`/mateu/**`) are left to
+  Mateu, which accepts only JSON there.
+- **A browser page on another origin that must call the API** (an operations portal, a gateway serving its own UI):
+  list its origin in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
+  `<component>.security.trustedOrigins`). Origins in `mateu.cors.allowed-origins` are trusted too.
+- **An application that embeds the engine** keeps whatever its own Spring Security does. With CSRF protection on
+  (Spring Security's default for browser sessions), nothing changes. If it turns CSRF off for the engine's paths
+  (so that machine clients can post) while browsers sign in with a cookie or HTTP Basic, set
+  `workflow.security.cross-site-guard.enabled=true`: the same check then guards `/workflow/api/**`,
+  `/workflow/internal/**`, `/forms/api/**` and `/rules/api/**`. Or add the filter to your own chain:
+
+  ```java
+  http.csrf(csrf -> csrf.ignoringRequestMatchers("/workflow/api/**"))
+      .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(List.of()),
+              org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class);
+  ```
+
+- **`workflow.message-api.allow-anonymous=true`** (a laptop) turns the check on by itself: an API that needs no
+  credentials could otherwise be called by any page open in a browser on that machine.
+
+An engine API key (`workflow.message-api.api-key`) is also out of a page's reach — a page cannot make the browser send
+`X-Api-Key` without a CORS preflight — but it does not cover the forms task inbox or the consoles.
+
 ## Nobody anonymous: the consoles and MCP
 
 The admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`, and any Mateu UI of the application that

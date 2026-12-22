@@ -76,6 +76,10 @@ spec:
               value: {{ .Values.forms.security.enabled | quote }}
             - name: SECURITY_USER
               value: {{ .Values.forms.security.user | quote }}
+            {{- with .Values.forms.security.trustedOrigins }}
+            - name: SECURITY_TRUSTED_ORIGINS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if or .Values.forms.security.enabled .Values.forms.security.passwordSecret }}
             - name: SECURITY_PASSWORD
               valueFrom:

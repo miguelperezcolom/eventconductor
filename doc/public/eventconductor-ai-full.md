@@ -129,6 +129,10 @@ The philosophy: **start fully embedded, grow into JPA and then Kafka** as scale 
   `@EnableWorkflowUi` beside `@WorkflowEmbeddedApplication` (since 2.28).
 - Standalone apps use HTTP Basic: `SECURITY_ENABLED` (default true), `SECURITY_USER` (`admin`),
   `SECURITY_PASSWORD` (set it — a generated one is never printed).
+- Requests a browser sends for another site (`Sec-Fetch-Site`, else `Origin`) that change state are refused (403) by
+  the standalone apps; machine clients send neither header. A page on another origin that must call the API:
+  `SECURITY_TRUSTED_ORIGINS`. Embedded apps that turn CSRF off for the engine's paths:
+  `workflow.security.cross-site-guard.enabled=true` (on by itself with `allow-anonymous`).
 - Local development: `workflow.message-api.allow-anonymous=true`. Production: Spring Security, or an api
   key + `workflow.ui.enabled=false`.
 - More: flow authorization (`workflow.security.flow-authorization.enabled` + definition `requiredRoles`/

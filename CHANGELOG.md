@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
 with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
 notes first: two new workflow migrations run on start, and how a JPA engine treats schedules missed while it was down
-has changed.
+has changed. It also carries security fixes: upgrading is strongly recommended if you run the standalone apps, or
+compare text with numbers in expressions or rules. Security advisories:
+https://github.com/miguelperezcolom/eventconductor/security/advisories.
 
 Highlights:
 
@@ -24,6 +26,12 @@ Highlights:
 
 ### Upgrade notes
 
+- **The standalone apps refuse (`403`) state-changing requests a browser sends for another site.** Workers, the IDE
+  plugins, scripts and webhooks send no browser headers and are not affected, nor are the consoles' own pages. A page
+  served from another origin that calls an app's API from the browser (an operations portal, a gateway with its own
+  UI) has to be listed in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
+  `<component>.security.trustedOrigins`); origins in `mateu.cors.allowed-origins` are trusted already. An embedded
+  application with `workflow.message-api.allow-anonymous=true` gets the same check on the engine's API paths.
 - **Two new workflow migrations: `V69` and `V70`.** `V69` creates `buffered_message`, the store of the
   `WAIT_FOR_MESSAGE` buffer. `V70` creates `cron_state`, which keeps what each schedule fired last, and adds three
   nullable columns to `cron_schedule`: `misfire`, `misfire_grace` and `overlap_policy`. Both only add tables, indexes
@@ -91,6 +99,18 @@ Highlights:
   process, its definition and its statuses, never its variables. For alerts, incident queues and failure-handling
   workflows.
 
+
+### Security
+
+- **The standalone apps (orchestrator, forms, rules) refuse state-changing requests that a browser sends on behalf of
+  another site**, judged by `Sec-Fetch-Site` (or `Origin` in browsers without it). They authenticate with HTTP Basic
+  and keep CSRF tokens off for machine clients. New `eventconductor.security.trusted-origins`; an embedded engine
+  can turn the same check on with `workflow.security.cross-site-guard.enabled=true` (on by itself with
+  `allow-anonymous`). See *Security defaults → Requests a browser sends for another site*.
+- **Expressions and rules: comparing text with a number reads the text in linear time.**
+- **Incidents: a very long error message no longer breaks the incident list**; a credential's host list refuses
+  overlong names up front.
+- **Workflow runner: the debug port answers only a debug client.**
 
 ### Changed
 
