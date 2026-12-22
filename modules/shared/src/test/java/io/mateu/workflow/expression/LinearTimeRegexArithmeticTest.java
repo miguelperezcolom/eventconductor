@@ -147,4 +147,26 @@ class LinearTimeRegexArithmeticTest {
         assertThat(eval("'3' * 2")).isEqualTo(6);
         assertThat(eval("'' == 0")).isEqualTo(true);
     }
+
+    @Test
+    void decimalNotationAcceptsWhatTheFormerPatternAccepted() {
+        var former = java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+        for (var text : List.of("0", "12", "-12", "+12", "1.", "1.5", ".5", "-.5", "1e3", "1E-3", "1.5e+10", ".5e2",
+                "", ".", "+", "-", "e3", "1e", "1e+", "12D", "12F", "0x1p3", "NaN", "Infinity", "1..2", "1.2.3",
+                "--1", "1 2", "١٢", "1_000")) {
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(text)).as(text)
+                    .isEqualTo(former.matcher(text).matches());
+        }
+    }
+
+    @Test
+    void aLongDigitRunIsReadInLinearTime() {
+        // a variable's value may be as long as the input limits allow (1 MiB by default)
+        var digits = "1".repeat(1_048_576);
+        org.junit.jupiter.api.Assertions.assertTimeout(Duration.ofSeconds(2), () -> {
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits + "x")).isFalse();
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits)).isTrue();
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits + "." + digits + "e")).isFalse();
+        });
+    }
 }
