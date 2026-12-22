@@ -4,7 +4,9 @@ export DISPLAY=:99 HOME=/work/home
 # On aarch64 (Docker on an Apple-silicon Mac) libcef cannot be loaded late: "cannot allocate memory in static TLS
 # block", and no editor page ever appears. Loaded first, it gets its TLS.
 [ "$(uname -m)" = aarch64 ] && export LD_PRELOAD=/idea/jbr/lib/libcef.so
-Xvfb :99 -screen 0 1680x1050x24 & sleep 1; openbox &
+# openbox without its key bindings: they take Alt+Shift+arrows, Ctrl+Alt+arrows… before the IDE sees them
+sed '/<keyboard>/,/<\/keyboard>/c\<keyboard></keyboard>' /etc/xdg/openbox/rc.xml > /work/openbox-rc.xml
+Xvfb :99 -screen 0 1680x1050x24 & sleep 1; openbox --config-file /work/openbox-rc.xml &
 cat > /work/idea.properties <<P
 idea.config.path=/work/home/config
 idea.system.path=/work/home/system
