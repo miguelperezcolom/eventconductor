@@ -901,13 +901,13 @@ public record WorkflowDefinition(
         };
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     public UICommand disable(HttpRequest httpRequest) {
         MateuBeanProvider.getBean(DisableWorkflowDefinitionUseCase.class).handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     public UICommand enable(HttpRequest httpRequest) {
         MateuBeanProvider.getBean(EnableWorkflowDefinitionUseCase.class).handle(id);
         return navigateToDefinition(id, httpRequest);

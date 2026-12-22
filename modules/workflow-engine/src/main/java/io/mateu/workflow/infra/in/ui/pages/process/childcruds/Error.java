@@ -12,6 +12,6 @@ import java.time.LocalDateTime;
  * child run it names the parent's step that started it ({@code rooms · Room 900 › book-room}), so the
  * reason a forEach iteration failed is read on the parent, where the operator is looking.
  */
-public record Error(@HiddenInList String processId, @HiddenInList String id, LocalDateTime time,
+public record Error(@HiddenInList String processId, @HiddenInList String id, String time,
                     @Label("Step") String step, String message) implements Identifiable {
 }

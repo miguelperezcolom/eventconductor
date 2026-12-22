@@ -137,21 +137,21 @@ public class ScheduleDetailView implements VisibilitySupplier {
         return this;
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     @Label("Pause")
     public UICommand pause(HttpRequest httpRequest) {
         scheduleService.pause(id, caller(), callerContext());
         return navigateToSchedule(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     @Label("Resume")
     public UICommand resume(HttpRequest httpRequest) {
         scheduleService.resume(id, callerContext());
         return navigateToSchedule(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 30)
     @Label("Run now")
     @Action(confirmationRequired = true, confirmationTitle = "Run now",
             confirmationMessage = "Start the workflow once, now, with this schedule's variables?",
@@ -165,7 +165,7 @@ public class ScheduleDetailView implements VisibilitySupplier {
                 .build();
     }
 
-    @Toolbar
+    @Toolbar(order = 40)
     @Label("Delete")
     @Action(confirmationRequired = true, confirmationTitle = "Delete schedule",
             confirmationMessage = "Delete this schedule? It stops starting its workflow.",

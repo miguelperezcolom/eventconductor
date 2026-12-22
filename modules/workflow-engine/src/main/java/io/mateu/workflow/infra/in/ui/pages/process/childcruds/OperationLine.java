@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
  * at length — had the grid cut it off before the reason, the one part an operator must give and the
  * first part anyone reading the tab looks for.
  */
-public record OperationLine(@HiddenInList String processId, @HiddenInList String id, LocalDateTime time,
+public record OperationLine(@HiddenInList String processId, @HiddenInList String id, String time,
                             @Label("Reason") String reason, @Label("Operation") String message)
         implements Identifiable {
 
@@ -23,7 +23,7 @@ public record OperationLine(@HiddenInList String processId, @HiddenInList String
 
     /** The row for one audit line; the reason read off its end, empty when it gave none. */
     public static OperationLine of(String processId, String id, LocalDateTime time, String line) {
-        return new OperationLine(processId, id, time, reasonOf(line), line);
+        return new OperationLine(processId, id, Step.format(time), reasonOf(line), line);
     }
 
     static String reasonOf(String line) {

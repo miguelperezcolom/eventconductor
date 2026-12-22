@@ -146,13 +146,13 @@ public class BatchOperationDetailView implements VisibilitySupplier {
         };
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     @Label("Refresh")
     public UICommand refresh(HttpRequest httpRequest) {
         return UICommand.navigateTo(id);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     @Label("Cancel batch")
     @Action(confirmationRequired = true, confirmationTitle = "Cancel batch operation",
             confirmationMessage = "Stop this batch? No further process is touched; what was done stays done.",

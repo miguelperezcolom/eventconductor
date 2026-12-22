@@ -708,4 +708,18 @@ class SimpleProcessViewModelTest {
         assertThat(view.toolbar).endsWith("|operations");
         assertThat(SimpleProcessViewModel.toolbarChanged(before, view)).isTrue();
     }
+
+    /**
+     * Reflection keeps no declaration order, so without one the buttons came in a different order from one start
+     * of the app to the next.
+     */
+    @org.junit.jupiter.api.Test
+    void theToolbarHasAFixedOrderTheOneTheActionsAreListedIn() {
+        var names = new java.util.ArrayList<>(SimpleProcessViewModel.TOOLBAR_ACTIONS);
+        names.add("copyState");
+        var orders = names.stream().map(name -> java.util.Arrays.stream(SimpleProcessViewModel.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals(name)).findFirst().orElseThrow()
+                .getAnnotation(io.mateu.uidl.annotations.Toolbar.class).order()).toList();
+        org.assertj.core.api.Assertions.assertThat(orders).isSorted().doesNotHaveDuplicates().doesNotContain(0);
+    }
 }
