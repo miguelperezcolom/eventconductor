@@ -602,6 +602,10 @@ jobs:
           # finding shows up.
           exit-code: '1'
           format: table
+          # actions/cache stores paths relative to the workspace, so the trivy binary cached by a hosted
+          # runner (~/.local/bin/trivy-bin) restores one level off on a self-hosted one and `trivy` is not on
+          # PATH (exit 127). Download it fresh there.
+          cache: ${{ runner.environment == 'github-hosted' }}
 
   # The report of the last green build, in the branch `test-report`: GitHub shows its README.md, and the
   # badges of the main README are its images. One commit, replaced each time.
