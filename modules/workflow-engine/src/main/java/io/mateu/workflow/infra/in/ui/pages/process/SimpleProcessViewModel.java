@@ -351,7 +351,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .filter(msg -> !MessageType.isError(msg.getMessageType()))
                 .sorted(Comparator.comparing(LogMessage::getTimestamp).reversed())
                 .limit(10)
-                .map(msg -> new Message(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
+                .map(msg -> new Message(id, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()), msg.getMessage()))
                 .toList();
         this.operations = logs.stream()
                 .filter(io.mateu.workflow.application.usecases.process.operate.OperatorAudit::isOperatorLine)
@@ -416,7 +416,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .filter(msg -> MessageType.isError(msg.getMessageType()))
                 .sorted(Comparator.comparing(LogMessage::getTimestamp, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
                 .limit(ERROR_ROWS)
-                .map(msg -> new Error(processId, msg.id(), msg.getTimestamp(), stepNames.get(msg.getStepExecutionId()),
+                .map(msg -> new Error(processId, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()), stepNames.get(msg.getStepExecutionId()),
                         msg.getMessage()))
                 .forEach(rows::add);
         var fromChildren = new ArrayList<Error>();
@@ -453,7 +453,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
             childSteps.forEach(se -> childStepNames.put(se.id(), rowName(se)));
             logMessageRepository.findByProcessId(child.id()).stream()
                     .filter(msg -> MessageType.isError(msg.getMessageType()))
-                    .map(msg -> new Error(rootId, msg.id(), msg.getTimestamp(),
+                    .map(msg -> new Error(rootId, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()),
                             where + java.util.Objects.requireNonNullElse(childStepNames.get(msg.getStepExecutionId()), "child run"),
                             msg.getMessage()))
                     .forEach(into::add);
@@ -477,7 +477,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 "Total", null, null, totals.calls() + " calls", null, totals.inputTokens(), totals.outputTokens(),
                 totals.totalTokens(), costText(totals.cost())));
         usage.records().forEach(record -> rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(
-                processId, record.id(), record.recordedAt(), record.stepId(), record.stepType(), record.attempt(),
+                processId, record.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(record.recordedAt()), record.stepId(), record.stepType(), record.attempt(),
                 record.outcome(), record.model(), record.inputTokens(), record.outputTokens(), record.totalTokens(),
                 record.cost() == null ? null : record.cost().toPlainString() + " " + record.currency())));
         return rows;
@@ -510,7 +510,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                         update.error(), update.requestedBy(), update.withStart(), update.requestedAt(),
                         update.completedAt(), update.expiresAt()))
                 .map(update -> new io.mateu.workflow.infra.in.ui.pages.process.childcruds.UpdateEntry(processId,
-                        update.id(), update.requestedAt(), update.name(),
+                        update.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(update.requestedAt()), update.name(),
                         update.requestedBy() == null ? "anonymous" : update.requestedBy(),
                         toUpperCaseFirst(update.status().name().toLowerCase().replace('_', ' '))
                                 + (update.withStart() ? " (with start)" : ""),
@@ -694,7 +694,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return load(id, httpRequest);
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
+    @Toolbar(order = 10, buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
     @Action(confirmationRequired = true,
             confirmationMessage = "The process stops where it is and its live steps are cancelled.",
             confirmationDenialText = "Keep running")
@@ -708,14 +708,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return redrawn(httpRequest);
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 20, buttonStyle = ButtonStyle.secondary)
     @Action
     public Object pauseProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new PauseProcessRequested(id));
         return redrawn(httpRequest);
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 30, buttonStyle = ButtonStyle.secondary)
     @Action
     public Object resumeProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new ResumeProcessRequested(id));
@@ -727,7 +727,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * the ones that succeeded are left alone. The usual choice when the failure was the
      * environment and the environment has since recovered.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 40, buttonStyle = ButtonStyle.secondary)
     @Label("Retry from failure")
     @Action
     public Object retryProcess(HttpRequest httpRequest) {
@@ -743,7 +743,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * choice when the run itself was wrong rather than its surroundings — so it asks first, since
      * re-running a step that already did its work is not always free.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 50, buttonStyle = ButtonStyle.secondary)
     @Label("Restart from the beginning")
     @Action(confirmationRequired = true,
             confirmationMessage = "Every step runs again, including the ones that already "
@@ -758,7 +758,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Changes the variables of the process by hand — an admin operation, recorded with the reason.
      * Opens a dialog; see {@code SetProcessVariablesUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 60, buttonStyle = ButtonStyle.secondary)
     @Label("Set variables")
     @Action
     public Object setVariables() {
@@ -771,7 +771,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Reveals one sensitive variable's value — for a caller holding a reveal role, with a reason, audited.
      * Opens a dialog; see {@code SensitiveVariableRevealService}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 70, buttonStyle = ButtonStyle.secondary)
     @Label("Reveal variable")
     @Action
     public Object revealVariable() {
@@ -784,7 +784,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Completes a step by hand, as if its worker had answered — an admin operation, recorded with the
      * reason. Opens a dialog; see {@code CompleteStepManuallyUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 80, buttonStyle = ButtonStyle.secondary)
     @Label("Complete step")
     @Action
     public Object completeStep() {
@@ -797,7 +797,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Runs the process again from one of its steps — an admin operation, recorded with the reason.
      * Opens a dialog; see {@code RetryFromStepUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 90, buttonStyle = ButtonStyle.secondary)
     @Label("Retry from step")
     @Action
     public Object retryFromStep() {
@@ -810,7 +810,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Moves the process onto another version of its definition — an admin operation, recorded with the
      * reason. Opens a dialog with a dry-run preview and the step mapping; see {@code MigrateProcessUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 100, buttonStyle = ButtonStyle.secondary)
     @Label("Migrate…")
     @Action
     public Object migrate() {
@@ -830,7 +830,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * the store rather than from the bound state, so it is the process as it is now, not as the tab
      * last painted it.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 110, buttonStyle = ButtonStyle.secondary)
     @Label("Copy state")
     @Action
     public Object copyState(HttpRequest httpRequest) {

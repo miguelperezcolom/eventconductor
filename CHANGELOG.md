@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Mateu 3.3.0** (from 3.2.0). What it changes in the console:
+  - **Lists inside a record read like listings.** The tabs of a process (Steps, Messages, Errors, Variables…) and of a workflow (Schedules, Triggers, Versions) line numbers up at the end, are as tall as their rows instead of filling the window, and no longer repeat the page's breadcrumb.
+  - Confirmations keep their wording: every console confirmation names both of its buttons, so Mateu's new "Go back" default does not show.
+  - The column chooser of a listing is drawn whole beside the search bar, a date-time field stays in its column, and Back returns to the first page of a listing with its scroll.
+  - Nothing changes for the sticky record header or for amounts: no console page has key figures or an `Amount`.
+
+### Fixed
+
+- **Console: a process's Messages, Errors, Operations, Updates and AI usage keep the seconds of their times.** With Mateu 3.3.0 a date-time column is written in the browser's language without seconds, so log lines a second apart showed the same time. They are written as in the Steps tab (`2026-12-22 03:58:52`).
+- **Console: the buttons of a record page keep their order** (process, workflow, schedule, event trigger, batch operation and credential pages). They followed the order reflection returned the methods in, which can change from one start of the application to the next.
+
 ## [2.55.0] - 2026-12-22
 
 A security and bug-fix release. Upgrading is recommended for everyone; it is strongly recommended if you use the HTTP worker API, stored credentials (`integration-credentials`), namespace isolation with IDE test runs, or flow authorization with the console. Security advisories: https://github.com/miguelperezcolom/eventconductor/security/advisories. Read the upgrade notes first.

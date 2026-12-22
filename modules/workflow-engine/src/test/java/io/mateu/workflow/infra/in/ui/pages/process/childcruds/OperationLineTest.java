@@ -50,6 +50,17 @@ class OperationLineTest {
         assertThat(OperationLine.of("p-1", "l-1", LocalDateTime.now(), null).reason()).isEmpty();
     }
 
+    /**
+     * Sent as text, as the Steps tab is: a date-time column is written in the browser's locale without its seconds,
+     * and lines of a log a second apart could no longer be told apart.
+     */
+    @Test
+    void theTimeKeepsItsSeconds() {
+        assertThat(OperationLine.of("p-1", "l-1", LocalDateTime.of(2026, 12, 22, 3, 52, 35, 781_000_000), "x").time())
+                .isEqualTo("2026-12-22 03:52:35");
+        assertThat(OperationLine.of("p-1", "l-1", null, "x").time()).isNull();
+    }
+
     private static String auditLine(String what, String reason) {
         var logs = mock(LogMessageRepository.class);
         new OperatorAudit(logs, mock(WorkflowMetrics.class))

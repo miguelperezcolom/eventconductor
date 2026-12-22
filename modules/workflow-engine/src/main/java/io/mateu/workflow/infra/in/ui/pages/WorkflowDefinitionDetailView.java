@@ -333,28 +333,28 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
                 resolver == null ? null : resolver.current(), operation + " workflow '" + id + "'"));
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     public UICommand disable(HttpRequest httpRequest) {
         authorize("disable");
         disableWorkflowDefinitionUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     public UICommand enable(HttpRequest httpRequest) {
         authorize("enable");
         enableWorkflowDefinitionUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 30)
     public UICommand pause(HttpRequest httpRequest) {
         authorize("pause");
         pauseWorkflowUseCase.handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 40)
     public UICommand resume(HttpRequest httpRequest) {
         authorize("resume");
         resumeWorkflowUseCase.handle(id);
@@ -365,7 +365,7 @@ public class WorkflowDefinitionDetailView implements VisibilitySupplier {
      * Moves the live processes of one version of this definition onto another — a MIGRATE batch operation
      * (2.31), followed on the Batch operations page. Opens a dialog.
      */
-    @Toolbar
+    @Toolbar(order = 50)
     @Label("Migrate instances…")
     public Object migrateInstances() {
         return io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.dialog(

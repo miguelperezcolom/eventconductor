@@ -120,7 +120,7 @@ public class CredentialDetailView implements VisibilitySupplier {
         return this;
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     @Label("Disable")
     @Action(confirmationRequired = true, confirmationTitle = "Disable credential",
             confirmationMessage = "Steps that use it will fail, without retrying, until it is enabled again.",
@@ -130,7 +130,7 @@ public class CredentialDetailView implements VisibilitySupplier {
         return reload();
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     @Label("Enable")
     public UICommand enable(HttpRequest httpRequest) {
         credentials.enable(id, caller());
@@ -138,7 +138,7 @@ public class CredentialDetailView implements VisibilitySupplier {
     }
 
     /** Opens the provider's consent page; the provider sends the browser back to the engine's callback. */
-    @Toolbar
+    @Toolbar(order = 30)
     @Label("Re-authorise")
     public URI reauthorise(HttpRequest httpRequest) {
         var start = oauth2.getObject().reauthorize(id, null, caller(),
@@ -146,7 +146,7 @@ public class CredentialDetailView implements VisibilitySupplier {
         return URI.create(start.authorizationUrl());
     }
 
-    @Toolbar
+    @Toolbar(order = 40)
     @Label("Delete")
     @Action(confirmationRequired = true, confirmationTitle = "Delete credential",
             confirmationMessage = "Delete this credential and its secrets? Steps that name it will fail.",

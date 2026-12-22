@@ -136,21 +136,21 @@ public class EventTriggerDetailView implements VisibilitySupplier {
         return this;
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     @Label("Pause")
     public UICommand pause(HttpRequest httpRequest) {
         eventTriggerService.pause(workflowId, triggerId, caller(), callerContext());
         return navigateToTrigger();
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     @Label("Resume")
     public UICommand resume(HttpRequest httpRequest) {
         eventTriggerService.resume(workflowId, triggerId, callerContext());
         return navigateToTrigger();
     }
 
-    @Toolbar
+    @Toolbar(order = 30)
     @Label("Delete")
     @Action(confirmationRequired = true, confirmationTitle = "Delete trigger",
             confirmationMessage = "Delete this trigger? Events that match it no longer start the workflow.",
