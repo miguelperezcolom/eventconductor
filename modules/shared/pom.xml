@@ -185,4 +185,21 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <!-- ExpressionBudgetTest checks that each budget trips for its own reason. With the 2 s CPU
+                             default, a regex-heavy case met the clock before the text budget it checks on slower
+                             CPUs (Hetzner's cx vCPUs: 2.02-2.15 s; GitHub-hosted: well under 2 s). 10 s leaves the
+                             clock test (it reads MAX_MILLIS) tripping at 10 s, inside its 30 s timeout. -->
+                        <eventconductor.expression.max-millis>10000</eventconductor.expression.max-millis>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>
