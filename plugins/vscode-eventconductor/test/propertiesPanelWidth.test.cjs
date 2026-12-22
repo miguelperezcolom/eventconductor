@@ -29,7 +29,8 @@ vm.runInNewContext(outputText, {
     throw new Error(`Unexpected component dependency: ${name}`);
   },
 });
-const { clampPropertiesWidth, PROPERTIES_DEFAULT_WIDTH, PROPERTIES_MIN_WIDTH, PROPERTIES_MAX_WIDTH } = exportsObject;
+const { clampPropertiesWidth, PROPERTIES_DEFAULT_WIDTH, PROPERTIES_MIN_WIDTH, PROPERTIES_MAX_WIDTH,
+  propertiesPlacement, paletteWidthFor, CANVAS_MIN_WIDTH } = exportsObject;
 const prototype = exportsObject.MateuWorkflowElk.prototype;
 
 /** A handler of the handle's template, by the attribute it is bound to. */
@@ -48,10 +49,45 @@ test('the panel is wider by default, and a width is kept within what the workspa
   assert.equal(clampPropertiesWidth(401.6), 402);
 });
 
-test('both panels — a step and a connection — carry the width and the handle', () => {
-  const panels = text.match(/<div class="properties" style="width: \$\{this\.propertiesWidth\}px">\s*\$\{this\.renderPropertiesResizer\(\)\}/g) ?? [];
+test('both panels — a step and a connection — are placed (docked or over the canvas), carry the handle and can fold', () => {
+  const panels = text.match(/\$\{this\.propertiesFolded\("[^"]+"\) \?\? html`<div class="properties \$\{this\.propertiesPlace\(\)\.mode\}" style="width: \$\{this\.propertiesPlace\(\)\.width\}px">\s*\$\{this\.renderPropertiesResizer\(\)\}/g) ?? [];
   assert.equal(panels.length, 2);
+  assert.equal((text.match(/\$\{this\.renderPropertiesFold\(\)\}/g) ?? []).length, 2, 'both headers have the fold button');
   assert.ok(!/class="properties">/.test(text), 'no panel left at a fixed width');
+});
+
+// The canvas used to be squeezed to nothing: an IntelliJ split of ~570px holds the 252px palette and a 360px panel,
+// and after a palette drop (which selects the new step) the panel took the room and the canvas disappeared.
+test('a docked panel always leaves the canvas a usable width; a pane too narrow floats the panel over the canvas', () => {
+  const wide = propertiesPlacement(1400, 252, 360);  // an object of the component's realm: compared field by field
+  assert.equal(wide.mode, 'docked', 'a wide pane: docked');
+  assert.equal(wide.width, 360, 'as wide as asked');
+  const tight = propertiesPlacement(1000, 252, 720);
+  assert.equal(tight.mode, 'docked');
+  assert.equal(1000 - 252 - tight.width, CANVAS_MIN_WIDTH, 'narrower than asked, so the canvas keeps its minimum');
+  const split = propertiesPlacement(570, paletteWidthFor(570), 360);
+  assert.equal(split.mode, 'overlay', 'the IntelliJ split of the bug');
+  assert.ok(split.width <= 570 - 252, 'the overlay never covers the palette');
+  assert.equal(propertiesPlacement(0, 252, 360).mode, 'docked', 'not measured yet: as before');
+  assert.equal(paletteWidthFor(500), 132, 'the palette CSS narrows at 560px');
+  assert.equal(paletteWidthFor(900), 252);
+});
+
+test('over the canvas the panel starts folded to a tab, unfolds from it, and folds back', () => {
+  const component = Object.assign(Object.create(prototype), { workspaceWidth: 570, propertiesWidth: 360, overlayPropertiesOpen: false });
+  const tab = prototype.propertiesFolded.call(component, 'Step properties');
+  assert.ok(tab, 'folded: a tab instead of the panel, the canvas keeps its whole width');
+  assert.ok(tab.strings.join('').includes('class="prop-tab"'));
+  handler(tab, '@click')();
+  assert.equal(component.overlayPropertiesOpen, true);
+  assert.equal(prototype.propertiesFolded.call(component, 'Step properties'), null, 'unfolded: the panel is drawn');
+  const fold = prototype.renderPropertiesFold.call(component);
+  handler(fold, '@click')();
+  assert.equal(component.overlayPropertiesOpen, false);
+
+  const wide = Object.assign(Object.create(prototype), { workspaceWidth: 1400, propertiesWidth: 360, overlayPropertiesOpen: false });
+  assert.equal(prototype.propertiesFolded.call(wide, 'Step properties'), null, 'docked: never folded');
+  assert.equal(prototype.renderPropertiesFold.call(wide), null, 'and no fold button');
 });
 
 test('dragging the left edge resizes the panel, remembers the width, and a double-click goes back to the default', () => {

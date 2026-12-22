@@ -996,6 +996,27 @@ export function clampPropertiesWidth(width: number, workspaceWidth?: number): nu
     return Math.round(Math.max(PROPERTIES_MIN_WIDTH, Math.min(width, PROPERTIES_MAX_WIDTH, room)));
 }
 
+/** The canvas never gets narrower than this beside a docked properties panel: room to see and drop on a graph. */
+export const CANVAS_MIN_WIDTH = 240;
+/** The palette's width in a workspace this wide (its CSS: 252px, 132px in a container of 560px or less). */
+export function paletteWidthFor(workspaceWidth: number): number {
+    return workspaceWidth > 0 && workspaceWidth <= 560 ? 132 : 252;
+}
+
+/**
+ * Where the properties panel goes in a workspace this wide. Docked beside the canvas while the canvas keeps at least
+ * {@link CANVAS_MIN_WIDTH} (the panel narrower than asked if need be, never under {@link PROPERTIES_MIN_WIDTH}); in a
+ * pane too narrow for both — an IDE split, a narrow webview — it floats over the canvas instead, starting folded to a
+ * tab, so the canvas keeps its whole width. It used to take the room and leave the canvas at zero width.
+ */
+export function propertiesPlacement(workspaceWidth: number, paletteWidth: number, panelWidth: number):
+        {mode: "docked" | "overlay"; width: number} {
+    if (!(workspaceWidth > 0)) return {mode: "docked", width: panelWidth};
+    const room = workspaceWidth - paletteWidth - CANVAS_MIN_WIDTH;
+    if (room >= PROPERTIES_MIN_WIDTH) return {mode: "docked", width: Math.min(panelWidth, room)};
+    return {mode: "overlay", width: Math.max(160, Math.min(panelWidth, workspaceWidth - paletteWidth - 32))};
+}
+
 function storedPropertiesWidth(): number {
     try {
         const raw = window.localStorage.getItem(PROPERTIES_WIDTH_KEY);
@@ -1932,6 +1953,10 @@ export class MateuWorkflowElk extends LitElement {
     @property({type: Boolean, attribute: "host-agent-catalogue"}) hostAgentCatalogue = false;
     /** The properties panel's width in px: dragged by its left edge, double-click there for the default. */
     @state() private propertiesWidth = storedPropertiesWidth();
+    /** In a pane too narrow to dock the properties panel (see propertiesPlacement): whether its overlay is unfolded. */
+    @state() private overlayPropertiesOpen = false;
+    /** The workspace's width as last measured (reactive: the properties panel docks or floats by it). */
+    @state() private workspaceWidth = 0;
     @state() private agentCatalogue: AgentCatalogueEntry[] = [];
     @state() private agentCatalogueError = "";
 
@@ -2458,6 +2483,7 @@ export class MateuWorkflowElk extends LitElement {
         this.viewW = view.w;
         this.viewH = view.h;
         const hostChanged = host.w !== this.hostW || host.h !== this.hostH;
+        if (host.w !== this.workspaceWidth) this.workspaceWidth = host.w; // the properties panel docks or floats by it
         this.hostW = host.w;
         this.hostH = host.h;
         if (!hostChanged || !this.didInitialFit || this.viewTouched) return;
@@ -5223,10 +5249,11 @@ export class MateuWorkflowElk extends LitElement {
         const to = this.wf.steps.find(s => s.id === edge.to);
         if (!from || !to) return "";
         return html`
-            <div class="properties" style="width: ${this.propertiesWidth}px">
+            ${this.propertiesFolded("Connection") ?? html`<div class="properties ${this.propertiesPlace().mode}" style="width: ${this.propertiesPlace().width}px">
                 ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>${edge.comp ? "Compensation" : edge.timeout ? "On timeout" : "Connection"}</span>
+                    ${this.renderPropertiesFold()}
                     <button class="del-btn" title="Delete connection"
                             @click="${() => this.deleteEdge(edge)}">🗑</button>
                     <button class="close-btn" title="Close"
@@ -5265,7 +5292,7 @@ export class MateuWorkflowElk extends LitElement {
                                 taken only when no other holds.</p>` : nothing}
                     `}
                 </div>
-            </div>
+            </div>`}
         `;
     }
 
@@ -6490,6 +6517,34 @@ export class MateuWorkflowElk extends LitElement {
             </div>`);
     }
 
+    /** Nothing selected: the next panel in a narrow pane starts folded again. */
+    protected override willUpdate(changed: Map<PropertyKey, unknown>) {
+        super.willUpdate(changed);
+        if (!this.selectedId && !this.selectedEdge) this.overlayPropertiesOpen = false;
+    }
+
+    /** Where the properties panel goes in the workspace as last measured (docked beside the canvas, or over it). */
+    private propertiesPlace() {
+        return propertiesPlacement(this.workspaceWidth, paletteWidthFor(this.workspaceWidth), this.propertiesWidth);
+    }
+
+    /**
+     * In a pane too narrow to dock the panel, folded: a tab on the workspace's right edge that unfolds it — the canvas
+     * keeps its whole width. Null when the panel is to be drawn (docked, or the overlay unfolded).
+     */
+    private propertiesFolded(title: string) {
+        if (this.propertiesPlace().mode !== "overlay" || this.overlayPropertiesOpen) return null;
+        return html`<button class="prop-tab" title="Show the ${title.toLowerCase()} (over the canvas)"
+                @click="${() => this.overlayPropertiesOpen = true}">‹ ${title}</button>`;
+    }
+
+    /** The overlay's fold button (folds it back to its tab, the step stays selected); docked panels have none. */
+    private renderPropertiesFold() {
+        if (this.propertiesPlace().mode !== "overlay") return nothing;
+        return html`<button class="fold-btn" title="Fold the panel away (the canvas gets its whole width back)"
+                @click="${() => this.overlayPropertiesOpen = false}">›</button>`;
+    }
+
     /**
      * The handle on the properties panel's left edge: drag it to make the panel wider or narrower (kept within
      * {@link clampPropertiesWidth}, remembered in localStorage), double-click it to go back to the default.
@@ -6543,10 +6598,11 @@ export class MateuWorkflowElk extends LitElement {
         `;
 
         return html`
-            <div class="properties" style="width: ${this.propertiesWidth}px">
+            ${this.propertiesFolded("Step properties") ?? html`<div class="properties ${this.propertiesPlace().mode}" style="width: ${this.propertiesPlace().width}px">
                 ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>Step Properties</span>
+                    ${this.renderPropertiesFold()}
                     ${!ro ? html`<button class="del-btn" title="Delete step"
                             @click="${() => this.deleteStep(step.id)}">🗑</button>` : nothing}
                     <button class="close-btn" title="Close properties"
@@ -6772,7 +6828,7 @@ export class MateuWorkflowElk extends LitElement {
                                .value="${oneLine(step.replyTemplate)}"/>`) : nothing}
                     ${this.renderAdvancedFields(step, ro, field)}
                 </div>
-            </div>
+            </div>`}
         `;
     }
 
@@ -7146,7 +7202,7 @@ export class MateuWorkflowElk extends LitElement {
         .meta-grid > input[type="checkbox"] {justify-self: start; margin: .45rem 0 0;}
 
         /* workspace */
-        .workspace {display: flex; flex: 1; overflow: hidden; container: ec-workspace / inline-size;}
+        .workspace {display: flex; flex: 1; overflow: hidden; container: ec-workspace / inline-size; position: relative;}
         .canvas-wrap {flex: 1; overflow: hidden; position: relative; background: var(--ec-canvas-bg);}
 
         /* Left palette: a search box, then one draggable chip per step type, in themed sections. */
@@ -7685,6 +7741,23 @@ export class MateuWorkflowElk extends LitElement {
             display: flex; flex-direction: column;
             background: var(--ec-surface);
         }
+        /* a pane too narrow to dock it (propertiesPlacement): the panel floats over the canvas, or folds to a tab */
+        .properties.overlay {
+            position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
+            box-shadow: -6px 0 18px rgba(15, 23, 42, .22);
+        }
+        .prop-tab {
+            position: absolute; top: .6rem; right: 0; z-index: 6; writing-mode: vertical-rl;
+            padding: .6rem .3rem; border: 1px solid var(--ec-border); border-right: none; border-radius: 6px 0 0 6px;
+            background: var(--ec-surface); color: var(--ec-text); font: inherit; font-size: .75rem; font-weight: 600;
+            cursor: pointer; box-shadow: -2px 1px 6px rgba(15, 23, 42, .15);
+        }
+        .prop-tab:hover {color: var(--ec-primary);}
+        .fold-btn {
+            background: none; border: none; cursor: pointer; color: var(--ec-text-dim);
+            font-size: 1.1rem; padding: .15rem .4rem; border-radius: 5px; line-height: 1;
+        }
+        .fold-btn:hover {color: var(--ec-text); background: var(--ec-hover);}
         .prop-resizer {
             position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 2;
             cursor: col-resize; touch-action: none;
