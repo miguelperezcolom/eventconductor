@@ -16,6 +16,10 @@ on:
       - 'plugins-v*'
   workflow_dispatch:
 
+# Read-only: the plugin goes to the JetBrains Marketplace with its own token.
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
