@@ -107,7 +107,9 @@ jobs:
           done
 
       - name: Remind about the chart
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Set \`appVersion: \"${{ inputs.tag }}\"\` in charts/eventconductor-demo/Chart.yaml" \
+          echo "Set \`appVersion: \"$TAG\"\` in charts/eventconductor-demo/Chart.yaml" \
             "for the chart to deploy these." >> "$GITHUB_STEP_SUMMARY"

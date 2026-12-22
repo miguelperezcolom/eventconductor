@@ -53,11 +53,11 @@ Numbers in brackets refer to the canonical top 10.
 
 | # | P | Item | Owner | Acceptance |
 |---|---|---|---|---|
-| E1 | P0 | Top-level `permissions:` in `codeql.yml`, `publish-intellij-plugin.yml`, `publish-vscode-plugin.yml`, `publish-benchmark-image.yml`, with job-level grants only where needed [3] | us | Every workflow has a top-level block; a CI check (`zizmor`/`actionlint` or a script) fails otherwise |
+| E1 ✅ | P0 | Top-level `permissions:` in `codeql.yml`, `publish-intellij-plugin.yml`, `publish-vscode-plugin.yml`, `publish-benchmark-image.yml`, with job-level grants only where needed [3] | us | Every workflow has a top-level block; a CI check (`zizmor`/`actionlint` or a script) fails otherwise |
 | E2 | P0 | Triage the open secret-scanning alerts: revoke and rotate if they are real, then close [2] | owner | 0 open secret-scanning alerts |
 | E3 | P0 | Code-scanning backlog: CodeQL high fixed or dismissed with a reason; Scorecard findings fixed or in an accepted list [4] | us | 0 open CodeQL ≥ high |
 | E4 | P0 | Dependabot: the critical/high alerts in `modules/workflow-engine/frontend` and `doc/` fixed or recorded in a new `SECURITY-DEPENDENCIES.md` | us | File exists; no high/critical without a written reason |
-| E5 | P1 | Semgrep (Java, TypeScript, Python SDK, secrets) and SpotBugs + FindSecBugs to SARIF, report-only, then gate [6] | us | Both in code scanning; gate after 4 weeks |
+| E5 ◐ | P1 | Semgrep (Java, TypeScript, Python SDK, secrets) and SpotBugs + FindSecBugs to SARIF, report-only, then gate [6] | us | Both in code scanning; gate after 4 weeks |
 | E6 | P1 | Fuzzing with Jazzer: definition loading (`*.ec.yaml`, JSON, `.ec`), the expression sandbox (JEXL under the cost budget), webhook signature verification, form submission parsing [10] | us | Targets in a `fuzz` profile, nightly ≥ 10 min each, corpus in repo, crashes reported privately |
 | E7 | P1 | Active DAST: ZAP API scan with the engine's OpenAPI against the series app (authenticated and anonymous), nightly on a GitHub-hosted runner [10] | us | Results triaged in `.zap/rules.tsv`; new HIGH opens a private issue |
 | E8 | P1 | `SHA256SUMS` attached to the release (today only the runner jars have a `.sha256`, holding the hash without a file name, so `sha256sum -c` needs a wrapper); the post-release job runs `gh attestation verify` and `cosign verify` on what it published | us | Release fails if verification fails |
@@ -72,3 +72,32 @@ Numbers in brackets refer to the canonical top 10.
 
 Fixes for vulnerabilities still under embargo are never planned in this file. They go through private advisories and are
 listed here only after their advisory is published.
+
+## 5. Progress
+
+Status of the items above as they land (newest last).
+
+- **2026-12-22 — E1 done.** `codeql.yml`, `publish-intellij-plugin.yml`, `publish-vscode-plugin.yml` and
+  `publish-benchmark-image.yml` declare `permissions: contents: read`; `dependency-review.yml` grants
+  `pull-requests: write` on its job only. New `workflow-lint.yml`: actionlint (shellcheck not enabled yet) and
+  `.github/scripts/check-workflow-permissions.sh`, which fails when a workflow has no top-level block. Not a
+  required check yet. Job-level `contents: write` remains only where a job attaches files to a release
+  (`build-and-publish.yml`), which Scorecard reports and we accept.
+- **Blocked by the plan (E2-related settings).** Secret scanning for non-provider patterns and validity checks
+  cannot be enabled on this repository's plan: the API accepts the request and ignores it. Recorded as
+  blocked, not done.
+- **2026-12-22 — E5 report-only half.** `static-analysis.yml`: Semgrep (`p/java`, `p/owasp-top-ten`,
+  `p/secrets`) on pull requests and `main`; SpotBugs 4.10.5.0 + FindSecBugs 1.14.0 over the Maven build
+  (`install -DskipTests`) on `main`, weekly and on demand. Filters in `.github/spotbugs/` (security and correctness
+  categories; noisy patterns excluded with reasons). SARIF to code scanning, nothing gates. **Baseline** (local
+  run, same versions and filters): Semgrep **30** (mostly demo nginx configs, Dockerfiles without `USER`,
+  Dependabot cool-down, doc snippets), SpotBugs + FindSecBugs **192** (largest groups: thread-safety patterns,
+  servlet headers, JDBC strings built from identifiers, regex DoS). The gate on new high findings follows after
+  four weeks of triage.
+- **2026-12-22 — E3 (code scanning).** CodeQL: error-message exposure in the OAuth2 callback fixed (the page
+  shows the error code, the audit log keeps the text); two CSRF alerts dismissed as false positives (a demo service
+  and the security-disabled branch, both without any authentication); one CodeQL high still open while it is
+  triaged. Scorecard: `TokenPermissions` fixed by E1, except the release jobs' `contents: write` (accepted); the
+  Gradle wrapper binary is accepted (validated by `setup-gradle`). `PinnedDependencies` (image digests in
+  Dockerfiles, `pip`/`npm` in workflows) and the project-level checks stay open.
+
