@@ -6,7 +6,11 @@ const { isFormFile, drawingName, firstDrawing } = require('../out/formDrawing.js
 
 const FORMS = ['a.form.yaml', 'a.form.yml', 'A.Form.YAML', 'a.ecform'];
 const OTHERS = ['a.ui.yaml', 'a.yaml', 'form.yaml', 'a.ec.yaml'];
-const glob = (p) => new RegExp('^' + p.replace(/[.]/g, '\\.').replace(/\*/g, '.*') + '$', 'i');
+// every pattern is `*` and a suffix
+const glob = (pattern) => {
+  assert.match(pattern, /^\*\.[a-z.]+$/);
+  return { test: (name) => name.toLowerCase().endsWith(pattern.slice(1)) };
+};
 
 test('the editor, the schema, the menu and the code agree on what a form is called', () => {
   const editor = manifest.contributes.customEditors.find((e) => e.viewType === 'eventconductor.formEditor').selector.map((s) => glob(s.filenamePattern));
