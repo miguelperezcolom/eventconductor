@@ -1,0 +1,39 @@
+{
+  "eyebrow": "EventConductor · security 3",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "Verifying **a release**",
+  "sub": "signatures · provenance · SBOMs",
+  "close.line": "Don't trust the download. **Verify it.**",
+  "close.next": "Next · Secure defaults",
+  "close.guide": "Guides · Verifying a release",
+  "thumb.title": "**Verify it**",
+  "thumb.sub": "cosign · provenance · SBOM",
+  "carries.head": "What every release carries",
+  "carries.items": [
+    [
+      "Maven Central",
+      "GPG",
+      "every jar signed with the **project's key**",
+      "c0"
+    ],
+    [
+      "Images",
+      "cosign",
+      "signed **keyless** by the release workflow",
+      "c1"
+    ],
+    [
+      "Provenance",
+      "SLSA",
+      "which workflow, commit and tag **built it**",
+      "c2"
+    ],
+    [
+      "SBOMs",
+      "CycloneDX",
+      "everything inside, **on the GitHub Release**",
+      "c3"
+    ]
+  ]
+}

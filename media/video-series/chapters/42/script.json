@@ -1,0 +1,261 @@
+{
+ "chapter": 42,
+ "badge": "25",
+ "recordedOn": "2.55",
+ "codeRef": "main",
+ "app": null,
+ "port": null,
+ "prompt": "~/eventconductor $",
+ "code": "SECURITY.md",
+ "slug": "reporting-a-vulnerability",
+ "docs": "guides/secure-development-lifecycle/#6-response",
+ "standIns": {
+  "en": "the terminal shows the real SECURITY.md and a real query to GitHub, run on the recorded commit",
+  "es": "el terminal enseña el SECURITY.md real y una consulta real a GitHub, ejecutadas sobre el commit grabado"
+ },
+ "title": {
+  "en": "Reporting a vulnerability, and how advisories work",
+  "es": "Informar de una vulnerabilidad, y cómo funcionan los avisos"
+ },
+ "hook": {
+  "en": "Found a hole in EventConductor? Here is where to tell us, what happens next, and why the details stay private until there is a fix.",
+  "es": "¿Has encontrado un agujero en EventConductor? Aquí está dónde contárnoslo, qué pasa después, y por qué los detalles quedan en privado hasta que hay arreglo."
+ },
+ "about": {
+  "en": "EventConductor security, 2: how to report a vulnerability (GitHub private vulnerability reporting, never a public issue or the Discord channel), what to include, the response targets (acknowledged in 72 hours, assessed with CVSS, fixed releases in 7, 30 or 90 days by severity), how a fix is prepared in private and released, and what a published advisory says — and does not say. The supported versions, and what to do as a user.",
+  "es": "Seguridad en EventConductor, 2: cómo informar de una vulnerabilidad (el informe privado de vulnerabilidades de GitHub, nunca una issue pública ni el canal de Discord), qué incluir, los plazos (acuse en 72 horas, gravedad con CVSS, release con el arreglo en 7, 30 o 90 días según la gravedad), cómo se prepara un arreglo en privado y se publica, y qué dice un aviso publicado y qué no. Las versiones soportadas, y qué hacer como usuario."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "where",
+   "en": "Where to report",
+   "es": "Dónde informar"
+  },
+  {
+   "at": "targets",
+   "en": "What to expect",
+   "es": "Qué esperar"
+  },
+  {
+   "at": "flow",
+   "en": "From report to advisory",
+   "es": "Del informe al aviso"
+  },
+  {
+   "at": "published",
+   "en": "Published advisories",
+   "es": "Avisos publicados"
+  },
+  {
+   "at": "you",
+   "en": "As a user",
+   "es": "Como usuario"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Found a security problem in EventConductor? Thank you. Now, please, don't post it.",
+     "Here is where to tell us, what happens next, and why the details stay private until there is a fix."
+    ],
+    "es": [
+     "¿Has encontrado un problema de seguridad en EventConductor? Gracias. Y ahora, por favor, no lo publiques.",
+     "Aquí está dónde contárnoslo, qué pasa después, y por qué los detalles quedan en privado hasta que hay arreglo."
+    ]
+   }
+  },
+  {
+   "id": "where",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "where",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 110,
+     "lineGap": 0.12
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "It is all in SECURITY.md, at the root of the repository.",
+     "Not a public issue, and not the Discord channel: both are public, and that would tell everyone before there is a fix.",
+     "Use GitHub's private vulnerability reporting. Only the maintainers and you can see it."
+    ],
+    "es": [
+     "Está todo en el SECURITY.md, en la raíz del repositorio.",
+     "Ni una issue pública ni el canal de Discord: los dos son públicos, y se lo contaría a todo el mundo antes de que haya arreglo.",
+     "Usa el informe privado de vulnerabilidades de GitHub. Solo lo veis los mantenedores y tú."
+    ]
+   }
+  },
+  {
+   "id": "targets",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "targets",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 110,
+     "lineGap": 0.12
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Tell us the component, how to reproduce it, the version, and what you think the impact is.",
+     "We acknowledge it within seventy-two hours, rate it with CVSS, and aim for a fixed release in seven days if it is critical, thirty if high, ninety if medium."
+    ],
+    "es": [
+     "Dinos el componente, cómo reproducirlo, la versión, y qué impacto crees que tiene.",
+     "Acusamos recibo en setenta y dos horas, lo puntuamos con CVSS, y buscamos una release con el arreglo en siete días si es crítico, treinta si es alto, noventa si es medio."
+    ]
+   }
+  },
+  {
+   "id": "flow",
+   "view": "cards",
+   "spec": {
+    "head": "flow.head",
+    "items": "flow.items",
+    "cols": 3,
+    "cardH": 250,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "What happens then: your report stays private.",
+     "We fix it in private, with a test that fails without the fix.",
+     "The fix ships in a release, and its commit messages don't explain how to exploit it.",
+     "Only then is the advisory published: what is affected and which version fixes it, without a recipe. And we request a CVE, so the tools you use can warn you.",
+     "You get the credit, unless you prefer not to."
+    ],
+    "es": [
+     "Lo que pasa después: tu informe queda en privado.",
+     "Lo arreglamos en privado, con un test que falla sin el arreglo.",
+     "El arreglo sale en una release, y sus mensajes de commit no explican cómo explotarlo.",
+     "Solo entonces se publica el aviso: qué está afectado y qué versión lo arregla, sin receta. Y pedimos un CVE, para que las herramientas que usas te avisen.",
+     "El mérito es tuyo, salvo que prefieras que no."
+    ]
+   }
+  },
+  {
+   "id": "published",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "published",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 110,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Published advisories are public, on the repository's security page. This lists them: the identifier, the severity and the date.",
+     "Each one names the versions affected and the release that fixes them."
+    ],
+    "es": [
+     "Los avisos publicados son públicos, en la página de seguridad del repositorio. Esto los lista: el identificador, la gravedad y la fecha.",
+     "Cada uno dice qué versiones están afectadas y qué release las arregla."
+    ]
+   }
+  },
+  {
+   "id": "you",
+   "view": "cards",
+   "spec": {
+    "head": "you.head",
+    "items": "you.items",
+    "cols": 3,
+    "cardH": 300,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "As a user: security fixes go to the latest release, so stay on it.",
+     "Watch the repository's security advisories, or let Dependabot do it for you.",
+     "And if you find something, report it privately."
+    ],
+    "es": [
+     "Como usuario: los arreglos de seguridad van a la última release, así que quédate en ella.",
+     "Sigue los avisos de seguridad del repositorio, o deja que Dependabot lo haga por ti.",
+     "Y si encuentras algo, infórmalo en privado."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Tell us privately; we fix it, and then we tell everyone. The policy is linked below. Next: how to verify that a release is the one we built."
+    ],
+    "es": [
+     "Cuéntanoslo en privado; lo arreglamos, y luego lo contamos. La política está enlazada abajo. En el siguiente: cómo verificar que una release es la que construimos."
+    ]
+   }
+  }
+ ]
+}

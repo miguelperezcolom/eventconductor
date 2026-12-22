@@ -1,0 +1,291 @@
+{
+ "chapter": 44,
+ "badge": "27",
+ "recordedOn": "2.55",
+ "codeRef": "main",
+ "app": null,
+ "port": null,
+ "prompt": "~/eventconductor $",
+ "code": "doc/src/content/docs/guides/security-defaults.md",
+ "slug": "secure-defaults-secrets-identity",
+ "docs": "guides/security-defaults/",
+ "standIns": {
+  "en": "the two runs are the released 2.55.0 local runner on two small definitions kept next to the script; the code is the real source",
+  "es": "las dos ejecuciones son el runner local 2.55.0 publicado sobre dos definiciones pequeñas guardadas junto al guion; el código es el fuente real"
+ },
+ "title": {
+  "en": "Secure defaults: secrets, sign-in, and who a process runs for",
+  "es": "Seguro por defecto: secretos, acceso, y para quién corre un proceso"
+ },
+ "hook": {
+  "en": "A definition cannot carry a password, cannot send a credential wherever it likes, and a process knows who it runs for without ever keeping a token.",
+  "es": "Una definición no puede llevar una contraseña, no puede mandar una credencial adonde quiera, y un proceso sabe para quién corre sin guardar nunca un token."
+ },
+ "about": {
+  "en": "EventConductor security, 4: the defaults, deeper than chapter 14. Nobody anonymous (API key, Spring Security, or allow-anonymous on a laptop only); a literal credential in a definition refused at load and a secret reference refused for an absolute URL, both run for real with the 2.55.0 local runner; credentials bound to hosts; the initiator (an identity, never a token); signed tasks a worker can verify; tokens on behalf of the user by token exchange (tokenFor, auth: on-behalf-of); and the laptop switches.",
+  "es": "Seguridad en EventConductor, 4: los valores por defecto, más a fondo que en el capítulo 14. Nadie anónimo (clave de API, Spring Security, o allow-anonymous solo en un portátil); una credencial literal en una definición rechazada al cargar y una referencia a un secreto rechazada para una URL absoluta, las dos ejecutadas de verdad con el runner local 2.55.0; credenciales ligadas a hosts; el iniciador (una identidad, nunca un token); tareas firmadas que un worker puede verificar; tokens en nombre del usuario por intercambio de tokens (tokenFor, auth: on-behalf-of); y los interruptores de portátil."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "doors",
+   "en": "Nobody anonymous",
+   "es": "Nadie anónimo"
+  },
+  {
+   "at": "literal",
+   "en": "No password in a definition",
+   "es": "Ninguna contraseña en una definición"
+  },
+  {
+   "at": "host",
+   "en": "Credentials bound to hosts",
+   "es": "Credenciales ligadas a hosts"
+  },
+  {
+   "at": "initiator",
+   "en": "Who a process runs for",
+   "es": "Para quién corre un proceso"
+  },
+  {
+   "at": "obo",
+   "en": "On behalf of the user",
+   "es": "En nombre del usuario"
+  },
+  {
+   "at": "switches",
+   "en": "The laptop switches",
+   "es": "Los interruptores de portátil"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Chapter fourteen showed the switches. This one goes deeper, into three things.",
+     "Who may call the engine. Where a definition's secrets come from. And who a process runs for, without the engine ever keeping a token."
+    ],
+    "es": [
+     "El capítulo catorce enseñó los interruptores. Este va más a fondo, en tres cosas.",
+     "Quién puede llamar al motor. De dónde salen los secretos de una definición. Y para quién corre un proceso, sin que el motor guarde nunca un token."
+    ]
+   }
+  },
+  {
+   "id": "doors",
+   "view": "cards",
+   "spec": {
+    "head": "doors.head",
+    "items": "doors.items",
+    "cols": 2,
+    "cardH": 250,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "The engine's API lets a request in with an API key, or through your Spring Security chain.",
+     "Or with allow-anonymous: for a laptop, a workshop, a test suite. Never on anything a network can reach.",
+     "Otherwise the answer is 401, and 403 for the consoles and MCP. Embedded mode too."
+    ],
+    "es": [
+     "La API del motor deja pasar una petición con una clave de API, o a través de tu cadena de Spring Security.",
+     "O con allow-anonymous: para un portátil, un taller, una suite de tests. Nunca en nada a lo que llegue una red.",
+     "Si no, la respuesta es 401, y 403 en las consolas y en MCP. También en modo embebido."
+    ]
+   }
+  },
+  {
+   "id": "literal",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor — local runner 2.55.0",
+    "items": [
+     {
+      "id": "literal-def",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "literal-run",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 150,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "A definition lives in git, and it is written by whoever can write definitions. So here is one with a token pasted into its HTTP call.",
+     "The released runner refuses to load it: a credential in a definition must be a secret reference, never a literal."
+    ],
+    "es": [
+     "Una definición vive en git, y la escribe quien pueda escribir definiciones. Así que aquí hay una con un token pegado en su llamada HTTP.",
+     "El runner publicado se niega a cargarla: una credencial en una definición tiene que ser una referencia a un secreto, nunca un literal."
+    ]
+   }
+  },
+  {
+   "id": "host",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor — local runner 2.55.0",
+    "items": [
+     {
+      "id": "host-run",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 150,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "With a secret reference it loads. But a reference only resolves from the operator's list, workflow dot http dot secrets, and a credential is bound to hosts.",
+     "Sent to an absolute URL while no allowed hosts are set, the step fails, and it is not retried. Credentials go through a connection the operator configured."
+    ],
+    "es": [
+     "Con una referencia a un secreto, carga. Pero una referencia solo se resuelve desde la lista del operador, workflow punto http punto secrets, y una credencial está ligada a hosts.",
+     "Enviada a una URL absoluta sin hosts permitidos, el paso falla, y no se reintenta. Las credenciales van por una conexión que configuró el operador."
+    ]
+   }
+  },
+  {
+   "id": "initiator",
+   "view": "cards",
+   "spec": {
+    "head": "initiator.head",
+    "items": "initiator.items",
+    "cols": 3,
+    "cardH": 300,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "Every process records its initiator: who started it, with their roles and scopes. An identity, never a token: a stored token is a credential anyone reading the database could replay.",
+     "It comes only from a verified credential, or it is the system. Never from a field someone typed into a message.",
+     "And every task the engine dispatches is signed. A worker that turns verification on refuses a task that is forged, replayed or changed."
+    ],
+    "es": [
+     "Cada proceso guarda su iniciador: quién lo arrancó, con sus roles y sus scopes. Una identidad, nunca un token: un token guardado es una credencial que cualquiera que lea la base de datos podría reutilizar.",
+     "Sale solo de una credencial verificada, o es el sistema. Nunca de un campo que alguien escribió en un mensaje.",
+     "Y cada tarea que despacha el motor va firmada. Un worker que activa la verificación rechaza una tarea falsificada, repetida o modificada."
+    ]
+   }
+  },
+  {
+   "id": "obo",
+   "view": "code",
+   "code": {
+    "file": "modules/workflow-chaos/campaign/defs/c-obo.ec.yaml"
+   },
+   "spec": {
+    "geom": {
+     "x": 120,
+     "y": 90,
+     "w": 1680,
+     "h": 900
+    },
+    "fontSize": 28,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "connection: target"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "auth: { type: on-behalf-of"
+      ]
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "So how does a step call another service as the user? Through a connection, as before.",
+     "With auth on-behalf-of, the engine's signed statement of who the process runs for is exchanged at your identity provider for a token for that service. Cached in memory, never stored. In worker code, it is ctx dot tokenFor."
+    ],
+    "es": [
+     "¿Y cómo llama un paso a otro servicio como el usuario? Por una conexión, como antes.",
+     "Con auth on-behalf-of, la declaración firmada del motor de para quién corre el proceso se intercambia en tu proveedor de identidad por un token para ese servicio. En memoria, nunca guardado. En el código de un worker, es ctx punto tokenFor."
+    ]
+   }
+  },
+  {
+   "id": "switches",
+   "view": "cards",
+   "spec": {
+    "head": "switches.head",
+    "items": "switches.items",
+    "cols": 2,
+    "cardH": 250,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "Each of these defaults has a switch that opens it, and every switch is off. Two exist for a laptop.",
+     "Two exist only for old setups. The demos turn on the first two, and say so on the line. Copy their definitions, not those lines."
+    ],
+    "es": [
+     "Cada uno de estos valores por defecto tiene un interruptor que lo abre, y todos están apagados. Dos existen para un portátil.",
+     "Dos existen solo para instalaciones antiguas. Las demos encienden los dos primeros, y lo dicen en esa línea. Copia sus definiciones, no esas líneas."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Closed until you open it. Every default, and the switch that changes it, is in the guide linked below."
+    ],
+    "es": [
+     "Cerrado hasta que tú lo abras. Cada valor por defecto, y el interruptor que lo cambia, está en la guía enlazada abajo."
+    ]
+   }
+  }
+ ]
+}

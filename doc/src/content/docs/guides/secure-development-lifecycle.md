@@ -212,3 +212,33 @@ After publishing, check that the *supply-chain* job is green and that the SBOMs 
 - The fix is developed in a private advisory fork, released, then the advisory is published with a CVE when
   one applies, crediting the reporter unless they decline.
 - Every fixed vulnerability adds a regression test and, where it changes, an update to this page.
+
+## 7. Practice map (NIST SSDF)
+
+How the practices above line up with the [NIST Secure Software Development Framework (SP 800-218)](https://csrc.nist.gov/pubs/sp/800/218/final),
+with an honest status for each. **Done** is in place and enforced or routinely followed. **Partial** exists but
+has a known gap. **Planned** is not there yet. The maintainers' working plan behind this table is
+[`design/secure-development-lifecycle.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/design/secure-development-lifecycle.md).
+It is a companion to the plan shared with Mateu and Modux, which adds the OWASP SAMM view and the acceptance criteria of each item.
+
+| SSDF practice | What EventConductor does | Status |
+|---|---|---|
+| **PO.1** Security requirements | §1 above: every feature names its caller, its untrusted input and its secrets, and is closed by default | Done |
+| **PO.2** Roles and training | One maintainer reviews and releases; AI agents work under written security rules in `AGENTS.md` | Partial: roles are not yet written down |
+| **PO.3** Toolchains | CodeQL, Trivy (configuration, secrets, images), dependency review, Dependabot, Scorecard, ZAP baseline, chaos harness | Done. A second analyser (Semgrep, SpotBugs + FindSecBugs) is planned |
+| **PO.4** Criteria for checks | Required checks on `main` include CodeQL and Trivy; release checklist (§5); a release is refused unless the latest nightly chaos run passed | Done |
+| **PO.5** Secure environments | Actions pinned by SHA; read-only default token; self-hosted runner only for the repository's own events, never for publishing; fork pull requests need approval | Partial: three publishing workflows still rely on the default token permissions instead of declaring their own |
+| **PS.1** Protect the code | Branch protection with required checks; secret scanning with push protection | Partial: one maintainer, so no second reviewer |
+| **PS.2** Release integrity | cosign image signatures, SLSA build provenance for jars and images, GPG on Maven Central | Done. `SHA256SUMS` on releases is planned |
+| **PS.3** Archive and SBOM | CycloneDX SBOMs (Maven and per image) on every release | Done. SBOMs for the IDE plugins are planned |
+| **PW.1** Threat modelling | The STRIDE model in §2 with trust boundaries; design notes such as the security context | Done. A STRIDE section for each new feature's design note is being introduced |
+| **PW.2** Design review | The security review checklist (§3) in the pull request template | Done |
+| **PW.4** Dependencies | Dependabot; dependency review with a licence allow-list | Partial: a written record of advisories we cannot fix by upgrading is planned |
+| **PW.5** Secure coding | The rules in §3: one gate per decision, validation as written, no secrets in definitions | Partial: a written coding standard is planned |
+| **PW.6** Build configuration | Builds only by the release workflow | Planned: compiler and bug-pattern gates (Error Prone, SpotBugs) |
+| **PW.7** Code review and analysis | CodeQL (required) on every pull request; review against the checklist | Partial: the backlog of open findings is being cleared |
+| **PW.8** Testing | The adversarial suite (`TESTING.md §8`) and stored-XSS browser journeys in CI; chaos campaign; ZAP baseline | Partial: fuzzing of definition loading and the expression sandbox, and an active API scan, are planned |
+| **PW.9** Secure defaults | [Secure by default](/guides/security-defaults/): nobody anonymous, verified tokens, secrets only from configuration | Done |
+| **RV.1** Find vulnerabilities | Private vulnerability reporting; Dependabot; CodeQL; bug-hunting rounds | Done |
+| **RV.2** Fix and disclose | Targets in §6; private fixes, then advisories ([Security](/guides/security/#how-a-vulnerability-is-handled)) | Done. CVE IDs for the December 2026 advisories are pending at GitHub |
+| **RV.3** Root causes | A regression test per fix, often an adversarial case; a search for the same class of bug | Partial: the variant search is not yet recorded per fix |

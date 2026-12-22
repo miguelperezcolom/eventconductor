@@ -1,0 +1,247 @@
+{
+ "chapter": 41,
+ "badge": "24",
+ "recordedOn": "2.55",
+ "codeRef": "main",
+ "app": null,
+ "port": null,
+ "prompt": "~/eventconductor $",
+ "code": "SECURITY.md",
+ "slug": "how-eventconductor-is-built-securely",
+ "docs": "guides/secure-development-lifecycle/",
+ "standIns": {
+  "en": "the terminal shows real commands run on the recorded commit and their real output",
+  "es": "el terminal enseña comandos reales ejecutados sobre el commit grabado y su salida real"
+ },
+ "title": {
+  "en": "How EventConductor is built securely",
+  "es": "Cómo se construye EventConductor con seguridad"
+ },
+ "hook": {
+  "en": "Security is not a feature we add at the end. It is how each change is made, checked and released.",
+  "es": "La seguridad no es algo que se añade al final. Es cómo se hace, se comprueba y se publica cada cambio."
+ },
+ "about": {
+  "en": "EventConductor security, 1: the secure development lifecycle. The four questions every feature answers, the threat model and its trust boundaries, the checks a pull request must pass before it merges, what runs every week, and an honest map against the NIST Secure Software Development Framework: what is done and what is still planned. Next: reporting a vulnerability, and how advisories work.",
+  "es": "Seguridad en EventConductor, 1: el ciclo de desarrollo seguro. Las cuatro preguntas que responde cada funcionalidad, el modelo de amenazas y sus fronteras de confianza, las comprobaciones que debe pasar una pull request antes de entrar, lo que se ejecuta cada semana, y un mapa honesto frente al marco de desarrollo seguro del NIST: lo que está hecho y lo que todavía está planificado. En el siguiente: cómo informar de una vulnerabilidad y cómo funcionan los avisos."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "lifecycle",
+   "en": "The lifecycle",
+   "es": "El ciclo"
+  },
+  {
+   "at": "bounds",
+   "en": "Trust boundaries",
+   "es": "Fronteras de confianza"
+  },
+  {
+   "at": "checks",
+   "en": "Before a merge",
+   "es": "Antes de entrar"
+  },
+  {
+   "at": "schedule",
+   "en": "Every week",
+   "es": "Cada semana"
+  },
+  {
+   "at": "ssdf",
+   "en": "Done and planned",
+   "es": "Hecho y planificado"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "An engine that runs your business processes holds your data, your credentials, and who your users are.",
+     "So security is not something we add at the end. It is how each change is made."
+    ],
+    "es": [
+     "Un motor que ejecuta tus procesos de negocio guarda tus datos, tus credenciales y quiénes son tus usuarios.",
+     "Así que la seguridad no es algo que se añade al final. Es cómo se hace cada cambio."
+    ]
+   }
+  },
+  {
+   "id": "lifecycle",
+   "view": "cards",
+   "spec": {
+    "head": "lifecycle.head",
+    "items": "lifecycle.items",
+    "cols": 3,
+    "cardH": 270,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "Every feature starts with four questions. Who may do this? What is untrusted? Which secrets does it touch? And is it closed by default?",
+     "The design keeps a threat model, area by area. A change to sign-in, secrets or webhooks answers a review checklist, and updates the model if a threat changed.",
+     "Then come the checks, on every pull request.",
+     "A release has gates of its own. And a reported vulnerability has a process: that is the next chapter."
+    ],
+    "es": [
+     "Cada funcionalidad empieza con cuatro preguntas. ¿Quién puede hacerlo? ¿Qué no es de fiar? ¿Qué secretos toca? ¿Y está cerrada por defecto?",
+     "El diseño mantiene un modelo de amenazas, área por área. Un cambio en el inicio de sesión, los secretos o los webhooks responde una lista de revisión, y actualiza el modelo si cambia una amenaza.",
+     "Después vienen las comprobaciones, en cada pull request.",
+     "Una release tiene sus propias puertas. Y una vulnerabilidad notificada tiene un proceso: es el siguiente capítulo."
+    ]
+   }
+  },
+  {
+   "id": "bounds",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "bounds",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 110,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The threat model starts with the trust boundaries. Callers over REST, people in the browser, AI clients over MCP, webhooks from third parties, and workers.",
+     "Each door gets its threats, the mitigation that exists today, and what is still open. Written down, in the same repository as the code."
+    ],
+    "es": [
+     "El modelo de amenazas empieza por las fronteras de confianza. Quien llama por REST, las personas en el navegador, los clientes de IA por MCP, los webhooks de terceros y los workers.",
+     "Cada puerta tiene sus amenazas, la mitigación que existe hoy y lo que sigue abierto. Por escrito, en el mismo repositorio que el código."
+    ]
+   }
+  },
+  {
+   "id": "checks",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "checks",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 110,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "On main, nothing merges until these are green.",
+     "The build with the adversarial tests, the distributed and browser suites, the Helm lint, a Trivy scan for misconfiguration and committed secrets, and CodeQL, on the Java and on the TypeScript."
+    ],
+    "es": [
+     "En main no entra nada hasta que esto está en verde.",
+     "La build con los tests adversarios, las suites distribuida y de navegador, el lint de Helm, un análisis de Trivy de configuraciones y secretos, y CodeQL, sobre el Java y sobre el TypeScript."
+    ]
+   }
+  },
+  {
+   "id": "schedule",
+   "view": "cards",
+   "spec": {
+    "head": "schedule.head",
+    "items": "schedule.items",
+    "cols": 2,
+    "cardH": 250,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "Every pull request also gets a dependency review: a new dependency with a high-severity advisory, or a licence outside the list, is refused.",
+     "Every week, OWASP ZAP scans the running series app, and OpenSSF Scorecard checks the repository itself.",
+     "And all the time, Dependabot watches what we depend on, and secret scanning stops a credential before it is pushed."
+    ],
+    "es": [
+     "Cada pull request pasa además una revisión de dependencias: una dependencia nueva con un aviso de gravedad alta, o una licencia fuera de la lista, se rechaza.",
+     "Cada semana, OWASP ZAP analiza la app de la serie en marcha, y OpenSSF Scorecard revisa el propio repositorio.",
+     "Y en todo momento, Dependabot vigila de qué dependemos, y el escaneo de secretos para una credencial antes de que se suba."
+    ]
+   }
+  },
+  {
+   "id": "ssdf",
+   "view": "cards",
+   "spec": {
+    "head": "ssdf.head",
+    "items": "ssdf.items",
+    "cols": 2,
+    "cardH": 270,
+    "nameSize": 36
+   },
+   "narration": {
+    "en": [
+     "How does this compare with a standard? We map it against NIST's Secure Software Development Framework, and we say what is still missing.",
+     "Preparing and protecting are in place: the policy, the threat model, and releases that are signed, with provenance and SBOMs. Next: security notes for the coding agents that help write the code.",
+     "Producing well-secured code: CodeQL, adversarial tests and the chaos campaign today. Next: more static analysis, fuzzing the definition parser, and an active DAST scan.",
+     "Responding: private reports, CVSS and advisories today. Next: a written runbook for incidents."
+    ],
+    "es": [
+     "¿Cómo se compara esto con un estándar? Lo medimos contra el marco de desarrollo seguro del NIST, y decimos lo que todavía falta.",
+     "Preparar y proteger están en su sitio: la política, el modelo de amenazas, y releases firmadas, con procedencia y SBOM. Lo siguiente: notas de seguridad para los agentes que ayudan a escribir el código.",
+     "Producir código seguro: hoy, CodeQL, tests adversarios y la campaña de caos. Lo siguiente: más análisis estático, fuzzing del parser de definiciones y un análisis DAST activo.",
+     "Responder: hoy, informes privados, CVSS y avisos. Lo siguiente: un procedimiento escrito para incidentes."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "That is how EventConductor is built. The whole lifecycle, with the threat model, is in the guide linked below. Next: how to report a vulnerability."
+    ],
+    "es": [
+     "Así se construye EventConductor. El ciclo entero, con el modelo de amenazas, está en la guía enlazada abajo. En el siguiente: cómo informar de una vulnerabilidad."
+    ]
+   }
+  }
+ ]
+}
