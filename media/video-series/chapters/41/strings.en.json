@@ -53,7 +53,7 @@
     [
       "Dependency review",
       "each PR",
-      "a new dependency with a **high** advisory, or a licence off the list, is refused",
+      "a new dependency with a **high** advisory, or a licence off the list, is flagged",
       "c0"
     ],
     [
@@ -80,7 +80,7 @@
     [
       "Prepare",
       "PO",
-      "policy, threat model, checklist ✓ · next: **security notes for coding agents**",
+      "policy, threat model, checklist, **AGENTS.md** for coding agents ✓",
       "c1"
     ],
     [
@@ -92,13 +92,13 @@
     [
       "Produce",
       "PW",
-      "CodeQL, adversarial tests, chaos ✓ · next: **more static analysis, fuzzing the definition parser, active DAST**",
+      "CodeQL, adversarial tests, chaos, Semgrep + SpotBugs (report-only) ✓ · next: **gating them, fuzzing the parser, active DAST**",
       "c2"
     ],
     [
       "Respond",
       "RV",
-      "private reports, CVSS, advisories ✓ · next: **a written incident runbook**",
+      "private reports, CVSS, advisories ✓ · next: **the incident runbook, public**",
       "c3"
     ]
   ]

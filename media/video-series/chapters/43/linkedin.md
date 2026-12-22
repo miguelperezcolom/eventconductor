@@ -6,7 +6,7 @@
 
 Every EventConductor release answers it: images signed with cosign (keyless, bound to the release workflow, logged in Sigstore's transparency log), SLSA build provenance for images and jars, CycloneDX SBOMs on the GitHub Release, and GPG-signed jars on Maven Central.
 
-In the new video I verify 2.55.0 for real: cosign verify and pinning the digest, gh attestation verify on a jar, and a Trivy scan of the SBOM without pulling the image. Three commands.
+In the new video I verify 2.55.0 for real: cosign verify and pinning the digest, gh attestation verify on a jar, and a Trivy scan of the SBOM without pulling the image, and the jar's checksum. Every command runs in an empty folder, exactly as shown. 1:49.
 
 <link>
 
@@ -18,7 +18,7 @@ In the new video I verify 2.55.0 for real: cosign verify and pinning the digest,
 
 Cada release de EventConductor la responde: imágenes firmadas con cosign (sin clave, ligadas al flujo de release, registradas en el log de transparencia de Sigstore), procedencia SLSA de imágenes y jars, SBOM CycloneDX en la GitHub Release y jars firmados con GPG en Maven Central.
 
-En el vídeo nuevo verifico la 2.55.0 de verdad: cosign verify y fijar el digest, gh attestation verify sobre un jar, y un análisis de Trivy del SBOM sin descargar la imagen. Tres comandos.
+En el vídeo nuevo verifico la 2.55.0 de verdad: cosign verify y fijar el digest, gh attestation verify sobre un jar, y un análisis de Trivy del SBOM sin descargar la imagen, y el checksum del jar. Cada comando se ejecuta en una carpeta vacía, tal cual se ve. 1:49.
 
 <link>
 
