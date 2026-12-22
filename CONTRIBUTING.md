@@ -114,7 +114,7 @@ None of this touches a build on your machine.
 For now the Linux CI jobs run on self-hosted Hetzner runners, because the account's GitHub-hosted concurrency
 is saturated. One repository variable switches it, with no workflow edits:
 
-- `SELF_HOSTED` = `true`: the Linux jobs of CI, CodeQL, Dependency review, Python SDK and the pull-request
+- `SELF_HOSTED` = `true`: the Linux jobs of CI (but the test-report publisher), CodeQL, Dependency review, Static analysis, Workflow lint, Python SDK and the pull-request
   build of Docs ask for `[self-hosted, hetzner]`.
 - `SELF_HOSTED_TMP` = `true` as well: Build & test asks for `[self-hosted, hetzner-tmp]` (less loaded
   machines; a CPU-time budget test needs an uncontended CPU). Clear it before those machines go away: a job
