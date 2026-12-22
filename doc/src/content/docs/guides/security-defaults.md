@@ -56,6 +56,10 @@ carries no CSRF tokens, so a request is judged by the headers browsers add and p
   behind a proxy). Opening a worker task stream counts as a change. Requests that carry neither header pass: workers,
   the IDE plugins, scripts, webhooks. The consoles' own pages pass, and Mateu's endpoints (`/mateu/**`) are left to
   Mateu, which accepts only JSON there.
+- **Behind a reverse proxy** nothing is needed for current browsers: `Sec-Fetch-Site` is the browser's own verdict
+  and a rewritten `Host` does not change it. A browser without fetch metadata (Chrome before 76, Firefox before 90,
+  Safari before 16.4) is judged by `Origin` against the host it used, so a proxy that rewrites `Host` should forward
+  `X-Forwarded-Host` (or `Forwarded: host=`) — or list the public origin in the trusted origins below.
 - **A browser page on another origin that must call the API** (an operations portal, a gateway serving its own UI):
   list its origin in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
   `<component>.security.trustedOrigins`). Origins in `mateu.cors.allowed-origins` are trusted too.
