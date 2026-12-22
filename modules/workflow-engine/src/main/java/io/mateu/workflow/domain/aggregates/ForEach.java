@@ -33,6 +33,12 @@ package io.mateu.workflow.domain.aggregates;
  *                       per iteration when it is materialised, naming it in the console and the API ("Hab. 101"
  *                       instead of "item 2"); cut to {@link #MAX_LABEL_LENGTH} characters. Absent, or evaluating to
  *                       nothing or failing: no label — never a failed iteration. Left out of the JSON when absent.
+ * @param itemKey        JEXL over the process variables with {@code as}/{@code indexAs} laid over them giving what
+ *                       identifies an item ({@code "${d.seq}"} → {@code d.seq}): two items with the same key are the
+ *                       same item. Lets an update's {@code replan} re-read {@code items} while the step runs and
+ *                       change only what changed — iterations of removed items cancelled, new items started,
+ *                       the others kept with their item refreshed (their {@code until}/{@code deadline} re-rendered).
+ *                       Left out of the JSON when absent.
  */
 public record ForEach(
         String items,
@@ -46,8 +52,22 @@ public record ForEach(
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         String onIterationFailure,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String label
+        String label,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String itemKey
 ) {
+
+    /** The shape before {@code itemKey}: a forEach that cannot be re-planned. */
+    public ForEach(String items, String as, String indexAs, String mode, Integer maxConcurrency, String output,
+                   String outputElement, String completion, String onIterationFailure, String label) {
+        this(items, as, indexAs, mode, maxConcurrency, output, outputElement, completion, onIterationFailure, label, null);
+    }
+
+    /** Whether the items carry a key, so the forEach can be re-planned by an update's {@code replan}. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean keyed() {
+        return itemKey != null && !itemKey.isBlank();
+    }
 
     /** The longest label an iteration keeps; a longer one is cut, with an ellipsis. */
     public static final int MAX_LABEL_LENGTH = 80;

@@ -71,6 +71,7 @@ updates:
 | `acceptedWhile` | Step ids: the update is accepted only while one of them is in progress (`PENDING`, `RUNNING`, waiting to retry). Absent: whenever the process is `RUNNING` or `PENDING` |
 | `validate` | Guards — `{expression, message}` — over `payload`, the variables and `businessKey`. The first that is not `true` refuses the update with its message (`422`); an expression that cannot be evaluated refuses too (fail closed) |
 | `set` | Variables written: name → JEXL over `payload`, the variables **as they were before the update**, and `businessKey`. A value that is not text is stored as its JSON |
+| `replan` | Steps with a keyed `forEach` (`itemKey`) whose items are read again once `set` is written: iterations of items no longer there are cancelled, new items get one, the others are kept with the item refreshed. See [re-plan](/guides/loops-and-multi-instance/#when-the-list-changes-re-plan) |
 | `completes` | A `WAIT_FOR_MESSAGE` step the update resumes, exactly as its message would; it must be waiting, or the update is not accepted (`409`). The same step can still be resumed by its message |
 | `reply` / `replyTemplate` | The result: a JEXL expression, or a [payload template](/guides/payload-templates/) (`payload` in scope), evaluated **after** `set` is written. Neither: `{}`. At most `workflow.sync.max-reply-bytes` |
 | `sensitive` | Payload fields that are never shown: the record carries them sealed (see [Sensitive variables](#sensitive-variables)) and every door shows `••••` |
@@ -86,7 +87,8 @@ Under the process lock, on the node that owns the process:
 2. Each `validate` guard must be `true` → otherwise **refused** (`422`).
 3. `set` is evaluated — all of it — against the process as it is.
 4. `reply` is evaluated against the process with `set` applied.
-5. Only now is anything written: the variables, the resumed step, and the update's record with its result — in one transaction. A failure in 3 or 4 is **failed** (`500`), and nothing is written.
+5. Each `replan` step is re-planned against the process with `set` applied (items read again, compared by key).
+6. Only now is anything written: the variables, the resumed step, the re-planned iterations, and the update's record with its result — in one transaction. A failure in 3, 4 or 5 is **failed** (`500`), and nothing is written.
 
 Then what follows a change of variables follows it, as when a worker writes them: message correlation keys and timers re-arm, and a step held by a [link guard](/guides/workflow-definitions/) that now holds is released. A resumed step moves the flow on through its own completion.
 

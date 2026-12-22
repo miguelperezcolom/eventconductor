@@ -204,6 +204,33 @@ public final class MultiInstance {
     }
 
     /**
+     * What identifies one item ({@code forEach.itemKey}): evaluated over the process variables with the item's scope
+     * laid over them, as text. Null when the forEach declares no key.
+     *
+     * @throws ItemsException when the key cannot be evaluated or gives nothing — a re-plan cannot tell items apart
+     */
+    public static String key(ForEach forEach, Process process, Map<String, String> scope) {
+        if (!forEach.keyed()) {
+            return null;
+        }
+        var context = new HashMap<String, Object>();
+        process.getVariables().forEach(variable -> context.put(variable.name(), structured(variable.value())));
+        context.put("businessKey", process.templateBusinessKey());
+        context.putAll(typed(scope));
+        Object value;
+        try {
+            value = evaluate(forEach.itemKey(), context).value();
+        } catch (RuntimeException e) {
+            throw new ItemsException("forEach itemKey '" + forEach.itemKey() + "' could not be evaluated: " + e.getMessage());
+        }
+        var text = value == null ? null : value instanceof String string ? string : asVariableValue(value);
+        if (text == null || text.isBlank()) {
+            throw new ItemsException("forEach itemKey '" + forEach.itemKey() + "' gave nothing for item " + scope);
+        }
+        return text;
+    }
+
+    /**
      * One iteration's element of {@code output} under {@code onIterationFailure: continue}, where the items
      * that failed are worth as much to what follows as the ones that did not — an object saying how it
      * ended:

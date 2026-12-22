@@ -478,6 +478,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return deadlineAt;
         }
         var current = process.getVariables() == null ? List.<Variable>of() : process.getVariables();
+        if (parentExecutionId != null && scopeJson != null) {
+            // An iteration's moment reads its item too ("${d.due}"): the process as this iteration sees it.
+            current = io.mateu.workflow.domain.services.MultiInstance.overlay(current, scope());
+        }
         try {
             var recomputed = pojoFromJson(stepJson, Step.class).deadlineAt(startedAt, current);
             return recomputed == null ? deadlineAt : recomputed;
@@ -1600,6 +1604,41 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /** Marks this execution as replaced by a later pass (history from now on). */
+    /**
+     * A forEach re-plan kept this iteration: its item is still in the list (same key), maybe changed and at
+     * another position. Takes the new position, scope and label; a started iteration whose moment follows the
+     * process (an {@code until} or {@code deadline} over its item) has it re-rendered, as a change of a process
+     * variable would. True when the item itself changed.
+     */
+    public boolean rescope(int index, java.util.Map<String, String> newScope, String label, Process process) {
+        boolean changed = !java.util.Objects.equals(new java.util.LinkedHashMap<>(newScope), new java.util.LinkedHashMap<>(scope()));
+        this.itemIndex = index;
+        this.itemLabel = label;
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(newScope);
+        if (changed && startedAt != null && process != null) {
+            var step = pojoFromJson(stepJson, Step.class);
+            if (followsProcess(step)) {
+                var before = deadlineAt;
+                var after = deadlineFollowing(process);
+                if (after != null && !after.equals(before)) {
+                    this.deadlineAt = after;
+                    if (before != null) {
+                        momentMoved(step, before, after);
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    /** A forEach container re-planned to {@code total} items (see {@code ForEachReplan}); the rest of its scope stays. */
+    public void replanned(int total, String why) {
+        var scope = new java.util.LinkedHashMap<String, Object>(scope());
+        scope.put("total", total);
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
+        logInfo(why);
+    }
+
     public void supersede(String decision) {
         this.superseded = true;
         if (decision != null) {

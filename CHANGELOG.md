@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A forEach follows its list when the list changes.** Give the items a key (`forEach.itemKey`, JEXL over the item)
+  and name the step in an update's `replan`: once the update writes its `set`, the items are read again and compared
+  by key — iterations of items no longer there are cancelled (a running PROCESS iteration's child is rolled back),
+  new items get an iteration, and the others are kept with their item refreshed: a timer or deadline over the item
+  is re-rendered, and a PROCESS iteration's child is given its `input` again for the new item. Two items with one key,
+  or items that will not evaluate, fail the update and nothing is written. For deposit schedules, stay dates and
+  room lists that change with every modification.
 - **Scheduled starts survive a restart, and can skip while the last run is going.** What each schedule fired last
   is now kept in the database in JPA mode too (`cron_state`, migration V70; MongoDB already kept it), so a restart or
   the cron scan moving to another pod goes on from there. A schedule says what to do with the occurrences nobody
@@ -51,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one could lose every round until it gave up (a claim then answered "taken" for a task still open). Writers in one
   engine now take turns on the task, and against other engines a loser pauses a short random moment before reading
   again, giving up only after 30 seconds of losing.
+- **A forEach iteration's `until`/`deadline` over its item follows a change of process variables.** Re-arming read
+  the process variables without the iteration's item, so such a moment could not be recomputed and stayed as it was.
 - **Console: a process's Messages, Errors, Operations, Updates and AI usage keep the seconds of their times.** With Mateu 3.3.0 a date-time column is written in the browser's language without seconds, so log lines a second apart showed the same time. They are written as in the Steps tab (`2026-12-22 03:58:52`).
 - **Console: the buttons of a record page keep their order** (process, workflow, schedule, event trigger, batch operation and credential pages). They followed the order reflection returned the methods in, which can change from one start of the application to the next.
 

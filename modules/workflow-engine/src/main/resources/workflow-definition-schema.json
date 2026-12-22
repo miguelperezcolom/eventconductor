@@ -375,6 +375,17 @@
             ],
             "description": "A WAIT_FOR_MESSAGE step the update resumes, so the flow moves on; it must be waiting (otherwise 409)."
           },
+          "replan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Steps with a keyed forEach (forEach.itemKey) whose items are read again once `set` is written, while the step runs: iterations of items no longer in the list are cancelled, new items get an iteration, unchanged keys keep theirs with the item refreshed. A step that has not started yet reads its items when it starts anyway; one that has finished is left alone."
+          },
           "reply": {
             "type": [
               "string",
@@ -1814,6 +1825,14 @@
                 "null"
               ],
               "description": "JEXL over the process variables with `as`/`indexAs` laid over them, evaluated once per iteration when it is created, naming it in the console and the API (\"'Hab. ' + room.number\" → Hab. 101 instead of item 2); cut to 80 characters. Absent, giving nothing, or failing to evaluate: no label (logged, never a failed iteration)."
+            },
+            "itemKey": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "JEXL over the process variables with `as`/`indexAs` laid over them giving what identifies an item (\"d.seq\", \"stayDate\"): two items with the same key are the same item. Lets an update's `replan` re-read `items` while the step runs and change only what changed: iterations of items no longer there are cancelled, new items get an iteration, the others keep theirs with the item refreshed (an `until` or `deadline` over it re-rendered; a PROCESS iteration's child gets the new item)."
             }
           }
         },
