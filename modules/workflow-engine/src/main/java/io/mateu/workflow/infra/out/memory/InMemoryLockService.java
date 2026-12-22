@@ -100,6 +100,18 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
+    public synchronized void pin(String processId) {
+        held.replaceAll((id, holder) -> holder.processId().equals(processId)
+                ? new Holder(holder.processId(), holder.stepExecutionId(), null) : holder);
+    }
+
+    @Override
+    public synchronized void unpin(String processId) {
+        held.replaceAll((id, holder) -> holder.processId().equals(processId) && holder.leaseDeadline() == null
+                ? new Holder(holder.processId(), holder.stepExecutionId(), newLease()) : holder);
+    }
+
+    @Override
     public synchronized List<Grant> releaseAll(String processId) {
         List<Grant> grants = new ArrayList<>();
         List<String> heldByMe = held.entrySet().stream()

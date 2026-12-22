@@ -63,6 +63,10 @@ public class ProcessRetentionService {
     final int batchSize;
     final int maxPerPass;
 
+    /** Releases what a purged ERROR process still held ({@code processLock.holdOnError}) and wakes its waiters. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.usecases.process.stepover.StepOverProcessUseCase> stepOver;
+
     public ProcessRetentionService(ProcessPurgeRepository purgeRepository,
                                    WorkflowDefinitionRepository definitionRepository,
                                    WorkflowMetrics workflowMetrics,
@@ -167,6 +171,17 @@ public class ProcessRetentionService {
      */
     private void forgetElsewhere(List<PurgeCandidate> tree) {
         var ids = tree.stream().map(PurgeCandidate::id).toList();
+        // An ERROR process may have kept its locks for an operator (processLock.holdOnError): purged, nobody will.
+        var stepOverUseCase = stepOver == null ? null : stepOver.getIfAvailable();
+        if (stepOverUseCase != null) {
+            tree.stream().filter(p -> p.status() == ProcessStatus.ERROR).forEach(p -> {
+                try {
+                    stepOverUseCase.releaseLocksOf(p.id());
+                } catch (RuntimeException e) {
+                    log.warn("Purged process {} but could not release the locks it held", p.id(), e);
+                }
+            });
+        }
         try {
             processIndex.ifAvailable(index -> index.deleteByProcessIds(ids));
         } catch (RuntimeException e) {

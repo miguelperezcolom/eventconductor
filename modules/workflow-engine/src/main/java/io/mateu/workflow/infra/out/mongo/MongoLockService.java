@@ -131,6 +131,19 @@ public class MongoLockService implements LockService {
     }
 
     @Override
+    public void pin(String processId) {
+        mongo.updateMulti(Query.query(Criteria.where("processId").is(processId).and("leaseDeadline").ne(null)),
+                new org.springframework.data.mongodb.core.query.Update().unset("leaseDeadline"), HOLDERS);
+    }
+
+    @Override
+    public void unpin(String processId) {
+        mongo.updateMulti(Query.query(Criteria.where("processId").is(processId).and("leaseDeadline").is(null)),
+                new org.springframework.data.mongodb.core.query.Update().set("leaseDeadline",
+                        MongoDocuments.bson(newLease())), HOLDERS);
+    }
+
+    @Override
     public List<Grant> releaseAll(String processId) {
         var grants = new ArrayList<Grant>();
         for (var held : mongo.find(Query.query(Criteria.where("processId").is(processId)), Document.class, HOLDERS)) {

@@ -32,7 +32,7 @@ class LockDslRoundTripTest {
     @Test
     void a_process_level_lock_round_trips() {
         var def = new WorkflowDefinition("wd-1", "With process lock", 1, null, false, 0, false, null,
-                0, List.of()).withProcessLock(new ProcessLock("booking", "bookingId"));
+                0, List.of()).withProcessLock(new ProcessLock("booking", "bookingId", null));
 
         var back = JsonSerializer.pojoFromJson(JsonSerializer.toJson(def), WorkflowDefinition.class);
 
@@ -44,8 +44,8 @@ class LockDslRoundTripTest {
 
     @Test
     void a_process_lock_with_no_name_defaults_to_the_definition_id() {
-        assertThat(new ProcessLock(null, "bookingId").resolvedName("wd-1")).isEqualTo("wd-1");
-        assertThat(new ProcessLock("  ", "bookingId").resolvedName("wd-1")).isEqualTo("wd-1");
+        assertThat(new ProcessLock(null, "bookingId", null).resolvedName("wd-1")).isEqualTo("wd-1");
+        assertThat(new ProcessLock("  ", "bookingId", null).resolvedName("wd-1")).isEqualTo("wd-1");
     }
 
     @Test

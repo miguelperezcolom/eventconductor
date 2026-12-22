@@ -911,10 +911,34 @@ Acquire a named per-key lock, serializing every process — or every critical se
 Semantics:
 
 - **Reentrant.** A process taking a lock it already holds gets it again at once.
-- **Released** by a matching [`UNLOCK`](#unlock) step, or — whatever happened in between — when the process reaches a terminal state (`COMPLETED`, `ERROR`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED`), so a process that fails, or is cancelled, inside its critical section does not wedge the key. A failed process that has compensations to run keeps its locks until the rollback ends (`COMPENSATED` or `COMPENSATION_FAILED`): what the lock protects is still being undone, so the next process on the key only starts once it is. A process that ends while queued for a lock leaves the queue. A lease (`workflow.lock.lease-ms`) is the backstop for a pod that dies while holding one; see [Serialization locks](/reference/configuration/#serialization-locks-workflowlock).
+- **Released** by a matching [`UNLOCK`](#unlock) step, or — whatever happened in between — when the process reaches a terminal state (`COMPLETED`, `ERROR`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED`), so a process that fails, or is cancelled, inside its critical section does not wedge the key. A failed process that has compensations to run keeps its locks until the rollback ends (`COMPENSATED` or `COMPENSATION_FAILED`): what the lock protects is still being undone, so the next process on the key only starts once it is. With `processLock.holdOnError` (below), a failed process with no rollback to run keeps them too, until an operator settles it. A process that ends while queued for a lock leaves the queue. A lease (`workflow.lock.lease-ms`) is the backstop for a pod that dies while holding one; see [Serialization locks](/reference/configuration/#serialization-locks-workflowlock).
 - **Always waits.** A `LOCK` step never refuses; to refuse a synchronous caller when the key is busy, use a process-level lock with `onLockBusy: FAIL` (below).
 
 **Process-level lock.** To serialize *whole instances* of a definition rather than a section of them, declare `processLock` on the definition instead of steps: `"processLock": { "name": "booking", "key": "bookingId" }` (`key` required, `name` defaulting to the definition id). An instance that cannot take it makes no progress at all until it is admitted, and holds it until it ends. See [Synchronous Invocation — Locks](/guides/synchronous-invocation/#6-locks) for `onLockBusy`.
+
+**Hold the lock while a failure waits for a person.** By default a process that fails (`ERROR`) lets its locks go,
+and the next process for the key runs — on whatever the failed one left half done. With `holdOnError: true` it keeps
+them, and the next one waits until an operator settles the failure:
+
+```yaml
+id: folio-posting
+name: Post charges to a folio
+processLock: { name: folio, key: folioId, holdOnError: true }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: post, type: ACTION, name: Post the charges, topic: folio-posting, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: post }
+```
+
+| The operator… | The locks |
+|---|---|
+| retries the process (or the step, or from a step), or completes the failed step by hand | stay with it; it runs again under them and releases them when it ends |
+| cancels it | are released, and the next process for the key is admitted |
+| leaves it | stay held: the lease does not run out while the process waits in `ERROR` |
+
+It covers every lock the process holds — the process lock and any `LOCK` it has not released. A process with a
+rollback to run keeps its locks until the rollback ends, with or without it. A process the
+[retention](/guides/operating-running-processes/) purges while in `ERROR` releases them.
 
 ---
 

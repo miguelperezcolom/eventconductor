@@ -148,7 +148,7 @@ steps:
 | once per list item / poll / rework | `forEach` / `repeat` / `loopBack` (`maxIterations` required) |
 | sub-process | `PROCESS` `childWorkflowDefinitionId` or inline `steps:`, `outputVariables` |
 | several steps per list item (dynamic fork) | `PROCESS` + `forEach` + inline `steps:` (child def `<workflow>.<step>`) |
-| one-at-a-time per entity | `LOCK`/`UNLOCK` or `processLock` |
+| one-at-a-time per entity | `LOCK`/`UNLOCK` or `processLock` (`holdOnError: true` keeps it while a failure waits for an operator) |
 | decision table | `RULE` `ruleId` |
 | debounce/throttle/singleton starts | `startPolicy` (definition or trigger) |
 | endless process | `CONTINUE_AS_NEW` + `businessKeyPolicy` |
