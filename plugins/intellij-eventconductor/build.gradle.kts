@@ -11,13 +11,13 @@ group = "com.eventconductor"
 version = "0.9.0"
 
 repositories {
-    // The worker archetype from ~/.m2 as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
+    // The worker archetype from ~/.m2 (or -Dmaven.repo.local, which mavenLocal() below reads too) as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
     // .maven-archetype file in mavenLocal() and call the module missing.
     exclusiveContent {
         forRepository {
             maven {
                 name = "localWorkerArchetype"
-                url = uri("${System.getProperty("user.home")}/.m2/repository")
+                url = uri(System.getProperty("maven.repo.local") ?: "${System.getProperty("user.home")}/.m2/repository")
                 metadataSources { artifact() }
             }
         }
@@ -166,5 +166,15 @@ tasks.named("processResources") {
 tasks.named<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>("runIde") {
     providers.gradleProperty("ecOpenProject").orNull?.let { projectPath ->
         argumentProviders.add(org.gradle.process.CommandLineArgumentProvider { listOf(projectPath) })
+    }
+}
+
+/** The IDE this plugin is built against, and its version: e2e/run.sh starts that same one (or, off Linux, its Linux build). */
+tasks.register("idePath") {
+    val path = provider { intellijPlatform.platformPath.toString() }
+    val ideVersion = provider { intellijPlatform.productInfo.version }
+    doLast {
+        println("ide=" + path.get())
+        println("version=" + ideVersion.get())
     }
 }
