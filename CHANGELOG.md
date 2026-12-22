@@ -7,31 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
+with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
+notes first: two new workflow migrations run on start, and how a JPA engine treats schedules missed while it was down
+has changed.
+
+Highlights:
+
+- **`WAIT_FOR_MESSAGE` keeps a message that arrives before it** (`buffer: PT24H`), so an early reply is no longer lost.
+- **A retry policy per step, or per step group** (`retryPolicy`: retries, backoff, multiplier, max).
+- **Durable schedules**: what each schedule fired last survives a restart on JPA, with `misfire` catch-up and
+  `overlap: skip`.
+- **A forEach re-plans its iterations when its list changes** (`forEach.itemKey` and an update's `replan`).
+- **`processLock.holdOnError`** keeps a failed run's locks until an operator settles it.
+- **Process lifecycle CloudEvents**: the engine announces a process that failed, or ended any other way you list.
+
+### Upgrade notes
+
+- **Two new workflow migrations: `V69` and `V70`.** `V69` creates `buffered_message`, the store of the
+  `WAIT_FOR_MESSAGE` buffer. `V70` creates `cron_state`, which keeps what each schedule fired last, and adds three
+  nullable columns to `cron_schedule`: `misfire`, `misfire_grace` and `overlap_policy`. Both only add tables, indexes
+  and nullable columns, with `IF NOT EXISTS`. They need no downtime and adopt a schema `ddl-auto` already built. Each
+  has its MariaDB and Oracle twin in `db/vendor/mariadb/workflow` and `db/vendor/oracle/workflow`, picked from the
+  JDBC connection as before. The engine's Flyway applies them on start. If you run with the migrations off and
+  manage the schema yourself, apply your database's `V69` and `V70` before you start 2.56.0 (on Oracle, which runs
+  with `ddl-auto: none`, nothing else creates them). Without them, no schedule starts a process on JPA (the cron scan
+  logs an error every 10 seconds) and a buffered message cannot be kept. MongoDB needs nothing: its collections are
+  created on first use. The forms, rules, credentials, polling and process-index schemas do not change.
+- **Schedules missed while no node ran are caught up once.** After a restart, a JPA engine now starts the latest
+  occurrence that fell due while it was down, where it used to skip them all. A MongoDB engine starts that one
+  occurrence too, where it used to start every one it missed. Declare `misfire: skip` on a schedule (or a `cron.yaml`
+  entry) to keep the old JPA behaviour, or `misfire: fireAll` for the old MongoDB one. See *Changed*.
+- **Everything else is opt-in.** The buffer, `retryPolicy`, `itemKey`/`replan`, `holdOnError`, `overlap` and the
+  lifecycle events change nothing until a definition or a property asks for them.
+
 ### Added
 
-- **A retry policy per step, or per group.** `retryPolicy: {retries, backoff, multiplier, max}` on a step says how it
-  is tried again — a fixed minute between payment attempts, a slow climb to five minutes for a partner that needs
-  time to recover — and on a step group it is the default of its steps. Each field comes from the first that
-  declares it: the step's policy, the step's `retries`, the group's policy, then `workflow.retry.backoff-*`. Checked
-  at import (engine and Maven plugin); not on AGENT steps.
-- **A forEach follows its list when the list changes.** Give the items a key (`forEach.itemKey`, JEXL over the item)
-  and name the step in an update's `replan`: once the update writes its `set`, the items are read again and compared
-  by key — iterations of items no longer there are cancelled (a running PROCESS iteration's child is rolled back),
-  new items get an iteration, and the others are kept with their item refreshed: a timer or deadline over the item
-  is re-rendered, and a PROCESS iteration's child is given its `input` again for the new item. Two items with one key,
-  or items that will not evaluate, fail the update and nothing is written. For deposit schedules, stay dates and
-  room lists that change with every modification.
-- **Scheduled starts survive a restart, and can skip while the last run is going.** What each schedule fired last
-  is now kept in the database in JPA mode too (`cron_state`, migration V70; MongoDB already kept it), so a restart or
-  the cron scan moving to another pod goes on from there. A schedule says what to do with the occurrences nobody
-  started on time: `misfire: fireOnce` (default — the latest, once), `fireAll` (each, at most 100 per scan) or `skip`,
-  an occurrence being missed when a scan sees it later than `misfireGrace` (default `PT1M`). `overlap: skip` leaves an
-  occurrence out while the process the schedule started last has not finished. In definitions' `schedules` and in
-  `cron.yaml` entries.
-- **`processLock.holdOnError`: a failed run keeps its locks until an operator settles it.** By default a process that
-  fails lets its locks go and the next process for the key runs on what it left half done. With `holdOnError: true`
-  the process keeps them — the process lock and any LOCK it holds — while it waits in `ERROR`, with no lease running
-  out; retried or completed by hand it runs on under them, cancelled (or purged) it releases them.
 - **A message that arrives before its wait is no longer lost — when the wait asks for it.** A `WAIT_FOR_MESSAGE`
   declares `buffer: PT24H` (an ISO-8601 duration): a message that matches no waiting step is then kept by message
   name and correlation key (variables encrypted when sensitive) for the longest buffer declared for that name, and
@@ -40,6 +51,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the step takes it). `GET /workflow/api/messages/buffered` lists what is kept; expired messages are purged every
   `workflow.messages.buffer.purge-interval`. Stored in memory, in `buffered_message` with `jpa` (Flyway V69, with
   MariaDB and Oracle twins) and in `ec_buffered_message` with `mongo`. Without `buffer` nothing changes.
+- **A retry policy per step, or per group.** `retryPolicy: {retries, backoff, multiplier, max}` on a step says how it
+  is tried again — a fixed minute between payment attempts, a slow climb to five minutes for a partner that needs
+  time to recover — and on a step group it is the default of its steps. Each field comes from the first that
+  declares it: the step's policy, the step's `retries`, the group's policy, then `workflow.retry.backoff-*`. Checked
+  at import (engine and Maven plugin); not on AGENT steps.
+- **Scheduled starts survive a restart, and can skip while the last run is going.** What each schedule fired last
+  is now kept in the database in JPA mode too (`cron_state`, migration V70; MongoDB already kept it), so a restart or
+  the cron scan moving to another pod goes on from there. A schedule says what to do with the occurrences nobody
+  started on time: `misfire: fireOnce` (default — the latest, once), `fireAll` (each, at most 100 per scan) or `skip`,
+  an occurrence being missed when a scan sees it later than `misfireGrace` (default `PT1M`). `overlap: skip` leaves an
+  occurrence out while the process the schedule started last has not finished. In definitions' `schedules` and in
+  `cron.yaml` entries.
+- **A forEach follows its list when the list changes.** Give the items a key (`forEach.itemKey`, JEXL over the item)
+  and name the step in an update's `replan`: once the update writes its `set`, the items are read again and compared
+  by key — iterations of items no longer there are cancelled (a running PROCESS iteration's child is rolled back),
+  new items get an iteration, and the others are kept with their item refreshed: a timer or deadline over the item
+  is re-rendered, and a PROCESS iteration's child is given its `input` again for the new item. Two items with one key,
+  or items that will not evaluate, fail the update and nothing is written. For deposit schedules, stay dates and
+  room lists that change with every modification.
+- **`processLock.holdOnError`: a failed run keeps its locks until an operator settles it.** By default a process that
+  fails lets its locks go and the next process for the key runs on what it left half done. With `holdOnError: true`
+  the process keeps them — the process lock and any LOCK it holds — while it waits in `ERROR`, with no lease running
+  out; retried or completed by hand it runs on under them, cancelled (or purged) it releases them.
 - **The engine announces a failed process.** `workflow.events.lifecycle.destination=<destination>` sends a CloudEvent
   each time a process reaches `ERROR` (`io.eventconductor.process.failed`) or `COMPENSATION_FAILED`
   (`…compensation-failed`) — and, listed in `workflow.events.lifecycle.statuses`, `COMPENSATED`, `COMPLETED` or
@@ -47,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ExternalEventPublisher` (and this engine's own triggers) in embedded mode. Keyed by the process id, it names the
   process, its definition and its statuses, never its variables. For alerts, incident queues and failure-handling
   workflows.
+
 
 ### Changed
 
@@ -78,6 +113,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the process variables without the iteration's item, so such a moment could not be recomputed and stayed as it was.
 - **Console: a process's Messages, Errors, Operations, Updates and AI usage keep the seconds of their times.** With Mateu 3.3.0 a date-time column is written in the browser's language without seconds, so log lines a second apart showed the same time. They are written as in the Steps tab (`2026-12-22 03:58:52`).
 - **Console: the buttons of a record page keep their order** (process, workflow, schedule, event trigger, batch operation and credential pages). They followed the order reflection returned the methods in, which can change from one start of the application to the next.
+
+### Documentation
+
+- **Security.** A new *Security* section in the docs: how to report a vulnerability, which versions get fixes, how
+  advisories are published, what CI checks and how to verify a release. The *Secure development lifecycle* page
+  maps EventConductor's practices to NIST SSDF (SP 800-218), each marked done, partial or planned. In the
+  repository: the assessment and plan (`design/secure-development-lifecycle.md`), a STRIDE template for design notes
+  that cross a trust boundary (`design/threat-model-template.md`) and agent rules (`AGENTS.md`).
+- **Design note: a business clock and a scale proof.** `doc/design/business-clock-and-500k-waiting.md` proposes
+  business clocks: timers and deadlines that run on a business date, which moves only when the business closes its
+  day, not at midnight. It also plans a proof that the engine holds 500,000 processes waiting for weeks and wakes
+  them on time. It is a proposal: nothing in the engine changes.
+
+### Build
+
+- **CI runs what a change touches.** A first job finds the changed paths. Docs-only pull requests run only the tests
+  that read the docs, and the database, example and plugin legs run when their paths change, on `main` or with the
+  `full-ci` label. Skipped required checks pass. A newer push cancels the run it supersedes, and CodeQL skips docs-only
+  pull requests.
+- **The distributed suite (Testcontainers: PostgreSQL and Kafka) runs on a self-hosted runner** for pull requests from
+  this repository; pull requests from forks stay on GitHub-hosted runners.
+- **Fewer Maven Central rate limits in CI.** All jobs share one Maven repository cache, written only on `main`,
+  dependencies come from Google's mirror of Central first, and the download retries work on Maven 3.10.
+- **Two tests that failed at random are fixed.** The hold-on-error JPA end-to-end test waits for the lock to be held
+  before reaping. The test kit's `LongLivedTest` waited a fixed 31 days. When earlier tests had moved the shared test
+  clock to just before a spring-forward, that landed past the run's one-day retention, so it now waits until the
+  run's own timer is due.
 
 ## [2.55.0] - 2026-12-22
 
