@@ -40,7 +40,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the modules the app uses
         run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install

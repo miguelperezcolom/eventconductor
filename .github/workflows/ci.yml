@@ -36,7 +36,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build, test & verify (JaCoCo enforces each module's line-coverage floor)
         run: mvn -B -ntp verify
@@ -90,7 +92,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Every schema at the same version on every database
         run: scripts/db/check-vendor-migrations.sh
@@ -126,7 +130,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the engine
         run: mvn -B -ntp -Djacoco.skip=true install -DskipTests -pl modules/workflow-e2e -am
@@ -168,7 +174,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # test-worker too: the browser journeys drive the worker's own pages, so the module has to
       # be in the local repository before the suite resolves its dependencies.
@@ -202,7 +210,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the modules the app uses (unit tests already run in the build job)
         run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
@@ -225,7 +235,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the modules the app uses (unit tests already run in the build job)
         run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
@@ -249,7 +261,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the engine and worker-embedded (unit tests already run in the build job)
         run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded -am -DskipTests -Djacoco.skip=true install
@@ -282,7 +296,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # test-worker too: DIST-13 drives a saga through the real worker, so the module has to be in
       # the local repository before the suite resolves its dependencies. And the built-in workers:
@@ -310,7 +326,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the engine, worker-embedded and worker-remote (unit tests already run in the build job)
         run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded,modules/worker-remote -am -DskipTests -Djacoco.skip=true install

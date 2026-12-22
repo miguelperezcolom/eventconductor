@@ -1,0 +1,64 @@
+# Writes, on main, the local Maven repository every other workflow restores (.github/actions/maven says why only here).
+# One entry per state of the pom.xml files, built from scratch so that old versions do not pile up. The weekly run keeps
+# it from being evicted: GitHub drops what nobody has read for 7 days.
+name: Warm the Maven cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/pom.xml'
+      - '.github/actions/maven/**'
+      - '.github/scripts/warm-maven.sh'
+      - '.github/workflows/warm-maven-cache.yml'
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-maven-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        id: maven
+        uses: ./.github/actions/maven
+
+      - name: Download everything, from an empty repository
+        if: steps.maven.outputs.hit != 'true'
+        run: |
+          rm -rf ~/.m2/repository
+          .github/scripts/warm-maven.sh
+
+      # Every job builds the modules from its own commit: a copy from main must never stand in for one.
+      # And not Playwright's browsers driver: two versions, 440 MB, in every restore for the one job that uses it.
+      - name: Drop what this build installed
+        if: steps.maven.outputs.hit != 'true'
+        run: |
+          find ~/.m2/repository -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
+          rm -rf ~/.m2/repository/com/microsoft/playwright/driver-bundle
+          du -sh ~/.m2/repository
+
+      - name: Share it
+        if: steps.maven.outputs.hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven.outputs.key }}
