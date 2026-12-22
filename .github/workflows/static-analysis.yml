@@ -1,0 +1,101 @@
+name: Static analysis (report-only)
+
+# The second static-analysis layer of the secure development lifecycle, next to CodeQL. REPORT-ONLY:
+# findings go to code scanning (Security → Code scanning, tools "Semgrep" and "SpotBugs"); nothing here
+# fails a pull request, and none of these jobs is a required check. Baselines are recorded in
+# design/secure-development-lifecycle.md (section 5).
+#
+#  - Semgrep with the p/java, p/owasp-top-ten and p/secrets rule packs, on pull requests (GitHub-hosted, a few
+#    minutes) and on main.
+#  - SpotBugs + FindSecBugs over the Java build, on main, weekly and on demand (a full build: kept off pull
+#    requests). The filters in .github/spotbugs/ keep the security and correctness categories and drop a few
+#    noisy patterns, each with its reason.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # semgrep/semgrep:1.190.0 (multi-arch index), pinned by digest
+  SEMGREP_IMAGE: semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+  SPOTBUGS_PLUGIN: com.github.spotbugs:spotbugs-maven-plugin:4.10.5.0
+  FINDSECBUGS_VERSION: 1.14.0
+  FINDSECBUGS_SHA256: 6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92abc8
+
+jobs:
+  semgrep:
+    name: Semgrep
+    # a fork's pull request has no right to upload results
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload the SARIF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep scan
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src "$SEMGREP_IMAGE" \
+            semgrep scan --config p/java --config p/owasp-top-ten --config p/secrets \
+              --metrics=off --sarif --output semgrep.sarif --quiet .
+          n=$(jq '[.runs[].results[]] | length' semgrep.sarif)
+          echo "Semgrep: $n finding(s) (report-only)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  spotbugs:
+    name: SpotBugs + FindSecBugs
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write # upload the SARIF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+      - name: FindSecBugs plugin
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/findsecbugs.jar" \
+            "https://repo1.maven.org/maven2/com/h3xstream/findsecbugs/findsecbugs-plugin/${FINDSECBUGS_VERSION}/findsecbugs-plugin-${FINDSECBUGS_VERSION}.jar"
+          echo "${FINDSECBUGS_SHA256}  $RUNNER_TEMP/findsecbugs.jar" | sha256sum -c -
+      - name: Build and analyse
+        run: |
+          SPOTBUGS="$SPOTBUGS_PLUGIN:spotbugs -Dspotbugs.pluginList=$RUNNER_TEMP/findsecbugs.jar -Dspotbugs.sarifOutput=true
+            -Dspotbugs.failOnError=false -Dspotbugs.effort=Max -Dspotbugs.threshold=Low
+            -Dspotbugs.includeFilterFile=$GITHUB_WORKSPACE/.github/spotbugs/include.xml
+            -Dspotbugs.excludeFilterFile=$GITHUB_WORKSPACE/.github/spotbugs/exclude.xml"
+          # install, not compile: modules use the reactor's own Maven plugin, which needs its descriptor
+          mvn -B -ntp -DskipTests -Djacoco.skip=true install $SPOTBUGS
+      - name: One SARIF with repository paths
+        run: |
+          n=$(python3 .github/scripts/merge-spotbugs-sarif.py . spotbugs.sarif)
+          echo "SpotBugs + FindSecBugs: $n finding(s) (report-only)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: spotbugs.sarif
+          category: spotbugs
