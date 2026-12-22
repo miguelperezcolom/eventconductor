@@ -46,20 +46,21 @@ export class EngineClient {
     return answer?.tasks ?? [];
   }
 
-  complete(taskId, attempt, variables = {}) {
-    return this.post(`/tasks/${encodeURIComponent(taskId)}/complete`, { attempt, variables });
+  /** Every reply carries the `leaseToken` the task was handed with: the engine takes no other (since 2.55). */
+  complete(taskId, leaseToken, attempt, variables = {}) {
+    return this.post(`/tasks/${encodeURIComponent(taskId)}/complete`, { leaseToken, attempt, variables });
   }
 
-  fail(taskId, attempt, code, message = null, retryable = true) {
-    return this.post(`/tasks/${encodeURIComponent(taskId)}/fail`, { attempt, code, message, retryable });
+  fail(taskId, leaseToken, attempt, code, message = null, retryable = true) {
+    return this.post(`/tasks/${encodeURIComponent(taskId)}/fail`, { leaseToken, attempt, code, message, retryable });
   }
 
   heartbeat(taskId, leaseToken, extendMs) {
     return this.post(`/tasks/${encodeURIComponent(taskId)}/heartbeat`, { leaseToken, extendMs });
   }
 
-  inject(taskId, attempt, steps) {
-    return this.post(`/tasks/${encodeURIComponent(taskId)}/inject`, { attempt, steps });
+  inject(taskId, leaseToken, attempt, steps) {
+    return this.post(`/tasks/${encodeURIComponent(taskId)}/inject`, { leaseToken, attempt, steps });
   }
 
   async post(path, body, timeoutMs = this.timeoutMs, signal) {
@@ -187,7 +188,7 @@ export class Worker {
     try {
       const handler = this.handlers.get(task.topic);
       if (!handler) {
-        await this.reply(task, "fail", () => this.client.fail(task.id, task.attempt, "NO_HANDLER",
+        await this.reply(task, "fail", () => this.client.fail(task.id, task.leaseToken, task.attempt, "NO_HANDLER",
           `No handler for topic ${task.topic}`, true));
         return;
       }
@@ -197,11 +198,11 @@ export class Worker {
       } catch (error) {
         if (task.cancelled) return;
         if (error instanceof TaskError) {
-          await this.reply(task, "fail", () => this.client.fail(task.id, task.attempt, error.code, error.message,
+          await this.reply(task, "fail", () => this.client.fail(task.id, task.leaseToken, task.attempt, error.code, error.message,
             error.retryable));
         } else {
           this.logger.error?.(`Handler for task ${task.id} (step ${task.stepId}) failed`, error);
-          await this.reply(task, "fail", () => this.client.fail(task.id, task.attempt, error?.name ?? "Error",
+          await this.reply(task, "fail", () => this.client.fail(task.id, task.leaseToken, task.attempt, error?.name ?? "Error",
             String(error?.message ?? error), true));
         }
         return;
@@ -210,7 +211,7 @@ export class Worker {
         this.logger.info?.(`Task ${task.id} was cancelled while it ran; not reporting it done`);
         return;
       }
-      await this.reply(task, "complete", () => this.client.complete(task.id, task.attempt, output ?? {}));
+      await this.reply(task, "complete", () => this.client.complete(task.id, task.leaseToken, task.attempt, output ?? {}));
     } finally {
       clearInterval(beat);
     }
@@ -268,7 +269,7 @@ function toTask(data, client) {
       controller.abort();
     },
     inject(steps) {
-      return client.inject(data.id, data.attempt ?? null, steps);
+      return client.inject(data.id, data.leaseToken ?? "", data.attempt ?? null, steps);
     },
   };
 }

@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Jackson): no framework, no broker.
  *
  * <p>Delivery is at-least-once — a lease that expires (a pause, a crash, a lost network) is handed to
- * another worker — so the handler must be idempotent. A reply the engine answers 404 or 409 is dropped (the
+ * another worker — so the handler must be idempotent. A reply carries the lease token the task was handed
+ * with, or the engine refuses it (since 2.55). One the engine answers 404 or 409 is dropped (the
  * task is gone, or another attempt owns it); 429, 5xx and network errors are retried with backoff.
  * Generated — do not edit.
  */
@@ -164,6 +165,7 @@ public final class EventConductorHttpWorker implements AutoCloseable {
 
     private void process(JsonNode task) {
         var id = task.path("id").asText();
+        var lease = task.path("leaseToken").asText();
         var attempt = task.hasNonNull("attempt") ? task.get("attempt").asInt() : null;
         var cancelled = new AtomicBoolean();
         var beat = heartbeats.scheduleAtFixedRate(() -> heartbeat(task, cancelled),
@@ -177,13 +179,13 @@ public final class EventConductorHttpWorker implements AutoCloseable {
                 output = function.run(variables);
             } catch (TaskFailure failure) {
                 if (!cancelled.get()) {
-                    reply(id, "fail", failBody(attempt, failure.code(), failure.getMessage(), failure.retryable()));
+                    reply(id, "fail", failBody(lease, attempt, failure.code(), failure.getMessage(), failure.retryable()));
                 }
                 return;
             } catch (Exception e) {
                 LOG.log(System.Logger.Level.WARNING, "Task " + id + " failed", e);
                 if (!cancelled.get()) {
-                    reply(id, "fail", failBody(attempt, e.getClass().getSimpleName(), String.valueOf(e.getMessage()), true));
+                    reply(id, "fail", failBody(lease, attempt, e.getClass().getSimpleName(), String.valueOf(e.getMessage()), true));
                 }
                 return;
             }
@@ -192,6 +194,7 @@ public final class EventConductorHttpWorker implements AutoCloseable {
                 return;
             }
             var body = new LinkedHashMap<String, Object>();
+            body.put("leaseToken", lease);
             body.put("attempt", attempt);
             body.put("variables", output == null ? Map.of() : output);
             reply(id, "complete", body);
@@ -200,8 +203,9 @@ public final class EventConductorHttpWorker implements AutoCloseable {
         }
     }
 
-    private static Map<String, Object> failBody(Integer attempt, String code, String message, boolean retryable) {
+    private static Map<String, Object> failBody(String lease, Integer attempt, String code, String message, boolean retryable) {
         var body = new LinkedHashMap<String, Object>();
+        body.put("leaseToken", lease);
         body.put("attempt", attempt);
         body.put("code", code);
         body.put("message", message);

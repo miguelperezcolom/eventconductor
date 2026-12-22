@@ -56,7 +56,7 @@ test("completes a task with the handler's output, echoing the attempt and the ap
   await worker.stop(100);
   engine.close();
   const complete = engine.calls.find((c) => c.path.endsWith("/t1/complete"));
-  assert.deepEqual(complete.body, { attempt: 2, variables: { seen: "2", nights: 3 } });
+  assert.deepEqual(complete.body, { leaseToken: "l", attempt: 2, variables: { seen: "2", nights: 3 } });
   assert.equal(complete.apiKey, "k");
   assert.deepEqual(engine.calls[0].body.topics, ["rooms"]);
 });
@@ -72,8 +72,8 @@ test("a TaskError fails the task with its code and retry flag; any other error f
   engine.close();
   const fails = Object.fromEntries(engine.calls.filter((c) => c.path.endsWith("/fail"))
     .map((c) => [c.path.split("/").at(-2), c.body]));
-  assert.deepEqual(fails.t1, { attempt: 2, code: "NO_ROOM", message: "full", retryable: false });
-  assert.deepEqual(fails.t2, { attempt: 2, code: "RangeError", message: "boom", retryable: true });
+  assert.deepEqual(fails.t1, { leaseToken: "l", attempt: 2, code: "NO_ROOM", message: "full", retryable: false });
+  assert.deepEqual(fails.t2, { leaseToken: "l", attempt: 2, code: "RangeError", message: "boom", retryable: true });
 });
 
 test("a reply the engine answers 404 is dropped, not retried", async () => {

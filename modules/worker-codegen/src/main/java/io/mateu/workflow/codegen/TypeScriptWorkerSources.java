@@ -271,10 +271,12 @@ final class TypeScriptWorkerSources {
                       leased = true;
                       return [{ id: "t-1", processId: "p-1", stepId: "step", topic: %2$s, attempt: 1, leaseToken: "lease", variables: VARIABLES }];
                     },
-                    async complete(_id: string, _attempt: number | null, variables: Record<string, unknown> = {}) {
+                    async complete(_id: string, lease: string, _attempt: number | null, variables: Record<string, unknown> = {}) {
+                      assert.equal(lease, "lease");
                       resolveDone({ completed: variables });
                     },
-                    async fail(_id: string, _attempt: number | null, code: string, message?: string | null) {
+                    async fail(_id: string, lease: string, _attempt: number | null, code: string, message?: string | null) {
+                      assert.equal(lease, "lease");
                       resolveDone({ failed: `${code}: ${message}` });
                     },
                     async heartbeat() {

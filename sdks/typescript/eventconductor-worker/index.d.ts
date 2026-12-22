@@ -50,19 +50,19 @@ export interface ActivateOptions {
 /** The parts of EngineClient a Worker calls: pass a fake one in tests. */
 export interface WorkerClient {
   activate(workerId: string, topics: Iterable<string>, options?: ActivateOptions): Promise<Array<Record<string, unknown>>>;
-  complete(taskId: string, attempt: number | null, variables?: Output): Promise<unknown>;
-  fail(taskId: string, attempt: number | null, code: string, message?: string | null, retryable?: boolean): Promise<unknown>;
+  complete(taskId: string, leaseToken: string, attempt: number | null, variables?: Output): Promise<unknown>;
+  fail(taskId: string, leaseToken: string, attempt: number | null, code: string, message?: string | null, retryable?: boolean): Promise<unknown>;
   heartbeat(taskId: string, leaseToken: string, extendMs: number): Promise<{ cancelled?: boolean } | null>;
-  inject(taskId: string, attempt: number | null, steps: unknown[]): Promise<unknown>;
+  inject(taskId: string, leaseToken: string, attempt: number | null, steps: unknown[]): Promise<unknown>;
 }
 
 export class EngineClient implements WorkerClient {
   constructor(baseUrl: string, apiKey?: string | null, options?: { timeoutMs?: number });
   activate(workerId: string, topics: Iterable<string>, options?: ActivateOptions): Promise<Array<Record<string, unknown>>>;
-  complete(taskId: string, attempt: number | null, variables?: Output): Promise<unknown>;
-  fail(taskId: string, attempt: number | null, code: string, message?: string | null, retryable?: boolean): Promise<unknown>;
+  complete(taskId: string, leaseToken: string, attempt: number | null, variables?: Output): Promise<unknown>;
+  fail(taskId: string, leaseToken: string, attempt: number | null, code: string, message?: string | null, retryable?: boolean): Promise<unknown>;
   heartbeat(taskId: string, leaseToken: string, extendMs: number): Promise<{ cancelled?: boolean } | null>;
-  inject(taskId: string, attempt: number | null, steps: unknown[]): Promise<unknown>;
+  inject(taskId: string, leaseToken: string, attempt: number | null, steps: unknown[]): Promise<unknown>;
 }
 
 export interface WorkerOptions {

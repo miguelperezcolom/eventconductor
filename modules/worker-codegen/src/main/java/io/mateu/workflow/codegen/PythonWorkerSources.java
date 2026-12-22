@@ -312,11 +312,13 @@ final class PythonWorkerSources {
                         self.done.wait(0.05)
                         return []
 
-                    def complete(self, task_id, attempt, variables=None):
+                    def complete(self, task_id, attempt, variables=None, lease_token=None):
+                        assert lease_token == "lease"
                         self.completed = dict(variables or {})
                         self.done.set()
 
-                    def fail(self, task_id, attempt, code, message=None, retryable=True):
+                    def fail(self, task_id, attempt, code, message=None, retryable=True, lease_token=None):
+                        assert lease_token == "lease"
                         self.failed = (code, message, retryable)
                         self.done.set()
 
