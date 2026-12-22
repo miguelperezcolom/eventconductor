@@ -1,0 +1,12 @@
+id: retry-policy
+name: Fetch a rate from a slow partner, waiting longer between tries
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: fetch-rate
+    type: ACTION
+    name: Fetch the rate
+    topic: rates
+    retryPolicy: { retries: 3, backoff: PT0.4S, multiplier: 1, max: PT1S }
+    preconditionStepId: start
+  - { id: end, type: END, name: End, preconditionStepId: fetch-rate }

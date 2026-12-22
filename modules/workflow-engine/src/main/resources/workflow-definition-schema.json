@@ -1588,6 +1588,9 @@
           "minimum": 0,
           "default": 0
         },
+        "retryPolicy": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
         "compensable": {
           "type": [
             "boolean",
@@ -2572,6 +2575,9 @@
               "retries": {
                 "const": 0,
                 "description": "AGENT failures are final; durable recovery/redelivery preserves the invocation. Explicit process restart creates a new invocation."
+              },
+              "retryPolicy": {
+                "type": "null"
               }
             }
           }
@@ -2748,6 +2754,54 @@
             "null"
           ],
           "description": "ID of the step the flow goes on at once the group's own timeout elapsed and the group was compensated. Outside the group. Defaults to `onError`."
+        },
+        "retryPolicy": {
+          "$ref": "#/$defs/RetryPolicy",
+          "description": "The retry policy of the group's steps that declare none (nor retries) of their own."
+        }
+      }
+    },
+    "RetryPolicy": {
+      "title": "RetryPolicy",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "How a failed step is tried again. Every field is optional; what it leaves out comes from the step's retries, then its group's retryPolicy, then workflow.retry.backoff-*. The wait before retry n is min(max, backoff × multiplier^(n-1)), with the engine's jitter.",
+      "properties": {
+        "retries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Attempts after the first; overrides the step's retries."
+        },
+        "backoff": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "The wait before the first retry, an ISO-8601 duration (PT5S). Default: workflow.retry.backoff-base-ms (1 s)."
+        },
+        "multiplier": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "How much longer each wait is than the one before; 1 for a fixed wait. Default: workflow.retry.backoff-multiplier (2)."
+        },
+        "max": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "The longest wait, an ISO-8601 duration (PT10M). Default: workflow.retry.backoff-max-ms (60 s)."
         }
       }
     }

@@ -939,6 +939,20 @@ public record WorkflowDefinition(
                 + (namespace == null ? "" : " " + namespace);
     }
 
+    /** A group's retry policy, the default of its steps, follows the rules of a step's. */
+    private void checkGroupRetryPolicies() {
+        if (groups == null) return;
+        var problems = new java.util.ArrayList<String>();
+        for (var group : groups) {
+            if (group != null && group.retryPolicy() != null) {
+                problems.addAll(group.retryPolicy().violations("Group '" + group.id() + "'"));
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", problems) + ".");
+        }
+    }
+
     /**
      * Each declared schedule must have a cron the engine can parse, when it names one a zone it can
      * read, and an id (optional) that is a valid one and not repeated in the list — the rules the
@@ -1285,6 +1299,7 @@ public record WorkflowDefinition(
      */
     public void checkInvariants() {
         checkRemovedStepTypes();
+        checkGroupRetryPolicies();
         checkFlowControl();
         checkSchedules();
         checkTriggers();
@@ -1478,9 +1493,16 @@ public record WorkflowDefinition(
                     throw new IllegalStateException(String.join("; ", problems) + ".");
                 }
             }
+            if (step.retryPolicy() != null) {
+                var problems = step.retryPolicy().violations("Step '" + step.id() + "'");
+                if (!problems.isEmpty()) {
+                    throw new IllegalStateException(String.join("; ", problems) + ".");
+                }
+            }
             if (StepType.AGENT.equals(step.type())) {
-                if (step.retries() != 0) throw new IllegalStateException("AGENT step '" + step.id()
-                        + "' must use retries: 0; restart the process explicitly to create a new invocation");
+                if (step.retries() != 0 || step.retryPolicy() != null) throw new IllegalStateException("AGENT step '"
+                        + step.id() + "' must use retries: 0 and no retryPolicy; restart the process explicitly to"
+                        + " create a new invocation");
                 var call = step.agent();
                 if (call == null || call.ref() == null || call.ref().isBlank()
                         || call.outputVariable() == null || call.outputVariable().isBlank()) {

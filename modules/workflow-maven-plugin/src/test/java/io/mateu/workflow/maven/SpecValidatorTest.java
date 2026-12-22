@@ -78,6 +78,33 @@ class SpecValidatorTest {
     }
 
     @Test
+    void aRetryPolicyHasPositiveDurationsAndAMaxNoShorterThanItsBackoff() throws Exception {
+        var doc = new YAMLMapper().readTree("""
+                name: Retries
+                groups:
+                  - { id: g, retryPolicy: { backoff: PT1M, max: PT10S } }
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: a, type: ACTION, name: A, preconditionStepId: start, group: g,
+                      retryPolicy: { retries: 2, backoff: PT5S, multiplier: 2, max: PT1M } }
+                  - { id: b, type: ACTION, name: B, preconditionStepId: a, retryPolicy: { backoff: PT0S } }
+                  - { id: end, type: END, name: End, preconditionStepId: b }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, doc))
+                .anySatisfy(v -> assertThat(v).isEqualTo("Group 'g': retryPolicy.max is shorter than its backoff"))
+                .anySatisfy(v -> assertThat(v).contains("Step 'b': retryPolicy.backoff 'PT0S'"))
+                .noneSatisfy(v -> assertThat(v).contains("Step 'a'"));
+        var bad = new YAMLMapper().readTree("""
+                name: Retries
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: a, type: ACTION, name: A, preconditionStepId: start, retryPolicy: { multiplier: 0.5, retries: -1 } }
+                  - { id: end, type: END, name: End, preconditionStepId: a }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad)).isNotEmpty();
+    }
+
+    @Test
     void aBufferIsAPositiveIsoDurationOnAWaitForMessageOnly() throws Exception {
         assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT24H")).isEmpty();
         assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT0S")).anySatisfy(v -> assertThat(v).contains("positive"));

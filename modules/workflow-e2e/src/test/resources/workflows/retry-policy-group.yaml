@@ -1,0 +1,12 @@
+id: retry-policy-group
+name: A group whose steps share a retry policy
+version: 1
+groups:
+  - { id: partner-calls, name: Partner calls, retryPolicy: { retries: 2, backoff: PT0.1S } }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fetch-tax, type: ACTION, name: Fetch the tax, topic: rates, group: partner-calls, preconditionStepId: start }
+  - { id: fetch-fx, type: ACTION, name: Fetch the exchange rate, topic: rates, group: partner-calls, retries: 1,
+      preconditionStepId: start }
+  - { id: join, type: JOIN, name: Both, preconditionStepIds: [fetch-tax, fetch-fx] }
+  - { id: end, type: END, name: End, preconditionStepId: join }

@@ -159,7 +159,7 @@ steps:
 | Type | Notes |
 |---|---|
 | `START` | single entry point; no preconditions |
-| `ACTION` | task to a worker; `timeout`, `retries`, `priority`, `task`, `topic` |
+| `ACTION` | task to a worker; `timeout`, `retries` (or `retryPolicy {retries, backoff, multiplier, max}`, also as a group default), `priority`, `task`, `topic` |
 | `USER_TASK` | `formId`; `assignment: {assignee, candidateUsers, candidateGroups, priority, dueDate, followUpDate}`; `escalation: [{after, action: reassign\|notify\|escalateTo, to, escalateTo, publishEvent}]`; submitted values → variables. Forms are loaded by `forms.directory-import.directories`/git, not the classpath |
 | `RULE` | `ruleId`; outputs → variables |
 | `TIMER` | exactly one of `duration`, `untilVariable`, `until` |
