@@ -94,6 +94,8 @@ jobs:
       if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
+        # self-hosted: CodeQL sizes itself from the host's memory, not the runner's MemoryMax
+        ram: ${{ runner.environment == 'self-hosted' && '4096' || '' }}
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}
         # Exclude generated/vendored front-end bundles from analysis: workflow-graph.js is a
@@ -129,4 +131,6 @@ jobs:
       if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
+        # self-hosted: CodeQL sizes itself from the host's memory, not the runner's MemoryMax
+        ram: ${{ runner.environment == 'self-hosted' && '4096' || '' }}
         category: "/language:${{matrix.language}}"
