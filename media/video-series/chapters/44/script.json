@@ -10,8 +10,8 @@
  "slug": "secure-defaults-secrets-identity",
  "docs": "guides/security-defaults/",
  "standIns": {
-  "en": "the two runs are the released 2.55.0 local runner on two small definitions kept next to the script; the code is the real source",
-  "es": "las dos ejecuciones son el runner local 2.55.0 publicado sobre dos definiciones pequeñas guardadas junto al guion; el código es el fuente real"
+  "en": "the two runs are the released 2.55.0 local runner, each in an empty folder: the runner is downloaded and the definition written on screen, and every command shown is exactly the one that ran (off camera, the recorder runs with JAVA_TOOL_OPTIONS unset and an English locale, LANG=en_US.UTF-8, so the JVM prints no notice and the messages are in English); the code is the real source",
+  "es": "las dos ejecuciones son el runner local 2.55.0 publicado, cada una en una carpeta vacía: el runner se descarga y la definición se escribe en pantalla, y cada comando que se ve es exactamente el que se ejecutó (fuera de cámara, el grabador corre sin JAVA_TOOL_OPTIONS y con un locale en inglés, LANG=en_US.UTF-8, para que la JVM no imprima avisos y los mensajes salgan en inglés); el código es el fuente real"
  },
  "title": {
   "en": "Secure defaults: secrets, sign-in, and who a process runs for",
@@ -119,8 +119,13 @@
     "title": "eventconductor — local runner 2.55.0",
     "items": [
      {
-      "id": "literal-def",
+      "id": "literal-get",
       "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "literal-def",
+      "at": 2.2,
       "prompt": "$"
      },
      {
@@ -159,8 +164,18 @@
     "title": "eventconductor — local runner 2.55.0",
     "items": [
      {
-      "id": "host-run",
+      "id": "host-get",
       "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "host-def",
+      "at": 2.2,
+      "prompt": "$"
+     },
+     {
+      "id": "host-run",
+      "at": "c1",
       "prompt": "$"
      }
     ],

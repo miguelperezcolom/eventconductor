@@ -8,6 +8,11 @@ required of a change, which threats the design accounts for, what CI checks on e
 release must pass, and how a reported vulnerability is handled. It is a working document. A pull request
 that changes a threat or a mitigation updates it in the same pull request.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/gU8XWf0GiBM" title="EventConductor 24 · How EventConductor is built securely" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 24 (2:41) · English, with English and Spanish subtitles</p>
+</div>
+
 The operator's side (what the engine refuses by default and the switches that open it) is in
 [Secure by default](/guides/security-defaults/). How to report a vulnerability is in
 [`SECURITY.md`](https://github.com/miguelperezcolom/eventconductor/blob/main/SECURITY.md).
@@ -204,6 +209,11 @@ re-run without publishing again. How to check all of it: [Verifying a release](/
 After publishing, check that the *supply-chain* job is green and that the SBOMs are attached to the release.
 
 ## 6. Response
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/TSou3pQtA0E" title="EventConductor 25 · Reporting a vulnerability, and how advisories work" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 25 (1:49) · English, with English and Spanish subtitles</p>
+</div>
 
 - Reports arrive through GitHub private vulnerability reporting (see `SECURITY.md`). They are acknowledged
   within 72 hours.
