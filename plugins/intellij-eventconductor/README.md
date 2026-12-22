@@ -125,3 +125,21 @@ bundle (`workflow-graph.js`) and the JSON schema from the main repo into the plu
 resources (git-ignored). Re-run a build after rebuilding the frontend to pick up changes.
 
 > JCEF must be available in the running IDE (it ships with all recent IntelliJ builds).
+
+## End-to-end tests in a real IDE
+
+`e2e/run.sh` installs the plugin in a real IntelliJ IDEA Community inside a container (Xvfb + openbox), opens the
+sample project in `e2e/project` and drives it with a real mouse and keyboard (xdotool), reading the graph and form
+editors' pages over JCEF's DevTools port. It checks that a workflow opens in exactly one graph while the IDE indexes,
+that *Run locally* runs it to its end, that a YAML edit redraws the graph and a palette drop writes a step to the file,
+and that a form opens in the form editor. Screenshots go to `build/e2e/shots`, the IDE's log to
+`build/e2e/home/log/idea.log`. The harness is Modux's (`intellij-plugin/e2e` in miguelperezcolom/modux).
+
+```bash
+mvn -q -pl modules/worker-codegen,modules/worker-archetype -am install -DskipTests   # once, from the repo root
+plugins/intellij-eventconductor/e2e/run.sh      # Docker (~5 GB for the container), Node 22, curl, python3
+KEEP=1 plugins/intellij-eventconductor/e2e/run.sh   # leaves the IDE running: DevTools at http://127.0.0.1:9333/json
+```
+
+On a Mac the container runs the Linux build of the same IntelliJ version, downloaded once into `~/.cache/ide-e2e`.
+CI runs it on changes to the plugin and nightly (`.github/workflows/intellij-e2e.yml`).
