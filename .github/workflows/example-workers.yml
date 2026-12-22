@@ -46,7 +46,8 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+      - name: Maven downloads
+        uses: ./.github/actions/maven
       - name: Install the modules the examples use (unit tests run in the CI build job)
         run: mvn -B -ntp -pl modules/workflow-maven-plugin,modules/worker-api,modules/worker-embedded,modules/workflow-test,parents/task-module-parent,parents/task-service-parent -am -DskipTests -Djacoco.skip=true install
       - name: The committed examples are what the generator produces
