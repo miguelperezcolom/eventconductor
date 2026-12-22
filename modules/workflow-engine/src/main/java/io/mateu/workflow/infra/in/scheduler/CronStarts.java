@@ -51,13 +51,48 @@ import java.util.function.Consumer;
  * process instance through the creation idempotency guard. A schedule without a zone of its own is
  * read in {@code workflow.time.zone} ({@link Moments#defaultZone()}).
  *
- * <p>Occurrences are tracked per schedule from scheduler start: schedules missed while no node was
- * running are skipped, not replayed. The tracking key includes the schedule's content, so editing a
- * schedule starts it afresh instead of replaying the new expression since the old one last fired; a
- * paused schedule is not tracked, so resuming it does not replay what fell due during the pause.
+ * <p>Occurrences are tracked per schedule — in the database in JPA and Mongo mode, so a restart or a move
+ * to another pod goes on from the occurrence fired last. One a scan sees later than the schedule's
+ * {@code misfireGrace} was missed, and the schedule's {@code misfire} decides: {@code fireOnce} (default)
+ * starts the latest missed one, {@code fireAll} each (at most {@link #MAX_STARTS_PER_SCAN} a scan),
+ * {@code skip} none. A schedule seen for the first time starts tracking now: nothing is replayed. The
+ * tracking key includes the schedule's content, so editing a schedule starts it afresh instead of replaying
+ * the new expression since the old one last fired; a paused schedule is not tracked, so resuming it does not
+ * replay what fell due during the pause.
+ *
+ * <p>With {@code overlap: skip}, an occurrence is skipped (and counts as fired) while the process the
+ * schedule started last has not finished.
  */
 @Slf4j
 class CronStarts {
+
+    /** The statuses of a process that has not finished, for {@code overlap: skip}. */
+    static final Set<io.mateu.workflow.domain.aggregates.ProcessStatus> UNFINISHED = java.util.EnumSet.of(
+            io.mateu.workflow.domain.aggregates.ProcessStatus.PENDING,
+            io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING,
+            io.mateu.workflow.domain.aggregates.ProcessStatus.PAUSED,
+            io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR);
+
+    /** Whether the process with a business key has not finished — none found: it has. */
+    static java.util.function.Predicate<String> unfinishedIn(
+            io.mateu.workflow.application.out.ProcessRepository processes) {
+        return businessKey -> processes != null && processes.findByBusinessKey(businessKey)
+                .map(process -> UNFINISHED.contains(process.getStatus())).orElse(false);
+    }
+
+    /** The most processes one schedule starts in one scan, catching up with {@code misfire: fireAll}. */
+    static final int MAX_STARTS_PER_SCAN = 100;
+
+    /**
+     * What a scan remembers between scans, per tracking key: the occurrence fired last, and the business key
+     * of the process it started last (for {@code overlap: skip}).
+     */
+    record State(Map<String, ZonedDateTime> lastFireTimes, Map<String, String> lastBusinessKeys) {
+
+        static State of(Map<String, ZonedDateTime> lastFireTimes) {
+            return new State(lastFireTimes, new java.util.HashMap<>());
+        }
+    }
 
     /** One scheduled start, resolved for a scan. */
     record ScheduledStart(Schedule schedule, ZoneId zone) {
@@ -117,15 +152,45 @@ class CronStarts {
                         Consumer<ProcessCreationRequested> sink,
                         Map<String, ZonedDateTime> lastFireTimes,
                         Instant now) {
+        fireDue(definitions, fileSchedules, pausedIds, sink, State.of(lastFireTimes), businessKey -> false, now);
+    }
+
+    static void fireDue(WorkflowDefinitionRepository workflowDefinitionRepository,
+                        CronScheduleRepository cronScheduleRepository,
+                        SchedulePauseRepository schedulePauseRepository,
+                        Consumer<ProcessCreationRequested> sink,
+                        State state,
+                        java.util.function.Predicate<String> running,
+                        Instant now) {
+        fireDue(workflowDefinitionRepository.findAll(),
+                cronScheduleRepository == null ? List.of() : cronScheduleRepository.findAll(),
+                schedulePauseRepository == null ? Set.of() : schedulePauseRepository.findAll().keySet(),
+                sink, state, running, now);
+    }
+
+    /**
+     * One scan.
+     *
+     * @param running whether the process with this business key has not finished — asked for a schedule with
+     *                {@code overlap: skip} only
+     */
+    static void fireDue(Collection<WorkflowDefinition> definitions,
+                        Collection<CronFileSchedule> fileSchedules,
+                        Set<String> pausedIds,
+                        Consumer<ProcessCreationRequested> sink,
+                        State state,
+                        java.util.function.Predicate<String> running,
+                        Instant now) {
         var seen = new HashSet<String>();
         for (var start : scheduledStarts(definitions, fileSchedules, pausedIds)) {
             if (!seen.add(start.trackingKey())) {
                 continue;   // the same schedule twice: one start is enough
             }
-            fire(start, sink, lastFireTimes, now);
+            fire(start, sink, state, running, now);
         }
         // A schedule that is gone (edited, removed, paused, its definition disabled) stops being tracked.
-        lastFireTimes.keySet().retainAll(seen);
+        state.lastFireTimes().keySet().retainAll(seen);
+        state.lastBusinessKeys().keySet().retainAll(seen);
     }
 
     /**
@@ -150,24 +215,64 @@ class CronStarts {
         return Optional.ofNullable(earliest);
     }
 
-    private static void fire(ScheduledStart start, Consumer<ProcessCreationRequested> sink,
-                             Map<String, ZonedDateTime> lastFireTimes, Instant now) {
+    private static void fire(ScheduledStart start, Consumer<ProcessCreationRequested> sink, State state,
+                             java.util.function.Predicate<String> running, Instant now) {
+        var lastFireTimes = state.lastFireTimes();
         var nowZoned = now.atZone(start.zone());
         var last = lastFireTimes.computeIfAbsent(start.trackingKey(), key -> nowZoned);
+        var policy = start.schedule().schedule().misfirePolicy();
+        var onTimeFrom = now.minus(start.schedule().schedule().grace());
+        ZonedDateTime missed = null;    // the latest occurrence missed, for fireOnce
+        int started = 0;
         var next = start.next(last);
         while (next.isPresent() && !next.get().toInstant().isAfter(now)) {
             var occurrence = next.get();
-            var businessKey = start.businessKey(occurrence);
-            log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}, key {})",
-                    start.definitionId(), start.schedule().id(), occurrence, businessKey);
-            // The scheduler is the engine acting for itself, not a caller: SYSTEM says so, so a
-            // definition with flow-authorization requirements still runs on its schedule.
-            sink.accept(new ProcessCreationRequested(start.definitionId(), businessKey, start.variables(),
-                    null, AuthorizationContext.SYSTEM));
+            next = start.next(occurrence);
+            boolean late = occurrence.toInstant().isBefore(onTimeFrom);
+            if (late && policy != CronSchedule.Misfire.FIRE_ALL) {
+                if (policy == CronSchedule.Misfire.FIRE_ONCE) {
+                    missed = occurrence;
+                }
+                last = occurrence;
+                continue;
+            }
+            if (started >= MAX_STARTS_PER_SCAN) {
+                log.warn("Schedule {} of workflow definition '{}' is catching up: {} starts this scan, the rest"
+                        + " in the next", start.schedule().id(), start.definitionId(), started);
+                break;
+            }
+            missed = null;  // an on-time occurrence makes up for the missed ones
+            start(start, occurrence, sink, state, running);
+            started++;
             last = occurrence;
-            next = start.next(last);
+        }
+        if (missed != null) {
+            log.info("Schedule {} of workflow definition '{}' missed occurrences up to {}: starting the latest once"
+                    + " (misfire: fireOnce)", start.schedule().id(), start.definitionId(), missed);
+            start(start, missed, sink, state, running);
         }
         lastFireTimes.put(start.trackingKey(), last);
+    }
+
+    private static void start(ScheduledStart start, ZonedDateTime occurrence, Consumer<ProcessCreationRequested> sink,
+                              State state, java.util.function.Predicate<String> running) {
+        var businessKey = start.businessKey(occurrence);
+        if (start.schedule().schedule().skipsWhileRunning()) {
+            var previous = state.lastBusinessKeys().get(start.trackingKey());
+            if (previous != null && running.test(previous)) {
+                log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}) skipped: process {}"
+                        + " it started last has not finished (overlap: skip)",
+                        start.definitionId(), start.schedule().id(), occurrence, previous);
+                return;
+            }
+        }
+        log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}, key {})",
+                start.definitionId(), start.schedule().id(), occurrence, businessKey);
+        // The scheduler is the engine acting for itself, not a caller: SYSTEM says so, so a
+        // definition with flow-authorization requirements still runs on its schedule.
+        sink.accept(new ProcessCreationRequested(start.definitionId(), businessKey, start.variables(),
+                null, AuthorizationContext.SYSTEM));
+        state.lastBusinessKeys().put(start.trackingKey(), businessKey);
     }
 
     static List<ScheduledStart> scheduledStarts(Collection<WorkflowDefinition> definitions,

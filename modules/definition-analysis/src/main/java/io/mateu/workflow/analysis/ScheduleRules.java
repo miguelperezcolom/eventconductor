@@ -108,6 +108,41 @@ public final class ScheduleRules {
         return violations;
     }
 
+    /** The values of a schedule's {@code misfire}. */
+    public static final Set<String> MISFIRE_POLICIES = Set.of("fireOnce", "fireAll", "skip");
+
+    /** The values of a schedule's {@code overlap}. */
+    public static final Set<String> OVERLAP_POLICIES = Set.of("allow", "skip");
+
+    /**
+     * What is wrong with a schedule's catch-up and overlap settings — {@code misfire} (fireOnce, fireAll, skip),
+     * {@code misfireGrace} (a positive ISO-8601 duration) and {@code overlap} (allow, skip); null means the default.
+     */
+    public static List<String> policyViolations(String misfire, String misfireGrace, String overlap, String where) {
+        var violations = new ArrayList<String>();
+        var prefix = where == null || where.isBlank() ? "" : where + ": ";
+        if (misfire != null && !MISFIRE_POLICIES.contains(misfire)) {
+            violations.add(prefix + "misfire '" + misfire + "' is not one of fireOnce, fireAll, skip");
+        }
+        if (misfireGrace != null && !isPositiveDuration(misfireGrace)) {
+            violations.add(prefix + "misfireGrace '" + misfireGrace
+                    + "' is not a positive ISO-8601 duration (PT1M, PT15M, PT1H)");
+        }
+        if (overlap != null && !OVERLAP_POLICIES.contains(overlap)) {
+            violations.add(prefix + "overlap '" + overlap + "' is not one of allow, skip");
+        }
+        return violations;
+    }
+
+    private static boolean isPositiveDuration(String text) {
+        try {
+            var duration = java.time.Duration.parse(text.trim());
+            return !duration.isNegative() && !duration.isZero();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /**
      * The ids declared more than once in one list of schedules (a definition's {@code schedules}, a
      * {@code cron.yaml}), each reported once with {@code where} — an id names one schedule.

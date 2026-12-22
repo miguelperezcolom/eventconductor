@@ -12,7 +12,7 @@ import lombok.Setter;
 /**
  * One {@code cron.yaml} entry, or one schedule created through the engine (source {@code ui}) — see
  * {@code CronScheduleRepository}. Declared here as well as in {@code V37__cron_schedules.sql} and
- * {@code V38__schedule_ids_and_pauses.sql}, for the schemas {@code ddl-auto} creates.
+ * {@code V38__schedule_ids_and_pauses.sql} (and {@code V70}), for the schemas {@code ddl-auto} creates.
  */
 @Entity
 @Table(name = "cron_schedule")
@@ -48,4 +48,22 @@ public class CronScheduleEntity {
     /** The schedule's declared id; null for a {@code cron.yaml} entry that declares none. */
     @Column(name = "schedule_id", length = 160)
     private String scheduleId;
+
+    /** fireOnce | fireAll | skip; null for the default (V70). */
+    @Column(name = "misfire", length = 16)
+    private String misfire;
+
+    /** ISO-8601 duration; null for the default (V70). */
+    @Column(name = "misfire_grace", length = 32)
+    private String misfireGrace;
+
+    /** allow | skip; null for the default (V70). */
+    @Column(name = "overlap_policy", length = 16)
+    private String overlapPolicy;
+
+    /** A row with the default catch-up and overlap. */
+    public CronScheduleEntity(String id, String sourceKey, int entryIndex, String workflowId, String cronExpression,
+                              String zoneId, String variablesJson, String scheduleId) {
+        this(id, sourceKey, entryIndex, workflowId, cronExpression, zoneId, variablesJson, scheduleId, null, null, null);
+    }
 }

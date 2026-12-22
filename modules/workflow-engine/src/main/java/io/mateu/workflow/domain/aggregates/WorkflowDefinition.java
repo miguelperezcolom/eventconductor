@@ -951,6 +951,8 @@ public record WorkflowDefinition(
             var schedule = schedules.get(i);
             violations.addAll(io.mateu.workflow.analysis.ScheduleRules.violations(
                     schedule.id(), schedule.cron(), schedule.zone(), "schedules[" + i + "]"));
+            violations.addAll(io.mateu.workflow.analysis.ScheduleRules.policyViolations(
+                    schedule.misfire(), schedule.misfireGrace(), schedule.overlap(), "schedules[" + i + "]"));
         }
         violations.addAll(io.mateu.workflow.analysis.ScheduleRules.duplicateIdViolations(
                 schedules.stream().map(CronSchedule::id).toList(), "schedules"));

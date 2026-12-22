@@ -588,6 +588,39 @@
               "boolean"
             ]
           }
+        },
+        "misfire": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "fireOnce",
+            "fireAll",
+            "skip",
+            null
+          ],
+          "description": "What to do with occurrences no node started on time (the engine was down, restarting or moving to another pod): fireOnce (default) starts the latest of them once, fireAll starts each (at most 100 per scan), skip starts none. An occurrence is missed when a scan sees it later than misfireGrace."
+        },
+        "misfireGrace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "How late an occurrence may still start as on time, an ISO-8601 duration (PT1M, PT15M). Absent: one minute."
+        },
+        "overlap": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "allow",
+            "skip",
+            null
+          ],
+          "description": "allow (default): every occurrence starts a process. skip: an occurrence is skipped while the process this schedule started last has not finished (PENDING, RUNNING, PAUSED, or ERROR waiting for an operator)."
         }
       }
     },

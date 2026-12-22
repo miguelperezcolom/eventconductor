@@ -59,6 +59,24 @@ class CronScheduleImporterTest {
     }
 
     @Test
+    void readsCatchUpAndOverlapAndRefusesUnknownValues() {
+        var parsed = CronScheduleImporter.parse("cron.yaml", yaml("""
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: fireAll, misfireGrace: PT15M, overlap: skip }
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: sometimes }
+                """));
+
+        assertThat(parsed.entries()).containsExactly(new CronScheduleImporter.Entry("nightly",
+                new CronSchedule(null, "0 0 2 * * *", null, null, "fireAll", "PT15M", "skip")));
+        assertThat(parsed.errors()).containsExactly("cron.yaml entry 1: misfire 'sometimes' is not one of fireOnce, fireAll, skip");
+        var schedule = parsed.entries().get(0).schedule();
+        assertThat(schedule.misfirePolicy()).isEqualTo(CronSchedule.Misfire.FIRE_ALL);
+        assertThat(schedule.grace()).isEqualTo(java.time.Duration.ofMinutes(15));
+        assertThat(schedule.skipsWhileRunning()).isTrue();
+        assertThat(new CronSchedule("@daily").misfirePolicy()).isEqualTo(CronSchedule.Misfire.FIRE_ONCE);
+        assertThat(new CronSchedule("@daily").grace()).isEqualTo(CronSchedule.DEFAULT_MISFIRE_GRACE);
+    }
+
+    @Test
     void acceptsATopLevelSchedulesKeyAndEmptyFiles() {
         var parsed = CronScheduleImporter.parse("cron.yaml", yaml("""
                 schedules:

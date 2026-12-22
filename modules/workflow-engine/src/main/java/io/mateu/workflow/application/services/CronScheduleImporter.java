@@ -53,7 +53,8 @@ import java.util.Set;
 public class CronScheduleImporter {
 
     private static final YAMLMapper YAML = new YAMLMapper();
-    private static final Set<String> ENTRY_FIELDS = Set.of("id", "cron", "workflow", "zone", "variables");
+    private static final Set<String> ENTRY_FIELDS = Set.of("id", "cron", "workflow", "zone", "variables",
+            "misfire", "misfireGrace", "overlap");
 
     final WorkflowDefinitionRepository workflowDefinitionRepository;
     final CronScheduleRepository cronScheduleRepository;
@@ -202,7 +203,7 @@ public class CronScheduleImporter {
             }
             node.fieldNames().forEachRemaining(field -> {
                 if (!ENTRY_FIELDS.contains(field)) {
-                    entryErrors.add(where + ": unknown field '" + field + "' (allowed: id, cron, workflow, zone, variables)");
+                    entryErrors.add(where + ": unknown field '" + field + "' (allowed: id, cron, workflow, zone, variables, misfire, misfireGrace, overlap)");
                 }
             });
             var cron = text(node, "cron", where, entryErrors);
@@ -212,10 +213,15 @@ public class CronScheduleImporter {
             if (workflow == null || workflow.isBlank()) {
                 entryErrors.add(where + ": a schedule needs the id of the workflow it starts ('workflow')");
             }
+            var misfire = text(node, "misfire", where, entryErrors);
+            var misfireGrace = text(node, "misfireGrace", where, entryErrors);
+            var overlap = text(node, "overlap", where, entryErrors);
             entryErrors.addAll(ScheduleRules.violations(id, cron, zone, where));
+            entryErrors.addAll(ScheduleRules.policyViolations(misfire, misfireGrace, overlap, where));
             var variables = variables(node.get("variables"), where, entryErrors);
             if (entryErrors.isEmpty()) {
-                entries.add(new Entry(workflow.trim(), new CronSchedule(id, cron, zone, variables)));
+                entries.add(new Entry(workflow.trim(), new CronSchedule(id, cron, zone, variables,
+                        misfire, misfireGrace, overlap)));
             } else {
                 errors.addAll(entryErrors);
             }
