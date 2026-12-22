@@ -1,0 +1,17 @@
+id: rooms-replan
+name: Prepare each room of a group booking
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: prepare
+    type: ACTION
+    name: Prepare the room
+    topic: work
+    forEach: { items: rooms, as: room, itemKey: room }
+    preconditionStepId: start
+  - { id: end, type: END, name: End, preconditionStepId: prepare }
+updates:
+  - name: changeRooms
+    set:
+      rooms: "payload.rooms"
+    replan: [prepare]

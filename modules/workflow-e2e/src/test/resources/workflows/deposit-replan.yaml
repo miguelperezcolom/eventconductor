@@ -1,0 +1,26 @@
+id: deposit-replan
+name: Deposit schedule that follows the booking
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: deposits
+    type: PROCESS
+    name: One reminder per deposit
+    forEach: { items: deposits, as: d, itemKey: d.seq, label: "'Deposit ' + d.seq" }
+    input: { seq: "${d.seq}", due: "${d.due}" }
+    preconditionStepId: start
+    steps:
+      - { id: begin, type: START, name: Start }
+      - id: wait-due
+        type: TIMER
+        name: Wait until the deposit is due
+        until: { date: "${due}", at: "09:00", zone: UTC }
+        preconditionStepId: begin
+      - { id: remind, type: ACTION, name: Send the payment link, topic: work, preconditionStepId: wait-due }
+      - { id: done, type: END, name: Done, preconditionStepId: remind }
+  - { id: end, type: END, name: End, preconditionStepId: deposits }
+updates:
+  - name: changeDeposits
+    set:
+      deposits: "payload.deposits"
+    replan: [deposits]

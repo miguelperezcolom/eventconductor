@@ -68,6 +68,17 @@ public final class UpdateDefinitionRules {
                             + update.completes() + "' is a " + step.type());
                 }
             }
+            if (update.replan() != null) {
+                for (var stepId : update.replan()) {
+                    var step = stepId == null ? null : steps.get(stepId);
+                    if (step == null) {
+                        violations.add(where + ": replan names a step that does not exist: '" + stepId + "'");
+                    } else if (step.forEach() == null || !step.forEach().keyed()) {
+                        violations.add(where + ": replan must name a step with a forEach that declares itemKey, and '"
+                                + stepId + "' has " + (step.forEach() == null ? "no forEach" : "no itemKey"));
+                    }
+                }
+            }
             if (update.validate() != null) {
                 for (int v = 0; v < update.validate().size(); v++) {
                     var validation = update.validate().get(v);

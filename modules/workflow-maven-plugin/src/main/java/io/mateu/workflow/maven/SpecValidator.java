@@ -815,6 +815,7 @@ public class SpecValidator {
                 checkJexl(text(forEach, "items"), "step '" + id + "' forEach.items", violations);
                 checkJexl(text(forEach, "outputElement"), "step '" + id + "' forEach.outputElement", violations);
                 checkJexl(text(forEach, "label"), "step '" + id + "' forEach.label", violations);
+                checkJexl(text(forEach, "itemKey"), "step '" + id + "' forEach.itemKey", violations);
                 String completion = text(forEach, "completion");
                 if (isSet(completion) && !"all".equalsIgnoreCase(completion.trim()) && !"any".equalsIgnoreCase(completion.trim())) {
                     checkJexl(completion, "step '" + id + "' forEach.completion", violations);

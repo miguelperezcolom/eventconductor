@@ -93,6 +93,9 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
 - **RULE** — evaluate `ruleId` (rule-runtime); outputs → variables.
 - **TIMER** — durable wait: `duration`, `untilVariable` (ISO date/date-time variable) or `until: {date:
   "${checkIn}", offset: -P3D, at: "09:00", zone: "${zone}", ifPast: fire|timeout}` (follows variable changes).
+- **forEach re-plan** — `forEach.itemKey` (JEXL over the item, unique) + an update's `replan: [stepId]`: after `set`,
+  items are re-read and diffed by key — removed → iteration cancelled (running PROCESS child rolled back), new →
+  new iteration, kept → item refreshed (`until`/`deadline` re-rendered, PROCESS child gets its `input` again).
 - **WAIT_FOR_MESSAGE** — wait for a message (REST `/workflow/api/messages`, Kafka `upstream`
   `message-received`, MCP `sendMessage`, a `SEND_MESSAGE`, or `onEvent`). Unmatched messages are dropped,
   unless the wait declares `buffer: PT24H` (ISO duration): then a message that arrives before the step waits
