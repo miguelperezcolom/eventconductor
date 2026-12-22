@@ -48,6 +48,44 @@ re-dispatches it when the delay expires. Tune it globally:
 
 A **manual** retry (below) resets straight to `CREATED` with no backoff.
 
+### A retry policy per step, or per group
+
+One partner answers in seconds, another needs minutes to recover, and a payment gateway must not be asked again
+within the same minute. A step can say how it is retried, and a [step group](/guides/step-groups/) can say it for
+all its steps:
+
+```yaml
+id: rate-sync
+name: Synchronise rates with the partners
+groups:
+  - id: partner-calls
+    name: Partner calls
+    retryPolicy: { retries: 5, backoff: PT10S, multiplier: 2, max: PT5M }   # the default of its steps
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fetch-rates, type: ACTION, name: Fetch the rates, topic: rates, group: partner-calls,
+      preconditionStepId: start }
+  - id: charge-fee
+    type: ACTION
+    name: Charge the sync fee
+    topic: payments
+    retryPolicy: { retries: 2, backoff: PT1M, multiplier: 1 }                # a fixed minute between tries
+    preconditionStepId: fetch-rates
+  - { id: end, type: END, name: End, preconditionStepId: charge-fee }
+```
+
+| Field | | Default |
+|---|---|---|
+| `retries` | attempts after the first (0–1000) | the step's `retries` |
+| `backoff` | the wait before the first retry (ISO-8601) | `workflow.retry.backoff-base-ms` |
+| `multiplier` | each wait is this many times the one before; `1` for a fixed wait | `workflow.retry.backoff-multiplier` |
+| `max` | the longest wait (ISO-8601) — may be longer than the engine's cap | `workflow.retry.backoff-max-ms` |
+
+Each field is taken from the first that declares it: the step's `retryPolicy`, the step's `retries` (for the
+count), its group's `retryPolicy`, the engine's settings. The jitter is always the engine's. A failure the worker
+declares non-retryable is not retried whatever the policy says, and an `AGENT` step takes no retries. The policy
+is part of the definition version: a running step is retried as the version it started with says.
+
 ## Timeouts
 
 Set the `timeout` field to limit how long a step can run. Accepts an **ISO 8601 duration string** or an integer in milliseconds (legacy):

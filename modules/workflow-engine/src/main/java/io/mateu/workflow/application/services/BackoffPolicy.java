@@ -51,6 +51,23 @@ public class BackoffPolicy {
         return Duration.ofMillis(Math.max(0, withJitter));
     }
 
+    /**
+     * As {@link #nextDelay(int)}, with a step's retry policy in force: its {@code backoff}, {@code multiplier} and
+     * {@code max} replace the engine's where it declares them; the jitter stays the engine's. Null: the engine's.
+     */
+    public Duration nextDelay(int failedAttemptCount, io.mateu.workflow.domain.aggregates.RetryPolicy policy) {
+        if (policy == null || !policy.shapesTheWait()) {
+            return nextDelay(failedAttemptCount);
+        }
+        long base = policy.backoffDuration() == null ? baseMs : policy.backoffDuration().toMillis();
+        double factor = policy.multiplier() == null || policy.multiplier() < 1.0 ? multiplier : policy.multiplier();
+        long max = policy.maxDuration() == null ? Math.max(base, maxMs) : Math.max(base, policy.maxDuration().toMillis());
+        int exponent = Math.max(0, failedAttemptCount - 1);
+        double raw = exponent >= 63 ? Double.MAX_VALUE : base * Math.pow(factor, exponent);
+        long capped = raw >= max ? max : (long) raw;
+        return Duration.ofMillis(Math.max(0, applyJitter(capped)));
+    }
+
     private long applyJitter(long millis) {
         if (jitter == 0.0 || millis == 0) {
             return millis;

@@ -454,8 +454,70 @@ public record Step(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String buffer
+        String buffer,
+        /**
+         * How this step is tried again when it fails: {@code {retries, backoff, multiplier, max}}, each optional
+         * (see {@link RetryPolicy}). What it leaves out comes from {@link #retries}, then the group's policy, then
+         * the engine's backoff settings. Null — the default — keeps {@code retries} and the engine's backoff.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        RetryPolicy retryPolicy
 ) implements Identifiable {
+
+    /** The shape before per-step retry policies: the step has none. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output, String group, String onErrorStepId, StepGroup groupSpec,
+                String namespace, String buffer) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, group, onErrorStepId, groupSpec, namespace, buffer, null);
+    }
+
+    /**
+     * The retry policy in force for this step: its own {@code retryPolicy}, its {@code retries} when it has no
+     * count of its own, then its group's policy. Never null (an empty policy means: no retries, the engine's
+     * backoff). An AGENT step is never retried.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public RetryPolicy effectiveRetryPolicy() {
+        if (StepType.AGENT.equals(type)) {
+            return new RetryPolicy(0, null, null, null);
+        }
+        var own = retryPolicy == null ? new RetryPolicy(null, null, null, null) : retryPolicy;
+        if (own.retries() == null && retries > 0) {
+            own = new RetryPolicy(retries, own.backoff(), own.multiplier(), own.max());
+        }
+        var policy = own.over(groupSpec == null ? null : groupSpec.retryPolicy());
+        return policy.retries() == null ? new RetryPolicy(0, policy.backoff(), policy.multiplier(), policy.max())
+                : policy;
+    }
+
+    /** How many times this step is tried again after a failure ({@link #effectiveRetryPolicy()}). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public int maxRetries() {
+        return effectiveRetryPolicy().retries();
+    }
 
     /** The shape before message buffers: the step keeps none. */
     public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
@@ -483,7 +545,7 @@ public record Step(
                 lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
                 llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
                 priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
-                input, output, group, onErrorStepId, groupSpec, namespace, null);
+                input, output, group, onErrorStepId, groupSpec, namespace, null, null);
     }
 
     /**

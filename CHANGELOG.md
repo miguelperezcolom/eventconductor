@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A retry policy per step, or per group.** `retryPolicy: {retries, backoff, multiplier, max}` on a step says how it
+  is tried again — a fixed minute between payment attempts, a slow climb to five minutes for a partner that needs
+  time to recover — and on a step group it is the default of its steps. Each field comes from the first that
+  declares it: the step's policy, the step's `retries`, the group's policy, then `workflow.retry.backoff-*`. Checked
+  at import (engine and Maven plugin); not on AGENT steps.
 - **A forEach follows its list when the list changes.** Give the items a key (`forEach.itemKey`, JEXL over the item)
   and name the step in an update's `replan`: once the update writes its `set`, the items are read again and compared
   by key — iterations of items no longer there are cancelled (a running PROCESS iteration's child is rolled back),
