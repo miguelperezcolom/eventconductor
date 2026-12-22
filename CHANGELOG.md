@@ -103,8 +103,8 @@ Highlights:
 ### Security
 
 - **The standalone apps (orchestrator, forms, rules) refuse state-changing requests that a browser sends on behalf of
-  another site**, judged by `Sec-Fetch-Site` (or `Origin` in browsers without it). They authenticate with HTTP Basic
-  and keep CSRF tokens off for machine clients. New `eventconductor.security.trusted-origins`; an embedded engine
+  another site**, judged by `Sec-Fetch-Site` (or `Origin` in browsers without it), whether `SECURITY_ENABLED` is
+  on (HTTP Basic, no CSRF tokens for machine clients) or off. New `eventconductor.security.trusted-origins`; an embedded engine
   can turn the same check on with `workflow.security.cross-site-guard.enabled=true` (on by itself with
   `allow-anonymous`). See *Security defaults → Requests a browser sends for another site*.
 - **Expressions and rules: comparing text with a number reads the text in linear time.**
