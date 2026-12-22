@@ -29,7 +29,7 @@ env:
 jobs:
   changes:
     name: Detect changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read   # paths-filter lists a pull request's files through the API
@@ -124,10 +124,9 @@ jobs:
     name: Build & test
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.docs == 'true'
-    # GitHub-hosted: on the self-hosted Hetzner runner the Mongo Testcontainers container (mongo:8.0)
-    # died mid-suite, twice at the same point (MongoHttpTaskQueueTest), so this job stays here until that
-    # is understood on the host.
-    runs-on: ubuntu-latest
+    # On the self-hosted runners only with Docker's default nofile raised (ci-runners vm-tools.sh): at the
+    # stock soft limit of 1024 the shared mongo:8.0 container hit EMFILE after ~200 test databases and died.
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,6 +134,8 @@ jobs:
       # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
       # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for
       # pull requests from forks, which pull anonymously as before).
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Log in to Docker Hub
         if: env.DOCKERHUB_USERNAME != ''
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
@@ -190,7 +191,7 @@ jobs:
     name: JPA suite on ${{ matrix.database }}
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -198,14 +199,14 @@ jobs:
           - database: mariadb
             image: mariadb:11.4
             port: 3306
-            url: jdbc:mariadb://localhost:3306/workflow
+            url: jdbc:mariadb://DB_HOST_PORT/workflow
             user: root
             health: healthcheck.sh --connect --innodb_initialized
           # Each test context gets a user of its own, created by SYS (it also grants EXECUTE on DBMS_LOCK).
           - database: oracle
             image: gvenzl/oracle-free:23-slim-faststart
             port: 1521
-            url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
+            url: jdbc:oracle:thin:@//DB_HOST_PORT/FREEPDB1
             user: sys as sysdba
             health: healthcheck.sh
     services:
@@ -215,14 +216,18 @@ jobs:
           MARIADB_ROOT_PASSWORD: secret
           MARIADB_DATABASE: workflow
           ORACLE_PASSWORD: secret
+        # a random host port: several runners share a host. On a self-hosted runner the job has a network
+        # namespace of its own and reaches Docker's published ports at TESTCONTAINERS_HOST_OVERRIDE.
         ports:
-          - ${{ matrix.port }}:${{ matrix.port }}
+          - ${{ matrix.port }}
         options: >-
           --health-cmd "${{ matrix.health }}"
           --health-interval 5s --health-timeout 5s --health-retries 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -241,28 +246,35 @@ jobs:
       # Every JPA end-to-end test on the real database: its schema from the engine's own migrations for it,
       # Hibernate validating it except on Oracle (VendorDatabaseInitializer gives each test context a database of its own).
       - name: JPA end-to-end suite
+        env:
+          DB_URL: ${{ matrix.url }}
+          DB_PORT: ${{ job.services.db.ports[format('{0}', matrix.port)] }}
+          DB_USER: ${{ matrix.user }}
+          DATABASE: ${{ matrix.database }}
         run: >-
           mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e -Dtest='*JpaE2eTest'
           -Dsurefire.failIfNoSpecifiedTests=false
-          -De2e.database=${{ matrix.database }} -De2e.jdbc.url=${{ matrix.url }}
-          '-De2e.jdbc.user=${{ matrix.user }}' -De2e.jdbc.password=secret
+          "-De2e.database=$DATABASE" "-De2e.jdbc.url=${DB_URL/DB_HOST_PORT/${TESTCONTAINERS_HOST_OVERRIDE:-localhost}:$DB_PORT}"
+          "-De2e.jdbc.user=$DB_USER" -De2e.jdbc.password=secret
 
   mongo-e2e:
     name: Embedded suite on MongoDB
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.mongo == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     services:
       mongo:
         image: mongo:8.0
         ports:
-          - 27017:27017
+          - 27017
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -278,18 +290,22 @@ jobs:
       # The memory-mode end-to-end suite with workflow.persistence=mongo (MongoPersistenceInitializer gives each
       # test context a database of its own): the same scenarios and assertions, on the Mongo stores.
       - name: Embedded end-to-end suite on MongoDB
+        env:
+          MONGO_PORT: ${{ job.services.mongo.ports['27017'] }}
         run: >-
           mvn -B -ntp -Djacoco.skip=true test -pl modules/workflow-e2e '-Dtest=!*Jpa*'
           -Dsurefire.failIfNoSpecifiedTests=false
-          -De2e.persistence=mongo -De2e.mongo.uri=mongodb://localhost:27017
+          -De2e.persistence=mongo "-De2e.mongo.uri=mongodb://${TESTCONTAINERS_HOST_OVERRIDE:-localhost}:$MONGO_PORT"
 
   vscode-plugin:
     name: VS Code execution and editor tests
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.vscode == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/self-hosted-setup
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
@@ -304,13 +320,15 @@ jobs:
     name: Browser suite (Playwright)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # TESTING.md §7: the engine's UI driven in a real Chromium. Kept out of the
     # default `mvn verify` reactor because the first run downloads a browser and
     # the suite is slower, and differently flaky, from everything else here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -342,13 +360,15 @@ jobs:
     name: Series app (examples/video-series)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.video == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The app the video series is recorded from: its definitions, scenarios, coverage floors
     # (eventconductor:verify) and an end-to-end run of the whole app. It builds against the engine
     # of this commit, so a change that breaks what the videos show breaks here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -369,13 +389,15 @@ jobs:
     name: Workshop app (examples/workshop-hotel-booking)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.workshop == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The app the workshop pages are written from: its definitions, tests, scenarios and coverage
     # floors (eventconductor:verify, bound to verify). It builds against the engine of this commit,
     # so a change that breaks what the workshop shows breaks here.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -396,7 +418,7 @@ jobs:
     name: Empty embedded project (examples/empty-embedded)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.empty == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The Quick Start, verbatim: a Spring Boot project whose only addition is workflow-engine, with
     # memory persistence. Built outside the reactor on purpose, as a user's project is, so an optional
     # dependency the engine secretly needs (the servlet API, spring-jdbc, ...) or a bean only some
@@ -404,6 +426,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -424,9 +448,7 @@ jobs:
     name: Distributed suite (Testcontainers)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
-    # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
-    # pull request never reaches it.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
     # PostgreSQL and Kafka via Testcontainers. Kept out of the default
     # `mvn verify` reactor because it needs Docker and takes minutes.
@@ -472,12 +494,14 @@ jobs:
     name: Remote worker example (examples/remote-worker)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.remote == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # One tasks module run embedded (worker-embedded) and as a remote worker (worker-remote): built
     # outside the reactor, as a user's project is, against the engine and SDK of this commit.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -498,9 +522,11 @@ jobs:
     name: Claude Code plugin (marketplace, skills, links)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.claude == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Check the marketplace, the plugin and the .claude/skills links
         # The skills have one copy, in plugins/eventconductor/skills (what `/plugin install` copies);
         # .claude/skills/<name> are symlinks to it so the repo's own sessions load the same files.
@@ -524,9 +550,11 @@ jobs:
     name: Helm chart lint
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.helm == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/self-hosted-setup
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Lint charts
         run: |
@@ -540,7 +568,7 @@ jobs:
     # required check fails instead.
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # SCA for Java/npm dependencies is intentionally out of scope here —
     # Dependabot (see .github/dependabot.yml) handles those. We restrict
     # Trivy to scanning IaC misconfigurations (Dockerfiles, Kubernetes
@@ -560,6 +588,8 @@ jobs:
           echo "::error::The change-detection job ended '$RESULT': the gated jobs did not run."
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/self-hosted-setup
       - name: Run Trivy on the repository
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

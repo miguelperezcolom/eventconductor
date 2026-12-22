@@ -109,6 +109,27 @@ What to do about it:
 
 None of this touches a build on your machine.
 
+## Self-hosted runners (temporary, 2026-12)
+
+For now the Linux CI jobs run on self-hosted Hetzner runners, because the account's GitHub-hosted concurrency
+is saturated. One repository variable switches it, with no workflow edits:
+
+- `SELF_HOSTED` = `true`: the Linux jobs of CI, CodeQL, Dependency review, Python SDK and the pull-request
+  build of Docs ask for `[self-hosted, hetzner]`.
+- Unset (or anything else): everything is back on `ubuntu-latest`. **To switch back:**
+  `gh variable delete SELF_HOSTED -R miguelperezcolom/eventconductor`.
+
+Never self-hosted, whatever the variable says: fork pull requests, release/publish/deploy jobs (including the
+Docs deploy on main), the chaos campaign (the release gate), ZAP (its container uses the host network),
+Scorecard and the Maven-cache warmer.
+
+On a self-hosted runner `.github/actions/self-hosted-setup` (a no-op elsewhere) installs Maven and gives the
+runner its own Maven repository, npm/pip caches, Playwright browsers, .NET directory and Docker client config.
+Each runner also has its own network namespace and /tmp, so jobs reach Docker-published ports (service
+containers, Testcontainers) at `$TESTCONTAINERS_HOST_OVERRIDE` rather than localhost: the service jobs publish
+on random host ports and build their URLs from both. The VM setup lives in the ci-runners repository
+(`vm-tools.sh`, `runner-netns.sh`).
+
 ## Pull request checklist
 
 Before opening a PR:
