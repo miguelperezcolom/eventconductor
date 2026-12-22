@@ -28,7 +28,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *   <li>Without {@code Sec-Fetch-Site}, an {@code Origin} must name this host (the {@code Host}, or the first
  *       {@code X-Forwarded-Host}) or a trusted origin; {@code Origin: null} never passes.</li>
  *   <li>A request with neither header passes: it does not come from a browser page.</li>
+ *   <li>{@code GET} to the worker task stream ({@code /workflow/api/workers/stream}) is judged like a {@code POST}:
+ *       opening it leases tasks.</li>
+ *   <li>Mateu's own endpoints ({@code /mateu/**}) are left to Mateu, which accepts only JSON bodies there (a
+ *       cross-site page cannot send one without a CORS preflight) and applies {@code mateu.cors.allowed-origins}.</li>
  * </ul>
+ *
+ * <p>Behind a reverse proxy the browser's {@code Sec-Fetch-Site} is unaffected by a rewritten {@code Host}; the
+ * {@code Origin} fallback compares with {@code X-Forwarded-Host} or {@code Forwarded: host=} when present.
  */
 public class CrossSiteRequestGuard extends OncePerRequestFilter {
 
@@ -41,6 +48,9 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
 
+    /** GETs that change state: opening a worker task stream leases tasks to it. */
+    private static final java.util.List<String> STATE_CHANGING_GETS = java.util.List.of("/workflow/api/workers/stream");
+
     private final Set<String> trustedOrigins;
 
     /** @param trustedOrigins origins ({@code https://ops.example.com}) whose pages may call the API from a browser */
@@ -50,17 +60,58 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /** The engine's own API: never handed to Mateu's rules, whatever the rest of the path says. */
+    private static final java.util.List<String> ENGINE_PATHS =
+            java.util.List.of("/workflow/api/", "/workflow/internal/", "/forms/api/", "/rules/api/");
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        var path = pathOf(request);
+        if (ENGINE_PATHS.stream().anyMatch(path::startsWith)) return false;
+        return path.startsWith("/mateu/") || path.contains("/mateu/v3/") || path.endsWith("/mateu/mcp");
+    }
+
+    /** The path as the handler mapping sees it: decoded, without {@code ;} parameters, within the application. */
+    static String pathOf(HttpServletRequest request) {
+        var helper = new org.springframework.web.util.UrlPathHelper();
+        helper.setRemoveSemicolonContent(true);
+        helper.setUrlDecode(true);
+        var path = helper.getPathWithinApplication(request);
+        return path == null ? "" : path.replaceAll("/{2,}", "/");
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (refuses(request.getMethod(), request.getHeader("Sec-Fetch-Site"), request.getHeader("Origin"),
-                request.getHeader("Host"), request.getHeader("X-Forwarded-Host"))) {
+        var method = request.getMethod();
+        if ("GET".equalsIgnoreCase(method) && STATE_CHANGING_GETS.stream().anyMatch(pathOf(request)::startsWith)) {
+            method = "POST"; // judged as what it does
+        }
+        if (refuses(method, request.getHeader("Sec-Fetch-Site"), request.getHeader("Origin"),
+                request.getHeader("Host"), forwardedHost(request))) {
             response.setStatus(REFUSED);
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().write(MESSAGE);
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    /** The host the browser used when a proxy rewrote {@code Host}: {@code X-Forwarded-Host}, else {@code Forwarded: host=}. */
+    static String forwardedHost(HttpServletRequest request) {
+        var xfh = request.getHeader("X-Forwarded-Host");
+        if (xfh != null && !xfh.isBlank()) return xfh;
+        var forwarded = request.getHeader("Forwarded");
+        if (forwarded == null) return null;
+        for (var part : forwarded.split(",")[0].split(";")) {
+            var kv = part.trim();
+            if (kv.regionMatches(true, 0, "host=", 0, 5)) {
+                var value = kv.substring(5).trim();
+                return value.startsWith("\"") && value.endsWith("\"") && value.length() > 1
+                        ? value.substring(1, value.length() - 1) : value;
+            }
+        }
+        return null;
     }
 
     /** Whether a request with this method and these headers must be refused. */
