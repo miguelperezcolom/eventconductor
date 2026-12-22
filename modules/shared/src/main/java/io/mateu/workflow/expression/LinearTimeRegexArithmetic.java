@@ -188,11 +188,35 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
      * {@code Infinity}. A seat called {@code 12D} then equalled 12, and equalled seat {@code 12F}. None of
      * those is a number anybody wrote as one: here they are text, exactly as {@code VIP} is.
      */
-    private static final java.util.regex.Pattern DECIMAL_NOTATION =
-            java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+    static boolean isDecimalNotation(String text) {
+        // A single left-to-right pass (no regular expression): the text is a variable's value, as long as the
+        // engine's input limits allow, and a backtracking matcher took quadratic time on a long digit run.
+        int i = 0, n = text.length();
+        if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) i++;
+        int integerDigits = 0;
+        while (i < n && isDigit(text.charAt(i))) { i++; integerDigits++; }
+        int fractionDigits = 0;
+        if (i < n && text.charAt(i) == '.') {
+            i++;
+            while (i < n && isDigit(text.charAt(i))) { i++; fractionDigits++; }
+        }
+        if (integerDigits == 0 && fractionDigits == 0) return false;
+        if (i < n && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
+            i++;
+            if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) i++;
+            int exponentDigits = 0;
+            while (i < n && isDigit(text.charAt(i))) { i++; exponentDigits++; }
+            if (exponentDigits == 0) return false;
+        }
+        return i == n;
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
 
     private static void requireDecimalNotation(Object val) {
-        if (val instanceof String text && !text.isEmpty() && !DECIMAL_NOTATION.matcher(text.trim()).matches()) {
+        if (val instanceof String text && !text.isEmpty() && !isDecimalNotation(text.trim())) {
             throw new CoercionException("Not a number: (" + text + ")");
         }
     }
