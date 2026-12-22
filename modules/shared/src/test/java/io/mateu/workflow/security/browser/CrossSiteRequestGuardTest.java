@@ -85,4 +85,51 @@ class CrossSiteRequestGuardTest {
         guard.doFilter(request, new MockHttpServletResponse(), chain);
         assertThat(chain.getRequest()).isSameAs(request);
     }
+
+    MockHttpServletRequest crossSite(String method, String uri) {
+        var request = new MockHttpServletRequest(method, uri);
+        request.addHeader("Host", "engine:8080");
+        request.addHeader("Sec-Fetch-Site", "cross-site");
+        request.addHeader("Origin", "https://evil.example");
+        return request;
+    }
+
+    int status(MockHttpServletRequest request) throws Exception {
+        var response = new MockHttpServletResponse();
+        guard.doFilter(request, response, new MockFilterChain());
+        return response.getStatus();
+    }
+
+    @Test
+    void mateusOwnEndpointsAreLeftToMateu() throws Exception {
+        // Mateu accepts only JSON there (a cross-site page cannot send it without a preflight) and has its own CORS list
+        assertThat(status(crossSite("POST", "/_workflow/mateu/v3/sync/home"))).isEqualTo(200);
+        assertThat(status(crossSite("POST", "/mateu/mcp"))).isEqualTo(200);
+    }
+
+    @Test
+    void theEnginesPathsCannotBorrowMateusExemption() throws Exception {
+        assertThat(status(crossSite("POST", "/workflow/api/processes/p1/cancel;x=/mateu/v3/"))).isEqualTo(403);
+        assertThat(status(crossSite("POST", "/workflow/api/processes/p1/mateu/v3/x"))).isEqualTo(403);
+        assertThat(status(crossSite("POST", "//workflow/api/processes/p1/cancel"))).isEqualTo(403);
+        assertThat(status(crossSite("POST", "/forms/api/tasks/t1/claim"))).isEqualTo(403);
+    }
+
+    @Test
+    void openingAWorkerStreamIsJudgedLikeAPost() throws Exception {
+        assertThat(status(crossSite("GET", "/workflow/api/workers/stream"))).isEqualTo(403);
+        assertThat(status(crossSite("GET", "/workflow/api/processes"))).isEqualTo(200);
+        var worker = new MockHttpServletRequest("GET", "/workflow/api/workers/stream");
+        assertThat(status(worker)).isEqualTo(200);
+    }
+
+    @Test
+    void theStandardForwardedHeaderNamesTheHostToo() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/workflow/api/processes/p1/cancel");
+        request.addHeader("Host", "orchestrator:8080");
+        request.addHeader("Forwarded", "for=1.2.3.4;proto=https;host=\"ec.example.com\", for=10.0.0.1");
+        request.addHeader("Origin", "https://ec.example.com");
+        assertThat(CrossSiteRequestGuard.forwardedHost(request)).isEqualTo("ec.example.com");
+        assertThat(status(request)).isEqualTo(200);
+    }
 }

@@ -26,6 +26,10 @@ public class SecurityConfig {
     @Value("${eventconductor.security.trusted-origins:}")
     private java.util.List<String> trustedOrigins = java.util.List.of();
 
+    /** Mateu's CORS allow-list: an origin trusted to call the consoles is trusted to call the API too. */
+    @Value("${mateu.cors.allowed-origins:}")
+    private java.util.List<String> mateuAllowedOrigins = java.util.List.of();
+
     @Value("${eventconductor.security.enabled:true}")
     private boolean enabled;
 
@@ -74,7 +78,8 @@ public class SecurityConfig {
             // sends those credentials with whatever another site makes it post, so state-changing requests a browser
             // sends for another site are refused (Sec-Fetch-Site / Origin); machine clients send neither header.
             .csrf(csrf -> csrf.disable())
-            .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(trustedOrigins),
+            .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(
+                java.util.stream.Stream.concat(trustedOrigins.stream(), mateuAllowedOrigins.stream()).toList()),
                 org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
