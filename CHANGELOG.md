@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A message that arrives before its wait is no longer lost — when the wait asks for it.** A `WAIT_FOR_MESSAGE`
+  declares `buffer: PT24H` (an ISO-8601 duration): a message that matches no waiting step is then kept by message
+  name and correlation key (variables encrypted when sensitive) for the longest buffer declared for that name, and
+  the step takes the newest one kept for it — once — when it starts waiting or its correlation key moves. Works for
+  messages from the REST API, Kafka, MCP, `SEND_MESSAGE` and `onEvent` domain events (the receipt is written when
+  the step takes it). `GET /workflow/api/messages/buffered` lists what is kept; expired messages are purged every
+  `workflow.messages.buffer.purge-interval`. Stored in memory, in `buffered_message` with `jpa` (Flyway V69, with
+  MariaDB and Oracle twins) and in `ec_buffered_message` with `mongo`. Without `buffer` nothing changes.
+
 ### Changed
 
 - **Mateu 3.3.0** (from 3.2.0). What it changes in the console:
@@ -20,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A message wait whose correlation key moves re-announces its subscription.** When a variable the
+  `correlationExpression` reads changed while the step waited, the stored key moved but the routing subscription
+  (sharded message routing, the per-shard waiting filter) kept the old one.
 - **MongoDB: a task transition no longer fails with "kept changing" when many arrive at once.** Writes to a task
   were conditional on what each writer read, and of several racing writers the last winner tended to win again, so
   one could lose every round until it gave up (a claim then answered "taken" for a task still open). Writers in one

@@ -110,7 +110,7 @@ Security or `allow-anonymous`. Claude Desktop: `doc/src/content/docs/guides/mcp-
 - **USER_TASK stuck `PENDING`** → expected until completed (inbox, REST complete, `completeUserTask`, console answer).
 - **Runner exit 3** → it needed an answer (`--no-input`, input ended) or waits for an outside event.
 - **Process never completes** → an AND-JOIN waiting on a branch not taken (use XOR after a CHOICE), or a message nobody
-  sends (messages are not buffered).
+  sends (messages are not buffered unless the wait declares `buffer`).
 - **HTTP_CALL `HTTP_FORBIDDEN_HOST`/`_AUTH`** → absolute URL to a private host, or host binding (`eventconductor`
   skill, `reference/security.md`); use a named connection.
 - States: process `COMPLETED`, `COMPENSATED`, `ERROR`, `CANCELLED`; steps `CREATED → PENDING → RUNNING → COMPLETED`,

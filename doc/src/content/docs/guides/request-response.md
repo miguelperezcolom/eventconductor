@@ -121,7 +121,7 @@ There is no race on this side: the process exists before it answers. The trap is
 
 ### One step: the request and its reply
 
-A message that matches no `PENDING` waiting step is **dropped, not buffered** ([step types](/reference/step-types/#wait_for_message)), so the wait must be armed by the time the reply can arrive. Give the request step an `awaitReply` and it is: the step that sends the request is also the one that waits for the answer, and its wait is saved in the **same transaction** that sends the request — the event's outbox row, the HTTP task's dispatch. The request cannot leave before the step is waiting for its reply.
+A message that matches no `PENDING` waiting step is **dropped, not buffered** unless a `WAIT_FOR_MESSAGE` on its name declares a [`buffer`](/reference/step-types/#messages-that-arrive-early), so the wait must be armed by the time the reply can arrive. Give the request step an `awaitReply` and it is: the step that sends the request is also the one that waits for the answer, and its wait is saved in the **same transaction** that sends the request — the event's outbox row, the HTTP task's dispatch. The request cannot leave before the step is waiting for its reply.
 
 ```yaml
 id: booking-quote

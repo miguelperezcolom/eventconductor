@@ -60,6 +60,30 @@ class SpecValidatorTest {
                 new YAMLMapper().readTree(USER_TASK_WORKFLOW.formatted(approveExtra.indent(4).stripTrailing())));
     }
 
+    private List<String> waitWithBuffer(String type, String buffer) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree("""
+                name: Deposit
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                  - id: wait
+                    type: %s
+                    name: Wait for the deposit
+                    messageName: deposit-paid
+                    correlationExpression: businessKey
+                    buffer: "%s"
+                    preconditionStepId: start
+                """.formatted(type, buffer)));
+    }
+
+    @Test
+    void aBufferIsAPositiveIsoDurationOnAWaitForMessageOnly() throws Exception {
+        assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT24H")).isEmpty();
+        assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT0S")).anySatisfy(v -> assertThat(v).contains("positive"));
+        assertThat(waitWithBuffer("SEND_MESSAGE", "PT1H")).anySatisfy(v -> assertThat(v).contains("only a WAIT_FOR_MESSAGE"));
+    }
+
     @Test
     void aUserTasksAssignmentAndEscalationAreValidatedAsTheEngineDoes() throws Exception {
         assertThat(userTask("""

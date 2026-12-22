@@ -445,6 +445,18 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         rearmed.deadlineAt = deadline;
         rearmed.awaitingMessageName = messageName;
         rearmed.awaitingCorrelationKey = correlationKey;
+        if (!Objects.equals(messageName, awaitingMessageName) || !Objects.equals(correlationKey, awaitingCorrelationKey)) {
+            // The subscription moved with the process's data: withdraw the old one and announce the new one, so
+            // routing follows it and a buffered message kept for the new key is handed over.
+            if (awaitingMessageName != null && awaitingCorrelationKey != null) {
+                rearmed.send(new io.mateu.workflow.dtos.events.domain.MessageSubscriptionChanged(
+                        id, awaitingMessageName, awaitingCorrelationKey, false, processId));
+            }
+            if (messageName != null && correlationKey != null) {
+                rearmed.send(new io.mateu.workflow.dtos.events.domain.MessageSubscriptionChanged(
+                        id, messageName, correlationKey, true, processId));
+            }
+        }
         if (followsProcess && deadlineAt != null && !Objects.equals(deadline, deadlineAt)) {
             rearmed.momentMoved(step, deadlineAt, deadline);
         }

@@ -37,7 +37,8 @@ import java.util.Map;
  * tool, so MESSAGE steps correlate exactly the same whatever the channel.
  *
  * Responds 202: delivery is fire-and-forget — a message that matches no waiting step is
- * ignored by design (not buffered; the sender retries), so matching cannot be confirmed here.
+ * ignored (the sender retries), or kept when a step waiting for its name declares a {@code buffer}
+ * (listed by GET /workflow/api/messages/buffered), so matching cannot be confirmed here.
  *
  * Configure in application.yml:
  * <pre>
@@ -115,6 +116,37 @@ public class MessageRestController {
         }
 
         return ResponseEntity.accepted().body("message published");
+    }
+
+    /** One message kept for a WAIT_FOR_MESSAGE with a {@code buffer}; its variables are not shown. */
+    public record BufferedMessageView(String messageName, String correlationKey, java.time.Instant receivedAt,
+                                      java.time.Instant expiresAt) {
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.MessageBuffer messageBuffer;
+
+    /**
+     * The messages kept because they arrived before a step with a {@code buffer} was waiting for them, newest
+     * first. Refused (403) under namespace isolation: a kept message belongs to no process yet, so no namespace
+     * grant can say who may see its correlation key.
+     */
+    @org.springframework.web.bind.annotation.GetMapping("/buffered")
+    public List<BufferedMessageView> buffered(
+            @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String messageName,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "50") int limit) {
+        verifyApiKey(apiKey);
+        if (namespaces != null && namespaces.policy().enabled()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Buffered messages are not listed under namespace isolation");
+        }
+        if (messageBuffer == null) {
+            return List.of();
+        }
+        return messageBuffer.recent(Math.max(1, Math.min(limit, 500)), messageName).stream()
+                .map(m -> new BufferedMessageView(m.messageName(), m.correlationKey(), m.receivedAt(), m.expiresAt()))
+                .toList();
     }
 
     private void refuseIfOversized(SendMessageRequest request, List<Variable> variables) {

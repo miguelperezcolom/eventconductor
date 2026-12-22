@@ -104,7 +104,7 @@ somebody with grants, and publishes to any namespace — as does `workflow.deplo
 A message is addressed by name and correlation key, not to a process, so it cannot be refused outright: the same
 message may be for a wait the sender may reach and for one it may not. With isolation on, the door that takes a
 message in records who sent it, and correlation delivers it only to waits of processes in a namespace that sender
-is granted — the others stay waiting, exactly as if the message had matched nothing (messages are not buffered).
+is granted — the others stay waiting, exactly as if the message had matched nothing (a message no step can take is ignored, or kept for a wait with a `buffer`).
 A webhook that authenticates with the API key alone is a sender with no grant: it completes waits of global
 definitions only, so either give the integration an identity that is granted the namespace (a token your
 `CallerResolver` reads) or leave the definitions it talks to global. With isolation off nobody is judged: a

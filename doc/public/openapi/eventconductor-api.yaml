@@ -529,6 +529,33 @@ paths:
           description: OK
       tags:
       - message-rest-controller
+  /workflow/api/messages/buffered:
+    get:
+      operationId: buffered
+      parameters:
+      - in: query
+        name: messageName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BufferedMessageView"
+          description: OK
+      tags:
+      - message-rest-controller
   /workflow/api/processes:
     get:
       description: "One page of processes, newest first, narrowed by every filter\
@@ -2803,6 +2830,19 @@ components:
           type: string
           description: "CANCEL, RETRY, RESTART, PAUSE, RESUME, SET_VARIABLES, RETRY_FROM_STEP\
             \ or MIGRATE."
+    BufferedMessageView:
+      type: object
+      properties:
+        correlationKey:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        messageName:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
     ChildProcessView:
       type: object
       properties:

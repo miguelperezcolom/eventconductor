@@ -1490,6 +1490,14 @@
           ],
           "description": "WAIT_FOR_MESSAGE / SEND_MESSAGE only: JEXL expression evaluated against process variables that yields the correlation key — the key an incoming message must carry (WAIT_FOR_MESSAGE), or the key stamped on the outgoing message (SEND_MESSAGE). Use 'businessKey' to correlate by business key. Required for both types."
         },
+        "buffer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "WAIT_FOR_MESSAGE only: keep a message that arrives BEFORE this step waits for it, for this long (ISO-8601 duration, e.g. PT24H). A message that matches no waiting step is stored by message name and correlation key when a deployed step waiting for that name declares a buffer; the step takes the newest one kept for its key when it starts waiting (or its key moves). Absent: such a message is ignored, as before."
+        },
         "messageVariables": {
           "type": [
             "array",

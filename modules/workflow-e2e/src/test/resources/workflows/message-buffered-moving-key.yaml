@@ -1,0 +1,16 @@
+id: message-buffered-moving-key
+name: Buffered wait whose correlation key a parallel branch changes
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fork, type: FORK, name: Fork, preconditionStepId: start }
+  - id: wait
+    type: WAIT_FOR_MESSAGE
+    name: Wait for the deposit
+    messageName: deposit-paid-by-order
+    correlationExpression: orderId
+    buffer: PT1H
+    preconditionStepId: fork
+  - { id: renumber, type: ACTION, name: Reassign the order id, topic: work, preconditionStepId: fork }
+  - { id: join, type: JOIN, name: Join, preconditionStepIds: [wait, renumber] }
+  - { id: end, type: END, name: End, preconditionStepId: join }

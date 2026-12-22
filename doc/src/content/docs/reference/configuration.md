@@ -580,6 +580,7 @@ With `workflow.persistence=jpa` the state is in `flow_control_key`, `flow_contro
 | `workflow.events.consumer.properties.<key>` | — | Kafka client properties for this consumer only (e.g. `sasl.jaas.config`). Override `spring.kafka.*` and the binder's `configuration`, never the brokers, group, offset reset, manual commits or deserializers above. See [Kafka client security](#kafka-client-security-sasl-tls). |
 | `workflow.events.receipts.retention` | `P7D` | How long an event's receipts — the protection against a redelivery — are kept. |
 | `workflow.events.receipts.purge-interval` | `PT10M` | How often old receipts are purged. |
+| `workflow.messages.buffer.purge-interval` | `PT1M` | How often the messages kept for a `WAIT_FOR_MESSAGE` with a [`buffer`](/reference/step-types/#messages-that-arrive-early) that nobody took before they expired are forgotten (`0` turns the background purge off). |
 
 The `workflow.events.consumer.*` properties take effect only with the `io.mateu.workflow:inbound-events-kafka` module on the classpath — it holds the Kafka consumer of domain events. `orchestrator-standalone-app` includes it; an application embedding the engine in kafka mode adds it to receive domain events over Kafka.
 

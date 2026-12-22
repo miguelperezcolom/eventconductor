@@ -95,7 +95,8 @@ for autocomplete. The schema forbids unknown keys. Examples: [patterns.md](patte
   "${checkIn}", offset: -P3D, at: "09:00", zone: "${zone}", ifPast: fire|timeout}` (follows variable changes).
 - **WAIT_FOR_MESSAGE** — wait for a message (REST `/workflow/api/messages`, Kafka `upstream`
   `message-received`, MCP `sendMessage`, a `SEND_MESSAGE`, or `onEvent`). Unmatched messages are dropped,
-  not buffered. May begin a flow (no preconditions).
+  unless the wait declares `buffer: PT24H` (ISO duration): then a message that arrives before the step waits
+  is kept for it and taken (newest, once) when the step starts waiting or its key moves. May begin a flow.
 - **SEND_MESSAGE** — emit a message to another process; fire-and-forget; fails loud (ERROR) on bad config.
 - **PUBLISH_EVENT** — domain event, rendered and checked by the engine when the step starts, sent by the
   built-in task `publish-event@1` (worker-events; topic `event-publications`, served by the orchestrator in

@@ -123,7 +123,7 @@ An event matching `onEvent` is turned into the step's message — `messageName`,
 
 The default correlation key is the record key: a `PUBLISH_EVENT` keyed by the booking id (`key: "${bookingId}"`) is waited for with `correlationExpression: bookingId` and no `correlationKey` at all.
 
-Like any message, an event that arrives before the step waits is **not buffered**: it correlates with nothing. It leaves no receipt either, so a redelivery by the producer once the step waits is correlated as usual.
+Like any message, an event that arrives before the step waits is **not buffered** unless the step declares a [`buffer`](/reference/step-types/#messages-that-arrive-early): without one it correlates with nothing. It leaves no receipt either, so a redelivery by the producer once the step waits is correlated as usual. With a `buffer` the event is kept, and its receipt is written when the step takes it.
 
 ## Who a triggered process runs for
 
