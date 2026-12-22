@@ -1,0 +1,105 @@
+{
+  "eyebrow": "EventConductor · security 1",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "How EventConductor is **built securely**",
+  "sub": "requirements · threat model · checks · response",
+  "close.line": "Secure by design, **checked on every change**",
+  "close.next": "Next · Reporting a vulnerability",
+  "close.guide": "Guides · Secure development lifecycle",
+  "thumb.title": "**Built securely**",
+  "thumb.sub": "the lifecycle, honestly",
+  "lifecycle.head": "The lifecycle",
+  "lifecycle.items": [
+    [
+      "Requirements",
+      "every feature",
+      "who may do this · what is **untrusted** · closed by default",
+      "c0"
+    ],
+    [
+      "Design",
+      "STRIDE",
+      "a **threat model**, area by area",
+      "c1"
+    ],
+    [
+      "Review",
+      "checklist",
+      "sensitive changes answer **six questions**",
+      "c1"
+    ],
+    [
+      "Verification",
+      "CI",
+      "checks on **every pull request**",
+      "c2"
+    ],
+    [
+      "Release",
+      "gates",
+      "no green checks, **no release**",
+      "c3"
+    ],
+    [
+      "Response",
+      "private",
+      "reports, fixes, **advisories**",
+      "c3"
+    ]
+  ],
+  "schedule.head": "Around the clock",
+  "schedule.items": [
+    [
+      "Dependency review",
+      "each PR",
+      "a new dependency with a **high** advisory, or a licence off the list, is refused",
+      "c0"
+    ],
+    [
+      "OWASP ZAP",
+      "weekly",
+      "a passive scan of the **running** series app",
+      "c1"
+    ],
+    [
+      "Scorecard",
+      "weekly",
+      "OpenSSF checks of the repository itself",
+      "c1"
+    ],
+    [
+      "Dependabot · secrets",
+      "always",
+      "advisories on what we use · **push protection** for secrets",
+      "c2"
+    ]
+  ],
+  "ssdf.head": "NIST SSDF · done, and next",
+  "ssdf.items": [
+    [
+      "Prepare",
+      "PO",
+      "policy, threat model, checklist ✓ · next: **security notes for coding agents**",
+      "c1"
+    ],
+    [
+      "Protect",
+      "PS",
+      "signed images, provenance, SBOMs, pinned actions ✓",
+      "c1"
+    ],
+    [
+      "Produce",
+      "PW",
+      "CodeQL, adversarial tests, chaos ✓ · next: **more static analysis, fuzzing the definition parser, active DAST**",
+      "c2"
+    ],
+    [
+      "Respond",
+      "RV",
+      "private reports, CVSS, advisories ✓ · next: **a written incident runbook**",
+      "c3"
+    ]
+  ]
+}

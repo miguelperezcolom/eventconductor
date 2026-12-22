@@ -29,7 +29,7 @@ reporting, supported versions, advisories, CI checks, verification) and
 | SCA | `dependabot.yml`; `dependency-review.yml` (high+, licence allow-list) |
 | Secrets | Secret scanning + push protection on; Trivy secret scan in `ci.yml` (required) |
 | IaC / images | Trivy IaC scan in `ci.yml` (required); image scan gate before push in `build-and-publish.yml` |
-| Release integrity | GPG on Maven Central; CycloneDX SBOMs (Maven aggregate + syft per image) attached to the release; cosign keyless image signatures; `actions/attest-build-provenance` for jars and images; `guides/verifying-releases.md` |
+| Release integrity | GPG on Maven Central; a `.sha256` per runner jar (hash only); CycloneDX SBOMs (Maven aggregate + syft per image) attached to the release; cosign keyless image signatures; `actions/attest-build-provenance` for jars and images; `guides/verifying-releases.md` |
 | Workflow hygiene | All actions pinned by SHA; repository default token read-only, Actions cannot approve PRs; `codeql.yml` sets permissions per job; **`publish-intellij-plugin.yml`, `publish-vscode-plugin.yml`, `publish-benchmark-image.yml` have no `permissions:` block** (they inherit the read default) |
 | Repository | `main` protected: 7 required checks, no force push; no required reviews; admins not bound; no CODEOWNERS |
 | Runners | One self-hosted Hetzner runner, same-repository events only; fork PRs need approval (`all_external_contributors`); release and publish jobs on GitHub-hosted runners |
@@ -60,7 +60,7 @@ Numbers in brackets refer to the canonical top 10.
 | E5 | P1 | Semgrep (Java, TypeScript, Python SDK, secrets) and SpotBugs + FindSecBugs to SARIF, report-only, then gate [6] | us | Both in code scanning; gate after 4 weeks |
 | E6 | P1 | Fuzzing with Jazzer: definition loading (`*.ec.yaml`, JSON, `.ec`), the expression sandbox (JEXL under the cost budget), webhook signature verification, form submission parsing [10] | us | Targets in a `fuzz` profile, nightly ≥ 10 min each, corpus in repo, crashes reported privately |
 | E7 | P1 | Active DAST: ZAP API scan with the engine's OpenAPI against the series app (authenticated and anonymous), nightly on a GitHub-hosted runner [10] | us | Results triaged in `.zap/rules.tsv`; new HIGH opens a private issue |
-| E8 | P1 | `SHA256SUMS` attached to the release; the post-release job runs `gh attestation verify` and `cosign verify` on what it published | us | Release fails if verification fails |
+| E8 | P1 | `SHA256SUMS` attached to the release (today only the runner jars have a `.sha256`, holding the hash without a file name, so `sha256sum -c` needs a wrapper); the post-release job runs `gh attestation verify` and `cosign verify` on what it published | us | Release fails if verification fails |
 | E9 | P1 | SBOM for the IntelliJ and VS Code plugins and the Python SDK | us | Attached to their releases |
 | E10 | P1 | Threat model per feature: the STRIDE section ([template](threat-model-template.md)) in design notes that touch a boundary; PR template links it [5] | us | Next security-relevant design note uses it |
 | E11 | P1 | Write roles, the embargo procedure, incident response and variant analysis into the public SDL page [8] | us | Sections present |
