@@ -131,7 +131,11 @@ class OAuth2ServiceTest {
         var other = oauth2.startAuthorization(new OAuth2Service.AuthorizationRequest("c", "google", null, null, null), "ana", null);
         var injected = provider.consent(other.authorizationUrl()).get("code");
         var myState = FakeOAuth2Provider.query(URI.create(mine.authorizationUrl()).getRawQuery()).get("state");
-        assertThat(oauth2.complete(myState, injected, null, null, null).authorized()).isFalse();
+        var refused = oauth2.complete(myState, injected, null, null, null);
+        assertThat(refused.authorized()).isFalse();
+        // The page shows the error code; the token endpoint's own text stays in the audit log.
+        assertThat(refused.message()).isEqualTo("The code could not be exchanged (" + refused.error()
+                + "). The credential's audit log has the details.");
         assertThat(credentials.list()).isEmpty();
     }
 
