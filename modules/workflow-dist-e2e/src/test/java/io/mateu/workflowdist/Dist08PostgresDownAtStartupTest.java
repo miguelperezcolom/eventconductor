@@ -94,7 +94,13 @@ class Dist08PostgresDownAtStartupTest extends AbstractDistTest {
         orchestrator = DistInfra.startOrchestrator(RESILIENT_DB);
         long bootMs = System.currentTimeMillis() - t0;
         System.out.println("[chaos] orchestrator booted in " + bootMs + "ms with PostgreSQL paused");
-        assertThat(bootMs).as("boot must not block on the missing database").isLessThan(60_000);
+        // Not a speed test: with the pool unable to open a connection, every database touch on the startup path
+        // waits RESILIENT_DB's connection-timeout (2 s). There are 27 of them today (schema, loaders, startup
+        // checks): 54 s, then ~1 s of Spring boot on GitHub-hosted runners (55.0 s measured over 13 runs) and
+        // ~3 s on a busy self-hosted one (56.9-57.3 s; 60.1 s once). The old 60 s left 6 s for the boot itself.
+        // 90 s still fails a boot that blocks on the database (unbounded, or a longer timeout per touch), and
+        // leaves room for a few more 2 s touches before this needs looking at again.
+        assertThat(bootMs).as("boot must not block on the missing database").isLessThan(90_000);
 
         // ── Phase 2: the database comes up; the pod must resume the parked process… ──
         DistInfra.resumePostgres();
