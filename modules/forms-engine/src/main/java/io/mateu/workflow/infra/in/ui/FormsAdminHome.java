@@ -20,9 +20,9 @@ import io.mateu.uidl.data.FieldStereotype;
  * <p>The engine authenticates nothing of its own; whatever sits in front of it does.
  */
 @UI("/_forms-admin")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Forms administration")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Title("Forms administration")
 public class FormsAdminHome {
 

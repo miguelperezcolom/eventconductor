@@ -21,9 +21,9 @@ import static io.mateu.core.infra.JsonSerializer.fromJson;
 @UI("")
 @Title("Demo Console")
 @KeycloakSecured(url = "https://auth.mateu.io", realm = "mateu", clientId = "demo")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Home")
-//@Logo("/images/riu.svg")
+//@Logo("/images/brand.svg")
 // Edge-to-edge: the shell hosts full-width listings and graphs, so it must not cap its content at
 // the ~900px CONTAINER width (which also squeezed listings into cards for lack of horizontal room).
 @Style(StyleConstants.FULL_WIDTH)

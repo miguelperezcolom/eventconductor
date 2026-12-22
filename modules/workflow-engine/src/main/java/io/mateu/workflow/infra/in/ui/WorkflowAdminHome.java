@@ -34,9 +34,9 @@ import org.springframework.stereotype.Service;
  * for a count of running processes.
  */
 @UI("/_workflow-admin")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Workflow administration")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Title("")
 @Style(HomeStyles.PAGE)
 // Uncapped for the same reason as WorkflowHome: this is a root @UI, and the definition detail it

@@ -50,7 +50,7 @@ public class R2Client {
 
     public static void uploadToR2() {
         S3Client s3 = R2Client.getClient();
-        String bucketName = "riu-assets";
+        String bucketName = "ficta-assets";
         String key = "v21/es/index_ES.html"; // La ruta/nombre dentro del bucket
         String filePath = "./public/index_ES.html";
 

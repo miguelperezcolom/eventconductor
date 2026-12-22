@@ -192,10 +192,11 @@ class ActionImplementationsTest {
         assertEquals(ActionImplementations.Location("file:///a/B.java", 12), ActionImplementations.parseRef("file:///a/B.java:12"))
     }
 
-    /** The workshop's real code, when it is on this machine (read only). */
+    /** The workshop's real code, when it is on this machine (read only): EC_WORKSHOP_DEMO_DIR points at it. */
     @Test
     fun theWorkshopDemoAndWorker() {
-        val root = File(System.getProperty("user.home"), "IdeaProjects/riu-local-run")
+        val root = System.getenv("EC_WORKSHOP_DEMO_DIR")?.let(::File)
+            ?: File(System.getProperty("user.home"), "IdeaProjects/workshop-local-run")
         assumeTrue(File(root, "demo/hola-embebido").isDirectory)
         val files = listOf(File(root, "demo/hola-embebido"), File(root, "worker")).flatMap { dir ->
             dir.walkTopDown().onEnter { it.name !in setOf("target", "build", ".git") }.filter { it.extension in setOf("java", "kt") }

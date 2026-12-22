@@ -1,4 +1,4 @@
-Tenemos una web (riu.com) que está construida utilizando microfrontends por ruta. Esto es, para cada ruta tenemos una SPA hecha con angular.
+Tenemos una web que está construida utilizando microfrontends por ruta. Esto es, para cada ruta tenemos una SPA hecha con angular.
 
 Para favorecer el SEO, hacemos SSG, de manera que tenemos un servidor node (varios pods) sirviendo los htmls.
 

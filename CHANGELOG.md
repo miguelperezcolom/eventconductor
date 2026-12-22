@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Confirmations keep their wording: every console confirmation names both of its buttons, so Mateu's new "Go back" default does not show.
   - The column chooser of a listing is drawn whole beside the search bar, a date-time field stays in its column, and Back returns to the first page of a listing with its scroll.
   - Nothing changes for the sticky record header or for amounts: no console page has key figures or an `Amount`.
+- **The consoles carry the EventConductor mark.** The workflow, forms and rules consoles show it as logo and favicon,
+  served at `/images/brand.svg`; an app that ships its own `static/images/brand.svg` puts its brand there instead (the
+  series app does, with an invented hotel brand). `/images/riu.svg` is gone.
 
 ### Fixed
 

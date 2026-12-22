@@ -19,7 +19,7 @@ public class CloudFlareVerifierService {
     public void verify(String taskExecutionId, String deploymentId) throws IOException {
         // 2. Verificación en Cloudflare (Polling)
         int maxAttempts = 30; // 2 minutos máximo (12 * 10s)
-        String checkUrl = "https://riu-com-copy.miguelperezcolom.workers.dev";
+        String checkUrl = "https://ficta-site-copy.miguelperezcolom.workers.dev";
 
         for (int i = 0; i < maxAttempts; i++) {
             try {

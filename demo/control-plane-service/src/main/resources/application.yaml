@@ -4,7 +4,7 @@ github:
   # Provide via env var GITHUB_TOKEN. Never commit a token here — the
   # previous literal token was leaked in git history and has been revoked.
   token: ${GITHUB_TOKEN:}
-  repo: ${GITHUB_REPO:miguelperezcolom/riu-com-copy}
+  repo: ${GITHUB_REPO:miguelperezcolom/ficta-site-copy}
 spring:
   application:
     name: control-plane-service
