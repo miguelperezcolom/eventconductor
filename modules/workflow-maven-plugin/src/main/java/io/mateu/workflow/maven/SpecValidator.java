@@ -409,6 +409,8 @@ public class SpecValidator {
             }
             violations.addAll(io.mateu.workflow.analysis.ScheduleRules.violations(
                     text(entry, "id"), cron, text(entry, "zone"), "entry " + i));
+            violations.addAll(io.mateu.workflow.analysis.ScheduleRules.policyViolations(
+                    text(entry, "misfire"), text(entry, "misfireGrace"), text(entry, "overlap"), "entry " + i));
         }
         violations.addAll(io.mateu.workflow.analysis.ScheduleRules.duplicateIdViolations(
                 entries.stream().map(entry -> text(entry, "id")).toList(), null));
@@ -459,6 +461,9 @@ public class SpecValidator {
                             text(schedules.get(i), "id"), scheduleCron, text(schedules.get(i), "zone"),
                             "schedules[" + i + "]"));
                 }
+                violations.addAll(io.mateu.workflow.analysis.ScheduleRules.policyViolations(
+                        text(schedules.get(i), "misfire"), text(schedules.get(i), "misfireGrace"),
+                        text(schedules.get(i), "overlap"), "schedules[" + i + "]"));
             }
             var scheduleIds = new ArrayList<String>();
             schedules.forEach(schedule -> scheduleIds.add(text(schedule, "id")));

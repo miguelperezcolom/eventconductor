@@ -1,0 +1,8 @@
+id: cron-catch-up
+name: Nightly reconciliation (scheduled from the test, which adds its schedule)
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait-done, type: WAIT_FOR_MESSAGE, name: Wait until it is done, messageName: cron-catch-up-done,
+      correlationExpression: businessKey, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: wait-done }

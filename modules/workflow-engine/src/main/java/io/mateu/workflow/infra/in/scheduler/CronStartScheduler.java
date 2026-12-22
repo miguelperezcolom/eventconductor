@@ -23,6 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * The advisory lock (222333444L) ensures only one pod runs the scan at a time; across pods
  * the deterministic business key (definition id + occurrence time) makes duplicate creation
  * requests collapse into a single process through the creation idempotency guard.
+ *
+ * <p>What each schedule fired last is read from {@code cron_state} before the scan and written back after it,
+ * under the lock: a restart, or the lock moving to another pod, goes on from there — missed occurrences
+ * handled by the schedule's {@code misfire}.
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -51,6 +55,13 @@ public class CronStartScheduler implements SchedulerPass {
     boolean background = true;
 
     private final Map<String, ZonedDateTime> lastFireTimes = new ConcurrentHashMap<>();
+    private final Map<String, String> lastBusinessKeys = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.infra.out.persistence.CronStateEntityRepository cronStateRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.ProcessRepository processRepository;
 
     private volatile boolean running = true;
     private Thread cronSchedulerThread;
@@ -95,17 +106,79 @@ public class CronStartScheduler implements SchedulerPass {
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
             if (!dbLockDialect.tryLock(con, LOCK_ID)) return null;
             try {
-                CronStarts.fireDue(workflowDefinitionRepository, cronScheduleRepository, schedulePauseRepository,
-                        request -> {
-                            started.incrementAndGet();
-                            ingressRouter.route(request);
-                        }, lastFireTimes, EngineClock.instant());
+                var stored = load();
+                try {
+                    CronStarts.fireDue(workflowDefinitionRepository, cronScheduleRepository, schedulePauseRepository,
+                            request -> {
+                                started.incrementAndGet();
+                                ingressRouter.route(request);
+                            }, new CronStarts.State(lastFireTimes, lastBusinessKeys),
+                            CronStarts.unfinishedIn(processRepository), EngineClock.instant());
+                } finally {
+                    store(stored);
+                }
             } finally {
                 dbLockDialect.unlock(con, LOCK_ID);
             }
             return null;
         });
         return started.get();
+    }
+
+    /** What {@code cron_state} holds, into the maps the scan works on; the rows read, to write back changes only. */
+    private Map<String, io.mateu.workflow.infra.out.persistence.CronStateEntity> load() {
+        var stored = new java.util.HashMap<String, io.mateu.workflow.infra.out.persistence.CronStateEntity>();
+        if (cronStateRepository == null) {
+            return stored;      // a unit test without the table: the maps live in this node only
+        }
+        lastFireTimes.clear();
+        lastBusinessKeys.clear();
+        for (var row : cronStateRepository.findAll()) {
+            try {
+                lastFireTimes.put(row.getTrackingKey(), ZonedDateTime.parse(row.getLastFire()));
+                if (row.getLastBusinessKey() != null) {
+                    lastBusinessKeys.put(row.getTrackingKey(), row.getLastBusinessKey());
+                }
+                stored.put(row.getTrackingKey(), row);
+            } catch (RuntimeException e) {
+                log.warn("Ignoring unreadable cron state for {}: {}", row.getTrackingKey(), e.getMessage());
+            }
+        }
+        return stored;
+    }
+
+    private void store(Map<String, io.mateu.workflow.infra.out.persistence.CronStateEntity> stored) {
+        if (cronStateRepository == null) {
+            return;
+        }
+        var changed = new java.util.ArrayList<io.mateu.workflow.infra.out.persistence.CronStateEntity>();
+        lastFireTimes.forEach((trackingKey, last) -> {
+            var row = stored.get(trackingKey);
+            var lastFire = last.toString();
+            var businessKey = lastBusinessKeys.get(trackingKey);
+            if (row == null || !lastFire.equals(row.getLastFire())
+                    || !java.util.Objects.equals(businessKey, row.getLastBusinessKey())) {
+                changed.add(new io.mateu.workflow.infra.out.persistence.CronStateEntity(stateKey(trackingKey),
+                        trackingKey, lastFire, businessKey, EngineClock.now()));
+            }
+        });
+        if (!changed.isEmpty()) {
+            cronStateRepository.saveAll(changed);
+        }
+        var gone = stored.keySet().stream().filter(key -> !lastFireTimes.containsKey(key))
+                .map(CronStartScheduler::stateKey).toList();
+        if (!gone.isEmpty()) {
+            cronStateRepository.deleteAllById(gone);
+        }
+    }
+
+    static String stateKey(String trackingKey) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(trackingKey.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @PreDestroy

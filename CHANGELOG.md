@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Scheduled starts survive a restart, and can skip while the last run is going.** What each schedule fired last
+  is now kept in the database in JPA mode too (`cron_state`, migration V70; MongoDB already kept it), so a restart or
+  the cron scan moving to another pod goes on from there. A schedule says what to do with the occurrences nobody
+  started on time: `misfire: fireOnce` (default — the latest, once), `fireAll` (each, at most 100 per scan) or `skip`,
+  an occurrence being missed when a scan sees it later than `misfireGrace` (default `PT1M`). `overlap: skip` leaves an
+  occurrence out while the process the schedule started last has not finished. In definitions' `schedules` and in
+  `cron.yaml` entries.
 - **A message that arrives before its wait is no longer lost — when the wait asks for it.** A `WAIT_FOR_MESSAGE`
   declares `buffer: PT24H` (an ISO-8601 duration): a message that matches no waiting step is then kept by message
   name and correlation key (variables encrypted when sensitive) for the longest buffer declared for that name, and
@@ -20,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Cron: occurrences missed while no node ran are caught up once, not dropped (JPA) or all replayed (MongoDB).**
+  Before, a JPA engine skipped what fell due while it was down and a MongoDB one started every missed occurrence.
+  Both now follow the schedule's `misfire`, `fireOnce` by default: declare `misfire: skip` for the old JPA behaviour,
+  `fireAll` for the old MongoDB one. In a running engine nothing changes: scans run every 10 seconds, well within the
+  one-minute grace.
 - **Mateu 3.3.0** (from 3.2.0). What it changes in the console:
   - **Lists inside a record read like listings.** The tabs of a process (Steps, Messages, Errors, Variables…) and of a workflow (Schedules, Triggers, Versions) line numbers up at the end, are as tall as their rows instead of filling the window, and no longer repeat the page's breadcrumb.
   - Confirmations keep their wording: every console confirmation names both of its buttons, so Mateu's new "Go back" default does not show.

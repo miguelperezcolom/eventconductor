@@ -14,8 +14,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Cron starts in Mongo mode: the memory scheduler's scan, run by one node at a time (a {@link MongoMutex}
- * named {@code cron}) and remembering, in {@code ec_cron_state}, the occurrence each schedule fired last —
- * so an occurrence is started once however many nodes scan, and a restart neither repeats nor skips one.
+ * named {@code cron}) and remembering, in {@code ec_cron_state}, the occurrence each schedule fired last and
+ * the business key of the process it started last — so an occurrence is started once however many nodes scan,
+ * and a restart goes on from there (occurrences missed meanwhile handled by the schedule's {@code misfire}).
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
@@ -51,6 +52,15 @@ public class MongoCronStartScheduler extends InMemoryCronStartScheduler {
 
     private void load() {
         lastFireTimes.clear();
+        lastBusinessKeys.clear();
+        var keys = mongo.findById("lastBusinessKeys", Document.class, STATE);
+        if (keys != null) {
+            keys.forEach((key, value) -> {
+                if (!"_id".equals(key) && value instanceof String businessKey) {
+                    lastBusinessKeys.put(decode(key), businessKey);
+                }
+            });
+        }
         var state = mongo.findById("lastFireTimes", Document.class, STATE);
         if (state != null) {
             state.forEach((key, value) -> {
@@ -65,6 +75,9 @@ public class MongoCronStartScheduler extends InMemoryCronStartScheduler {
         var state = new Document("_id", "lastFireTimes");
         lastFireTimes.forEach((key, time) -> state.put(encode(key), time.toString()));
         mongo.save(state, STATE);
+        var keys = new Document("_id", "lastBusinessKeys");
+        lastBusinessKeys.forEach((key, businessKey) -> keys.put(encode(key), businessKey));
+        mongo.save(keys, STATE);
     }
 
     /** A schedule id as a BSON field name: no dots, no leading dollar. */

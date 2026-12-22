@@ -812,6 +812,32 @@ class SpecValidatorTest {
     }
 
     @Test
+    void scheduleCatchUpAndOverlapAreValidated() throws Exception {
+        var good = new YAMLMapper().readTree("""
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: fireAll, misfireGrace: PT15M, overlap: skip }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CRON, good)).isEmpty();
+
+        var doc = new YAMLMapper().readTree("""
+                name: Bad policies
+                schedules:
+                  - { cron: "0 0 2 * * *", misfireGrace: PT0S }
+                  - { cron: "0 0 2 * * *", misfireGrace: PXYZ }
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, doc))
+                .anySatisfy(v -> assertThat(v).contains("schedules[0]: misfireGrace 'PT0S' is not a positive ISO-8601"))
+                .anySatisfy(v -> assertThat(v).contains("schedules[1]: misfireGrace 'PXYZ'"));
+        var unknown = new YAMLMapper().readTree("""
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: later, overlap: queue }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CRON, unknown)).isNotEmpty();
+    }
+
+    @Test
     void scheduleIdsAreSlugsDeclaredOncePerList() throws Exception {
         var cron = new YAMLMapper().readTree("""
                 - id: nightly

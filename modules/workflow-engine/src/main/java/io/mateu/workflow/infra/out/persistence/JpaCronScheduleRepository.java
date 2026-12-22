@@ -58,7 +58,8 @@ public class JpaCronScheduleRepository implements CronScheduleRepository {
         }
         repository.saveAll(schedules.stream().map(s -> new CronScheduleEntity(
                 id(source, s.index()), source, s.index(), s.workflowId(), s.schedule().cron(),
-                s.schedule().zone(), variablesToJson(s.schedule().variables()), s.schedule().id())).toList());
+                s.schedule().zone(), variablesToJson(s.schedule().variables()), s.schedule().id(),
+                s.schedule().misfire(), s.schedule().misfireGrace(), s.schedule().overlap())).toList());
     }
 
     /** Keyed by the schedule's id, so saving it again (an edit) overwrites the row. */
@@ -68,7 +69,8 @@ public class JpaCronScheduleRepository implements CronScheduleRepository {
         var id = schedule.schedule().id();
         repository.save(new CronScheduleEntity(id(Schedule.API_SOURCE, id), Schedule.API_SOURCE, schedule.index(),
                 schedule.workflowId(), schedule.schedule().cron(), schedule.schedule().zone(),
-                variablesToJson(schedule.schedule().variables()), id));
+                variablesToJson(schedule.schedule().variables()), id, schedule.schedule().misfire(),
+                schedule.schedule().misfireGrace(), schedule.schedule().overlap()));
     }
 
     @Override
@@ -83,7 +85,8 @@ public class JpaCronScheduleRepository implements CronScheduleRepository {
     private static CronFileSchedule map(CronScheduleEntity row) {
         return new CronFileSchedule(row.getSourceKey(), row.getEntryIndex(), row.getWorkflowId(),
                 new CronSchedule(row.getScheduleId(), row.getCronExpression(), row.getZoneId(),
-                        variablesFromJson(row.getVariablesJson())));
+                        variablesFromJson(row.getVariablesJson()), row.getMisfire(), row.getMisfireGrace(),
+                        row.getOverlapPolicy()));
     }
 
     static String id(String source, int index) {

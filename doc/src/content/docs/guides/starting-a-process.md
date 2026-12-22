@@ -68,7 +68,7 @@ Declare a `cronExpression` on the workflow definition and the engine creates a p
 }
 ```
 
-The expression uses Spring cron syntax (six fields, seconds first — `0 0 9 * * MON-FRI` is 09:00 on weekdays). Only `ACTIVE`, non-draft definitions are scheduled. Each occurrence gets a deterministic business key derived from the definition id and the occurrence time, so redeliveries and multiple orchestrator pods never create duplicate instances — whatever the definition's [`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy): an occurrence's key is never handed to a second run. Occurrences that pass while no node is running are skipped, not replayed.
+The expression uses Spring cron syntax (six fields, seconds first — `0 0 9 * * MON-FRI` is 09:00 on weekdays). Only `ACTIVE`, non-draft definitions are scheduled. Each occurrence gets a deterministic business key derived from the definition id and the occurrence time, so redeliveries and multiple orchestrator pods never create duplicate instances — whatever the definition's [`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy): an occurrence's key is never handed to a second run. What each schedule fired last is kept in the database (JPA and MongoDB), so a restart or a move to another pod goes on from there; occurrences nobody started on time are [caught up](#catch-up-and-overlap) once by default.
 
 ### Schedules with parameters
 
@@ -99,6 +99,33 @@ Or put them in a `cron.yaml` next to the definitions — `classpath:/workflows/c
 `cron.yaml` is never imported as a definition. Each import of a source replaces that source's entries (a removed entry stops firing); an entry naming an unknown workflow, or with an invalid cron or zone, is logged and skipped. Business keys stay deterministic and distinct per schedule: `<workflow>-cron-<id>-<time with offset>` for a schedule that declares an `id`, wherever it is declared; otherwise `<workflow>-cron-<local time>` for `cronExpression` (as before; in the hour a zone repeats when its clocks go back, the second pass adds its offset — `…T02:30:00+01:00` — so both starts happen), `<workflow>-cron-s<index>-<time with offset>` for `schedules[index]`, `<workflow>-cron-f<hash>-<time with offset>` for a `cron.yaml` entry. The definition page's **Schedules** tab lists them all with their next start and status, each id a link to the schedule's own page.
 
 An `id` (letters, digits, `.`, `_`, `-`) names a schedule across the engine: one schedule per id. Without one the engine derives it from the workflow and the entry's content (`<workflow>~cron`, `<workflow>~s<hash>`, `<workflow>~f<hash>`), which is stable across imports but changes when the entry is edited.
+
+### Catch-up and overlap
+
+A nightly job must not be lost because the engine was being deployed at 02:00, and a job that runs long must not
+pile up behind itself. Each schedule says what it wants:
+
+```yaml
+schedules:
+  - id: nightly-reconciliation
+    cron: "0 0 2 * * *"
+    zone: Europe/Madrid
+    misfire: fireOnce        # fireOnce (default) | fireAll | skip
+    misfireGrace: PT15M      # how late is still on time; default PT1M
+    overlap: skip            # allow (default) | skip
+```
+
+| Field | |
+|---|---|
+| `misfire` | What to do with occurrences no node started on time — the engine was down, restarting, or the scan was moving to another pod. `fireOnce` starts the **latest** missed one, once (an on-time occurrence in the same scan makes up for them instead); `fireAll` starts each of them, at most 100 per schedule per scan; `skip` starts none and waits for the next occurrence |
+| `misfireGrace` | An occurrence a scan sees later than this was missed; within it, it starts as on time. ISO-8601, positive. Keep it above `workflow.cron-scan-interval-ms` (10 s) |
+| `overlap` | `skip`: an occurrence is skipped (logged; it counts as fired) while the process this schedule started last has not finished — `PENDING`, `RUNNING`, `PAUSED`, or `ERROR` waiting for an operator (retry it or cancel it to let the schedule go on). `allow`: every occurrence starts one |
+
+The state is per schedule — the occurrence fired last and the business key of the process it started — in
+`cron_state` (JPA) or `ec_cron_state` (MongoDB), written by the node holding the cron lock after each scan. In
+memory mode it lives in the node, so a restart starts afresh. A schedule seen for the first time, an edited
+schedule (a new cron, zone or variables) and a resumed one start tracking at that moment: nothing before is
+replayed. The same fields are accepted in a `cron.yaml` entry.
 
 ### Managing schedules from the UI, the REST API and MCP
 

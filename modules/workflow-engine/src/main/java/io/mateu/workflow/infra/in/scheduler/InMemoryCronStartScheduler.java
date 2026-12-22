@@ -47,6 +47,12 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
     /** Per schedule, the occurrence fired last; the Mongo scheduler keeps it in the database between scans. */
     protected final Map<String, ZonedDateTime> lastFireTimes = new ConcurrentHashMap<>();
 
+    /** Per schedule, the business key of the process it started last ({@code overlap: skip}). */
+    protected final Map<String, String> lastBusinessKeys = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    protected io.mateu.workflow.application.out.ProcessRepository processRepository;
+
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         var thread = new Thread(r, "workflow-cron-scheduler");
         thread.setDaemon(true);
@@ -89,7 +95,8 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
                     started.incrementAndGet();
                     ingressRouter.route(request);
                 },
-                lastFireTimes, EngineClock.instant());
+                new CronStarts.State(lastFireTimes, lastBusinessKeys), CronStarts.unfinishedIn(processRepository),
+                EngineClock.instant());
         return started.get();
     }
 
