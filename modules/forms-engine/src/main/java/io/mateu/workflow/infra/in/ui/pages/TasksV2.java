@@ -168,7 +168,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(task);
         var registry = Task.webComponentRegistry(webComponents);
         // A web component that answers is shown read-only here: its answer is given on the task's own page.
-        content.addAll(io.mateu.workflow.infra.in.ui.FormDisplay.layout(form.fields(), field -> io.mateu.workflow.infra.in.ui.FormDisplay
+        content.addAll(io.mateu.workflow.infra.in.ui.FormDisplay.layout(form, field -> io.mateu.workflow.infra.in.ui.FormDisplay
                 .component(field, variables, registry, false).orElseGet(() -> FormField.builder()
                 .id(task.id() + SEPARATOR + field.id())
                 .label(field.label())

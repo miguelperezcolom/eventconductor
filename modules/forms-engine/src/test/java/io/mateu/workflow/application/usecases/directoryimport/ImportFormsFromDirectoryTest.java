@@ -193,4 +193,44 @@ class ImportFormsFromDirectoryTest {
 
         assertThat(saved()).extracting(Form::id).containsExactly("a", "b", "k", "m", "z");
     }
+
+    private static final String DRAWING = """
+            layout:
+              type: HorizontalLayout
+              content:
+                - { type: FormField, id: comment }
+            """;
+
+    @Test
+    void theUiFileWithTheFormsNameArrangesIt(@TempDir Path dir) throws Exception {
+        write(dir, "drawn.form.yaml", "drawn");
+        Files.writeString(dir.resolve("drawn.ui.yaml"), DRAWING);
+        write(dir, "plain.form.yaml", "plain");
+        // a UI of its own: none of this engine's business, a form with fields or not
+        Files.writeString(dir.resolve("customers.ui.yaml"), "type: UI\nname: Customers\nfields: []\n");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(saved()).extracting(Form::id).containsExactly("drawn", "plain");
+        assertThat(saved().get(0).layout()).contains("HorizontalLayout", "comment");
+        assertThat(saved().get(1).layout()).isNull();
+    }
+
+    @Test
+    void aFormFileOnlyDefinesAForm(@TempDir Path dir) throws Exception {
+        write(dir, "looks.form.yaml", "looks");
+        Files.writeString(dir.resolve("looks.form.yaml"), Files.readString(dir.resolve("looks.form.yaml")) + DRAWING);
+        Files.writeString(dir.resolve("page.form.yaml"), DRAWING);
+        write(dir, "wrong.form.yaml", "wrong");
+        Files.writeString(dir.resolve("wrong.ui.yaml"), DRAWING.replace("comment", "gone"));
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).isEmpty();
+        assertThat(result.errors()).hasSize(3)
+                .anySatisfy(e -> assertThat(e).startsWith("File looks.form.yaml").contains("looks.ui.yaml"))
+                .anySatisfy(e -> assertThat(e).startsWith("File page.form.yaml").contains("needs 'name' and 'fields'"))
+                .anySatisfy(e -> assertThat(e).startsWith("File wrong.form.yaml").contains("wrong.ui.yaml", "'gone'"));
+    }
 }

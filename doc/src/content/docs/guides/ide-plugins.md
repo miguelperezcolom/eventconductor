@@ -96,7 +96,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Graph ↔ text** — the graph is backed by the text document, so graphical edits update the file
   and text edits refresh the graph. Use the editor title button **Show YAML/JSON side-by-side**, or
   the commands **EventConductor: Open as Text** / **Open as Graph** (Command Palette).
-- **Schema validation** — `.ec`, `.ecform`, `.ecrule` and `.ectask` are associated with the YAML
+- **Schema validation** — `.ec`, `.form.yaml` (and `.ecform`), `.ecrule` and `.ectask` are associated with the YAML
   language, and their schemas are contributed to the Red Hat **YAML** extension (`yamlValidation`)
   for those extensions and for `*.workflow.yaml` / `*.ec.yaml`, so the text view gives validation
   and completion. Install the **YAML** extension by Red Hat (recommended automatically via the

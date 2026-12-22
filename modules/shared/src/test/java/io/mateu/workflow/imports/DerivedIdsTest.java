@@ -53,6 +53,15 @@ class DerivedIdsTest {
     }
 
     @Test
+    void the_form_suffix_is_one_extension() {
+        var root = Path.of("/repo");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/checkin.form.yaml"))).isEqualTo("checkin");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/desk/checkin.form.yml"))).isEqualTo("desk.checkin");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/form.yaml"))).isEqualTo("form");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/desk/form.yaml"))).isEqualTo("desk.form");
+    }
+
+    @Test
     void a_suffix_that_is_not_an_extension_is_part_of_the_name() {
         // The author put the version in the file name on purpose; it is part of what identifies it.
         assertThat(DerivedIds.forFile(Path.of("/repo"), Path.of("/repo/order.v2.ec")))

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import io.mateu.workflow.application.out.FormRepository;
 import io.mateu.workflow.application.out.FormsMetrics;
+import io.mateu.workflow.analysis.FormDrawing;
 import io.mateu.workflow.domain.Form;
 import io.mateu.workflow.imports.DerivedIds;
 import io.mateu.workflow.infra.config.FormsDirectoryImportProperties;
@@ -120,13 +121,16 @@ public class ImportFormsFromDirectoryUseCase {
     }
 
     /**
-     * The files the scan picks up. {@code .ecform} is the extension both IDE plugins register for a
-     * form — it is what the visual editor saves, and what the schema follows the user into — and it
+     * The files the scan picks up. A form is a {@code *.form.yaml}; {@code .ecform} is the name the IDE
+     * plugins gave it before, still read — it is what the visual editor saves, and what the schema follows the user into — and it
      * was the one the scan did not look at, so a form authored that way was never imported and
      * never said why. Its workflow twin has always accepted {@code .ec} for the same reason.
      */
     private static boolean isDefinitionFile(Path path) {
         String name = path.toString();
+        if (FormDrawing.isDrawing(name)) {
+            return false; // how a form looks, read with the form
+        }
         return name.endsWith(".json") || name.endsWith(".yaml") || name.endsWith(".yml")
                 || name.endsWith(".ecform");
     }
@@ -169,7 +173,14 @@ public class ImportFormsFromDirectoryUseCase {
 
         // Quick pre-check: must have "name" and "fields" to be a form definition.
         if (!node.has("name") || !node.has("fields")) {
+            if (FormDrawing.isForm(file.getFileName().toString())) {
+                throw new IllegalStateException("its name says it is a form, and a form needs 'name' and 'fields'");
+            }
             return;
+        }
+        if (node.has("layout")) {
+            throw new IllegalStateException("a form does not say how it looks: that goes in "
+                    + FormDrawing.namesFor(file.getFileName().toString()).getFirst() + ", next to it");
         }
 
         var form = objectMapper.treeToValue(node, Form.class);
@@ -185,6 +196,8 @@ public class ImportFormsFromDirectoryUseCase {
             form = new Form(derivedId, form.name(), form.description(), form.fields(),
                     form.requiredScopes(), form.requiredRoles());
         }
+        form = new Form(form.id(), form.name(), form.description(), form.fields(),
+                form.requiredScopes(), form.requiredRoles(), drawingOf(file, form));
 
         // Validation (schema + invariants) is handled inside formRepository.save().
         formRepository.save(form);
@@ -193,6 +206,24 @@ public class ImportFormsFromDirectoryUseCase {
         importedIds.add(form.id());
         log.info("Imported form '{}' (id={}) from {}", form.name(), form.id(), repoRoot.relativize(file));
         imported.add(form.name() + " [" + form.id() + "]");
+    }
+
+    /** The arrangement drawn in the {@code .ui.yaml} of the same name next to the form, or null without one. */
+    private String drawingOf(Path file, Form form) throws IOException {
+        for (var name : FormDrawing.namesFor(file.getFileName().toString())) {
+            var drawing = file.resolveSibling(name);
+            if (!java.nio.file.Files.isRegularFile(drawing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                continue;
+            }
+            try {
+                var page = YAML_MAPPER.convertValue(readTree(drawing), java.util.Map.class);
+                return objectMapper.writeValueAsString(FormDrawing.read(page,
+                        form.fields().stream().map(io.mateu.workflow.domain.Field::id).toList()));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException("its drawing " + name + " cannot be used: " + e.getMessage(), e);
+            }
+        }
+        return null;
     }
 
     /**

@@ -81,6 +81,12 @@
         "displayName": "EventConductor Form",
         "selector": [
           {
+            "filenamePattern": "*.form.yaml"
+          },
+          {
+            "filenamePattern": "*.form.yml"
+          },
+          {
             "filenamePattern": "*.ecform"
           }
         ],
@@ -113,7 +119,11 @@
         "url": "./schema/ec.schema.json"
       },
       {
-        "fileMatch": "*.ecform",
+        "fileMatch": [
+          "*.form.yaml",
+          "*.form.yml",
+          "*.ecform"
+        ],
         "url": "./schema/form-schema.json"
       },
       {
@@ -170,6 +180,11 @@
         "command": "eventconductor.form.showTextBeside",
         "title": "EventConductor: Show YAML/JSON side-by-side",
         "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "eventconductor.form.draw",
+        "title": "EventConductor: Draw with Mateu",
+        "icon": "$(layout)"
       },
       {
         "command": "eventconductor.createTaskModule",
@@ -318,6 +333,11 @@
           "command": "eventconductor.newWorker",
           "when": "explorerResourceIsFolder",
           "group": "eventconductor@4"
+        },
+        {
+          "command": "eventconductor.form.draw",
+          "when": "resourceFilename =~ /\\.(form\\.ya?ml|ecform)$/i",
+          "group": "eventconductor@4"
         }
       ],
       "editor/context": [
@@ -345,6 +365,11 @@
           "command": "eventconductor.debugLocally",
           "when": "resourceFilename =~ /\\.(ec|workflow\\.ya?ml|ec\\.ya?ml)$/i && isWorkspaceTrusted",
           "group": "eventconductor@5"
+        },
+        {
+          "command": "eventconductor.form.draw",
+          "when": "resourceFilename =~ /\\.(form\\.ya?ml|ecform)$/i",
+          "group": "eventconductor@4"
         }
       ],
       "editor/title": [
@@ -407,6 +432,11 @@
           "command": "eventconductor.debugLocally",
           "when": "activeCustomEditorId == eventconductor.graphEditor && isWorkspaceTrusted",
           "group": "1_run@2"
+        },
+        {
+          "command": "eventconductor.form.draw",
+          "when": "activeCustomEditorId == eventconductor.formEditor",
+          "group": "navigation@3"
         }
       ]
     },

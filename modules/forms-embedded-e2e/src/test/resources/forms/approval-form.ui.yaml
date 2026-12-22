@@ -1,0 +1,9 @@
+# How approval-form.form.yaml looks: a Mateu page, drawn in Mateu's visual editor.
+layout:
+  type: Card
+  title: { type: Text, text: The decision }
+  content:
+    type: FormField
+    id: decision
+    label: Decision
+    dataType: string

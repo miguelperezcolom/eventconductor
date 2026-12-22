@@ -49,7 +49,8 @@ public class FormDBRepository implements FormRepository {
                 fieldEntityRepository.findByFormIdOrderByFieldOrderAsc(formEntity.getId()).stream()
                         .map(this::field).toList(),
                 readStrings(formEntity.getRequiredScopes()),
-                readStrings(formEntity.getRequiredRoles()));
+                readStrings(formEntity.getRequiredRoles()),
+                formEntity.getLayout());
     }
 
     private Field field(FieldEntity fieldEntity) {
@@ -194,7 +195,8 @@ public class FormDBRepository implements FormRepository {
         }
         formEntityRepository.save(new FormEntity(
                 form.id(), form.name(), form.description(),
-                writeStrings(form.requiredScopes()), writeStrings(form.requiredRoles())
+                writeStrings(form.requiredScopes()), writeStrings(form.requiredRoles()),
+                form.layout()
         ));
         return form.id();
     }

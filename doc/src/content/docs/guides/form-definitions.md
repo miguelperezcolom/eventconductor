@@ -3,7 +3,7 @@ title: Form Definitions
 description: Defining forms for user tasks in the EventConductor forms engine. Supports JSON and YAML.
 ---
 
-The forms engine manages form definitions and form executions. Forms can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.ecform`, which the visual editor and the IDE plugins write), stored in version control, and referenced by `USER_TASK` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importFormsFromGit`, or automatically via a **GitHub webhook**.
+The forms engine manages form definitions and form executions. Forms can be written in **JSON** or **YAML** (`approval.form.yaml` is the name the IDE plugins recognise; `.json`, `.yaml`, `.yml` and the older `.ecform` are read too), stored in version control, and referenced by `USER_TASK` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importFormsFromGit`, or automatically via a **GitHub webhook**.
 
 ## Form definition format
 
@@ -66,7 +66,7 @@ fields:
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique form identifier (referenced by `USER_TASK` steps). Optional: a file that omits it is imported under an id derived from its path relative to the scan root — `checkin/walk.ecform` becomes `checkin.walk` — so re-importing the file updates the form it created rather than adding another. A form referenced by a `USER_TASK` step is better off declaring one, since moving the file would otherwise change what the step points at |
+| `id` | string | Unique form identifier (referenced by `USER_TASK` steps). Optional: a file that omits it is imported under an id derived from its path relative to the scan root — `checkin/walk.form.yaml` becomes `checkin.walk` — so re-importing the file updates the form it created rather than adding another. A form referenced by a `USER_TASK` step is better off declaring one, since moving the file would otherwise change what the step points at |
 | `name` | string | Human-readable form name |
 | `description` | string | Optional description of the form |
 | `fields` | array | The fields, in the order they are shown. At least one |
@@ -407,6 +407,43 @@ Every form is **validated when it is stored**, whichever store holds it (memory,
 A Git import can also be re-run on demand with the MCP tool `importFormsFromGit` ("Import the
 latest form definitions from Git") or by a webhook.
 
+## Drawing a form
+
+A `*.form.yaml` only defines a form: what is asked. Its entries are shown one under another, or side by side
+with [`row`](#side-by-side-row). To arrange them any further, put a `.ui.yaml` with the same name next to it:
+
+```
+forms/
+  booking-approval.form.yaml   # what is asked
+  booking-approval.ui.yaml     # how it looks
+```
+
+```yaml
+layout:
+  type: FormLayout
+  maxColumns: 2
+  content:
+    - type: Card
+      title: { type: Text, text: Decision }
+      content: { type: FormField, id: approved, label: Approve this booking, dataType: bool }
+    - { type: FormField, id: comment, label: Comment, dataType: string }
+```
+
+A `.ui.yaml` is a [Mateu](https://github.com/miguelperezcolom/mateu) UI, of any kind. The engine reads only the one
+named after a form, with that form, and ignores the rest. `layout:` can be left out, with its tree as the whole file, as Mateu's editor writes it. In both IDE plugins, **EventConductor: Draw with Mateu** on
+a form creates it, with every entry of the form in it, and opens it; with Mateu's plugin installed that is its
+visual editor.
+
+- **The form decides.** A `FormField` in the drawing is a reference by `id`. The label, the type, whether it is
+  required or read-only come from the form; what the drawing says of them is for the editor's canvas.
+- **Nothing gets lost.** An entry of the form that the drawing leaves out is shown below it.
+- **It only arranges.** `VerticalLayout`, `HorizontalLayout`, `FormLayout`, `FormRow`, `FormSection`,
+  `FormSubSection`, `Card`, `TabLayout`, `AccordionLayout` and `Details`, with `Text` and `Separator` between them.
+  Anything else — a button, a listing, a custom element — or a field the form does not have is an error, in the import
+  and in the Maven plugin's `validate`. Styles are not applied, and text is shown as written.
+
+Editing a form in the admin UI keeps its drawing. Removing the `.ui.yaml` removes it on the next import.
+
 ## Importing from a directory
 
 ```yaml
@@ -420,7 +457,8 @@ or, in the standalone app, `FORMS_DEFINITIONS_DIRS=/definitions/forms` (comma-se
 
 Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.ecform` files, and every
 file that has both `name` and `fields` is imported — so a directory holding workflow definitions
-next to forms is harmless. A directory that is not there is reported as an error rather than passed
+next to forms is harmless. A `*.form.yaml` (or `.ecform`) says by its name that it is a form: without
+those two it is an error. A directory that is not there is reported as an error rather than passed
 over in silence.
 
 Forms removed from the directory are **deleted** on the next import, tracked separately per

@@ -64,10 +64,11 @@ public final class DerivedIds {
      * <p>{@code .workflow.yaml} / {@code .workflow.yml} are one suffix, not {@code .yaml} after a
      * name ending in {@code .workflow}: {@code order.workflow.yaml} derives {@code order}. They come
      * first so they are tried before the bare {@code .yaml} would leave {@code order.workflow}
-     * behind. ({@code order.ec.yaml} needs no entry: {@code .yaml} then {@code .ec} strip in turn.)
+     * behind. {@code .form.yaml} / {@code .form.yml} are the same for a form.
+     * ({@code order.ec.yaml} needs no entry: {@code .yaml} then {@code .ec} strip in turn.)
      */
     private static final List<String> DEFINITION_EXTENSIONS =
-            List.of(".workflow.yaml", ".workflow.yml",
+            List.of(".workflow.yaml", ".workflow.yml", ".form.yaml", ".form.yml",
                     ".ec", ".ecform", ".ecrule", ".json", ".yaml", ".yml");
 
     /**
