@@ -154,10 +154,15 @@ public class ProcessOperationsService {
     /** Apply the frozen test's requirements as well as any published requirements under its id. */
     public void authorizeRead(Process process, AuthorizationContext caller) {
         authorize(process.getWorkflowDefinitionId(), caller, "read process '" + process.getId() + "'");
-        if (!flowAuthorizationEnabled || !process.isTestRun()) return;
+        if (!process.isTestRun()) return;
+        var namespaces = access().namespaces();
+        if (!flowAuthorizationEnabled && !namespaces.policy().enabled()) return;
         var reader = testRunSnapshots == null ? null : testRunSnapshots.getIfAvailable();
         if (reader == null) throw new IllegalStateException("Test run snapshot reader is unavailable.");
         var snapshot = reader.read(process.getWorkflowDefinitionJson());
+        // A run's private id is in no store, so its namespace is the one its document declared — the frozen one.
+        namespaces.refuseIfHidden(snapshot, caller, "read test run '" + process.getId() + "'");
+        if (!flowAuthorizationEnabled) return;
         var decision = FlowAuthorizationService.authorize(caller, snapshot.requiredScopes(), snapshot.requiredRoles());
         if (!decision.allowed()) throw FlowAuthorizationDeniedException.of("read test run", caller == null ? null : caller.subject(),
                 decision.missingScopes(), decision.missingRoles());
@@ -200,6 +205,10 @@ public class ProcessOperationsService {
         }
     }
 
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    NamespaceAccess namespaceAccess;
+
     /** Flow control of API starts; a provider so hand-built instances (tests) work without it. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
@@ -222,17 +231,21 @@ public class ProcessOperationsService {
         }
         InputLimits.checkIdentifier(definitionId, "definitionId");
         InputLimits.checkIdentifier(businessKey, "businessKey");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(businessKey);
         InputLimits.checkNamedValues(variables, Variable::name, Variable::value, "this process");
+        InputLimits.checkNames(variables, Variable::name, "A variable of this process");
         var key = businessKey == null || businessKey.isBlank() ? null : businessKey;
 
         var definition = workflowDefinitionRepository.findById(definitionId)
                 .orElseThrow(() -> new UnknownWorkflowDefinitionException(definitionId));
+        access().namespaces().refuseIfHidden(definitionId, caller, "start workflow '" + definitionId + "'");
         if (key != null) {
             var existing = processRepository.findByBusinessKey(key);
             // The existing run answers (200) unless the definition's businessKeyPolicy lets a new run take the
             // key over — which the creation below then does (cancelling a running holder for terminateRunning).
             if (existing.isPresent() && (!definitionId.equals(existing.get().getWorkflowDefinitionId())
-                    || definition.keyPolicy().decide(existing.get().getStatus())
+                    || definition.keyPolicy().decide(existing.get().getStatus(),
+                            io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(existing.get(), stepExecutionRepository.findByProcess(existing.get())))
                     == io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.Decision.KEEP)) {
                 return replay(existing.get(), definitionId, caller);
             }
@@ -245,11 +258,23 @@ public class ProcessOperationsService {
         var processId = UUID.randomUUID().toString();
         var policy = definition.startPolicy();
         var flow = flowControl == null ? null : flowControl.getIfAvailable();
-        if (policy != null && flow != null) {
-            return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext);
+        try {
+            if (policy != null && flow != null) {
+                return startUnderPolicy(flow, definition, processId, key, variables, caller, traceContext);
+            }
+            createProcessUseCase.handle(new CreateProcessCommand(processId, definitionId, key,
+                    variables == null ? List.of() : variables, null, caller, traceContext));
+        } catch (org.springframework.dao.DataIntegrityViolationException raced) {
+            // Two requests with one key both found it free, and the store's unique key let one of them
+            // commit. This is the other: its creation rolled back whole, and it is answered like the
+            // retry it amounts to, with the process that took the key. Any other integrity violation
+            // leaves no such process behind, and stays the failure it was.
+            var winner = key == null ? java.util.Optional.<Process>empty() : processRepository.findByBusinessKey(key);
+            if (winner.isEmpty()) {
+                throw raced;
+            }
+            return replay(winner.get(), definitionId, caller);
         }
-        createProcessUseCase.handle(new CreateProcessCommand(processId, definitionId, key,
-                variables == null ? List.of() : variables, null, caller, traceContext));
         var created = processRepository.findById(processId);
         if (created.isPresent()) {
             return new StartOutcome(created.get(), true);
@@ -315,7 +340,9 @@ public class ProcessOperationsService {
 
     private StartOutcome replay(Process existing, String definitionId, AuthorizationContext caller) {
         if (!definitionId.equals(existing.getWorkflowDefinitionId())) {
-            throw new BusinessKeyTakenException(existing.getBusinessKey(), existing.getWorkflowDefinitionId());
+            // Which workflow holds it is told to who may see that workflow.
+            throw new BusinessKeyTakenException(existing.getBusinessKey(),
+                    access().permits(existing.getWorkflowDefinitionId(), caller) ? existing.getWorkflowDefinitionId() : null);
         }
         if (existing.isTestRun()) authorizeRead(existing, caller);
         else authorize(existing.getWorkflowDefinitionId(), caller, "start workflow '" + definitionId + "'");
@@ -343,6 +370,23 @@ public class ProcessOperationsService {
     /** One page of the listing, as the admin console lists it — see {@link ProcessListingService}. */
     public ProcessSummaryPage list(ProcessListingFilter filter, int page, int size) {
         return listing.search(filter, page, size);
+    }
+
+    /**
+     * One page of the listing as this caller may see it: only the namespaces it is granted (with isolation on), and
+     * only {@code namespace} when one is asked for ({@code "-"}: the processes with none).
+     */
+    public ProcessSummaryPage list(ProcessListingFilter filter, int page, int size, AuthorizationContext caller, String namespace) {
+        return listing.search(narrowed(filter, caller, namespace), page, size);
+    }
+
+    /** The filter narrowed to the definitions the caller sees, and to {@code namespace} when one is asked for. */
+    public ProcessListingFilter narrowed(ProcessListingFilter filter, AuthorizationContext caller, String namespace) {
+        var ids = access().namespaces().narrow(filter.workflowDefinitionIds(), caller, namespace);
+        if (ids == filter.workflowDefinitionIds()) return filter;
+        return new ProcessListingFilter(filter.searchText(), filter.onlyErrors(), filter.workflowDefinitionId(),
+                filter.status(), filter.createdFrom(), filter.createdTo(), filter.businessKey(), ids,
+                filter.searchAttributes(), filter.topLevelOnly(), filter.startedBy());
     }
 
     /** The ids of the definitions carrying {@code tag}, for a listing filter. */
@@ -380,6 +424,26 @@ public class ProcessOperationsService {
                 .toList();
     }
 
+    /** Optional (setter-injected, so hand-built services keep compiling): where tasks' resources are kept. */
+    private io.mateu.workflow.application.out.ResourceRepository resourceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceRepository(io.mateu.workflow.application.out.ResourceRepository resourceRepository) {
+        this.resourceRepository = resourceRepository;
+    }
+
+    /** The resources (named links) the process's tasks attached, oldest first (2.50). */
+    public List<io.mateu.workflow.domain.aggregates.Resource> resources(String processId, AuthorizationContext caller) {
+        get(processId, caller);
+        if (resourceRepository == null) {
+            return List.of();
+        }
+        return resourceRepository.findByProcessId(processId).stream()
+                .sorted(Comparator.comparing(io.mateu.workflow.domain.aggregates.Resource::getTimestamp,
+                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())))
+                .toList();
+    }
+
     // ── Commands ─────────────────────────────────────────────────────────────────────────────────
 
     public void cancel(String processId, AuthorizationContext caller) {
@@ -392,22 +456,32 @@ public class ProcessOperationsService {
     }
 
     public void resume(String processId, AuthorizationContext caller) {
-        request(processId, "resume", ResumeProcessUseCase::acceptsFrom, ResumeProcessRequested::new, caller);
+        request(processId, "resume", ResumeProcessUseCase::acceptsFrom, ResumeProcessRequested::new, caller,
+                (process, steps) -> io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                        .agentUnderReview(steps));
     }
 
+    /**
+     * @throws ProcessStateConflictException the process is not ERROR or CANCELLED, or it is one a retry does
+     *                                       not revive — see {@code ProcessOperationRules#whyNotRevive}
+     */
     public void retry(String processId, AuthorizationContext caller) {
-        request(processId, "retry", RetryProcessUseCase::acceptsFrom, RetryProcessRequested::new, caller);
+        request(processId, "retry", RetryProcessUseCase::acceptsFrom, RetryProcessRequested::new, caller,
+                this::whyNotRevive);
     }
 
+    /** @throws ProcessStateConflictException as {@link #retry} */
     public void restart(String processId, AuthorizationContext caller) {
-        request(processId, "restart", RestartProcessUseCase::acceptsFrom, RestartProcessRequested::new, caller);
+        request(processId, "restart", RestartProcessUseCase::acceptsFrom, RestartProcessRequested::new, caller,
+                this::whyNotRevive);
     }
 
     /**
      * Runs one failed (ERROR or TIMEOUT) step execution of the process again.
      *
      * @throws ProcessNotFoundException      no such process, or the step is not one of its steps
-     * @throws ProcessStateConflictException the step did not fail, or the process is finished
+     * @throws ProcessStateConflictException the step did not fail, the process is finished or rolling back,
+     *                                       or the flow already went on from the failure
      */
     public void retryStep(String processId, String stepExecutionId, AuthorizationContext caller) {
         var process = ref(processId);
@@ -417,6 +491,29 @@ public class ProcessOperationsService {
                         + "' has no step execution '" + stepExecutionId + "'."));
         authorize(process.workflowDefinitionId(), caller, "retry a step of process '" + processId + "'");
         authorizeExistingTest(process, caller);
+        refuseStepRetryNotApplied(process, step);
+        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId));
+    }
+
+    /**
+     * Refuses the retry of a step execution the use case would ignore, with the reason — for a door that
+     * dispatches the retry itself (an incident's group retry) and must say so per process. Says nothing of a
+     * process this node does not hold: the node that owns it decides.
+     *
+     * @throws ProcessStateConflictException as {@link #retryStep}
+     */
+    public void refuseStepRetryNotApplied(String processId, String stepExecutionId) {
+        var local = processRepository.findById(processId).orElse(null);
+        var step = local == null ? null : stepExecutionRepository.findById(stepExecutionId)
+                .filter(found -> processId.equals(found.getProcessId())).orElse(null);
+        if (step != null) {
+            refuseStepRetryNotApplied(new ProcessRef(processId, local.getWorkflowDefinitionId(), local.getStatus(), local), step);
+        }
+    }
+
+    private void refuseStepRetryNotApplied(ProcessRef process, StepExecution step) {
+        var processId = process.id();
+        var stepExecutionId = step.getId();
         if (!RetryStepExecutionUseCase.retriesStepFrom(step.getStatus())) {
             throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
                     process.status(), "the step is " + step.getStatus() + "; only ERROR or TIMEOUT steps are retried");
@@ -425,7 +522,31 @@ public class ProcessOperationsService {
             throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
                     process.status(), "a finished process is not revived");
         }
-        commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId));
+        var local = process.local();
+        if (local != null) {
+            // An iteration is retried through its forEach container, as the use case does.
+            var target = step.isIteration()
+                    ? stepExecutionRepository.findById(step.getParentExecutionId()).orElse(step) : step;
+            var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                    .whyNotRetryStep(local, target, stepExecutionRepository.findByProcess(local));
+            if (why == null && !RetryStepExecutionUseCase.retriesStepFrom(target.getStatus())) {
+                why = "its forEach step is " + target.getStatus() + ": an iteration is run again by retrying a forEach that"
+                        + " failed";
+            }
+            if (why == null) {
+                why = io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, local);
+            }
+            if (why != null) {
+                throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
+                        process.status(), why);
+            }
+        }
+    }
+
+    private String whyNotRevive(Process process, List<StepExecution> steps) {
+        var why = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.whyNotRevive(process, steps);
+        return why != null ? why
+                : io.mateu.workflow.application.usecases.process.parentnotify.ChildProcesses.whyNotRevive(processRepository, process);
     }
 
     // ── Manual operations (instance modification) ────────────────────────────────────────────────
@@ -452,8 +573,11 @@ public class ProcessOperationsService {
             if (variable.name() == null || variable.name().isBlank()) {
                 throw new IllegalArgumentException("A variable to set needs a name.");
             }
+            refuseReserved(variable.name());
         });
+        InputLimits.checkNames(toRemove, name -> name, "A variable to remove");
         toRemove.forEach(name -> InputLimits.checkIdentifier(name, "a variable to remove"));
+        toRemove.forEach(ProcessOperationsService::refuseReserved);
         var process = ref(processId);
         authorizeOperation(process.workflowDefinitionId(), caller, "change the variables of process '" + processId + "'");
         authorizeExistingTest(process, caller);
@@ -468,6 +592,17 @@ public class ProcessOperationsService {
     }
 
     /**
+     * Refuses a variable name reserved for the engine ({@code __task}, {@code __escalations}, a group's
+     * clock …): an operator names the variables they change, so one that would be ignored is said so.
+     */
+    public static void refuseReserved(String name) {
+        if (io.mateu.workflow.dtos.ReservedVariables.isReserved(name)) {
+            throw new IllegalArgumentException("Variable '" + name + "' cannot be changed: names starting with '"
+                    + io.mateu.workflow.dtos.ReservedVariables.PREFIX + "' are reserved for the engine.");
+        }
+    }
+
+    /**
      * Completes one step execution of a live process by hand, as if its worker had answered COMPLETED
      * with {@code outputVariables}. Carried out by {@code CompleteStepManuallyUseCase}.
      *
@@ -479,6 +614,8 @@ public class ProcessOperationsService {
         requireReason(reason);
         var outputs = outputVariables == null ? List.<Variable>of() : outputVariables;
         InputLimits.checkNamedValues(outputs, Variable::name, Variable::value, "a manual step completion");
+        InputLimits.checkNames(outputs, Variable::name, "An output variable of a manual step completion");
+        outputs.forEach(variable -> refuseReserved(variable.name()));
         InputLimits.checkIdentifier(stepExecutionId, "stepExecutionId");
         var process = ref(processId);
         authorizeOperation(process.workflowDefinitionId(), caller, "complete a step of process '" + processId + "'");
@@ -625,9 +762,12 @@ public class ProcessOperationsService {
                                             java.util.Map<String, String> variableMapping) {
         io.mateu.workflow.application.services.UpstreamInputGuard.checkMapping(stepMapping, "a migration's step mapping");
         if (variableMapping != null) {
-            variableMapping.keySet().forEach(name -> {
+            variableMapping.forEach((name, value) -> {
                 if (name == null || name.isBlank()) {
                     throw new IllegalArgumentException("A variable to set needs a name.");
+                }
+                if (value == null) {
+                    throw new IllegalArgumentException("Variable '" + name + "' to set needs a value.");
                 }
             });
             InputLimits.checkNamedValues(List.copyOf(variableMapping.entrySet()), java.util.Map.Entry::getKey,
@@ -678,11 +818,28 @@ public class ProcessOperationsService {
 
     private void request(String processId, String operation, Predicate<ProcessStatus> accepts,
                          Function<String, DomainEvent> command, AuthorizationContext caller) {
+        request(processId, operation, accepts, command, caller, (process, steps) -> null);
+    }
+
+    /**
+     * @param whyNot what the use case refuses beyond the status, read off the process and its steps: the reason,
+     *               or null. Asked when this node holds the process; for one another shard owns, the use case
+     *               refuses on its own (and says so in its log).
+     */
+    private void request(String processId, String operation, Predicate<ProcessStatus> accepts,
+                         Function<String, DomainEvent> command, AuthorizationContext caller,
+                         java.util.function.BiFunction<Process, List<StepExecution>, String> whyNot) {
         var process = ref(processId);
         authorize(process.workflowDefinitionId(), caller, operation + " process '" + processId + "'");
         authorizeExistingTest(process, caller);
         if (!accepts.test(process.status())) {
             throw new ProcessStateConflictException(processId, operation, process.status(), null);
+        }
+        if (process.local() != null) {
+            var why = whyNot.apply(process.local(), stepExecutionRepository.findByProcess(process.local()));
+            if (why != null) {
+                throw new ProcessStateConflictException(processId, operation, process.status(), why);
+            }
         }
         // Requested, not performed here: the process belongs to the node that owns it (its Kafka
         // partition, its shard), which is where the use case runs — under the process lock.
@@ -714,32 +871,23 @@ public class ProcessOperationsService {
     }
 
     /**
-     * The definition's flow-authorization gate, applied to an existing process of it. Off unless
-     * {@code workflow.security.flow-authorization.enabled}; a definition that is gone requires nothing.
+     * The gate of every read of and command on a process of {@code definitionId}: its namespace and the
+     * definition's flow authorization — {@link ProcessAccess}, the rule every door of the engine shares.
      */
     private void authorize(String definitionId, AuthorizationContext caller, String what) {
-        if (!flowAuthorizationEnabled || definitionId == null) {
-            return;
+        access().authorize(definitionId, caller, what);
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProcessAccess access;
+
+    public ProcessAccess access() {
+        if (access == null) {
+            access = ProcessAccess.of(namespaceAccess == null ? NamespaceAccess.disabled() : namespaceAccess,
+                    workflowDefinitionRepository, flowAuthorizationEnabled);
         }
-        var definition = workflowDefinitionRepository.findById(definitionId).orElse(null);
-        // A child of a PROCESS step's inline body runs `<workflow>.<step>`, which no repository holds:
-        // it is judged by the workflow it is written in, whose requirements it inherits.
-        var owner = definitionId;
-        while (definition == null && owner.contains(io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.SEPARATOR)) {
-            owner = owner.substring(0, owner.lastIndexOf(io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.SEPARATOR));
-            definition = workflowDefinitionRepository.findById(owner).orElse(null);
-        }
-        if (definition == null) {
-            return;
-        }
-        var decision = FlowAuthorizationService.authorize(caller, definition.requiredScopes(), definition.requiredRoles());
-        if (!decision.allowed()) {
-            log.warn("Refused to {} (workflow '{}'): caller '{}' is missing scopes {} and roles {}", what,
-                    definitionId, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-            throw FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-        }
+        return access;
     }
 
     // ── Refusals ─────────────────────────────────────────────────────────────────────────────────
@@ -769,8 +917,8 @@ public class ProcessOperationsService {
     /** The business key already names a process of another definition. */
     public static class BusinessKeyTakenException extends RuntimeException {
         public BusinessKeyTakenException(String businessKey, String definitionId) {
-            super("Business key '" + businessKey + "' is already taken by a process of workflow '"
-                    + definitionId + "'.");
+            super("Business key '" + businessKey + "' is already taken by a process of "
+                    + (definitionId == null ? "another workflow." : "workflow '" + definitionId + "'."));
         }
     }
 

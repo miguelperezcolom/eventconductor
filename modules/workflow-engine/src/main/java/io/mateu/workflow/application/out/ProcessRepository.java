@@ -79,6 +79,15 @@ public interface ProcessRepository extends CrudStore<Process> {
     }
 
     /** Every run that has had this business key, oldest first (2.33: a key may name a chain of runs). */
+    /**
+     * Who a process runs for: {@code Optional.of} its initiator, {@code Optional.empty()} for a process that has
+     * none, and null for a process this store does not hold. A store with a table answers it without loading the
+     * process (its definition JSON alone is several KB); this default loads it.
+     */
+    default java.util.Optional<io.mateu.workflow.security.Initiator> findInitiator(String processId) {
+        return findById(processId).map(process -> java.util.Optional.ofNullable(process.getInitiator())).orElse(null);
+    }
+
     default List<Process> findAllByBusinessKey(String businessKey) {
         if (businessKey == null) {
             return List.of();
@@ -100,6 +109,15 @@ public interface ProcessRepository extends CrudStore<Process> {
             findById(id).filter(Process::hasReplied).ifPresent(process -> replied.add(id));
         }
         return replied;
+    }
+
+    /** The workflow definition ids of the test runs' processes, newest process first, at most {@code limit}. */
+    default List<String> findTestRunDefinitionIds(int limit) {
+        return findAll().stream().filter(Process::isTestRun)
+                .sorted(java.util.Comparator.comparing(Process::getCreated,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .limit(Math.max(0, limit))
+                .map(Process::getWorkflowDefinitionId).toList();
     }
 
     default long countByStatus(ProcessStatus status) {
@@ -254,7 +272,31 @@ public interface ProcessRepository extends CrudStore<Process> {
                 .filter(listingPredicate(filter))
                 // nullsFirst before the reverse, so a process with no creation date sorts last
                 .sorted(Comparator.comparing(Process::getCreated,
-                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())).reversed())
+                        Comparator.nullsFirst(Comparator.<java.time.LocalDateTime>naturalOrder())).reversed()
+                        // The id settles a tie, as it does in the JPA store: without it two processes created
+                        // in the same instant could swap between two reads, and a page repeat or skip one.
+                        .thenComparing(Process::getId, Comparator.nullsFirst(Comparator.naturalOrder())))
+                .toList();
+        var served = ServedPage.of(page, size, matching.size());
+        var content = matching.stream()
+                .skip(served.offset())
+                .limit(served.size())
+                .map(ProcessSummary::from)
+                .toList();
+        return new ProcessSummaryPage(content, matching.size(), served.number(), served.size());
+    }
+
+    /**
+     * One page of the process listing in the order asked for; null keeps the default, newest first.
+     * This default is the in-memory one; the JPA store orders in the query.
+     */
+    default ProcessSummaryPage searchSummaries(ProcessListingFilter filter, int page, int size, ProcessListingSort sort) {
+        if (sort == null) {
+            return searchSummaries(filter, page, size);
+        }
+        var matching = findAll().stream()
+                .filter(listingPredicate(filter))
+                .sorted(sort.comparator())
                 .toList();
         var served = ServedPage.of(page, size, matching.size());
         var content = matching.stream()
@@ -294,6 +336,8 @@ public interface ProcessRepository extends CrudStore<Process> {
         var attributes = filter.normalisedSearchAttributes();
         return process -> (!filter.onlyErrors() || ProcessStatus.ERROR.equals(process.getStatus()))
                 && (!filter.topLevelOnly() || process.getParentStepExecutionId() == null)
+                && (filter.normalisedStartedBy() == null
+                        || filter.normalisedStartedBy().equals(process.getInitiatingActor()))
                 && (filter.status() == null || filter.status().isEmpty() || filter.status().contains(process.getStatus()))
                 && (filter.workflowDefinitionId() == null
                         || filter.workflowDefinitionId().equals(process.getWorkflowDefinitionId()))

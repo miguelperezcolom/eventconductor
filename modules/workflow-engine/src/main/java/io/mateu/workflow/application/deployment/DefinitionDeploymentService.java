@@ -88,6 +88,17 @@ public class DefinitionDeploymentService {
      * @throws Conflict                 a directory or git source manages this id (409)
      */
     public synchronized Deployed deploy(String id, String document, String deployer) {
+        return deploy(id, document, deployer, io.mateu.workflow.security.AuthorizationContext.SYSTEM);
+    }
+
+    /**
+     * {@link #deploy(String, String, String)} for a caller judged by namespace (isolation on): they must be
+     * granted the namespace the document declares and the one the definition it replaces is in. A deployment
+     * API key is not somebody with grants — the door passes {@link io.mateu.workflow.security.AuthorizationContext#SYSTEM} for it.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller is not granted the namespace (403)
+     */
+    public synchronized Deployed deploy(String id, String document, String deployer, io.mateu.workflow.security.AuthorizationContext caller) {
         checkId(id);
         if (document == null || document.isBlank()) throw new IllegalArgumentException("The request body is empty: send the definition's YAML or JSON.");
         JsonNode node = parse(document);
@@ -98,6 +109,12 @@ public class DefinitionDeploymentService {
             throw new IllegalArgumentException("The document declares id '" + declared + "' but was deployed as '" + id
                     + "'. Deploy it as '" + declared + "', or change the id in the document.");
 
+        var declaring = io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.ownerOf(id, definitions::findById);
+        if (declaring.isPresent())
+            throw new Conflict("'" + id + "' is the id the inline body of a PROCESS step of workflow '"
+                    + declaring.get().id() + "' runs under: deploy this definition under another id.");
+        refuseOutsideNamespaces(id, node.path("namespace").isTextual() ? node.path("namespace").asText() : null, caller,
+                "deploy workflow definition '" + id + "'");
         var owners = new LinkedHashSet<>(registry.sourcesHolding(NAMESPACE, id));
         owners.remove(SOURCE);
         if (!owners.isEmpty())
@@ -135,7 +152,13 @@ public class DefinitionDeploymentService {
      * @throws Conflict it exists but was not deployed through this API (409)
      */
     public synchronized Archived archive(String id, String deployer) {
+        return archive(id, deployer, io.mateu.workflow.security.AuthorizationContext.SYSTEM);
+    }
+
+    /** {@link #archive(String, String)} for a caller judged by namespace: the definition's must be one they are granted. */
+    public synchronized Archived archive(String id, String deployer, io.mateu.workflow.security.AuthorizationContext caller) {
         checkId(id);
+        refuseOutsideNamespaces(id, null, caller, "archive workflow definition '" + id + "'");
         var held = new LinkedHashSet<>(registry.idsFor(NAMESPACE, SOURCE));
         var existing = definitions.findById(id).orElseThrow(() -> new NotFound("No workflow definition '" + id + "'."));
         if (!held.contains(id)) {
@@ -151,6 +174,25 @@ public class DefinitionDeploymentService {
         log.info("AUDIT deployment: '{}' archived workflow definition '{}' (id={}, version {})", deployer,
                 archived.name(), id, archived.version());
         return new Archived(id, archived.name(), archived.version(), archived.status().name());
+    }
+
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.NamespaceAccess namespaces;
+
+    /**
+     * With isolation on: the namespace definition {@code id} is in now, and the one it is about to declare, must
+     * both be the caller's — or deploying would be a way to take over, or plant, a workflow of another namespace.
+     */
+    private void refuseOutsideNamespaces(String id, String declared, io.mateu.workflow.security.AuthorizationContext caller, String what) {
+        if (namespaces == null || !namespaces.policy().enabled()) return;
+        var existing = definitions.findById(id).map(WorkflowDefinition::namespace).orElse(null);
+        for (var namespace : java.util.Arrays.asList(existing, declared)) {
+            if (namespaces.policy().canSee(caller, namespace)) continue;
+            throw io.mateu.workflow.security.FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
+                    java.util.List.of(), java.util.List.of(io.mateu.workflow.security.NamespacePolicy.GRANT_PREFIX
+                            + io.mateu.workflow.security.NamespacePolicy.normalise(namespace)));
+        }
     }
 
     static void checkId(String id) {

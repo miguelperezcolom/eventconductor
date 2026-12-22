@@ -56,7 +56,7 @@ class ReplyDslRoundTripTest {
         assertThat(def.withSteps(def.steps()).syncInvocation()).isEqualTo(sync);
         assertThat(def.withMaxSteps(9).syncInvocation()).isEqualTo(sync);
         assertThat(def.withLayout(null).syncInvocation()).isEqualTo(sync);
-        assertThat(def.withProcessLock(new ProcessLock(null, "k")).syncInvocation()).isEqualTo(sync);
+        assertThat(def.withProcessLock(new ProcessLock(null, "k", null)).syncInvocation()).isEqualTo(sync);
         assertThat(def.withVersion(4).syncInvocation()).isEqualTo(sync);
         assertThat(def.withRuntimeStatus(WorkflowStatus.DISABLED).syncInvocation()).isEqualTo(sync);
         assertThat(def.withDeclaredStatus(WorkflowStatus.ACTIVE).syncInvocation()).isEqualTo(sync);

@@ -82,7 +82,25 @@ public class JpaEventReceiptRepository implements EventReceiptRepository {
                 row.getFlowKey(), row.getReceivedAt().toInstant(ZoneOffset.UTC));
     }
 
-    private static String cut(String text, int max) {
-        return text == null || text.length() <= max ? text : text.substring(0, max);
+    /** What a VARCHAR2 of Oracle takes whatever its length in characters: more is refused, not cut. */
+    private static final int MAX_BYTES = 4000;
+
+    /** {@code text} within {@code max} characters and {@link #MAX_BYTES} bytes of UTF-8, no character halved. */
+    static String cut(String text, int max) {
+        if (text == null) {
+            return null;
+        }
+        int bytes = 0;
+        int end = 0;
+        while (end < text.length()) {
+            int character = text.codePointAt(end);
+            int length = Character.charCount(character);
+            bytes += character < 0x80 ? 1 : character < 0x800 ? 2 : character < 0x10000 ? 3 : 4;
+            if (end + length > max || bytes > MAX_BYTES) {
+                break;
+            }
+            end += length;
+        }
+        return text.substring(0, end);
     }
 }

@@ -42,6 +42,10 @@ and a step with `"type": "ACTION", "topic": "payments"`.
   structured one). Also `task.id`, `task.process_id`, `task.step_id`, `task.task_id`, `task.attempt`,
   `task.delivery` (above 1: a redelivery).
 - Return a `dict` of output variables (any JSON value; non-strings are stored as their JSON text), or `None`.
+  Anything else — a bare string, a value `json` cannot write such as a `datetime` or a `Decimal` straight
+  from a database row — fails the task with `INVALID_OUTPUT`, finally (`retryable=False`): convert it
+  first (`.isoformat()`, `str(...)`). So does an output the engine refuses for its size
+  (`WORKER_REPLY_REJECTED`). The handler is not run again for a result that cannot be sent.
 - Raise `TaskError(code, message, retryable=True)` for a declared failure. `retryable=False` fails
   the step at once instead of spending its `retries`.
 - Any other exception fails the task **retryably**, with the exception as the reason.
@@ -79,3 +83,16 @@ The suite runs against an in-process fake of the engine's worker API. `tests/tes
 runs against a real engine when `EC_ENGINE_URL` (and `EC_API_KEY`, `EC_TOPIC`) are set.
 
 Not published to PyPI yet: install from this directory (`pip install ./sdks/python/eventconductor-worker`).
+
+## Calling another service as the process's user
+
+```python
+@worker.task("fetch-orders")
+def fetch_orders(task):
+    token = task.token_for("orders-api", "orders:read")   # RFC 8693, through the engine
+    ...
+```
+
+The engine checks the task's `assertion` and exchanges its initiator for a token (`workflow.security.token-exchange.*`
+on the engine). `NoInitiatorError` (final) when the process runs for no user. Tokens are kept in memory until shortly
+before they expire.

@@ -1,0 +1,18 @@
+# While the group undoes its hold, another branch reaches the END.
+id: step-group-end-elsewhere
+name: An END during a group's recovery
+version: 1
+groups:
+  - { id: reserve, name: Reserve, onError: offer-alternatives }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold-room, type: ACTION, name: Hold the room, topic: work, retries: 0, preconditionStepId: start,
+      group: reserve, compensable: true, compensationStepId: release-room }
+  - { id: hold-table, type: ACTION, name: Hold a table, topic: work, retries: 0, preconditionStepId: hold-room,
+      group: reserve, compensable: true, compensationStepId: release-table }
+  - { id: charge-deposit, type: ACTION, name: Charge, topic: work, retries: 0, preconditionStepId: hold-table, group: reserve }
+  - { id: other, type: ACTION, name: Another branch, topic: work, retries: 0, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: other }
+  - { id: offer-alternatives, type: ACTION, name: Offer alternatives, topic: work, retries: 0 }
+  - { id: release-room, type: ACTION, name: Release the room, topic: work, retries: 0 }
+  - { id: release-table, type: ACTION, name: Release the table, topic: work, retries: 0 }

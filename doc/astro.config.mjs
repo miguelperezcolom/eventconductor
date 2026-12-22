@@ -61,6 +61,14 @@ export default defineConfig({
 						{ label: 'Architecture', slug: 'guides/architecture' },
 						{ label: 'Performance', slug: 'guides/performance' },
 						{ label: 'Reliability', slug: 'guides/reliability' },
+						{
+							label: 'Quality and Testing',
+							items: [
+								{ label: 'How EventConductor Is Tested', slug: 'guides/quality/how-eventconductor-is-tested' },
+								{ label: 'Running the Chaos Campaign', slug: 'guides/quality/running-the-chaos-campaign' },
+								{ label: 'Campaign Report: 2.53', slug: 'guides/quality/campaign-2-53' },
+							],
+						},
 						{ label: 'Demo Applications', slug: 'guides/demos' },
 						{ label: 'UI Manual', slug: 'guides/ui-manual' },
 					],
@@ -104,6 +112,7 @@ export default defineConfig({
 						{ label: 'Asynchronous Request/Response', slug: 'guides/request-response' },
 						{ label: 'HTTP Calls', slug: 'guides/http-calls' },
 						{ label: 'Trying a Step', slug: 'guides/trying-a-step' },
+						{ label: 'Running a Workflow Locally', slug: 'guides/running-a-workflow-locally' },
 						{ label: 'Deploying Definitions over HTTP', slug: 'guides/deploying-definitions' },
 						{ label: 'LLM Calls', slug: 'guides/llm-calls' },
 						{ label: 'Agents in Workflows', slug: 'guides/workflow-agents' },
@@ -120,6 +129,7 @@ export default defineConfig({
 						{ label: 'Implementing Workers', slug: 'guides/workers' },
 						{ label: 'Workers over HTTP (any language)', slug: 'guides/http-workers' },
 						{ label: 'Generating Workers', slug: 'guides/generating-workers' },
+						{ label: 'A New Worker Service', slug: 'guides/new-worker-service' },
 						{ label: 'Testing Workflows', slug: 'guides/testing-workflows' },
 						{ label: 'The Test Worker', slug: 'guides/test-worker' },
 						{ label: 'Loops and Multi-Instance', slug: 'guides/loops-and-multi-instance' },
@@ -132,11 +142,20 @@ export default defineConfig({
 						{ label: 'Migrating running processes', slug: 'guides/migrating-running-processes' },
 						{ label: 'Process Analytics', slug: 'guides/analytics' },
 						{ label: 'Searching and Bulk Operations', slug: 'guides/searching-and-bulk-operations' },
-						{ label: 'Secure by Default', slug: 'guides/security-defaults' },
-						{ label: 'Sensitive Data and Encryption', slug: 'guides/sensitive-data-and-encryption' },
+						{ label: 'Namespaces', slug: 'guides/namespaces' },
 						{ label: 'Process Index (CQRS Read Model)', slug: 'guides/process-index' },
 						{ label: 'Sharding', slug: 'guides/sharding' },
 						{ label: 'Event Storming', slug: 'guides/event-storming' },
+					],
+				},
+				{
+					label: 'Security',
+					items: [
+						{ label: 'Overview', slug: 'guides/security' },
+						{ label: 'Secure by Default', slug: 'guides/security-defaults' },
+						{ label: 'Sensitive Data and Encryption', slug: 'guides/sensitive-data-and-encryption' },
+						{ label: 'Secure Development Lifecycle', slug: 'guides/secure-development-lifecycle' },
+						{ label: 'Verifying a Release', slug: 'guides/verifying-releases' },
 					],
 				},
 				{
@@ -195,6 +214,7 @@ export default defineConfig({
 				{
 					label: 'For AI assistants',
 					items: [
+						{ label: 'Claude Code plugin', slug: 'guides/claude-code-plugin' },
 						{ label: 'llms.txt', link: '/llms.txt', attrs: { target: '_blank' } },
 						{ label: 'AI reference (compact)', link: '/eventconductor-ai-compact.md', attrs: { target: '_blank' } },
 						{ label: 'AI reference (full)', link: '/eventconductor-ai-full.md', attrs: { target: '_blank' } },

@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -43,7 +44,10 @@ class WorkerApiControllerMvcTest {
     static final ObjectMapper JSON = new ObjectMapper();
 
     InMemoryHttpTaskQueue queue = new InMemoryHttpTaskQueue();
+    /** The worker's replies, as the engine gets them. */
     List<DomainEvent> published = new ArrayList<>();
+    /** What activations reported (2.49): RUNNING for the holder, a redelivery's log line before it. */
+    List<DomainEvent> reports = java.util.Collections.synchronizedList(new ArrayList<>());
     boolean engineDown;
     HttpTaskSignal signal = new HttpTaskSignal();
     HttpTaskInbox inbox = new HttpTaskInbox(queue, signal, HttpWorkerMetrics.none(), Clock.systemUTC());
@@ -51,8 +55,13 @@ class WorkerApiControllerMvcTest {
         if (engineDown) {
             throw new IllegalStateException("down");
         }
-        published.add(event);
+        (isActivationReport(event) ? reports : published).add(event);
     }, HttpWorkerMetrics.none(), Clock.systemUTC());
+
+    static boolean isActivationReport(DomainEvent event) {
+        return event instanceof TaskStatusChanged changed && changed.status() == TaskStatus.RUNNING
+                || event instanceof TaskLogEmitted line && line.message().startsWith("Task redelivered to worker");
+    }
     HttpWorkersProperties properties = new HttpWorkersProperties();
     MessageApiProperties apiProperties = new MessageApiProperties();
     HttpTaskWaiters waiters;
@@ -81,7 +90,34 @@ class WorkerApiControllerMvcTest {
                 List.of(new Variable("amount", "42")), attempt), "payments");
     }
 
+    /** A reply that names no lease is sent with the task's current one, as its holder does. */
     private MvcResult call(String path, String key, String body) throws Exception {
+        if (path.startsWith("/tasks/") && body.startsWith("{\"attempt\"") && !body.contains("leaseToken")) {
+            var token = queue.find(path.split("/")[2]).map(io.mateu.workflow.application.httpworkers.HttpTask::leaseToken).orElse("none");
+            body = "{\"leaseToken\": \"" + token + "\", " + body.substring(1);
+        }
+        return send(path, key, body);
+    }
+
+    @Test
+    void aReplyHasToPresentTheLeaseItsTaskWasHandedOverWith() throws Exception {
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+
+        for (var endpoint : new String[]{"complete", "fail", "inject", "log", "resources", "variables"}) {
+            var rest = "\"attempt\": 1, \"steps\": [], \"message\": \"m\", \"name\": \"n\", \"url\": \"https://e.com\","
+                    + " \"variables\": {\"a\": 1}}";
+            var without = send("/tasks/se-1/" + endpoint, WORKER_KEY, "{" + rest);
+            assertThat(without.getResponse().getStatus()).as(endpoint).isEqualTo(400);
+            assertThat(without.getResponse().getContentAsString()).contains("leaseToken is required");
+            var foreign = send("/tasks/se-1/" + endpoint, WORKER_KEY, "{\"leaseToken\": \"guessed\", " + rest);
+            assertThat(foreign.getResponse().getStatus()).as(endpoint).isEqualTo(409);
+            assertThat(json(foreign).path("reason").asText()).isEqualTo("LEASE_LOST");
+        }
+        assertThat(published).isEmpty();
+    }
+
+    private MvcResult send(String path, String key, String body) throws Exception {
         var request = post("/workflow/api/workers" + path).contentType("application/json").content(body);
         if (key != null) {
             request = request.header("X-Api-Key", key);
@@ -124,6 +160,92 @@ class WorkerApiControllerMvcTest {
         assertThat(task.path("leaseToken").asText()).isNotBlank();
         var deadline = Instant.parse(task.path("deadline").asText());
         assertThat(deadline).isBetween(Instant.now().plusSeconds(20), Instant.now().plusSeconds(31));
+        assertThat(task.has("initiator")).as("no initiator known: none sent").isFalse();
+    }
+
+    @Test
+    void aLeasedTaskIsHandedOverWithWhoItsProcessRunsFor() throws Exception {
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of("agent"), List.of(),
+                java.util.Map.of("tenant", "acme"));
+        service.initiators(processId -> "p-se-9".equals(processId) ? ana : null);
+        dispatch("se-9", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        assertThat(task.path("initiator").path("type").asText()).isEqualTo("user");
+        assertThat(task.path("initiator").path("subject").asText()).isEqualTo("ana");
+        assertThat(task.path("initiator").path("roles").get(0).asText()).isEqualTo("agent");
+        assertThat(task.path("initiator").path("claims").path("tenant").asText()).isEqualTo("acme");
+    }
+
+    @Test
+    void aLeasedTaskIsSignedAtTheLeaseAndTheWorkerCanVerifyWhatItReceived() throws Exception {
+        var keys = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var assertions = new io.mateu.workflow.infra.security.TaskAssertions(true, keys, "eventconductor", Duration.ofMinutes(5));
+        service.assertions(task -> task.signedAs(assertions.sign(task.toRequested(), task.topic())));
+        dispatch("se-10", 1);
+
+        var task = activate(WORKER_KEY, "py-1", 1_000).path("tasks").get(0);
+
+        var variables = new java.util.ArrayList<io.mateu.workflow.dtos.Variable>();
+        task.path("variables").properties().forEach(f -> variables.add(new io.mateu.workflow.dtos.Variable(f.getKey(), f.getValue().asText())));
+        var received = new io.mateu.workflow.dtos.events.integration.TaskExecutionRequested(task.path("id").asText(),
+                task.path("processId").asText(), task.path("workflowDefinitionId").asText(null), task.path("stepId").asText(null),
+                task.path("taskId").asText(null), variables, task.hasNonNull("attempt") ? task.get("attempt").asInt() : null)
+                .withAssertion(task.path("assertion").asText());
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, keys::publicJwks, "eventconductor",
+                List.of(task.path("topic").asText()), null, null);
+        assertThat(verifier.verify(received).valid()).isTrue();
+    }
+
+    @Test
+    void aStoppingWorkerEndsItsLongPollSoTheNextTaskGoesToALiveOne() throws Exception {
+        // w1's long-poll is held by the engine; the worker then stops without reading it.
+        var held = mvc.perform(post("/workflow/api/workers/activate").contentType("application/json")
+                .header("X-Api-Key", WORKER_KEY).content("{\"workerId\": \"w1\", \"topics\": [\"payments\"],"
+                        + " \"leaseMs\": 30000, \"waitMs\": 20000}")).andReturn();
+        assertThat(held.getRequest().isAsyncStarted()).isTrue();
+        await().atMost(Duration.ofSeconds(2)).until(() -> waiters.waitingCount() == 1);
+
+        var deactivated = call("/deactivate", WORKER_KEY, "{\"workerId\": \"w1\"}");
+        assertThat(deactivated.getResponse().getStatus()).isEqualTo(200);
+        assertThat(json(deactivated).path("ended").asInt()).isEqualTo(1);
+        var answer = (WorkerApiController.Activation) held.getAsyncResult(2_000);
+        assertThat(answer.tasks()).isEmpty();
+        assertThat(waiters.waitingCount()).isZero();
+
+        // A task queued now is not leased to w1's dead request: the next worker gets it at once.
+        dispatch("se-after-stop", 1);
+        var tasks = activate(WORKER_KEY, "w2", 1_000).path("tasks");
+        assertThat(tasks).hasSize(1);
+        assertThat(tasks.get(0).path("id").asText()).isEqualTo("se-after-stop");
+        assertThat(tasks.get(0).path("delivery").asInt()).isEqualTo(1);
+
+        assertThat(json(call("/deactivate", WORKER_KEY, "{\"workerId\": \"nobody\"}")).path("ended").asInt()).isZero();
+        assertThat(call("/deactivate", WORKER_KEY, "{}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/deactivate", null, "{\"workerId\": \"w1\"}").getResponse().getStatus()).isEqualTo(401);
+    }
+
+    @Test
+    void aTaskGivenBackGoesToTheNextWorkerAtOnceAndOnlyWithItsLeaseToken() throws Exception {
+        dispatch("se-back", 1);
+        var task = activate(WORKER_KEY, "w1", 1_000).path("tasks").get(0);
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY, "{\"leaseToken\": \"not-the-token\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(activate(WORKER_KEY, "w2", 0).path("tasks")).as("still w1's").isEmpty();
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY,
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\"}").getResponse().getStatus()).isEqualTo(204);
+        var again = activate(WORKER_KEY, "w2", 1_000).path("tasks");
+        assertThat(again).hasSize(1);
+        assertThat(again.get(0).path("id").asText()).isEqualTo("se-back");
+        assertThat(again.get(0).path("delivery").asInt()).isEqualTo(2);
+
+        assertThat(call("/tasks/se-back/release", WORKER_KEY, "{}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/gone/release", WORKER_KEY, "{\"leaseToken\": \"x\"}").getResponse().getStatus())
+                .isEqualTo(204);
     }
 
     @Test
@@ -267,7 +389,8 @@ class WorkerApiControllerMvcTest {
                 .getResponse().getStatus()).isEqualTo(401);
         assertThat(call("/activate", " ", "{\"workerId\": \"w\", \"topics\": [\"payments\"]}")
                 .getResponse().getStatus()).isEqualTo(401);
-        for (var path : List.of("/tasks/x/complete", "/tasks/x/fail", "/tasks/x/heartbeat", "/tasks/x/inject")) {
+        for (var path : List.of("/tasks/x/complete", "/tasks/x/fail", "/tasks/x/heartbeat", "/tasks/x/inject",
+                "/tasks/x/log", "/tasks/x/resources", "/tasks/x/variables")) {
             assertThat(call(path, "wrong", "{}").getResponse().getStatus()).as(path).isEqualTo(401);
         }
     }
@@ -281,5 +404,167 @@ class WorkerApiControllerMvcTest {
 
         apiProperties.setAllowAnonymous(true);
         assertThat(activate(null, "w", 0).path("tasks")).isEmpty();
+    }
+
+    // --- 2.49: what an activation tells the engine ---
+
+    private JsonNode activateWithLease(String workerId, long leaseMs) throws Exception {
+        var result = call("/activate", WORKER_KEY, "{\"workerId\": \"" + workerId + "\", \"topics\": [\"payments\"],"
+                + " \"maxTasks\": 1, \"leaseMs\": " + leaseMs + ", \"waitMs\": 2000}");
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        return json(result).path("tasks").get(0);
+    }
+
+    @Test
+    void activateReportsRunningLeaseExpiryRedeliversToANewHolderAndOnlyTheFirstReplyCounts() throws Exception {
+        dispatch("se-1", 1);
+
+        // Activate: the engine hears RUNNING on py-1, for this dispatch.
+        var first = activateWithLease("py-1", 1_000);
+        assertThat(first.path("delivery").asInt()).isEqualTo(1);
+        assertThat(reports).singleElement().isInstanceOfSatisfying(TaskStatusChanged.class, running -> {
+            assertThat(running.status()).isEqualTo(TaskStatus.RUNNING);
+            assertThat(running.workerId()).isEqualTo("py-1");
+            assertThat(running.attempt()).isEqualTo(1);
+            assertThat(running.processId()).isEqualTo("p-se-1");
+        });
+
+        // The lease (the 1 s minimum) runs out without a heartbeat: the task goes back to the queue,
+        // and nothing is reported until somebody takes it.
+        Thread.sleep(1_100);
+        assertThat(reports).hasSize(1);
+        var second = activateWithLease("py-2", 30_000);
+        assertThat(second.path("id").asText()).isEqualTo("se-1");
+        assertThat(second.path("delivery").asInt()).isEqualTo(2);
+        assertThat(reports).hasSize(3);
+        assertThat(((TaskLogEmitted) reports.get(1)).message()).startsWith("Task redelivered to worker py-2 (delivery 2)");
+        assertThat(((TaskStatusChanged) reports.get(2)).workerId()).isEqualTo("py-2");
+
+        // The first worker lost its lease: its heartbeat says so.
+        var lost = call("/tasks/se-1/heartbeat", WORKER_KEY,
+                "{\"leaseToken\": \"" + first.path("leaseToken").asText() + "\"}");
+        assertThat(lost.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(lost).path("reason").asText()).isEqualTo("LEASE_LOST");
+
+        // The new holder completes: the engine gets COMPLETED, after the RUNNING reports.
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1, \"variables\": {\"by\": \"py-2\"}}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(published).singleElement().isInstanceOfSatisfying(TaskStatusChanged.class,
+                reply -> assertThat(reply.status()).isEqualTo(TaskStatus.COMPLETED));
+
+        // The first worker's late reply finds the task answered, as before.
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1, \"variables\": {\"by\": \"py-1\"}}")
+                .getResponse().getStatus()).isEqualTo(404);
+        assertThat(published).hasSize(1);
+        assertThat(reports).as("replies report nothing more").hasSize(3);
+    }
+
+    @Test
+    void afterARedeliveryAReplyForAReplacedDispatchIsStill409() throws Exception {
+        dispatch("se-1", 1);
+        activateWithLease("py-1", 1_000);
+        Thread.sleep(1_100);
+        activateWithLease("py-2", 30_000);
+        dispatch("se-1", 2); // the step timed out and was dispatched again
+
+        var stale = call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1}");
+        assertThat(stale.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(stale).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
+        assertThat(published).isEmpty();
+
+        var third = activateWithLease("py-3", 30_000);
+        assertThat(third.path("attempt").asInt()).isEqualTo(2);
+        assertThat(((TaskStatusChanged) reports.getLast()).attempt()).isEqualTo(2);
+        assertThat(((TaskStatusChanged) reports.getLast()).workerId()).isEqualTo("py-3");
+    }
+
+    // -- reports while the task runs (2.50) ---------------------------------------------------------------
+
+    @Test
+    void logResourcesAndVariablesAnswer204AndReachTheEngine() throws Exception {
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+        reports.clear();
+
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"level\": \"warning\", \"message\": \"slow\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"message\": \"plain\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"Receipt\", \"url\": \"https://pay.example.com/r/1\"}")
+                .getResponse().getStatus()).isEqualTo(204);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY,
+                "{\"attempt\": 1, \"variables\": {\"progress\": 50, \"stage\": \"two\"}}")
+                .getResponse().getStatus()).isEqualTo(204);
+
+        var warning = (TaskLogEmitted) published.get(0);
+        assertThat(warning.messageType()).isEqualTo(io.mateu.workflow.dtos.MessageType.Warning);
+        assertThat(warning.message()).isEqualTo("slow");
+        assertThat(((TaskLogEmitted) published.get(1)).messageType()).isEqualTo(io.mateu.workflow.dtos.MessageType.Info);
+        var resource = (io.mateu.workflow.dtos.events.integration.TaskResourceCreated) published.get(2);
+        assertThat(resource.resourceName()).isEqualTo("Receipt");
+        assertThat(resource.resourceUrl()).isEqualTo("https://pay.example.com/r/1");
+        var update = (TaskStatusChanged) reports.getLast();
+        assertThat(update.status()).isEqualTo(TaskStatus.RUNNING);
+        assertThat(update.variables()).containsExactly(new Variable("progress", "50"), new Variable("stage", "two"));
+        // still the worker's to complete
+        assertThat(call("/tasks/se-1/complete", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus()).isEqualTo(204);
+    }
+
+    @Test
+    void malformedOrStaleReportsAreRefusedWithTheCompletionsStatuses() throws Exception {
+        assertThat(call("/tasks/nope/log", WORKER_KEY, "{\"attempt\": 1, \"message\": \"x\"}")
+                .getResponse().getStatus()).isEqualTo(404);
+        dispatch("se-1", 1);
+        activate(WORKER_KEY, "py-1", 0);
+
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1, \"level\": \"debug\", \"message\": \"x\"}")
+                .getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/se-1/log", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus()).isEqualTo(400);
+        assertThat(call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"x\", \"url\": \"javascript:alert(1)\"}").getResponse().getStatus())
+                .isEqualTo(400);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY, "{\"attempt\": 1}").getResponse().getStatus())
+                .isEqualTo(400);
+        assertThat(call("/tasks/se-1/variables", WORKER_KEY, "{\"variables\": {\"a\": 1}}").getResponse().getStatus())
+                .isEqualTo(400);
+
+        dispatch("se-1", 2);
+        var stale = call("/tasks/se-1/resources", WORKER_KEY,
+                "{\"attempt\": 1, \"name\": \"x\", \"url\": \"https://e.com\"}");
+        assertThat(stale.getResponse().getStatus()).isEqualTo(409);
+        assertThat(json(stale).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
+        assertThat(published).isEmpty();
+    }
+
+    /**
+     * With namespace isolation on, a caller granted one namespace was served as a worker like anybody the
+     * engine API accepts: it was handed the tasks of every namespace's processes, and could answer them.
+     */
+    @Test
+    void aCallerLimitedToSomeNamespacesIsNotServedAsAWorkerUnderIsolation() throws Exception {
+        var caller = new java.util.concurrent.atomic.AtomicReference<io.mateu.workflow.security.AuthorizationContext>();
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("callers", (io.mateu.workflow.security.CallerResolver) caller::get);
+        beans.addBean("namespaces", new io.mateu.workflow.application.services.NamespaceAccess(true,
+                beans.getBeanProvider(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class)));
+        var controller = new WorkerApiController(service, waiters, properties, apiProperties);
+        controller.callerResolver = beans.getBeanProvider(io.mateu.workflow.security.CallerResolver.class);
+        controller.namespaceAccess = beans.getBeanProvider(io.mateu.workflow.application.services.NamespaceAccess.class);
+        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        dispatch("t-billing", 0);
+        var activation = "{\"workerId\":\"eve\",\"topics\":[\"payments\"],\"waitMs\":0}";
+
+        caller.set(new io.mateu.workflow.security.AuthorizationContext("eve", List.of(), List.of("namespace:sales")));
+        assertThat(call("/activate", ENGINE_KEY, activation).getResponse().getStatus()).isEqualTo(403);
+        assertThat(call("/tasks/t-billing/complete", ENGINE_KEY, "{\"attempt\":0,\"variables\":{}}").getResponse().getStatus())
+                .isEqualTo(403);
+        assertThat(published).isEmpty();
+
+        // A worker credential is a worker whoever else the request is; so is a caller granted every namespace.
+        assertThat(call("/activate", WORKER_KEY, activation).getResponse().getStatus()).isEqualTo(200);
+        caller.set(new io.mateu.workflow.security.AuthorizationContext("ops", List.of(), List.of("namespace:*")));
+        assertThat(call("/tasks/t-billing/complete", ENGINE_KEY, "{\"attempt\":0,\"variables\":{}}").getResponse().getStatus())
+                .isLessThan(300);
     }
 }

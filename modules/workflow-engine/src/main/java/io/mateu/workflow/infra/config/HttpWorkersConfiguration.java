@@ -52,8 +52,24 @@ public class HttpWorkersConfiguration {
     }
 
     @Bean
-    HttpTaskService httpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics) {
-        return new HttpTaskService(queue, upstream, metrics, Clock.systemUTC());
+    HttpTaskService httpTaskService(HttpTaskQueue queue, UpstreamEventPublisher upstream, HttpWorkerMetrics metrics,
+                                    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessInitiators> initiators,
+                                    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.TaskAssertions> assertions,
+                                    HttpWorkersProperties properties,
+                                    org.springframework.core.env.Environment environment) {
+        // Activations are reported RUNNING off the long-poll dispatcher's thread; close() stops it.
+        var service = new HttpTaskService(queue, upstream, metrics, Clock.systemUTC(), HttpTaskService.reportExecutor());
+        // A leased task is handed over with who its process runs for (the queue does not store it).
+        service.maxDeliveries(properties.getMaxDeliveries());
+        service.acceptUnboundReplies(environment.getProperty(
+                io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase.ACCEPT_UNBOUND_REPLIES,
+                Boolean.class, false));
+        var found = initiators.getIfAvailable();
+        if (found != null) service.initiators(found::of);
+        // ... and signed then (TaskAssertions), so a task that waited in the queue gets a fresh assertion.
+        var signing = assertions.getIfAvailable();
+        if (signing != null && signing.enabled()) service.assertions(task -> task.signedAs(signing.sign(task.toRequested(), task.topic())));
+        return service;
     }
 
     @Bean(initMethod = "start", destroyMethod = "stop")
@@ -74,10 +90,16 @@ public class HttpWorkersConfiguration {
     @Bean(initMethod = "start", destroyMethod = "stop")
     HttpTaskMaintenance httpTaskMaintenance(HttpTaskQueue queue, HttpTaskService service, HttpTaskSignal signal,
                                             HttpWorkerMetrics metrics, HttpWorkersProperties properties,
-                                            org.springframework.core.env.Environment environment) {
+                                            org.springframework.core.env.Environment environment,
+                                            ObjectProvider<io.mateu.workflow.application.out.StepExecutionRepository> stepExecutions) {
+        // An old task is an orphan only if its step no longer waits for it: finished, or gone with its
+        // process. Without the step executions to ask, no task is removed for its age.
+        var steps = stepExecutions.getIfAvailable();
+        java.util.function.Predicate<io.mateu.workflow.application.httpworkers.HttpTask> orphan = steps == null ? null
+                : task -> steps.findById(task.id()).map(step -> step.getStatus().isTerminal()).orElse(true);
         return new HttpTaskMaintenance(queue, service, signal, metrics, properties.getMaintenanceInterval(),
                 properties.getOrphanRetention(),
-                environment.getProperty(SchedulerPass.BACKGROUND_PROPERTY, Boolean.class, true));
+                environment.getProperty(SchedulerPass.BACKGROUND_PROPERTY, Boolean.class, true), orphan);
     }
 
     @Bean
@@ -92,6 +114,16 @@ public class HttpWorkersConfiguration {
         @Bean
         HttpTaskQueue httpTaskQueue() {
             return new InMemoryHttpTaskQueue();
+        }
+    }
+
+    @Configuration
+    @ConditionalOnProperty(name = "workflow.workers.http.enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
+    static class Mongo {
+        @Bean
+        HttpTaskQueue httpTaskQueue(org.springframework.data.mongodb.core.MongoTemplate mongo) {
+            return new io.mateu.workflow.infra.out.mongo.MongoHttpTaskQueue(mongo);
         }
     }
 

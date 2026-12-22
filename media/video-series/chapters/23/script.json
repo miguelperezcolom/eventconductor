@@ -1,0 +1,354 @@
+{
+ "chapter": 23,
+ "badge": "06",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "user-task-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/human-tasks-assignment-and-escalation/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "USER_TASK: a person decides",
+  "es": "USER_TASK: decide una persona"
+ },
+ "hook": {
+  "en": "A guest complained, and the hotel wants to make it right. Someone with the authority has to approve the gesture, and if nobody does, someone else must.",
+  "es": "Un huésped se ha quejado y el hotel quiere arreglarlo. Alguien con autoridad tiene que aprobar el detalle, y si nadie lo hace, tiene que hacerlo otro."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 6: the USER_TASK step, the thorough one. In the VS Code graph editor's palette (People & AI) and its panel; the form; who the task is for (candidate groups, assignee, candidate users, a priority from a template, a due date); escalation (reassign, notify, escalateTo, which routes the process on like an on-timeout branch) and the timeout as the hard limit; a manager completing it in the forms console's task inbox; a duty manager completing an escalated task over the task API; and an operator completing the step by hand, with a reason recorded in the audit. Recorded on the series app (examples/video-series, goodwill-gesture.ec.yaml); people sign in with test tokens, a laptop-only switch.",
+  "es": "EventConductor a fondo, 6: el paso USER_TASK, a fondo. En la paleta del editor del grafo de VS Code (People & AI) y su panel; el formulario; para quién es la tarea (grupos candidatos, persona asignada, usuarios candidatos, una prioridad desde una plantilla, una fecha límite); el escalado (reassign, notify y escalateTo, que lleva el proceso a otro paso como una rama de timeout) y el timeout como límite duro; una responsable completándola en la bandeja de tareas de la consola de formularios; un responsable de guardia completando una tarea escalada por la API de tareas; y un operador completando el paso a mano, con un motivo que queda en la auditoría. Grabado sobre la app de la serie (examples/video-series, goodwill-gesture.ec.yaml); las personas entran con tokens de prueba, un interruptor solo para el portátil."
+ },
+ "standIns": {
+  "en": "people sign in with test tokens (a laptop-only switch)",
+  "es": "las personas entran con tokens de prueba (un interruptor solo para el portátil)"
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Assignment and escalation",
+   "es": "Asignación y escalado"
+  },
+  {
+   "at": "inbox",
+   "en": "In the task inbox",
+   "es": "En la bandeja de tareas"
+  },
+  {
+   "at": "escalated",
+   "en": "Nobody took it",
+   "es": "Nadie la cogió"
+  },
+  {
+   "at": "api",
+   "en": "Over the task API",
+   "es": "Por la API de tareas"
+  },
+  {
+   "at": "operator",
+   "en": "Complete step, by hand",
+   "es": "Completar el paso a mano"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A guest complained, and the hotel wants to make it right. Someone with the authority has to approve the gesture, and if nobody does, someone else must.",
+     "That is a USER_TASK: the process waits for a person."
+    ],
+    "es": [
+     "Un huésped se ha quejado y el hotel quiere arreglarlo. Alguien con autoridad tiene que aprobar el detalle, y si nadie lo hace, tiene que hacerlo otro.",
+     "Eso es un USER_TASK: el proceso espera a una persona."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's People and AI section, beside LLM_CALL and AGENT.",
+     "Here it asks a manager to approve a goodwill gesture.",
+     "Its panel names the form the person fills in, and who the task is for: the front-desk managers, the most urgent first. The escalation is shown here too, and edited in the file."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección People and AI de la paleta, junto a LLM_CALL y AGENT.",
+     "Aquí pide a un responsable que apruebe un detalle de cortesía.",
+     "Su panel nombra el formulario que rellena la persona, y para quién es la tarea: los responsables de recepción, lo más urgente primero. El escalado también se ve aquí, y se edita en el fichero."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/goodwill-gesture.ec.yaml",
+    "from": "- id: approve$",
+    "to": "priority: 100"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 50,
+     "w": 1240,
+     "h": 980
+    },
+    "fontSize": 20,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: USER_TASK",
+       "formId: goodwill-gesture"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "assignment:",
+       "candidateGroups: \\[front-desk-managers\\]",
+       "priority:",
+       "dueDate:"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "after: PT10M",
+       "action: reassign",
+       "candidateGroups: \\[duty-managers\\]"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "escalateTo: gm-review",
+       "expression: \"false\""
+      ]
+     },
+     {
+      "at": "c4",
+      "match": [
+       "timeout: P1D"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     },
+     {
+      "at": "c4",
+      "key": "yaml.n5"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The form is a file of its own. Chapter sixteen showed how it shows the process's values, and starts from them.",
+     "Who the task is for is rendered from the process when the task is created: candidate groups, one assignee, or candidate users; a priority, here a template on the amount; and a due date.",
+     "Escalation says what happens while nobody acts. Ten minutes and nobody took it: it is reassigned to the duty managers.",
+     "The last entry may escalate to another step. The task is closed, and the process goes on there, as an on-timeout route does. That step's link carries a false guard, so only the escalation reaches it.",
+     "The timeout is still the hard limit."
+    ],
+    "es": [
+     "El formulario es un fichero aparte. El capítulo dieciséis enseñó cómo muestra los valores del proceso, y cómo parte de ellos.",
+     "Para quién es la tarea se calcula a partir del proceso cuando se crea la tarea: grupos candidatos, una persona asignada o usuarios candidatos; una prioridad, aquí una plantilla sobre el importe; y una fecha límite.",
+     "El escalado dice qué pasa mientras nadie actúa. Diez minutos y nadie la ha cogido: se reasigna a los responsables de guardia.",
+     "La última entrada puede escalar a otro paso. La tarea se cierra y el proceso sigue allí, como lo hace una ruta de timeout. El enlace de ese paso lleva una guarda false, así que solo el escalado llega a él.",
+     "El timeout sigue siendo el límite duro."
+    ]
+   }
+  },
+  {
+   "id": "inbox",
+   "view": "live",
+   "spec": {
+    "pills": [
+     {
+      "key": "token.mia",
+      "from": 0.4,
+      "right": 130,
+      "y": 950,
+      "cls": "amber"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Alba Ruiz had no hot water. Mia, a front-desk manager, opens Forms, Tasks. Alba's gesture is offered to her group, priority eighty, so it comes first.",
+     "She runs it, and claims it. The guest and the complaint are there to read; the gesture and its worth start from the process.",
+     "She approves, and completes the task. The process goes on, and the guest is told."
+    ],
+    "es": [
+     "Alba Ruiz se quedó sin agua caliente. Mia, responsable de recepción, abre Forms, Tasks. El detalle para Alba se ofrece a su grupo, con prioridad ochenta, así que sale primero.",
+     "La ejecuta y la reclama. El huésped y la queja están ahí para leerlos; el detalle y lo que vale parten del proceso.",
+     "Aprueba y completa la tarea. El proceso sigue, y se avisa al huésped."
+    ]
+   }
+  },
+  {
+   "id": "escalated",
+   "view": "live",
+   "spec": {
+    "pills": [
+     {
+      "key": "token.dan",
+      "from": 0.4,
+      "right": 130,
+      "y": 950,
+      "cls": "amber"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Bruno's and Clara's gestures were offered too, but nobody took them. Ten minutes later the escalation fired.",
+     "Dan, a duty manager, sees them now: offered to the duty managers, and marked escalated."
+    ],
+    "es": [
+     "Los detalles para Bruno y para Clara también se ofrecieron, pero nadie los cogió. Diez minutos después saltó el escalado.",
+     "Dan, responsable de guardia, ahora los ve: ofrecidos a los responsables de guardia, y marcados como escalados."
+    ]
+   }
+  },
+  {
+   "id": "api",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 90,
+     "w": 1740,
+     "h": 900
+    },
+    "title": "examples/video-series · dan, a duty manager",
+    "items": [
+     {
+      "id": "dan",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "list",
+      "at": "c0+0.6",
+      "prompt": "$"
+     },
+     {
+      "id": "claim",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "complete",
+      "at": "c1+2.6",
+      "prompt": "$"
+     },
+     {
+      "id": "vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 150,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The same inbox is a REST API, always as the signed-in caller. Dan lists his tasks: who they are offered to, their priority, the escalation level.",
+     "He claims Bruno's, and completes it with the form's values. They are checked against the form, and only the holder may complete it.",
+     "The process has the answer, and the guest was told."
+    ],
+    "es": [
+     "La misma bandeja es una API REST, siempre como quien llama. Dan lista sus tareas: a quién se ofrecen, su prioridad, el nivel de escalado.",
+     "Reclama la de Bruno y la completa con los valores del formulario. Se validan contra el formulario, y solo quien la tiene puede completarla.",
+     "El proceso tiene la respuesta, y se avisó al huésped."
+    ]
+   }
+  },
+  {
+   "id": "operator",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Sometimes the decision is taken somewhere else: the general manager approved Clara's gesture on the phone.",
+     "An operator opens the process, and completes the step by hand. The reason is mandatory; output variables, if what follows needs them, go in the table.",
+     "The task is withdrawn from the inbox, the process goes on, and its Operations tab records who did it, and why."
+    ],
+    "es": [
+     "A veces la decisión se toma en otro sitio: el director aprobó por teléfono el detalle para Clara.",
+     "Un operador abre el proceso y completa el paso a mano. El motivo es obligatorio; las variables de salida, si lo que sigue las necesita, van en la tabla.",
+     "La tarea se retira de la bandeja, el proceso sigue, y su pestaña Operations registra quién lo hizo, y por qué."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Give every task someone to answer it, a deadline, and a way on when nobody does.",
+     "The USER_TASK step: the human tasks guide is linked below."
+    ],
+    "es": [
+     "Dale a cada tarea alguien que la conteste, un plazo, y una salida cuando nadie lo hace.",
+     "El paso USER_TASK: la guía de tareas humanas está enlazada abajo."
+    ]
+   }
+  }
+ ]
+}

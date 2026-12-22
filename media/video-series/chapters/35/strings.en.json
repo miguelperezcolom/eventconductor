@@ -1,0 +1,40 @@
+{
+  "eyebrow": "EventConductor deep dive · 18",
+  "title": "LLM_CALL and AGENT: **AI inside a process**",
+  "sub": "palette · prompt · responseSchema · agent ref · input",
+  "llm.n1": "`connection`: a **name** · the key stays in configuration",
+  "llm.n2": "`prompt`: a **template** over the variables",
+  "llm.n3": "`responseSchema`: does not fit? **refused, asked again**",
+  "llm.n4": "`output`: plain variables · `usageVariable`: the **tokens**",
+  "agent.n1": "`ref`: **published** in the catalogue, with its model and tools",
+  "agent.n2": "`input`: **only this** reaches the agent",
+  "agent.n3": "`retries: 0`: never run **twice** on its own",
+  "kin.head": "Which one?",
+  "kin.items": [
+    [
+      "A question",
+      "LLM_CALL",
+      "**one** prompt, **one** answer: sort, extract, draft",
+      "c0"
+    ],
+    [
+      "A job",
+      "AGENT",
+      "**several steps**, with **tools** to look things up",
+      "c1"
+    ],
+    [
+      "A rule",
+      "RULE",
+      "**neither**: cheaper, and it always says the same",
+      "c2"
+    ]
+  ],
+  "close.line": "The model reads. **The process decides.**",
+  "close.next": "Next deep dives · DYNAMIC, LOCK and UNLOCK",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · LLM calls · Agents",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**LLM_CALL** + **AGENT**",
+  "thumb.sub": "AI inside a process"
+}

@@ -26,7 +26,7 @@ class TaskDispatcherTest {
     }
 
     /** Records what the dispatcher reported so a test can assert the outcome. */
-    static final class RecordingSink implements TaskReplySink {
+    static class RecordingSink implements TaskReplySink {
         final List<TaskExecutionRequested> running = new ArrayList<>();
         final List<List<Variable>> completed = new ArrayList<>();
         final List<String> failed = new ArrayList<>();
@@ -134,6 +134,59 @@ class TaskDispatcherTest {
 
         assertThat(sink.failed).hasSize(1);
         assertThat(sink.failed.get(0)).contains("boom");
+    }
+
+    /**
+     * An Error is not an Exception, and was not caught: the task had no answer at all, so over a leased queue it
+     * came back at every lease expiry and the handler ran again, for ever. It fails the task like any exception.
+     */
+    @Test
+    void an_error_thrown_by_the_handler_is_reported_as_a_failure() {
+        for (Error error : List.of(new NoClassDefFoundError("com/acme/Missing"), new StackOverflowError(),
+                new AssertionError("total must be positive"), new ExceptionInInitializerError("static init"))) {
+            TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+                throw error;
+            };
+            var sink = new RecordingSink();
+
+            dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                    .dispatch(request("place-order@1", List.of()));
+
+            assertThat(sink.completed).isEmpty();
+            assertThat(sink.failed).containsExactly(error.toString());
+        }
+    }
+
+    /** The JVM is not well: the task is still answered — or it would be delivered again — and the error is not hidden. */
+    @Test
+    void a_fatal_virtual_machine_error_is_reported_and_then_rethrown() {
+        var error = new OutOfMemoryError("Java heap space");
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            throw error;
+        };
+        var sink = new RecordingSink();
+        var dispatcher = dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false);
+
+        assertThatThrownBy(() -> dispatcher.dispatch(request("place-order@1", List.of()))).isSameAs(error);
+
+        assertThat(sink.failed).containsExactly("java.lang.OutOfMemoryError: Java heap space");
+    }
+
+    /** A megabyte of response body in an exception message must not make the failure itself unreportable. */
+    @Test
+    void a_failure_reason_longer_than_the_engine_takes_is_cut_to_fit() {
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            throw new IllegalStateException("x".repeat(io.mateu.workflow.input.InputLimits.MAX_VALUE_LENGTH + 1));
+        };
+        var sink = new RecordingSink();
+
+        dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of()));
+
+        assertThat(sink.failed).hasSize(1);
+        assertThat(io.mateu.workflow.worker.FailureMarkers.nonRetryable(sink.failed.get(0)).length())
+                .isLessThanOrEqualTo(io.mateu.workflow.input.InputLimits.MAX_VALUE_LENGTH);
+        assertThat(sink.failed.get(0)).startsWith("java.lang.IllegalStateException: xxx").endsWith("… [truncated]");
     }
 
     @Test
@@ -351,5 +404,125 @@ class TaskDispatcherTest {
 
         assertThat(sink.completed).singleElement().satisfies(vars ->
                 assertThat(vars).containsExactly(new Variable("day", "2026-01-02")));
+    }
+
+    @Test
+    void the_handler_reads_who_the_process_runs_for() {
+        var seen = new Object() { io.mateu.workflow.security.Initiator value; boolean called; };
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            seen.called = true;
+            seen.value = ctx.initiator();
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of("agent"), List.of(), Map.of());
+
+        dispatcher(registry, new RecordingSink(), Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of(new Variable("qty", "1"))).withInitiator(ana));
+        assertThat(seen.value).isEqualTo(ana);
+
+        dispatcher(registry, new RecordingSink(), Cancellations.NONE, false)
+                .dispatch(request("place-order@1", List.of(new Variable("qty", "1"))));
+        assertThat(seen.called).isTrue();
+        assertThat(seen.value).isNull();
+    }
+
+    @Test
+    void under_enforce_only_a_task_the_engine_signed_runs_and_a_forged_one_is_a_final_failure() {
+        var engine = io.mateu.workflow.security.signing.SigningKeys.generated();
+        var runs = new AtomicInteger();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            runs.incrementAndGet();
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.ENFORCE, engine::publicJwks, null,
+                List.of(), null, null);
+        var sink = new RecordingSink();
+        var dispatcher = dispatcher(registry, sink, Cancellations.NONE, false).verifyingAssertions(verifier);
+        var task = request("place-order@1", List.of(new Variable("qty", "1")));
+        var signed = task.withAssertion(io.mateu.workflow.security.signing.TaskAssertion.sign(engine, "eventconductor",
+                "orders", task, java.time.Duration.ofMinutes(5)));
+
+        dispatcher.dispatch(signed);
+        assertThat(runs).hasValue(1);
+        assertThat(sink.completed).hasSize(1);
+
+        // The same task again, already done here: a replay, not run again and not answered.
+        dispatcher.dispatch(signed);
+        assertThat(runs).hasValue(1);
+        assertThat(sink.completed).hasSize(1);
+
+        dispatcher.dispatch(task);
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1000"))).withAssertion(signed.assertion()));
+        assertThat(runs).hasValue(1);
+        assertThat(sink.failed).containsExactly(
+                "[non-retryable] TASK_ASSERTION_INVALID: unsigned",
+                "[non-retryable] TASK_ASSERTION_INVALID: digest mismatch: the task is not the one the engine signed");
+    }
+
+    @Test
+    void under_warn_an_unsigned_task_still_runs() {
+        var runs = new AtomicInteger();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            runs.incrementAndGet();
+            return new OrderOutput("ok", 1);
+        };
+        var verifier = new io.mateu.workflow.security.signing.TaskAssertionVerifier(
+                io.mateu.workflow.security.signing.TaskAssertionVerifier.Mode.WARN,
+                io.mateu.workflow.security.signing.SigningKeys.generated()::publicJwks, null, List.of(), null, null);
+        var sink = new RecordingSink();
+
+        dispatcher(new TaskRegistry(List.of(registration(handler))), sink, Cancellations.NONE, false)
+                .verifyingAssertions(verifier).dispatch(request("place-order@1", List.of(new Variable("qty", "1"))));
+
+        assertThat(runs).hasValue(1);
+        assertThat(sink.failed).isEmpty();
+    }
+
+    @Test
+    void a_handler_gets_a_token_on_behalf_of_the_processes_user_and_none_when_there_is_no_user() {
+        var asked = new ArrayList<String>();
+        TaskTokens tokens = (task, audience, scopes) -> {
+            TaskTokens.requireUser(task);
+            asked.add(task.initiator().subject() + "@" + audience + scopes);
+            return "token-for-" + task.initiator().subject();
+        };
+        var seen = new ArrayList<String>();
+        TaskHandler<OrderInput, OrderOutput> handler = (in, ctx) -> {
+            try {
+                seen.add(ctx.tokenFor("orders-api", "orders:read"));
+            } catch (TaskTokens.NoInitiatorException e) {
+                seen.add("none: " + e.getMessage());
+            }
+            return new OrderOutput("ok", 1);
+        };
+        var registry = new TaskRegistry(List.of(registration(handler)));
+        var dispatcher = dispatcher(registry, new RecordingSink(), Cancellations.NONE, false).withTokens(tokens);
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of(), List.of(), Map.of());
+
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1"))).withInitiator(ana));
+        dispatcher.dispatch(request("place-order@1", List.of(new Variable("qty", "1")))
+                .withInitiator(io.mateu.workflow.security.Initiator.SYSTEM));
+
+        assertThat(asked).containsExactly("ana@orders-api[orders:read]");
+        assertThat(seen.get(0)).isEqualTo("token-for-ana");
+        assertThat(seen.get(1)).startsWith("none: ").contains("runs for no user");
+    }
+
+    @Test
+    void direct_tokens_need_the_engines_initiator_token_and_say_how_to_get_it() {
+        var direct = new DirectTaskTokens(new io.mateu.workflow.security.signing.TokenExchanger("http://127.0.0.1:1/token", "c", "s"));
+        var ana = new io.mateu.workflow.security.Initiator("user", "ana", List.of(), List.of(), Map.of());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> direct.tokenFor(
+                        request("place-order@1", List.of()).withInitiator(ana), "orders-api", List.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("workflow.security.initiator-tokens.enabled=true");
+        assertThat(new WorkerProperties().taskTokens(null, null)).as("mode none").isNull();
+        var engineMode = new WorkerProperties();
+        engineMode.getTokenExchange().setMode("engine");
+        assertThat(engineMode.taskTokens("http://engine:8080", "k")).isInstanceOf(EngineTaskTokens.class);
     }
 }

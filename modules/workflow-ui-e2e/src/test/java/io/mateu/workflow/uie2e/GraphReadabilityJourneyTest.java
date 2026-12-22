@@ -1,5 +1,6 @@
 package io.mateu.workflow.uie2e;
 
+import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.uie2e.support.AbstractUiE2eTest;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +59,72 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
         assertThat(detail.guardChipsCoveringNodes())
                 .as("a condition must not cover the step it is a condition for")
                 .isEmpty();
+    }
+
+    /**
+     * A CHOICE writes its name under its diamond, and its guarded ways leave right there. A chip
+     * placed on the first stretch of such a way covered the name of the decision it belongs to.
+     */
+    @Test
+    void noGuardChipIsDrawnOnTopOfAStepsName() {
+        var id = startProcess("ui-choice-guards", "graph-choice-guards",
+                new Variable("tier", "silver"), new Variable("hours", "2"));
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.stepOrderNumbers().isEmpty());
+
+        assertThat(detail.guardChipsCoveringNames())
+                .as("a condition must not cover the name of the step its way leaves from")
+                .isEmpty();
+        assertThat(detail.guardChipsCoveringNodes())
+                .as("nor the steps themselves")
+                .isEmpty();
+    }
+
+    /**
+     * A USER_TASK's last escalation can route the process on ({@code escalateTo}), exactly as an
+     * {@code onTimeoutStepId} does — and is drawn the same way: an on-timeout line, not a second
+     * flow with a "false" chip on it.
+     */
+    @Test
+    void anEscalateToRouteIsDrawnAsTheTasksOnTimeoutEdge() {
+        var id = startProcess("ui-escalation", "graph-escalation");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.drawnEdges().isEmpty());
+
+        assertThat(detail.drawnEdges())
+                .as("the escalation route is the task's on-timeout edge")
+                .contains("timeout-edge:approve~t~gm-review")
+                .doesNotContain("edge:approve->gm-review", "guard:approve->gm-review");
+    }
+
+    /**
+     * A card shows up to 22 characters of a name, but characters are not widths: a 21- or 22-character
+     * name in a wide face ran under the type glyph in the card's top-right corner. The title stops short
+     * of the corner, ending in "…" when it has to; a name that fits is shown as it is.
+     */
+    @Test
+    void noCardTitleRunsUnderTheCornerGlyph() {
+        var id = startProcess("ui-long-names", "graph-long-names");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> detail.cardTitles().size() >= 3);
+
+        assertThat(detail.titlesRunningIntoTheCorner())
+                .as("a title must not run under the glyph or badges in its card's corner")
+                .isEmpty();
+        assertThat(detail.cardTitles())
+                .as("a name that fits is shown whole")
+                .containsEntry("greet", "Greet")
+                .as("one that does not ends in an ellipsis")
+                .hasEntrySatisfying("warm", title -> assertThat(title).endsWith("…"));
     }
 
     /**
@@ -157,5 +224,20 @@ class GraphReadabilityJourneyTest extends AbstractUiE2eTest {
         detail.openTab("Steps");
 
         com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat(detail.tabShows("Attempts")).isVisible();
+    }
+
+    /** A TIMER declared in milliseconds reads as a time on its card, not as a raw number of them. */
+    @Test
+    void aTimerInMillisecondsReadsAsATime() {
+        var id = startProcess("ui-long-running", "graph-timer");
+
+        var detail = ui.goToProcesses().open(id);
+        detail.openTab("Diagram");
+
+        awaitUntil(THE_GRAPH_LAYS_OUT, () -> !detail.cardText("wait").isEmpty());
+
+        assertThat(detail.cardText("wait"))
+                .contains("10m")
+                .doesNotContain("600000");
     }
 }

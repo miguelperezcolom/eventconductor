@@ -1,0 +1,7 @@
+id: parent-of-retired
+name: A parent whose child workflow is disabled
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: kid, type: PROCESS, name: Run the child, childWorkflowDefinitionId: child-retired, preconditionStepId: start, retries: 2 }
+  - { id: end, type: END, name: End, preconditionStepId: kid }

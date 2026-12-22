@@ -12,6 +12,11 @@ EventConductor expresses this with one new step type. A `DYNAMIC` step is dispat
 like an `ACTION`, but its reply may **inject new steps into the running process** — the steps, and
 their preconditions, that the worker just decided are needed.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/PAhXOaMcdRg" title="EventConductor deep dive · DYNAMIC: steps decided at run time" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 19 (2:14) · English, with English and Spanish subtitles</p>
+</div>
+
 ## The `DYNAMIC` step
 
 A `DYNAMIC` step is authored like any other. It has a `topic`, a worker handles it, and it reports
@@ -66,7 +71,22 @@ file. See [Implementing Workers](/guides/workers/) for the reply contract these 
   **first** on purpose: the new steps must exist before the `DYNAMIC` step's completion advances the
   process, or the very steps just added would not yet be there for the engine to consider.
 
-Both go through the same synchronous, retry-or-throw path as every other reply, so a broker that
+Other transports inject the same message:
+
+- **A worker over HTTP** posts the steps — `POST /workflow/api/workers/tasks/{id}/inject` with `{attempt, steps}` —
+  and then completes the task ([HTTP worker API](/reference/http-worker-api/)).
+- **A `TaskHandler` in the engine's own JVM** hands it to the engine and returns, which completes the step
+  (`examples/video-series`, `RoomSetupHandlers`):
+
+  ```java
+  engine.handle(new ProcessUpstreamEventCommand(
+          new StepsInjected(context.taskExecutionId(), context.processId(), stepsJson)));
+  ```
+
+An injected step was not there when the definition was imported, so its `task:` is not pinned to a version and takes
+no topic from the contract: write the step's `topic`, and `task: name@1` where the version matters.
+
+The two helpers go through the same synchronous, retry-or-throw path as every other reply, so a broker that
 will not accept the injection fails the listener and the task is redelivered rather than the
 injection lost.
 
@@ -104,6 +124,11 @@ reason. Nothing is partially injected — a half-added sub-flow would leave the 
 one wrote. The failure surfaces on the process's **Errors** tab, and the normal failure pipeline
 (retry, compensation, process status) engages exactly as it would for any other failed step. A
 rejected injection is a failed step, not a silently dropped one.
+
+Only a step that is **still at its worker** injects. An injection that arrives after the `DYNAMIC`
+step ended — it completed, timed out, or was cancelled with its process — or after the process
+itself ended is late: it is ignored (a warning in the engine's log), and adds nothing to a flow that
+has moved on. Send the injection before the step's completion, as `injectAndComplete` does.
 
 ## Runaway guards
 

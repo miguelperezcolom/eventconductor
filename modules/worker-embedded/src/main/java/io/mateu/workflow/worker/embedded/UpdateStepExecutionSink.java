@@ -5,7 +5,13 @@ import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExe
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
+import io.mateu.workflow.application.usecases.stepexecution.update.RegisterLogMessageCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.RegisterLogMessageUseCase;
+import io.mateu.workflow.application.usecases.stepexecution.update.RegisterTaskResourceUseCase;
+import io.mateu.workflow.dtos.MessageType;
+import io.mateu.workflow.worker.WorkerReply;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Answers the in-process engine by calling {@link UpdateStepExecutionUseCase} directly — the
@@ -22,9 +28,22 @@ import java.util.List;
 final class UpdateStepExecutionSink implements io.mateu.workflow.worker.api.TaskReplySink {
 
     private final UpdateStepExecutionUseCase updateStepExecution;
+    private final RegisterLogMessageUseCase registerLogMessage;
+    private final RegisterTaskResourceUseCase registerTaskResource;
 
     UpdateStepExecutionSink(UpdateStepExecutionUseCase updateStepExecution) {
+        this(updateStepExecution, null, null);
+    }
+
+    /**
+     * @param registerLogMessage   where mid-task log lines go; null drops them
+     * @param registerTaskResource where mid-task resources go; null drops them
+     */
+    UpdateStepExecutionSink(UpdateStepExecutionUseCase updateStepExecution, RegisterLogMessageUseCase registerLogMessage,
+                            RegisterTaskResourceUseCase registerTaskResource) {
         this.updateStepExecution = updateStepExecution;
+        this.registerLogMessage = registerLogMessage;
+        this.registerTaskResource = registerTaskResource;
     }
 
     @Override
@@ -47,6 +66,29 @@ final class UpdateStepExecutionSink implements io.mateu.workflow.worker.api.Task
         updateStepExecution.handle(new UpdateStepExecutionCommand(
                 task.taskExecutionId(), toDomain(variables), reason == null ? "" : reason,
                 StepExecutionStatus.ERROR, false, task.attempt(), task.invocationId(), false, null));
+    }
+
+    @Override
+    public void logged(TaskExecutionRequested task, MessageType type, String message) {
+        if (registerLogMessage != null) {
+            registerLogMessage.handle(new RegisterLogMessageCommand(task.taskExecutionId(), type, message));
+        }
+    }
+
+    @Override
+    public void resourceCreated(TaskExecutionRequested task, String name, String url) {
+        if (registerTaskResource != null) {
+            registerTaskResource.handle(task.taskExecutionId(), UUID.randomUUID().toString(),
+                    WorkerReply.RESOURCE_TYPE_LINK, name, url);
+        }
+    }
+
+    /** A RUNNING update carrying the variables — the engine merges them into the process (2.50). */
+    @Override
+    public void variablesUpdated(TaskExecutionRequested task, List<io.mateu.workflow.dtos.Variable> variables) {
+        updateStepExecution.handle(new UpdateStepExecutionCommand(
+                task.taskExecutionId(), toDomain(variables), "", StepExecutionStatus.RUNNING, false, task.attempt(),
+                task.invocationId(), false, null));
     }
 
     private static List<Variable> toDomain(List<io.mateu.workflow.dtos.Variable> variables) {

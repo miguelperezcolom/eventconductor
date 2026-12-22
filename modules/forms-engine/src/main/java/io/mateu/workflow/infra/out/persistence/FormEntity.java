@@ -28,8 +28,12 @@ public class FormEntity {
     @Column(name = "required_roles", columnDefinition = "TEXT")
     private String requiredRoles;
 
+    /** How it looks ({@code FormDrawing.Node}, as JSON), null when its entries just follow each other. */
+    @Column(columnDefinition = "TEXT")
+    private String layout;
+
     public FormEntity(String id, String name, String description) {
-        this(id, name, description, null, null);
+        this(id, name, description, null, null, null);
     }
 
 }

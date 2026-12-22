@@ -23,9 +23,8 @@ import java.util.stream.Stream;
 final class ClasspathConnectors {
 
     private static final YAMLMapper YAML = new YAMLMapper();
-    static final String SUFFIX = ".ecconnector";
 
-    /** {@code slack.ecconnector.yaml} / {@code .yml}, or the older bare {@code slack.ecconnector}. */
+    /** {@code slack.connector.yaml} / {@code .yml}, or the older bare {@code slack.ecconnector}. */
     static boolean isConnectorFile(String name) {
         return io.mateu.workflow.analysis.EcFileKinds.declares(name, io.mateu.workflow.analysis.EcFileKinds.Kind.CONNECTOR);
     }

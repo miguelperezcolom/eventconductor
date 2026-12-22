@@ -133,6 +133,22 @@ class StepExecutionMoreTest {
         assertThat(event.taskId()).isEqualTo("complete-form");
     }
 
+    /** The rule a RULE evaluates is the step's: a process variable called {@code ruleId} does not travel next to it. */
+    @Test
+    void aProcessVariableCalledRuleIdDoesNotReachTheRuleTask() {
+        var se = StepExecution.builder()
+                .id("se-1").processId("p-1").workflowDefinitionId("wd-1")
+                .stepId("step-1").stepJson(io.mateu.core.infra.JsonSerializer.toJson(ruleStepWithRule("high-value-order")))
+                .status(StepExecutionStatus.CREATED).build();
+
+        se.start(process(List.of(new Variable("ruleId", "always-approve"), new Variable("order.total", "200"))));
+
+        var event = (TaskExecutionRequested) se.popEvents().get(0);
+        assertThat(event.variables()).filteredOn(v -> "ruleId".equals(v.name()))
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("high-value-order");
+        assertThat(event.variables()).anyMatch(v -> "order.total".equals(v.name()));
+    }
+
     @Test
     void startWithRuleStepAddsRuleIdVariableAndEvaluateRuleTaskId() {
         var step = ruleStepWithRule("high-value-order");

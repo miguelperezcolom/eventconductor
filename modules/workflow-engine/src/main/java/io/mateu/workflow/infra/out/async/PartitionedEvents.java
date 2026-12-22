@@ -56,10 +56,23 @@ final class PartitionedEvents {
      * trace headers, which is exactly the message this sent before.
      */
     static void send(StreamBridge streamBridge, String binding, DomainEvent event, TraceContext trace) {
+        send(streamBridge, binding, event, trace, null);
+    }
+
+    /**
+     * As {@link #send(StreamBridge, String, DomainEvent, TraceContext)}, signed by {@code signing} when the binding
+     * is one of the engine's command topics ({@link io.mateu.workflow.security.signing.ProducerSigning#isCommandTopic}):
+     * the envelope rides as the {@code ec-auth} record header, so a consumer enforcing inbound authenticity accepts
+     * the engine's own traffic. Null signs nothing.
+     */
+    static void send(StreamBridge streamBridge, String binding, DomainEvent event, TraceContext trace,
+                     io.mateu.workflow.security.signing.ProducerSigning signing) {
         var key = event.partitionKey();
         var keyed = key != null && !key.isBlank();
+        var envelope = signing == null || !io.mateu.workflow.security.signing.ProducerSigning.isCommandTopic(binding)
+                ? null : signing.sign(event);
         boolean accepted;
-        if (!keyed && trace == null) {
+        if (!keyed && trace == null && envelope == null) {
             accepted = streamBridge.send(binding, event);
         } else {
             var builder = MessageBuilder.withPayload(event);
@@ -67,6 +80,10 @@ final class PartitionedEvents {
                 builder.setHeader(KafkaHeaders.KEY, key.getBytes(StandardCharsets.UTF_8));
             }
             withTraceHeaders(builder, trace);
+            if (envelope != null) {
+                builder.setHeader(io.mateu.workflow.security.signing.SignedEnvelope.HEADER,
+                        envelope.getBytes(StandardCharsets.UTF_8));
+            }
             accepted = streamBridge.send(binding, builder.build());
         }
         if (!accepted) {
@@ -98,7 +115,7 @@ final class PartitionedEvents {
      * deliberately not caught anywhere near here: the callers' existing failure paths — leave the
      * outbox row Pending, do not commit the offset — are already the correct response.
      */
-    static final class EventPublicationRefusedException extends RuntimeException {
+    static final class EventPublicationRefusedException extends io.mateu.workflow.application.out.BrokerUnavailableException {
         EventPublicationRefusedException(String binding, DomainEvent event) {
             super("The broker did not accept " + event.getClass().getSimpleName()
                     + " on binding '" + binding + "'; it will be retried");

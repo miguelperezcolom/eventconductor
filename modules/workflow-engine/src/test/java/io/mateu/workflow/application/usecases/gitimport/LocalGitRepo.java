@@ -52,6 +52,18 @@ public final class LocalGitRepo implements AutoCloseable {
         return this;
     }
 
+    /** Commits a symbolic link {@code path -> target} and pushes it, as a repository anyone can push to may hold. */
+    public LocalGitRepo pushSymlink(String path, Path target) throws Exception {
+        var link = work.getRepository().getWorkTree().toPath().resolve(path);
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, target);
+        work.add().addFilepattern(path).call();
+        work.commit().setMessage("link").setSign(false)
+                .setAuthor("test", "test@example.com").setCommitter("test", "test@example.com").call();
+        work.push().setRemote("origin").call();
+        return this;
+    }
+
     @Override
     public void close() throws IOException {
         work.close();

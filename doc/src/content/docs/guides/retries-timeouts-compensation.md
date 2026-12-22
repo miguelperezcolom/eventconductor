@@ -48,6 +48,44 @@ re-dispatches it when the delay expires. Tune it globally:
 
 A **manual** retry (below) resets straight to `CREATED` with no backoff.
 
+### A retry policy per step, or per group
+
+One partner answers in seconds, another needs minutes to recover, and a payment gateway must not be asked again
+within the same minute. A step can say how it is retried, and a [step group](/guides/step-groups/) can say it for
+all its steps:
+
+```yaml
+id: rate-sync
+name: Synchronise rates with the partners
+groups:
+  - id: partner-calls
+    name: Partner calls
+    retryPolicy: { retries: 5, backoff: PT10S, multiplier: 2, max: PT5M }   # the default of its steps
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fetch-rates, type: ACTION, name: Fetch the rates, topic: rates, group: partner-calls,
+      preconditionStepId: start }
+  - id: charge-fee
+    type: ACTION
+    name: Charge the sync fee
+    topic: payments
+    retryPolicy: { retries: 2, backoff: PT1M, multiplier: 1 }                # a fixed minute between tries
+    preconditionStepId: fetch-rates
+  - { id: end, type: END, name: End, preconditionStepId: charge-fee }
+```
+
+| Field | | Default |
+|---|---|---|
+| `retries` | attempts after the first (0–1000) | the step's `retries` |
+| `backoff` | the wait before the first retry (ISO-8601) | `workflow.retry.backoff-base-ms` |
+| `multiplier` | each wait is this many times the one before; `1` for a fixed wait | `workflow.retry.backoff-multiplier` |
+| `max` | the longest wait (ISO-8601) — may be longer than the engine's cap | `workflow.retry.backoff-max-ms` |
+
+Each field is taken from the first that declares it: the step's `retryPolicy`, the step's `retries` (for the
+count), its group's `retryPolicy`, the engine's settings. The jitter is always the engine's. A failure the worker
+declares non-retryable is not retried whatever the policy says, and an `AGENT` step takes no retries. The policy
+is part of the definition version: a running step is retried as the version it started with says.
+
 ## Timeouts
 
 Set the `timeout` field to limit how long a step can run. Accepts an **ISO 8601 duration string** or an integer in milliseconds (legacy):
@@ -125,6 +163,16 @@ compensable steps back, and the process both compensated and reached its `END`).
 ways — a human rejection (its precondition guard) or the timeout (`onTimeoutStepId`) — so both paths
 converge on the same step. The pending task is cancelled when the process moves on (it disappears from
 the worker/forms inbox).
+
+The on-timeout step needs **no precondition of its own**: the engine starts it when the step that
+names it times out, whatever its preconditions say. A step reached *only* through the timeout can
+therefore be written without any (a link under an `expression: "false"` guard, the older way of
+writing it, still works). The step named must be one that can still run at that moment: it must
+exist, and it cannot be the timed-out step itself, the `START`, or a step the timed-out one waits
+for — that one has already run. The same goes for two on-timeout routes that point at each other (`a`
+times out to `b`, `b` back to `a`): when `b` times out, `a` already has. Such a definition is refused on import and by the
+[Maven plugin](/reference/maven-plugin/); it used to be accepted, and the timeout then ran nothing
+and the process ended `COMPLETED`.
 
 **On-timeout vs compensation.** They are duals. Compensation runs the undo of steps that already
 *succeeded*, in reverse, when a process fails — it rolls **backward**. On-timeout routes **forward**
@@ -218,6 +266,18 @@ any step fails after exhausting its retries:
 
 If nothing compensable had completed when the step failed (for instance `reserve-hotel` itself
 fails), there is nothing to roll back: no compensation runs and the process stays in plain `ERROR`.
+
+**Each compensation sees what its own step reported.** A compensable step's output is kept on its
+run, and its compensation reads it from there — so when two steps write the same variable, or one
+step runs several times in a loop (`repeat`, `loopBack`), every compensation gets the `bookingId` of
+the run it undoes, not whatever the process variable holds by then. A looped step is compensated
+once per completed pass, newest first. **Several steps may name the same `compensationStepId`**:
+that step then runs once per step it undoes (once per pass or iteration of each), in the same
+reverse order.
+
+**The rollback is the process's outcome.** While it runs, and once it has run, retry, restart and
+step retry are refused; cancelling a rollback leaves the process `COMPENSATION_FAILED`. See
+[Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes).
 
 ### Compensation on a business decision
 
@@ -323,7 +383,7 @@ that is how they have always behaved. Two opt-ins undo it:
 
 | Where | Field | What it compensates |
 |---|---|---|
-| an `XOR` `JOIN` | `compensateLosers: true` | The losing branches are cancelled as the join fires, and their completed compensable steps are compensated. Exactly one branch wins — the first whose link step completed (ties: the first listed in `preconditionStepIds`) — so a branch that completed too before the join was evaluated still loses, and is compensated. |
+| an `XOR` `JOIN` | `compensateLosers: true` | The losing branches are cancelled as the join fires, and their completed compensable steps are compensated. Exactly one branch wins — the first whose link step completed (ties: the first listed in `preconditionStepIds`) — so a branch that completed too before the join was evaluated still loses, and is compensated. Inside a loop the join decides once per pass, and each pass's losers are its own: what a branch completed in a pass it won is kept, whatever a later pass decides. |
 | an `END` | `compensateAbandoned: true` | The completed compensable steps of the branches this `END` cut short (not on the way to it, with a step after them it cancelled). |
 
 Work that completed **late** — after the cancellation — is compensated with or without them.
@@ -342,6 +402,136 @@ These compensations are a **cleanup beside the flow**, not a rollback:
   tab for an operator — and the process neither fails nor rolls back because of it. A rollback that
   starts later for another reason does not halt on it either; it undoes the rest.
 - A run a cleanup undid counts as undone: a later rollback does not undo it twice.
+
+## Step groups: handle a failure in one part of the flow
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/NQPm-XgdSrI" title="EventConductor 2.52 · Step groups: when one part of the flow fails" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor in N minutes</em> · What's new in 2.52 (2:09) · English, with English and Spanish subtitles</p>
+</div>
+
+A whole-process rollback is right when a failure means the process cannot go on. Often only **a part**
+of it failed: the room could not be held, but the guest can still be offered something else. A **step
+group** scopes the failure to that part: its steps fail, are compensated and route on **as one**, and
+the process carries on.
+
+Declare the group in the top-level `groups`, and put steps in it with `group`:
+
+```yaml
+id: reserve-stay
+name: Reserve a stay
+groups:
+  - id: reserve
+    name: Reserve the stay
+    timeout: PT10M               # optional: the group's own time limit
+    onError: offer-alternatives  # where the flow goes on after a failure
+    onTimeout: ask-front-desk    # …and after the group's timeout (defaults to onError)
+steps:
+  - { id: start, type: START, name: Start }
+  - id: hold-room
+    type: ACTION
+    name: Hold the room
+    topic: rooms
+    preconditionStepId: start
+    group: reserve
+    compensable: true
+    compensationStepId: release-room
+  - id: charge-deposit
+    type: ACTION
+    name: Charge the deposit
+    topic: payments
+    preconditionStepId: hold-room
+    group: reserve
+    compensable: true
+    compensationStepId: refund-deposit
+  - id: confirm
+    type: ACTION
+    name: Confirm with the hotel
+    topic: rooms
+    preconditionStepId: charge-deposit
+    group: reserve
+  - { id: reserved, type: END, name: Reserved, preconditionStepId: confirm }
+  - { id: offer-alternatives, type: USER_TASK, name: Offer the guest alternatives, formId: offer-alternatives }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: ask-front-desk, type: USER_TASK, name: Ask the front desk, formId: supplier-silent }
+  - { id: front-desk-asked, type: END, name: Front desk asked, preconditionStepId: ask-front-desk }
+  - { id: release-room, type: ACTION, name: Release the room, topic: rooms }
+  - { id: refund-deposit, type: ACTION, name: Refund the deposit, topic: payments }
+```
+
+**When a group fails.** One of its steps fails for good — `ERROR` once its retries are spent, or a
+`TIMEOUT` the step does not route with its own `onTimeoutStepId` — or the group's `timeout` elapses,
+counted from the start of its first step.
+
+**What the engine does then:**
+
+1. It cancels what of the group is still running or waiting (a cancellation to the worker for a
+   step at one), and no other step of the group starts.
+2. It compensates the group's steps that **completed** and declare a compensation, one at a time,
+   **newest first** — exactly as a rollback would, but only these. The step that failed is not
+   compensated: it committed nothing.
+3. Once nothing of the group is left, the flow goes on at `onError` — or at `onTimeout` when the
+   group's own timeout fired (`onError` when the group has no `onTimeout`). That step runs whatever
+   its own preconditions say, like an on-timeout step.
+
+The failure is **handled** there: the process does not enter `ERROR`, the step that failed keeps its
+`ERROR`/`TIMEOUT` as the record of what happened, and the process ends wherever the route takes it.
+A group with no route for what happened — no `onError`, or a timeout with neither route — fails the
+process exactly as its step would have, and the whole-process rollback undoes everything, the group
+included.
+
+If another branch reaches an `END` while a failed group is still undoing its work, the undoing goes on:
+the compensation (or fallback) that is running finishes, and what of the group is left to undo is
+compensated after it, as the cleanup of an abandoned branch. A `forEach` member that runs out of the
+group's time takes the group's `onTimeout`, whatever its `onIterationFailure`.
+
+**The group's timeout** is a business limit, not a per-attempt budget: when it fires, the step of the
+group that is running times out **without spending its retries**, and the step's own
+`onTimeoutStepId`, if it has one, is not taken — the group's route is. A `TIMER` inside a group is not
+cut short by it.
+
+Rules the validation enforces:
+
+- A step names a group the definition declares; every group has at least one step; group ids are unique.
+- `onError` and `onTimeout` name steps **outside** the group, and not compensations.
+- They do not name the `START`, nor a step every step of the group waits for: that step has already run
+  when the group fails. And groups do not route into each other (`a` to a step of `b`, `b` back to a step
+  of `a`, directly or through other groups): the second failure would reach a group that has already failed.
+- `START`, `END` and `CONTINUE_AS_NEW` are not members, nor is a compensation or a fallback (the
+  recovery runs those, not the flow).
+- No `loopBack` re-runs part of a group: a group fails and recovers once per process.
+- Groups are for the top-level steps; the steps of an inline `PROCESS` body cannot name one.
+
+On the diagram a group is drawn as a box around its steps, which you can collapse to a single node.
+
+### When a compensation fails: `onErrorStepId`
+
+A compensation can fail too — the hotel's system is down, the refund is refused. Without a plan B the
+rollback stops there and the process reaches `COMPENSATION_FAILED`. Give the compensation an
+`onErrorStepId` and the engine runs that step instead, then carries on:
+
+```yaml
+steps:
+  - id: refund-deposit
+    type: ACTION
+    name: Refund the deposit
+    topic: payments
+    onErrorStepId: refund-by-hand   # runs if the refund fails after its retries
+  - id: refund-by-hand
+    type: USER_TASK
+    name: Refund the deposit by hand
+    formId: manual-refund
+```
+
+- When the compensation fails for good, its fallback starts; once the fallback **completes**, what that
+  compensation should have undone counts as undone and the rollback goes on with the next compensation,
+  newest first, as before. The process ends `COMPENSATED`.
+- If the fallback fails too, the rollback stops as it does today: `COMPENSATION_FAILED`.
+- It applies wherever the compensation runs: a whole-process rollback, a compensating `END`, and the
+  recovery of a step group.
+- Only a compensation step may declare `onErrorStepId`, and the fallback has **no preconditions** — it is
+  reached only through its compensation — and is not itself a compensation. For more than one step, make
+  the fallback an inline `PROCESS`.
 
 ## Conditional skipping
 
@@ -407,6 +597,10 @@ whole process again, the successful steps included, with the variables the proce
 with — re-running from the variables the failed run wrote would not be starting from the beginning.
 The right choice when the run itself was wrong. Both re-run the same process instance, keeping its
 id and business key, and both use the workflow definition as it was when that process was created.
+
+Neither applies to a process whose saga is rolling back or has rolled back, to one whose business
+key a later run has taken, or to a child process its parent step has replaced with another child —
+see [Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes).
 
 Programmatically, publish the request rather than calling the use case, so it is carried out by the
 node that owns the process:

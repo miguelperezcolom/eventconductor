@@ -33,7 +33,7 @@
     <properties>
         <java.version>21</java.version>
         <eventconductor.version>1.0-SNAPSHOT</eventconductor.version>
-        <mateu.version>3.0.13</mateu.version>
+        <mateu.version>3.3.0</mateu.version>
         <spring-ai.version>2.0.2</spring-ai.version>
     </properties>
 
@@ -62,6 +62,12 @@
         <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>webhook-gateway</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
+        <!-- RULE steps (deep dive 13): the embeddable rule runtime, rules read from classpath:/rules -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>rule-runtime</artifactId>
             <version>${eventconductor.version}</version>
         </dependency>
         <!-- LLM_CALL provider (worker-llm needs one on the classpath; no LLM_CALL here, the workshop has them) -->
@@ -143,6 +149,8 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
+            <!-- Deep dive 9: the door-card handler lives in door-tasks/, a source folder this app compiles in and
+                 door-worker/ (a separate process with worker-remote) compiles too: one handler, two hosts. -->
             <!-- Mateu's annotation processor builds the console's UI classes -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -161,6 +169,17 @@
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <compileSourceRoots>
+                                <source>${project.basedir}/src/main/java</source>
+                                <source>${project.basedir}/door-tasks/src/main/java</source>
+                            </compileSourceRoots>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <!-- Every EventConductor check, in `mvn verify`:
                  - validate (process-resources): every definition under src/main/resources/workflows, cron.yaml and

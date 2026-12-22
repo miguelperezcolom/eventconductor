@@ -53,7 +53,7 @@ workflow:
 
 Without a master key the store is **disabled**, never in clear: it starts, logs a WARN, lists nothing new, refuses to create, and steps that name a credential fail with `HTTP_CREDENTIAL`. A key of the wrong length stops the application at startup.
 
-With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in memory. `workflow.credentials.persistence` forces `jdbc` or `memory`.
+With a data source the credentials are kept in the engine's database (tables `workflow_credential` and `workflow_credential_audit`, applied by the module's own migrations with their own history table, `flyway_credentials_history`); without one, in MongoDB when the application has one configured (`workflow.persistence=mongo`: collections `ec_credential`, `ec_credential_audit`, `ec_oauth2_app`, `ec_oauth2_authorization`), else in memory. `workflow.credentials.persistence` forces `jdbc`, `mongo` or `memory`.
 
 ## How a secret is kept
 
@@ -175,7 +175,7 @@ Steps that name a `NEEDS_REAUTH` credential fail at once, **final** (not retried
 HTTP_CREDENTIAL: credential 'sheets-acme' needs re-authorisation (the provider refused its refresh token: … invalid_grant: Token has been expired or revoked.): re-authorise it (POST /workflow/api/credentials/sheets-acme/reauthorize, then open the authorizationUrl it returns), then retry the step
 ```
 
-Re-authorise — `POST /workflow/api/credentials/{name}/reauthorize` (optional `{"scopes": [...]}`) returns a new `authorizationUrl` for the same credential — and retry the incident. The credential keeps its name, hosts and audit trail. With a Micrometer registry, `workflow.credentials.needs.reauth` counts the credentials waiting for a person, and `workflow.credentials.oauth2.refresh{outcome}` every refresh attempt (`refreshed`, `rotated`, `needs_reauth`, `unreachable`…).
+Re-authorise — `POST /workflow/api/credentials/{name}/reauthorize` (optional `{"scopes": [...], "hosts": [...]}`) returns a new `authorizationUrl` for the same credential — and retry the incident. The credential keeps its name, hosts and audit trail. With a Micrometer registry, `workflow.credentials.needs.reauth` counts the credentials waiting for a person, and `workflow.credentials.oauth2.refresh{outcome}` every refresh attempt (`refreshed`, `rotated`, `needs_reauth`, `unreachable`…).
 
 ### Audit
 
@@ -186,7 +186,7 @@ The credential's trail records `authorization-started`, `authorized`, `reauthori
 | `GET /workflow/api/oauth2/apps` | Every app, from configuration and the store (no client id or secret) |
 | `GET /workflow/api/oauth2/apps/{name}` | One, and the credentials granted to it |
 | `POST /workflow/api/oauth2/apps` | Register an app |
-| `PATCH /workflow/api/oauth2/apps/{name}` | Change its endpoints, scopes, parameters or hosts |
+| `PATCH /workflow/api/oauth2/apps/{name}` | Change its endpoints, scopes, parameters or hosts. Another `tokenUri` needs `clientSecret` in the same request, and no credential granted to the app |
 | `PUT /workflow/api/oauth2/apps/{name}/client` | Rotate its client secret (and id) |
 | `DELETE /workflow/api/oauth2/apps/{name}` | Delete — refused (409) while credentials are granted to it |
 | `POST /workflow/api/oauth2/authorizations` | Start a consent flow for a new credential |
@@ -198,6 +198,14 @@ Over MCP, `listOAuth2Apps` and `getOAuth2App` are read-only, like the credential
 ## Bound to hosts
 
 Every credential lists the hosts it may be sent to — exact names or `*.suffix`; `*` is refused. The HTTP worker checks the request's host before it sends anything, whatever `credentials-to-any-host` says, and refuses with the non-retryable `HTTP_FORBIDDEN_AUTH`. A definition author can name a credential, but cannot point it at a server of their choosing.
+
+Neither can someone who may edit the credential. Changing **where the secret goes** — the `hosts`, or an OAuth2 client's token endpoint — **needs the secret entered again**, over REST and in the console alike; without it the change is refused (`400`) and nothing is saved. Any other change keeps the stored secret.
+
+- `basic`, `bearer`, `api-key`, `oauth2-client-credentials`: send all the type's `secrets` with the change.
+- `oauth2-authorization-code`: nobody has typed its tokens, so its hosts change with another consent: `POST /workflow/api/credentials/{name}/reauthorize` with `{"hosts": [...]}`. The new hosts apply once it is granted.
+- An OAuth2 **app**: another `tokenUri` needs its `clientSecret`, and is refused (`409`) while credentials are granted to it — their refresh tokens would be sent there. Consents under way are discarded.
+
+MCP tools only read credentials; they cannot change one.
 
 ## Managing credentials
 
@@ -228,7 +236,7 @@ curl -X POST $ENGINE/workflow/api/credentials -H "X-Api-Key: $KEY" -H 'Content-T
 | `GET /workflow/api/credentials/{name}` | One, and the definitions that name it |
 | `GET /workflow/api/credentials/{name}/audit` | Its audit trail |
 | `POST /workflow/api/credentials` | Create |
-| `PATCH /workflow/api/credentials/{name}` | Change description, hosts or settings |
+| `PATCH /workflow/api/credentials/{name}` | Change description, hosts or settings. Other `hosts`, or another `settings.tokenUri`, need all of its `secrets` in the same request |
 | `PUT /workflow/api/credentials/{name}/secrets` | Rotate: replace all its secrets |
 | `POST /workflow/api/credentials/{name}/disable` | Switch off (optional `reason`) — steps fail at once, not retried |
 | `POST /workflow/api/credentials/{name}/enable` | Switch back on |

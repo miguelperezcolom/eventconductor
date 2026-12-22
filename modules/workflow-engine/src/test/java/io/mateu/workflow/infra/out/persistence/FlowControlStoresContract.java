@@ -116,6 +116,50 @@ abstract class FlowControlStoresContract {
         assertThat(limits.claim("s2")).isFalse();
     }
 
+    /**
+     * The waiting tasks come out in the order they are dispatched, over the whole queue: priority first, then one
+     * task per process in turn. Read oldest-first and reordered afterwards, a process with more waiting tasks than
+     * the window read kept every other process out of it.
+     */
+    @Test
+    void waitingTasksComeOutFairlyAcrossTheWholeQueueNotOnlyItsOldestRows() {
+        for (int i = 0; i < 120; i++) {
+            limits.defer(new RateLimitStore.Deferred(String.format("big-%03d", i), "big", "partner", 50, T0.plusSeconds(i)));
+        }
+        limits.defer(new RateLimitStore.Deferred("small-1", "small", "partner", 50, T0.plusSeconds(500)));
+        limits.defer(new RateLimitStore.Deferred("small-2", "small", "partner", 50, T0.plusSeconds(501)));
+        limits.defer(new RateLimitStore.Deferred("late-1", "late", "partner", 50, T0.plusSeconds(600)));
+        limits.defer(new RateLimitStore.Deferred("urgent-1", "urgent", "partner", 90, T0.plusSeconds(700)));
+        limits.defer(new RateLimitStore.Deferred("low-1", "low", "partner", 10, T0.minusSeconds(60)));
+        limits.defer(new RateLimitStore.Deferred("elsewhere", "big", "other", 99, T0));
+
+        assertThat(limits.deferred("partner", 7)).extracting(RateLimitStore.Deferred::stepExecutionId)
+                .containsExactly("urgent-1", "big-000", "small-1", "late-1", "big-001", "small-2", "big-002");
+        var all = limits.deferred("partner", 500);
+        assertThat(all).hasSize(125).isEqualTo(RateLimitStore.fairOrder(all));
+        assertThat(all.getLast().stepExecutionId()).isEqualTo("low-1");
+    }
+
+    /**
+     * The claim made in the dispatch's transaction is undone when the dispatch does not commit: the task still
+     * waits. Claimed in a statement of its own, a pod dying mid-dispatch left it neither waiting nor dispatched.
+     */
+    @Test
+    void aClaimIsUndoneWhenTheTransactionThatDispatchesTheTaskRollsBack() {
+        limits.defer(new RateLimitStore.Deferred("s1", "p1", "partner", 50, T0));
+        var transactions = new org.springframework.transaction.support.TransactionTemplate(
+                new DataSourceTransactionManager(dataSource));
+
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+            assertThat(limits.claim("s1")).isTrue();
+            throw new IllegalStateException("the dispatch failed");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(limits.deferred("partner", 10)).extracting(RateLimitStore.Deferred::stepExecutionId).containsExactly("s1");
+
+        transactions.executeWithoutResult(status -> assertThat(limits.claim("s1")).isTrue());
+        assertThat(limits.deferredCount()).isZero();
+    }
+
     @Test
     void theBusinessKeyStaysUniqueAndARunHandsItOverByLettingGoOfIt() {
         insertProcess("run-1", "order-1");

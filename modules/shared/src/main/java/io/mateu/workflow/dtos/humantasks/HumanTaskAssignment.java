@@ -104,7 +104,7 @@ public record HumanTaskAssignment(String assignee,
 
     /** Whether a task variable is one of the engine's own ({@code __task}, {@code __escalations} …), not the process's. */
     public static boolean isInternalVariable(String name) {
-        return name != null && name.startsWith("__");
+        return io.mateu.workflow.dtos.ReservedVariables.isReserved(name);
     }
 
     private static List<String> names(Collection<String> values) {

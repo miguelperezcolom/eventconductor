@@ -6,6 +6,7 @@ import io.mateu.workflow.template.Templates;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,6 +29,18 @@ class InboundEventsTest {
         assertThat(CONTEXT.get("data")).isInstanceOf(Map.class);
         assertThat(InboundEvents.context(new InboundEvent("d", "i", "s", null, null, null, null, null, "not json", null))
                 .get("data")).isEqualTo("not json");
+    }
+
+    /** The payload is JSON when all of it is: a date is not the number 2024, nor a sentence the value it starts with. */
+    @Test
+    void aPayloadThatOnlyStartsLikeJsonIsItsText() {
+        for (var text : List.of("2024-01-15", "42 items", "[4711] Login fails on Safari", "{\"a\":1} <- sample",
+                "\"quoted\" and more", "-1 day")) {
+            assertThat(InboundEvents.data(text)).as(text).isEqualTo(text);
+        }
+        assertThat(InboundEvents.data("42")).isEqualTo(42);
+        assertThat(InboundEvents.data(" [1, 2] ")).isEqualTo(List.of(1, 2));
+        assertThat(InboundEvents.data("\"quoted\"")).isEqualTo("quoted");
     }
 
     @Test

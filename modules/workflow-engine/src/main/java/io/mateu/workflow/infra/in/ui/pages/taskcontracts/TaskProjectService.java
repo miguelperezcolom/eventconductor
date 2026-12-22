@@ -47,7 +47,7 @@ public class TaskProjectService {
 
         var contractFiles = new LinkedHashMap<String, String>();
         for (var contract : contracts) {
-            contractFiles.put("src/main/resources/tasks/" + contract.id() + "@" + contract.version() + ".ectask.yaml",
+            contractFiles.put("src/main/resources/tasks/" + contract.id() + "@" + contract.version() + ".task.yaml",
                     toEctask(contract));
         }
         return ProjectZipper.zip(project, contractFiles);

@@ -424,4 +424,140 @@ class ImportWorkflowDefinitionsFromDirectoryTest {
         // duplication this whole change is about.
         assertThat(saved()).extracting(WorkflowDefinition::id).containsExactly("sagas.onboarding");
     }
+
+    /**
+     * Flow authorization survives the import, with and without an {@code id} in the file. Every imported file is
+     * rebuilt (as a declaration, and with a path-derived id when it has none), and both rebuilds used to drop
+     * {@code requiredScopes}/{@code requiredRoles}: a restricted definition was imported open.
+     */
+    @Test
+    void requiredScopesAndRolesAreImportedWithAndWithoutAnId(@TempDir Path dir) throws Exception {
+        var body = """
+                name: Payroll
+                version: 1
+                requiredScopes: [payroll:start]
+                requiredRoles: [payroll-admins]
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """;
+        Files.writeString(dir.resolve("with-id.yaml"), "id: payroll\n" + body);
+        Files.writeString(dir.resolve("no-id.yaml"), body);
+
+        useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).hasSize(2).allSatisfy(definition -> {
+            assertThat(definition.requiredScopes()).containsExactly("payroll:start");
+            assertThat(definition.requiredRoles()).containsExactly("payroll-admins");
+        });
+    }
+
+    /**
+     * An id belongs to one file. Two files declaring it used to import one after the other, in whatever order
+     * the file system listed them: the survivor was arbitrary and, on JPA, each import recorded two versions.
+     */
+    @Test
+    void twoFilesDeclaringOneIdAreAnErrorNamingBothAndNeitherIsImported(@TempDir Path dir) throws Exception {
+        write(dir, "order.ec.yaml", "order");
+        Files.createDirectories(dir.resolve("old"));
+        write(dir.resolve("old"), "order-copy.ec.yaml", "order");
+        write(dir, "invoice.ec.yaml", "invoice");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).hasSize(2)
+                .anySatisfy(e -> assertThat(e).startsWith("File order.ec.yaml:").contains("the id 'order'")
+                        .contains(Path.of("old", "order-copy.ec.yaml").toString()))
+                .anySatisfy(e -> assertThat(e).startsWith("File " + Path.of("old", "order-copy.ec.yaml") + ":")
+                        .contains("the id 'order'").contains("order.ec.yaml"));
+        assertThat(saved()).extracting(WorkflowDefinition::id).containsExactly("invoice");
+    }
+
+    @Test
+    void aDefinitionDeclaredTwiceIsNotArchivedWhileTheSourceSaysSo(@TempDir Path dir) throws Exception {
+        write(dir, "order.ec.yaml", "order");
+        useCase.handle(List.of(dir.toString()));
+        when(repository.findById("order")).thenReturn(Optional.of(
+                new WorkflowDefinition("order", "order", 1, null, false, 0, false, null, 0, List.of())));
+
+        write(dir, "order-copy.ec.yaml", "order");
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.pruned()).isEmpty();
+        verify(repository, never()).save(argThat(WorkflowDefinition::archived));
+        assertThat(result.errors()).anySatisfy(e -> assertThat(e).contains("Pruning skipped"));
+    }
+
+    @Test
+    void filesAreImportedInPathOrder(@TempDir Path dir) throws Exception {
+        for (var name : List.of("m", "z", "a", "k", "b")) {
+            write(dir, name + ".ec.yaml", name);
+        }
+
+        useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).extracting(WorkflowDefinition::id).containsExactly("a", "b", "k", "m", "z");
+    }
+
+    /**
+     * A workflow file whose {@code name} key is misspelled (or that is empty) used to be skipped without a word
+     * — and, no longer imported, its definition was archived by the prune as if the file had been removed.
+     */
+    @Test
+    void aWorkflowFileWithAMisspelledNameIsAnErrorAndItsDefinitionIsNotArchived(@TempDir Path dir) throws Exception {
+        write(dir, "order.ec", "order");
+        useCase.handle(List.of(dir.toString()));
+        when(repository.findById("order")).thenReturn(Optional.of(
+                new WorkflowDefinition("order", "order", 1, null, false, 0, false, null, 0, List.of())));
+
+        Files.writeString(dir.resolve("order.ec"), """
+                id: order
+                nmae: Order
+                steps:
+                  - { id: start, type: START, name: Start }
+                """);
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).anySatisfy(e -> assertThat(e).startsWith("File order.ec:")
+                        .contains("not a workflow definition").contains("'name'"))
+                .anySatisfy(e -> assertThat(e).contains("Pruning skipped"));
+        assertThat(result.pruned()).isEmpty();
+        verify(repository, never()).save(argThat(WorkflowDefinition::archived));
+    }
+
+    @Test
+    void anEmptyWorkflowFileAndOneWithoutStepsAreErrors(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("empty.ec.yaml"), "");
+        Files.writeString(dir.resolve("no-steps.workflow.yaml"), "id: no-steps\nname: No steps\n");
+        // No suffix says it is a workflow, but its steps do.
+        Files.writeString(dir.resolve("plain.yaml"), """
+                id: plain
+                steps:
+                  - { id: start, type: START, name: Start }
+                """);
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).hasSize(3)
+                .anySatisfy(e -> assertThat(e).startsWith("File empty.ec.yaml:").contains("'name'"))
+                .anySatisfy(e -> assertThat(e).startsWith("File no-steps.workflow.yaml:").contains("'steps'"))
+                .anySatisfy(e -> assertThat(e).startsWith("File plain.yaml:").contains("'name'"));
+        assertThat(saved()).isEmpty();
+    }
+
+    /** The scan reads every .json and .yaml under the root; what is no workflow is still none of its business. */
+    @Test
+    void aFileThatIsNoWorkflowIsSkippedWithoutAnError(@TempDir Path dir) throws Exception {
+        write(dir, "order.ec.yaml", "order");
+        Files.writeString(dir.resolve("package.json"), "{\"name\": \"docs\", \"version\": \"1.0.0\"}");
+        Files.writeString(dir.resolve("signup.yaml"), "id: signup\nname: Sign up\nfields:\n  - { id: email, type: text }\n");
+        Files.writeString(dir.resolve("pipeline.yml"), "steps:\n  - { label: build, command: make }\n");
+        Files.writeString(dir.resolve("blank.yaml"), "");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(saved()).extracting(WorkflowDefinition::id).containsExactly("order");
+    }
 }

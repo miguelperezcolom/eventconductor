@@ -24,6 +24,19 @@ public class KafkaIngressPublisher implements IngressPublisher {
     @Override
     public void publishToShard(DomainEvent event, String shardId) {
         var binding = (shardId == null || shardId.isBlank()) ? "upstream" : "upstream-" + shardId;
-        PartitionedEvents.send(streamBridge, binding, VariableProtectionSupport.seal(protection, event), workflowTracing.currentTraceContext());
+        PartitionedEvents.send(streamBridge, binding, VariableProtectionSupport.seal(protection, event), workflowTracing.currentTraceContext(), signing());
+    }
+
+    /** Signs what goes to the engine's command topics, when workflow.security.signing.enabled (see PartitionedEvents). */
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.EngineSigning> signingInstaller;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void signingInstaller(org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.security.EngineSigning> installer) {
+        this.signingInstaller = installer;
+    }
+
+    private io.mateu.workflow.security.signing.ProducerSigning signing() {
+        var installer = signingInstaller == null ? null : signingInstaller.getIfAvailable();
+        return installer == null ? null : installer.signing();
     }
 }

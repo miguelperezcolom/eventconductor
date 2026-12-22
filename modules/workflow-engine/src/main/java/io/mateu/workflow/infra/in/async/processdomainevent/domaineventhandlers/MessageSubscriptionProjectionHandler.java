@@ -55,6 +55,24 @@ public class MessageSubscriptionProjectionHandler implements DomainEventHandler<
             waitingMessageFilter.add(event.messageName(), event.correlationKey());
         }
 
+        project(event);
+
+        // A step that starts waiting (or whose key moved) with a buffer takes a message that arrived before it.
+        // After the projection, so a message arriving from now on is routed here; the take is what hands over
+        // the one that came earlier.
+        if (event.waiting()) {
+            var correlation = correlateMessage == null ? null : correlateMessage.getIfAvailable();
+            if (correlation != null) {
+                correlation.deliverBuffered(event.stepExecutionId());
+            }
+        }
+    }
+
+    /** Message buffering; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.usecases.correlatemessage.CorrelateMessageUseCase> correlateMessage;
+
+    private void project(MessageSubscriptionChanged event) {
         var store = subscriptionRepository.getIfAvailable();
         if (store == null) {
             return; // no shared routing store: single-database engine, nothing more to project

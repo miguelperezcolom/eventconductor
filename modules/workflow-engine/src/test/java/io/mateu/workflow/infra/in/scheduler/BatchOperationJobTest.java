@@ -2,10 +2,8 @@ package io.mateu.workflow.infra.in.scheduler;
 
 import io.mateu.workflow.application.services.BatchOperationService;
 import io.mateu.workflow.infra.config.BatchOperationProperties;
-import io.mateu.workflow.infra.out.persistence.DbLockDialect;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Duration;
 
@@ -25,8 +23,7 @@ class BatchOperationJobTest {
 
     BatchOperationJob job() {
         var beans = new StaticListableBeanFactory();
-        return new BatchOperationJob(service, properties, beans.getBeanProvider(JdbcTemplate.class),
-                beans.getBeanProvider(DbLockDialect.class));
+        return new BatchOperationJob(service, properties, beans.getBeanProvider(SchedulerLock.class));
     }
 
     @Test
@@ -35,6 +32,15 @@ class BatchOperationJobTest {
         assertThat(job().runOnce()).isEqualTo(7);
         properties.setEnabled(false);
         assertThat(job().runOnce()).isZero();
+    }
+
+    @Test
+    void anotherNodeHoldingTheLockMeansThisOneVisitsNothing() {
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("lock", (SchedulerLock) (lockId, work) -> false);
+        var job = new BatchOperationJob(service, properties, beans.getBeanProvider(SchedulerLock.class));
+        assertThat(job.runOnce()).isZero();
+        verify(service, never()).runPage();
     }
 
     @Test

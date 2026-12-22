@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import signal
@@ -16,6 +17,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from .client import ApiError, EngineClient, TaskGone
 
 log = logging.getLogger("eventconductor_worker")
+
+# Tokens Task.token_for obtained, by (user, audience, scopes): (token, monotonic deadline). In memory only.
+_TOKENS: Dict[Any, Any] = {}
+_TOKENS_LOCK = threading.Lock()
 
 Handler = Callable[["Task"], Optional[Mapping[str, Any]]]
 
@@ -32,6 +37,17 @@ class TaskError(Exception):
         self.code = code
         self.message = message
         self.retryable = retryable
+
+
+class NoInitiatorError(TaskError):
+    """The task runs for no user (no initiator, or the system or a service): there is nobody to get a token for.
+
+    Not retryable: raising it from a handler fails the task for good.
+    """
+
+    def __init__(self, task_id: str) -> None:
+        super().__init__("NO_INITIATOR", f"Task {task_id} runs for no user: there is nobody to act on behalf of",
+                         retryable=False)
 
 
 @dataclass
@@ -54,6 +70,15 @@ class Task:
     delivery: int
     lease_token: str
     deadline: Optional[str]
+    #: Who the process runs for, as the engine sent it: ``type``, ``subject``, ``roles``, ``scopes`` and the
+    #: allowed ``claims``; None when the process has none. An identity, never a token.
+    initiator: Optional[Dict[str, Any]] = None
+    #: The engine's signature over the task: a compact JWS (ES256/RS256) to verify against
+    #: ``<engine>/workflow/.well-known/jwks.json`` (see *Workers › Is this task real?*); None when assertions are off.
+    assertion: Optional[str] = None
+    #: The engine's signed statement of who the process runs for, to exchange for a token on their behalf
+    #: (RFC 8693, ``subject_token_type=urn:ietf:params:oauth:token-type:jwt``); None unless the engine sends it.
+    initiator_token: Optional[str] = None
     _cancelled: threading.Event = field(default_factory=threading.Event, repr=False)
     _client: Optional[EngineClient] = field(default=None, repr=False)
 
@@ -71,6 +96,9 @@ class Task:
             delivery=int(data.get("delivery") or 1),
             lease_token=data.get("leaseToken") or "",
             deadline=data.get("deadline"),
+            initiator=dict(data["initiator"]) if isinstance(data.get("initiator"), Mapping) else None,
+            assertion=data.get("assertion"),
+            initiator_token=data.get("initiatorToken"),
             _client=client,
         )
 
@@ -83,11 +111,47 @@ class Task:
         """Blocks until the task is cancelled or ``timeout`` seconds pass; returns whether it was."""
         return self._cancelled.wait(timeout)
 
+    def token_for(self, audience: str, *scopes: str) -> str:
+        """An access token for the process's user at ``audience`` (RFC 8693 token exchange, through the engine).
+
+        The Python twin of Java's ``TaskContext.tokenFor``: the engine checks this task's ``assertion`` and
+        exchanges its initiator for a token (``workflow.security.token-exchange.*`` on the engine). Tokens are kept
+        in memory until shortly before they expire, never persisted. Raises :class:`NoInitiatorError` when the task
+        runs for no user.
+        """
+        initiator = self.initiator or {}
+        if initiator.get("type") != "user" or not initiator.get("subject"):
+            raise NoInitiatorError(self.id)
+        if self._client is None:
+            raise RuntimeError("This task is not bound to an engine client")
+        if not self.assertion:
+            raise RuntimeError(f"Task {self.id} came without the engine's assertion: the engine must sign tasks"
+                               " (workflow.security.task-assertions.enabled) to mediate tokens")
+        key = (initiator["subject"], audience, " ".join(scopes))
+        now = time.monotonic()
+        with _TOKENS_LOCK:
+            cached = _TOKENS.get(key)
+            if cached and cached[1] > now:
+                return cached[0]
+        try:
+            answer = self._client.token_exchange(self.assertion, audience, scopes) or {}
+        except ApiError as error:
+            if error.reason == "NO_INITIATOR":
+                raise NoInitiatorError(self.id) from None
+            raise
+        token = answer["accessToken"]
+        expires_in = int(answer.get("expiresIn") or 60)
+        with _TOKENS_LOCK:
+            if len(_TOKENS) > 10_000:
+                _TOKENS.clear()
+            _TOKENS[key] = (token, now + max(0, expires_in - min(30, expires_in // 2)))
+        return token
+
     def inject(self, steps: List[Mapping[str, Any]]) -> None:
         """Injects steps into the process (DYNAMIC steps only); return from the handler to complete."""
         if self._client is None:
             raise RuntimeError("This task is not bound to an engine client")
-        self._client.inject(self.id, self.attempt, steps)
+        self._client.inject(self.id, self.attempt, steps, lease_token=self.lease_token)
 
 
 @dataclass
@@ -187,11 +251,16 @@ class Worker:
     def stop(self, grace: Optional[float] = None) -> None:
         """Stops asking for tasks and waits up to ``grace`` seconds for the running ones to finish.
 
-        A long-poll already under way is let finish (up to ``wait_ms``); tasks it brings are run.
+        A long-poll under way is ended on the engine (2.51+; an older engine lets it run up to ``wait_ms``);
+        tasks it brings are run.
         """
         self._stopping.set()
         with self._lock:
             self._lock.notify_all()
+        try:
+            self.client.deactivate(self.worker_id)
+        except Exception as error:  # noqa: BLE001 - best effort: an older engine, or an unreachable one
+            log.debug("Could not deactivate worker %s on the engine: %s", self.worker_id, error)
         deadline = time.monotonic() + (self.shutdown_grace if grace is None else grace)
         for thread in self._threads:
             if thread.name == "ec-poller":
@@ -251,7 +320,12 @@ class Worker:
     def _dispatch(self, task: Task) -> None:
         executor = self._executor
         if executor is None:
-            log.warning("Task %s arrived after shutdown; its lease will expire and it will be redelivered", task.id)
+            try:
+                self.client.release(task.id, task.lease_token)
+                log.info("Task %s arrived after shutdown; given back to the engine", task.id)
+            except Exception as error:  # noqa: BLE001 - its lease expires instead
+                log.warning("Task %s arrived after shutdown (%s); its lease will expire and it will be redelivered",
+                            task.id, error)
             return
         with self._lock:
             self._in_flight[task.id] = _InFlight(task, time.monotonic() + self.heartbeat_every)
@@ -264,26 +338,39 @@ class Worker:
             handler = self._handlers.get(task.topic)
             if handler is None:
                 self._reply(task, "fail", lambda: self.client.fail(
-                    task.id, task.attempt, "NO_HANDLER", f"No handler for topic {task.topic!r}", True))
+                    task.id, task.attempt, "NO_HANDLER", f"No handler for topic {task.topic!r}", True,
+                    lease_token=task.lease_token))
                 return
             try:
                 output = handler(task)
             except TaskError as failure:
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, failure.code, failure.message, failure.retryable))
+                        task.id, task.attempt, failure.code, _cut(failure.message), failure.retryable,
+                        lease_token=task.lease_token))
                 return
             except Exception as error:  # noqa: BLE001 - any handler error fails the task, retryably
                 log.exception("Handler for task %s (step %s) failed", task.id, task.step_id)
                 if not task.cancelled:
                     self._reply(task, "fail", lambda: self.client.fail(
-                        task.id, task.attempt, type(error).__name__, str(error) or repr(error), True))
+                        task.id, task.attempt, type(error).__name__, _cut(str(error) or repr(error)), True,
+                        lease_token=task.lease_token))
                 return
             if task.cancelled:
                 log.info("Task %s was cancelled while it ran; not reporting it done", task.id)
                 return
-            variables = dict(output or {})
-            self._reply(task, "complete", lambda: self.client.complete(task.id, task.attempt, variables))
+            try:
+                variables = _variables_of(output)
+            except (TypeError, ValueError) as error:
+                # The handler ran, but what it returned cannot be sent - now or on any later delivery. Left
+                # unreported, the lease would expire and the handler run again, for ever: the task fails.
+                log.error("Handler for task %s (step %s) returned an output that cannot be sent: %s", task.id,
+                          task.step_id, error)
+                self._reply(task, "fail", lambda: self.client.fail(
+                    task.id, task.attempt, "INVALID_OUTPUT", _cut(str(error)), False, lease_token=task.lease_token))
+                return
+            self._reply(task, "complete", lambda: self.client.complete(
+                task.id, task.attempt, variables, lease_token=task.lease_token))
         finally:
             with self._lock:
                 self._in_flight.pop(task.id, None)
@@ -301,8 +388,20 @@ class Worker:
             except ApiError as error:
                 if not error.retryable:
                     log.error("The engine refused the %s of task %s: %s", what, task.id, error)
+                    if what == "complete" and error.status in _REFUSED_CONTENT:
+                        # It is what the completion carries that is refused (an output over the engine's
+                        # limits), and it would be refused again on every delivery: the task fails instead.
+                        # An engine that answers 422 REJECTED has failed it already and says the task is gone.
+                        self._reply(task, "fail", lambda: self.client.fail(
+                            task.id, task.attempt, "WORKER_REPLY_REJECTED",
+                            "the task ran, but the engine refused its completion and would refuse it again: "
+                            + _cut(error.detail, 2_000), False, lease_token=task.lease_token))
                     return False
                 failure: Exception = error
+            except TypeError as error:
+                # Not network trouble: the reply cannot be written as JSON, and never will be.
+                log.error("The %s of task %s cannot be sent: %s", what, task.id, error)
+                return False
             except Exception as error:  # noqa: BLE001 - network trouble: retry
                 failure = error
             if attempt < self.max_reply_attempts:
@@ -344,3 +443,41 @@ class Worker:
     def _backoff(self, attempt: int) -> float:
         delay = min(self.backoff_max, self.backoff_base * (2 ** (attempt - 1)))
         return delay * (0.5 + random.random() / 2)
+
+
+# The statuses with which the engine (or a gateway) refuses what a request carries, not who sent it or when.
+_REFUSED_CONTENT = (400, 413, 422)
+
+# The longest failure message sent: under the engine's limit for one value (1 MiB), so the failure itself fits.
+_MAX_MESSAGE = 1_000_000
+
+
+def _cut(message: Any, limit: int = _MAX_MESSAGE) -> Optional[str]:
+    if message is None:
+        return None
+    message = str(message)
+    if len(message) <= limit:
+        return message
+    return message[:limit] + "... [truncated]"
+
+
+def _variables_of(output: Any) -> Dict[str, Any]:
+    """What a handler returned, as the variables to send: a mapping with names for keys and JSON values.
+
+    Raises ``TypeError`` or ``ValueError`` saying what is wrong with an output that cannot be sent.
+    """
+    if output is None:
+        return {}
+    if not isinstance(output, Mapping):
+        raise TypeError(f"a handler returns a mapping of output variables (or None), not {type(output).__name__}: "
+                        "return {'name': value}")
+    variables = dict(output)
+    for name, value in variables.items():
+        if not isinstance(name, str):
+            raise TypeError(f"output variable names are strings, not {type(name).__name__} ({name!r})")
+        try:
+            json.dumps(value)
+        except (TypeError, ValueError) as error:
+            raise TypeError(f"output variable {name!r} cannot be written as JSON ({error}): convert it first, "
+                            "e.g. a datetime with .isoformat(), a Decimal with str()") from None
+    return variables

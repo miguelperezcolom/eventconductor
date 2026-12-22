@@ -1,0 +1,69 @@
+# Deep dive 20 — LOCK and UNLOCK. Two guests want the same room type and one room of it is left. Reading how many are
+# left, waiting for the bank to hold the card and taking the room is one critical section per room type: the second
+# booking waits its turn at the LOCK (first come, first served) and then reads the count as it really is. No room left:
+# the guest is offered another one — nothing of theirs is cancelled.
+id: last-suite
+name: Book a suite
+steps:
+  - id: start
+    type: START
+    name: Room requested
+
+  - id: lock-type
+    type: LOCK
+    name: Wait my turn
+    preconditionStepId: start
+    lockName: room-type            # shared by every step that names it
+    lockKey: roomType              # suites wait for suites only
+
+  - id: count-rooms
+    type: ACTION
+    name: Count rooms left
+    preconditionStepId: lock-type
+
+  - id: any-left
+    type: CHOICE
+    name: Any left?
+    preconditionStepId: count-rooms
+
+  - id: card-held
+    type: WAIT_FOR_MESSAGE
+    name: Card held
+    preconditions:
+      - { stepId: any-left, expression: "left > 0" }
+    messageName: card-held
+    correlationExpression: businessKey
+    timeout: 600000
+
+  - id: take-room
+    type: ACTION
+    name: Take the room
+    preconditionStepId: card-held
+
+  - id: unlock-type
+    type: UNLOCK
+    name: Next, please
+    preconditionStepId: take-room
+    lockName: room-type
+    lockKey: roomType              # the same pair as the LOCK
+
+  - id: send-voucher
+    type: ACTION
+    name: Send the voucher
+    preconditionStepId: unlock-type
+
+  - id: booked
+    type: END
+    name: Booked
+    preconditionStepId: send-voucher
+
+  - id: offer-another
+    type: ACTION
+    name: Offer another
+    preconditions:
+      - stepId: any-left           # no UNLOCK: the end releases it
+
+  - id: offered
+    type: END
+    name: Offered another
+    preconditionStepId: offer-another

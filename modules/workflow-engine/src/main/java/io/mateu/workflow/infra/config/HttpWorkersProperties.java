@@ -62,6 +62,15 @@ public class HttpWorkersProperties {
     /** The most tasks one activation hands out. */
     private int maxTasks = 100;
 
+    /**
+     * How many times one dispatch of a task is handed to a worker before the engine stops: a task leased this
+     * many times and never answered — every worker that took it crashed, lost the engine or could not report
+     * its result — is failed with {@code TASK_DELIVERY_LIMIT} (a final failure: an incident, not a retry)
+     * instead of being redelivered without end. A lease given back by a worker that is stopping counts as a
+     * delivery; a retry of the step starts the count again. 0 turns the limit off.
+     */
+    private int maxDeliveries = 100;
+
     /** How many activations may be waiting on this node at once; past it, new ones get a 429. */
     private int maxWaiting = 200;
 
@@ -75,8 +84,9 @@ public class HttpWorkersProperties {
     private Duration maintenanceInterval = Duration.ofSeconds(30);
 
     /**
-     * How long a queued task may sit before it is considered orphaned (its step moved on without a
-     * cancellation) and purged. Leased tasks are purged too: no worker holds one this long.
+     * How long a task may sit in the queue before the maintenance pass checks whether it is an orphan —
+     * its step finished, or went with its process, without a cancellation reaching the queue — and
+     * purges it if so. A task whose step still waits for it is never purged, however old, leased or not.
      */
     private Duration orphanRetention = Duration.ofDays(7);
 

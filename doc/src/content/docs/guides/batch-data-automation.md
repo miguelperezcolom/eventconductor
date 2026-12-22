@@ -30,12 +30,12 @@ The SQL, the paths and the recipients live in the **deployment's configuration**
 a definition imported from git can only *name* a job. A job's parameters are read from the process
 variables by name and always **bound**, never interpolated into SQL or paths.
 
-Each job is a task, so — like any task a definition names — it has a `.ectask.yaml` **contract** in
+Each job is a task, so — like any task a definition names — it has a `.task.yaml` **contract** in
 `classpath:/tasks/` (or imported, with JPA persistence). The engine refuses a definition that names an
 unknown task, and the IDE plugins complete and validate it.
 
 ```yaml
-# tasks/sql-build-big-orders.ectask.yaml
+# tasks/sql-build-big-orders.task.yaml
 id: sql-build-big-orders
 version: 1
 topic: sql-jobs

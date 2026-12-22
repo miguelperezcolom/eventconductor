@@ -7,12 +7,12 @@ public interface ReservarHabitacionV1Task extends io.mateu.workflow.worker.api.T
     /** Business error NO_AVAILABILITY. no room of that type is free for those dates */
     final class NoAvailability extends io.mateu.workflow.worker.api.TaskFailure {
         public NoAvailability() { super("NO_AVAILABILITY"); }
-        public NoAvailability(String reason) { super("NO_AVAILABILITY", reason); }
+        public NoAvailability(java.lang.String reason) { super("NO_AVAILABILITY", reason); }
     }
 
     /** Business error TOO_MANY_GUESTS. more guests than the room type takes */
     final class TooManyGuests extends io.mateu.workflow.worker.api.TaskFailure {
         public TooManyGuests() { super("TOO_MANY_GUESTS"); }
-        public TooManyGuests(String reason) { super("TOO_MANY_GUESTS", reason); }
+        public TooManyGuests(java.lang.String reason) { super("TOO_MANY_GUESTS", reason); }
     }
 }

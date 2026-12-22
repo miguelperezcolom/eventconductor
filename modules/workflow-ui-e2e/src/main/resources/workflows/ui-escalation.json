@@ -1,0 +1,19 @@
+{
+  "id": "ui-escalation",
+  "name": "UI Escalation",
+  "version": 1,
+  "description": "A USER_TASK whose last escalation routes the process on (escalateTo), anchored with a false guard.",
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "approve", "type": "USER_TASK", "name": "Approve", "formId": "approval", "preconditionStepId": "start",
+      "escalation": [
+        { "after": "PT1H", "action": "reassign", "to": { "candidateGroups": ["duty-managers"] } },
+        { "after": "PT8H", "escalateTo": "gm-review" }
+      ] },
+    { "id": "gm-review", "type": "USER_TASK", "name": "GM review", "formId": "approval",
+      "preconditions": [ { "stepId": "approve", "expression": "false" } ] },
+    { "id": "decided", "type": "JOIN", "name": "Decided", "joinType": "XOR",
+      "preconditionStepIds": ["approve", "gm-review"] },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "decided" }
+  ]
+}

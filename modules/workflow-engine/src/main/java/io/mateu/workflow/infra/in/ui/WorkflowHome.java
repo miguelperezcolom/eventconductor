@@ -17,9 +17,9 @@ import java.util.List;
 
 @UI("/_workflow")
 //@KeycloakSecured(url = "https://lemur-11.cloud-iam.com/auth", realm = "mateu", clientId = "demo")
-@FavIcon("/images/riu.svg")
+@FavIcon("/images/brand.svg")
 @PageTitle("Workflow")
-@Logo("/images/riu.svg")
+@Logo("/images/brand.svg")
 @Title("")
 @Style(HomeStyles.PAGE)
 // Uncap the whole workflow app (this is its root @UI): otherwise every page nested inside it —

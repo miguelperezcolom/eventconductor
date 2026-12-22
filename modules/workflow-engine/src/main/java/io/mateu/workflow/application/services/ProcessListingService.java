@@ -61,10 +61,23 @@ public class ProcessListingService {
      * real one, and a request with no size with everything on one page.
      */
     public ProcessSummaryPage search(ProcessListingFilter filter, int page, int size) {
+        return search(filter, page, size, null);
+    }
+
+    /**
+     * The same page in the order a listing column was sorted by; null for newest first. A sorted
+     * listing is answered by the process store, which orders in its query: the process index serves
+     * newest first only, and a page sorted after it was fetched would be the wrong rows in order.
+     */
+    public ProcessSummaryPage search(ProcessListingFilter filter, int page, int size,
+                                     io.mateu.workflow.application.out.ProcessListingSort sort) {
         // A tag no definition carries lists nothing. Answered here, not by the store: the set it would
         // be asked to match by has no member, and an empty IN list is not portable SQL.
         if (filter.workflowDefinitionIds() != null && filter.workflowDefinitionIds().contains(NO_DEFINITION)) {
             return new ProcessSummaryPage(List.of(), 0, 0, size <= 0 ? 1 : size);
+        }
+        if (sort != null) {
+            return repository.searchSummaries(filter, page, size, sort);
         }
         return searchIndex(filter, page, size).orElseGet(() -> repository.searchSummaries(filter, page, size));
     }

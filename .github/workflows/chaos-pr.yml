@@ -1,0 +1,37 @@
+# Per pull request: a short chaos smoke — two cells (embedded on PostgreSQL, distributed on Kafka + PostgreSQL),
+# 3 minutes of load with faults, every worker transport. Informational: it is not a required check until it has
+# shown no flake over a stretch of nightly runs (flake budget zero).
+name: Chaos smoke
+
+on:
+  pull_request:
+    branches: [main]
+    # Only what the chaos cells run: the engine, its apps and the harness (informational check, so a
+    # workflow-level filter cannot block a PR).
+    paths:
+      - 'modules/**'
+      - 'apps/**'
+      - 'parents/**'
+      - 'pom.xml'
+      - 'sdks/**'
+      - 'scripts/chaos/**'
+      - '.github/workflows/chaos-pr.yml'
+      - '.github/workflows/chaos-run.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    permissions:
+      contents: read
+      issues: write   # what the reusable workflow's issue job may ask for; it does not run for pull requests
+    uses: ./.github/workflows/chaos-run.yml
+    with:
+      cells: '["embedded-postgres","kafka-postgres"]'
+      minutes: "3"
+      drain: "6"

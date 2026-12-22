@@ -49,7 +49,8 @@ retries, timeouts, cancellation and compensation work exactly as they do for any
 `forEach` is allowed on **ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE and AGENT** steps. An AGENT runs one
 invocation of its agent per item, each with its own invocation id, its request rendered with `item` and `index`.
 
-**Items.** `items` is evaluated once, when the step starts, over the process variables. Variables
+**Items.** `items` is evaluated once, when the step starts, over the process variables (to follow a list that
+changes while the step runs, give the items a key and [re-plan](#when-the-list-changes-re-plan)). Variables
 are strings in EventConductor, so here — and only here — a variable holding a JSON array or object
 is read as one: `items: order.lines` works when `order` holds `{"lines": [...]}`. A literal works
 too: `items: "['EUR', 'USD']"`. A missing list is an empty one.
@@ -122,6 +123,9 @@ How it combines with the rest:
 
 Retrying the failed step from the UI (or `RetryStepExecution` on any of its iterations) re-runs
 **only the failed and cancelled iterations**, each with a fresh retry budget; the completed ones stand.
+Not once the saga is rolling back, though: when the step is compensable and its completed iterations
+are being compensated, the retry is refused like any other during a rollback (see
+[Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes)).
 
 **Compensation.** The unit of compensation is the completed iteration. When the saga rolls back —
 because a later step failed, or because the forEach itself failed after some iterations completed —
@@ -195,6 +199,52 @@ variables while it runs: what it reports reaches the parent through `outputVaria
 Inside the body, each branch reads its item as structure — `${room.number}` in an `HTTP_CALL`, its
 compensation or a guard — and `${businessKey}` is the parent's business key, not the branch's own
 `parent:<id>`; so `Idempotency-Key: "${businessKey}-${room.number}"` gives one stable key per room.
+
+### When the list changes: re-plan
+
+A deposit schedule, the stay dates of a group booking, the rooms of a block: the list a forEach runs over can
+change while it runs. Give the items a key — `itemKey`, JEXL over the item, unique per item — and name the step in an
+[update](/guides/updating-running-processes/)'s `replan`. After the update writes its `set`, the items are read again
+and compared with the iterations **by key**:
+
+```yaml
+id: deposit-schedule
+name: Deposit schedule
+steps:
+  - { id: start, type: START, name: Start }
+  - id: deposits
+    type: PROCESS
+    name: One reminder per deposit
+    preconditionStepId: start
+    forEach: { items: deposits, as: d, itemKey: d.seq, label: "'Deposit ' + d.seq" }
+    input: { seq: "${d.seq}", amount: "${d.amount}", due: "${d.due}" }
+    steps:
+      - { id: begin, type: START, name: Start }
+      - id: wait-due
+        type: TIMER
+        name: Wait until it is due
+        until: { date: "${due}", at: "09:00", zone: "Europe/Madrid" }
+        preconditionStepId: begin
+      - { id: send-link, type: ACTION, name: Send the payment link, topic: payments, preconditionStepId: wait-due }
+      - { id: done, type: END, name: Done, preconditionStepId: send-link }
+  - { id: end, type: END, name: End, preconditionStepId: deposits }
+updates:
+  - name: changeStay
+    accepts: { type: object, required: [deposits] }
+    set: { deposits: payload.deposits }
+    replan: [deposits]
+```
+
+| The item's key… | Its iteration |
+|---|---|
+| is still in the list | **kept**, whatever it is doing, with the item, position and label refreshed. A started iteration whose `until` or `deadline` reads the item has it re-rendered (a moved due date moves the timer); a PROCESS iteration's child is given its `input` again for the new item, and its timers follow |
+| is gone | **cancelled** if it has not finished (a running PROCESS iteration's child is rolled back: its compensable steps are undone), left as it ended if it has; either way it no longer counts |
+| is new | a **new** iteration, started within `maxConcurrency` |
+
+The step then completes when the iterations of the items it has **now** have (`completion` and
+`onIterationFailure` as usual), and `output` follows the new item order. A step that has not started yet reads its
+items when it starts; one that has finished is left alone. Items that will not evaluate, more than
+`workflow.foreach.max-items`, or two items with one key **fail the update** (`500`) and nothing is written.
 
 ## repeat — one step until a condition
 

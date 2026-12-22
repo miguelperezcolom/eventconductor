@@ -62,6 +62,18 @@ export interface AgentCatalogueEntry {
     peers?: string[];
 }
 
+/** One piece of code an IDE host found behind an ACTION step (see the class comment). */
+export interface ImplementationEntry {
+    /** What to show: a class, a method, or `File.java:44`. */
+    label: string;
+    /** How it is bound: `TaskHandler`, `implements GreetV1Task`, `case "enviar"`… */
+    kind: string;
+    /** Where it is, for the host; opaque to the component. */
+    ref: string;
+    /** A weaker match: the id as a string literal (a `case`, an `equals`). */
+    weak?: boolean;
+}
+
 type StepType =
     | "START" | "ACTION" | "USER_TASK" | "RULE" | "TIMER"
     | "WAIT_FOR_MESSAGE" | "SEND_MESSAGE" | "FORK" | "JOIN" | "CHOICE" | "PROCESS" | "END" | "DYNAMIC"
@@ -95,6 +107,16 @@ interface WorkflowStep {
     compensationStepId?: string;
     /** The step to run when this step times out — a native forward route instead of a failure. */
     onTimeoutStepId?: string;
+    /** The step group (the definition's `groups`) this step belongs to. */
+    group?: string;
+    /** Compensation steps only: the fallback run when this compensation fails for good. */
+    onErrorStepId?: string;
+    /** View only, on a collapsed group's node: its further routes (onTimeout after onError), drawn like its
+     *  on-timeout edge. Never written back. */
+    groupRouteStepIds?: string[];
+    /** View only, on a collapsed group's node: the compensations of its members that are drawn outside
+     *  it, so their rollback lines leave from the card instead of vanishing with the hidden members. */
+    groupCompensationStepIds?: string[];
     /** JOIN only: "AND" (default, wait all) or "XOR" (proceed on any one). */
     joinType?: "AND" | "XOR";
     /** REPLY only: the variables the reply is made of. */
@@ -326,6 +348,25 @@ function describeEscalation(levels: EscalationLevel[]): string {
 const PLAIN_HTTP = "__plain__";
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
 
+/**
+ * The step types `timeout` and `retries` mean something on: those that stay open for a while — a worker
+ * answering, a person, a message, a child process — so they can time out, fail and be tried again
+ * (reference/step-types.md "Common fields"). The others complete the moment they start (START, END, CHOICE,
+ * FORK, TRANSFORM, REPLY, SEND_MESSAGE, UNLOCK, CONTINUE_AS_NEW), wait on something a timeout does not bound
+ * (a JOIN on its branches, a LOCK on its queue) or carry their own moment (a TIMER ignores `timeout`).
+ */
+export const TIME_BOUND_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE",
+    "WAIT_FOR_MESSAGE", "PROCESS", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT", "AGENT"]);
+
+/**
+ * Whether the panel shows a step's Timeout and Retries: on the types they apply to, and on any other step that
+ * already carries one (written in the YAML), so a value that does nothing is shown — and said to do nothing —
+ * rather than hidden.
+ */
+export function showsTimeoutAndRetries(step: {type: StepType; timeout?: number; retries?: number}): boolean {
+    return TIME_BOUND_STEP_TYPES.has(step.type) || (step.timeout ?? 0) > 0 || (step.retries ?? 0) > 0;
+}
+
 const WORKER_STEP_TYPES: ReadonlySet<StepType> = new Set<StepType>(["ACTION", "DYNAMIC", "USER_TASK", "RULE", "HTTP_CALL", "LLM_CALL", "PUBLISH_EVENT"]);
 
 /** "a, b , c" → ["a", "b", "c"], or undefined when empty — how list fields are typed in the panel. */
@@ -381,8 +422,11 @@ function describeMoment(moment: Moment | undefined): string {
         .filter(part => part && part.length > 0).join(" ");
 }
 
-/** The kind of connection being drawn, by drag gesture. */
-type LinkKind = "precondition" | "compensation" | "timeout";
+/**
+ * The kind of connection being drawn: by drag gesture (precondition, compensation, on-timeout) or
+ * from the palette's relations, which add the loop back-edge the properties panel can also set.
+ */
+type LinkKind = "precondition" | "compensation" | "timeout" | "loop";
 
 /**
  * Collapses however a definition says it is out of service into the one field the engine reads.
@@ -445,6 +489,18 @@ interface WorkflowDefinition {
     startPolicy?: StartPolicySpec;
     /** Whether a start may reuse a held business key: unique (default) and the reuse policies. */
     businessKeyPolicy?: "unique" | "allowAfterFinished" | "allowAfterFailed" | "terminateRunning";
+    /** Step groups: steps (by their `group`) that fail, are compensated and route on as one. */
+    groups?: StepGroupSpec[];
+}
+
+/** One entry of a definition's `groups`. */
+interface StepGroupSpec {
+    id: string;
+    name?: string;
+    description?: string;
+    timeout?: number | string;
+    onError?: string;
+    onTimeout?: string;
 }
 
 type StepState = "PENDING" | "RUNNING" | "COMPLETED" | "ERROR" | "TIMEOUT" | "CANCELLED" | "COMPENSATED" | "WAITING_ON_LOCK" | "REVIEW_REQUIRED";
@@ -717,7 +773,7 @@ function iterationTip(item: IterationItem): string {
         item.childProcessId ? "Double-click to open its child process" : ""].filter(Boolean).join("\n");
 }
 
-const STEP_TYPES: StepType[] = [
+export const STEP_TYPES: StepType[] = [
     "START", "ACTION", "USER_TASK", "RULE", "TIMER",
     "WAIT_FOR_MESSAGE", "SEND_MESSAGE", "FORK", "JOIN", "CHOICE", "PROCESS", "END", "DYNAMIC",
     "LOCK", "UNLOCK", "REPLY", "PUBLISH_EVENT", "HTTP_CALL", "LLM_CALL", "TRANSFORM", "CONTINUE_AS_NEW", "AGENT",
@@ -807,6 +863,44 @@ const EXPORT_PAINT_PROPS = [
 
 /** A node shows this many characters of its name; the hover card has the rest. */
 const NODE_LABEL_CHARS = 22;
+/** Where a task card's title starts… */
+const TITLE_X = 14;
+/** …and how far it keeps from the first thing in the card's top-right corner (the type glyph, the code badge). */
+const TITLE_GAP = 6;
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const measuredWidths = new Map<string, number>();
+
+/** How wide {@code text} draws in {@code font}; an estimate where there is no canvas to ask. */
+function textWidth(text: string, font: string): number {
+    const key = font + "\u0000" + text;
+    const known = measuredWidths.get(key);
+    if (known !== undefined) return known;
+    if (measureCtx === undefined) {
+        try { measureCtx = document.createElement("canvas").getContext("2d"); } catch { measureCtx = null; }
+    }
+    let width = text.length * 7.6;
+    if (measureCtx) {
+        measureCtx.font = font;
+        width = measureCtx.measureText(text).width;
+    }
+    if (measuredWidths.size > 5000) measuredWidths.clear();
+    measuredWidths.set(key, width);
+    return width;
+}
+
+/**
+ * A name as it fits in {@code maxWidth}: at most {@link NODE_LABEL_CHARS} characters, and fewer —
+ * ending in "…" — when those would draw wider than the room. Counting characters alone let a
+ * 21- or 22-character name in a wide face run under the glyph and badges in the card's corner.
+ */
+export function fitTitle(name: string, maxWidth: number, measure: (text: string) => number): string {
+    const cut = (n: number) => n >= name.length ? name : name.slice(0, n - 1).trimEnd() + "…";
+    let keep = Math.min(name.length, NODE_LABEL_CHARS);
+    let label = cut(keep);
+    while (keep > 2 && measure(label) > maxWidth) label = cut(--keep);
+    return label;
+}
 /** …and this many of the caption above a task card. */
 const NODE_BADGE_CHARS = 26;
 
@@ -850,6 +944,125 @@ function isTaskStepType(t: StepType): boolean {
         || t === "WAIT_FOR_MESSAGE" || t === "PROCESS" || t === "DYNAMIC" || t === "HTTP_CALL"
         || t === "LLM_CALL" || t === "AGENT";
 }
+/** Steps that may carry a `loopBack` — every one but START, END, REPLY and CONTINUE_AS_NEW (the panel's rule). */
+function canLoopBackFrom(t: StepType): boolean {
+    return t !== "START" && t !== "END" && t !== "REPLY" && t !== "CONTINUE_AS_NEW";
+}
+/** Whether a link of this kind may start at a step of this type: the rules the modifier drags apply. */
+function canStartLink(kind: LinkKind, t: StepType): boolean {
+    if (kind === "compensation" || kind === "timeout") return isTaskStepType(t);
+    if (kind === "loop") return canLoopBackFrom(t);
+    return true;
+}
+/** The palette's relations: what each draws, its shortcut, and which steps it may start from. */
+const RELATIONS: {kind: LinkKind; label: string; shortcut: string; from: string}[] = [
+    {kind: "precondition", label: "Sequence", shortcut: "Shift+drag from a node", from: "any step"},
+    {kind: "compensation", label: "Compensation", shortcut: "Alt+drag from a node", from: "a task step"},
+    {kind: "timeout", label: "On timeout", shortcut: "Shift+Alt+drag from a node", from: "a task step"},
+    {kind: "loop", label: "Loop back", shortcut: "'Loop back to' in the step's panel", from: "any step but START, END, REPLY and CONTINUE_AS_NEW"},
+];
+function relationOf(kind: LinkKind) { return RELATIONS.find(r => r.kind === kind)!; }
+
+/**
+ * The palette's step sections, in the order they are shown: every type of {@link STEP_TYPES}
+ * appears in exactly one. The relations follow as a section of their own ("relations").
+ */
+export const PALETTE_SECTIONS: {id: string; label: string; types: StepType[]}[] = [
+    {id: "flow", label: "Flow", types: ["START", "END", "REPLY", "CONTINUE_AS_NEW"]},
+    {id: "work", label: "Work", types: ["ACTION", "RULE", "TRANSFORM"]},
+    {id: "people-ai", label: "People & AI", types: ["USER_TASK", "LLM_CALL", "AGENT"]},
+    {id: "decisions", label: "Decisions & branches", types: ["CHOICE", "FORK", "JOIN"]},
+    {id: "waiting", label: "Waiting & time", types: ["TIMER", "WAIT_FOR_MESSAGE"]},
+    {id: "integrations", label: "Integrations & messages", types: ["HTTP_CALL", "SEND_MESSAGE", "PUBLISH_EVENT"]},
+    {id: "composition", label: "Composition", types: ["PROCESS", "DYNAMIC"]},
+    {id: "concurrency", label: "Concurrency", types: ["LOCK", "UNLOCK"]},
+];
+export const RELATIONS_SECTION = {id: "relations", label: "Relations"};
+const PALETTE_COLLAPSED_KEY = "ec-graph-palette-collapsed";
+/** The properties panel's width, as the user last dragged it, remembered across editors. */
+const PROPERTIES_WIDTH_KEY = "ec-graph-properties-width";
+/** Wide enough for an Input/Output row (name, value, variable picker) to read without cutting either off. */
+export const PROPERTIES_DEFAULT_WIDTH = 360;
+export const PROPERTIES_MIN_WIDTH = 260;
+export const PROPERTIES_MAX_WIDTH = 720;
+
+/**
+ * A properties-panel width the workspace can hold: within [PROPERTIES_MIN_WIDTH, PROPERTIES_MAX_WIDTH] and never more
+ * than 70% of the workspace, so the canvas keeps room; a value that is not a number gives the default.
+ */
+export function clampPropertiesWidth(width: number, workspaceWidth?: number): number {
+    if (!Number.isFinite(width)) return PROPERTIES_DEFAULT_WIDTH;
+    const room = workspaceWidth && workspaceWidth > 0 ? Math.max(PROPERTIES_MIN_WIDTH, Math.floor(workspaceWidth * 0.7)) : PROPERTIES_MAX_WIDTH;
+    return Math.round(Math.max(PROPERTIES_MIN_WIDTH, Math.min(width, PROPERTIES_MAX_WIDTH, room)));
+}
+
+function storedPropertiesWidth(): number {
+    try {
+        const raw = window.localStorage.getItem(PROPERTIES_WIDTH_KEY);
+        return raw ? clampPropertiesWidth(Number(raw)) : PROPERTIES_DEFAULT_WIDTH;
+    } catch { return PROPERTIES_DEFAULT_WIDTH; }
+}
+
+/**
+ * Words a palette search also finds each item by, besides its label and type id — what an author
+ * might type for it, in English and Spanish. Matched without case or accents.
+ */
+const PALETTE_KEYWORDS: Record<StepType | LinkKind, string[]> = {
+    START: ["begin", "trigger", "entry", "inicio", "empezar", "comienzo", "arranque"],
+    END: ["finish", "stop", "done", "exit", "fin", "final", "terminar", "acabar"],
+    REPLY: ["respond", "response", "answer", "return", "sync", "responder", "respuesta", "devolver"],
+    CONTINUE_AS_NEW: ["restart", "chain", "next run", "reiniciar", "continuar", "encadenar"],
+    ACTION: ["task", "worker", "job", "do", "execute", "service", "tarea", "accion", "ejecutar", "trabajo"],
+    RULE: ["business rule", "dmn", "evaluate", "regla", "evaluar"],
+    TRANSFORM: ["map", "mapping", "data", "jexl", "assign", "set", "variables", "datos", "mapear", "transformar", "asignar"],
+    USER_TASK: ["human", "person", "approve", "approval", "form", "review", "manual", "persona", "humano", "aprobar", "aprobacion", "formulario", "revisar"],
+    LLM_CALL: ["ai", "llm", "gpt", "prompt", "model", "chat", "ia", "modelo", "llamada", "pregunta"],
+    AGENT: ["ai", "agent", "tools", "assistant", "ia", "agente", "asistente", "herramientas"],
+    CHOICE: ["decision", "decide", "if", "else", "condition", "branch", "switch", "gateway", "xor", "decidir", "si", "condicion", "rama"],
+    FORK: ["parallel", "split", "branch", "concurrent", "and", "paralelo", "dividir", "rama", "bifurcar"],
+    JOIN: ["merge", "sync", "synchronize", "gather", "wait all", "unir", "juntar", "sincronizar", "esperar"],
+    TIMER: ["wait", "delay", "sleep", "pause", "schedule", "cron", "time", "esperar", "espera", "retraso", "pausa", "tiempo", "temporizador"],
+    WAIT_FOR_MESSAGE: ["wait", "event", "message", "receive", "callback", "signal", "esperar", "mensaje", "evento", "recibir"],
+    HTTP_CALL: ["rest", "api", "http", "request", "webhook", "url", "connector", "email", "sms", "slack", "llamada", "peticion", "conector"],
+    SEND_MESSAGE: ["message", "send", "notify", "emit", "kafka", "enviar", "mensaje", "notificar"],
+    PUBLISH_EVENT: ["event", "publish", "broadcast", "notify", "kafka", "publicar", "evento", "notificar"],
+    PROCESS: ["subprocess", "sub-process", "child", "call", "workflow", "foreach", "loop", "subproceso", "hijo", "proceso", "llamada"],
+    DYNAMIC: ["generate", "generator", "inject", "dynamic", "generar", "dinamico", "inyectar"],
+    LOCK: ["mutex", "serialize", "lock", "exclusive", "bloquear", "bloqueo", "cerrojo"],
+    UNLOCK: ["release", "unlock", "lock", "liberar", "desbloquear"],
+    precondition: ["link", "arrow", "connect", "next", "then", "edge", "enlace", "flecha", "conectar", "secuencia", "siguiente"],
+    compensation: ["undo", "rollback", "saga", "revert", "compensate", "deshacer", "compensar", "revertir"],
+    timeout: ["timeout", "deadline", "expire", "late", "caducar", "plazo", "vencimiento"],
+    loop: ["loop", "retry", "repeat", "again", "while", "bucle", "repetir", "reintentar", "volver"],
+};
+
+/** Lower case, accents off: how palette labels, keywords and the query are compared. */
+export function foldForSearch(s: string): string {
+    return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/**
+ * Whether a palette item matches a search: every word of the query starts a word of its label, of
+ * its type id (whole, or a part between underscores) or of one of its keywords. Prefixes, not
+ * substrings, so "if" does not find "notify". An empty query matches everything.
+ */
+export function paletteItemMatches(query: string, id: StepType | LinkKind, label: string): boolean {
+    const words = foldForSearch(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const tokens = foldForSearch([label, id, ...(PALETTE_KEYWORDS[id] ?? [])].join(" "))
+        .split(/[^a-z0-9_&-]+/).filter(Boolean);
+    const all = [...tokens, ...tokens.flatMap(t => t.split(/[_-]/))];
+    return words.every(w => all.some(t => t.startsWith(w)));
+}
+
+/** The sections the reader folded away last time; none when storage cannot be read. */
+function readPaletteCollapsed(): Set<string> {
+    try {
+        const raw = JSON.parse(window.localStorage.getItem(PALETTE_COLLAPSED_KEY) ?? "[]");
+        return new Set(Array.isArray(raw) ? raw.filter((x: unknown) => typeof x === "string") : []);
+    } catch { return new Set(); }
+}
+
 /** A timeout in ms as a short human string: 30000 → "30s", 90000 → "1m 30s", 120000 → "2m". */
 function formatTimeout(ms: number): string {
     if (!ms || ms <= 0) return "—";
@@ -860,6 +1073,14 @@ function formatTimeout(ms: number): string {
     }
     const m = Math.floor(ms / 60000), s = Math.round((ms % 60000) / 1000);
     return s ? `${m}m ${s}s` : `${m}m`;
+}
+/** A TIMER's duration as its card shows it: one in ms reads as a time (600000 → "10m"), an ISO-8601 one as written. */
+function describeDuration(duration: number | string): string {
+    const text = String(duration);
+    if (!/^\d+$/.test(text)) return text;
+    const ms = Number(text);
+    if (ms < 1000) return `${ms}ms`;
+    return ms < 60000 ? `${ms / 1000}s` : formatTimeout(ms);
 }
 /** The on-timeout edge's chip: "⏱ timeout 30s", or "⏱ timeout · deadline" for a step bounded by a moment. */
 function timeoutChipText(timeoutMs: number, deadline: boolean): string {
@@ -941,6 +1162,24 @@ function paletteIcon(t: StepType) {
     </svg>`;
 }
 
+/**
+ * A 22×22 icon of a relation, drawn like the edge it creates on the canvas: the sequence line in
+ * the edge colour, compensation red dashes, on-timeout amber dash-dot, the loop violet dashes
+ * bending back.
+ */
+function relationIcon(kind: LinkKind) {
+    const look = kind === "compensation" ? {stroke: "#dc2626", dash: "3 2.5"}
+        : kind === "timeout" ? {stroke: "#d97706", dash: "4 1.6 1 1.6"}
+        : kind === "loop" ? {stroke: "#7c3aed", dash: "2.6 2"}
+        : {stroke: "var(--ec-edge)", dash: "0"};
+    const line = kind === "loop"
+        ? svg`<path d="M18 16 Q18 7 11 7 H7" fill="none" stroke="${look.stroke}" stroke-width="1.6" stroke-dasharray="${look.dash}"/>
+              <path d="M8 3.5 L2.5 7 L8 10.5 Z" style="fill:${look.stroke}"/>`
+        : svg`<path d="M2 11 H15" fill="none" stroke="${look.stroke}" stroke-width="1.6" stroke-dasharray="${look.dash}"/>
+              <path d="M14 7.5 L20 11 L14 14.5 Z" style="fill:${look.stroke}"/>`;
+    return svg`<svg class="palette-icon" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true">${line}</svg>`;
+}
+
 /** Short caption shown above each node — the step's salient reference, modux-style. */
 function badgeOf(step: WorkflowStep): string {
     switch (step.type) {
@@ -974,7 +1213,7 @@ function badgeOf(step: WorkflowStep): string {
         case "AGENT": return step.agent?.ref || "Select agent";
         case "TIMER": return "⏱ " + (step.until ? describeMoment(step.until)
             : step.untilVariable ? "until " + step.untilVariable
-            : step.duration ? String(step.duration) : "TIMER");
+            : step.duration ? describeDuration(step.duration) : "TIMER");
         default: return step.type; // START, END
     }
 }
@@ -1465,10 +1704,115 @@ function flowLinksOf(step: WorkflowStep, targets: Set<string>, timeouts?: Set<st
     return links.filter(l => !(targets.has(step.id) && anchored(l)) && !timeoutOnly(l));
 }
 
+/** ELK's compound node for an open group, and the room its frame keeps round the members. */
+const GROUP_FRAME_PREFIX = "__frame:";
+const GROUP_FRAME_PAD = 18;
+const GROUP_FRAME_HEAD = 22;
+
+/** The id the graph draws a collapsed group under — never a real step id (`__` is reserved). */
+const GROUP_NODE_PREFIX = "__group:";
+export function groupNodeId(groupId: string): string { return GROUP_NODE_PREFIX + groupId; }
+export function isGroupNodeId(id: string | null | undefined): boolean { return !!id && id.startsWith(GROUP_NODE_PREFIX); }
+function groupIdOf(nodeId: string): string { return nodeId.slice(GROUP_NODE_PREFIX.length); }
+
+/**
+ * The steps as drawn with the given groups collapsed: each collapsed group's members fold into one
+ * node, which waits for what its members wait for outside the group and is waited for by whatever
+ * waited for one of them. Its route (onError, else onTimeout) is drawn as its on-timeout edge — the
+ * group's way out when it fails. Links inside the group, and its members' compensation edges, are
+ * not drawn. Never written back: only a way of looking.
+ */
+export function foldGroups(steps: WorkflowStep[], groups: StepGroupSpec[] | undefined, collapsed: Set<string>): WorkflowStep[] {
+    if (collapsed.size === 0 || !groups?.length) return steps;
+    const memberOf = new Map<string, string>();
+    for (const s of steps) if (s.group && collapsed.has(s.group) && groups.some(g => g.id === s.group)) memberOf.set(s.id, s.group);
+    if (memberOf.size === 0) return steps;
+    const outerId = (id: string) => memberOf.has(id) ? groupNodeId(memberOf.get(id)!) : id;
+    const targets = compTargets(steps);
+    const timeouts = timeoutRoutes(steps);
+    const out: WorkflowStep[] = [];
+    const folded = new Map<string, WorkflowStep>();
+    for (const s of steps) {
+        const gid = memberOf.get(s.id);
+        if (!gid) {
+            const links = linksOf(s);
+            if (!links.some(l => memberOf.has(l.stepId))) { out.push(s); continue; }
+            const seen = new Set<string>();
+            const preconditions: Precondition[] = [];
+            for (const l of links) {
+                const from = outerId(l.stepId);
+                if (seen.has(from)) continue;
+                seen.add(from);
+                preconditions.push({...l, stepId: from});
+            }
+            const {preconditionStepId: _a, preconditionStepIds: _b, ...rest} = s;
+            out.push({...rest, preconditions});
+            continue;
+        }
+        let node = folded.get(gid);
+        if (!node) {
+            const spec = groups.find(g => g.id === gid)!;
+            const members = steps.filter(m => memberOf.get(m.id) === gid);
+            node = {
+                id: groupNodeId(gid), type: "GROUP" as StepType, name: spec.name || gid,
+                description: `${members.length} step${members.length === 1 ? "" : "s"}: ${members.map(m => m.name || m.id).join(", ")}`,
+                preconditions: [],
+                onTimeoutStepId: groupRouteTargets(spec)[0],
+                groupRouteStepIds: groupRouteTargets(spec).slice(1),
+                groupCompensationStepIds: [...new Set(members
+                    .filter(m => m.compensable && m.compensationStepId && !memberOf.has(m.compensationStepId))
+                    .map(m => m.compensationStepId!))],
+            };
+            folded.set(gid, node);
+            out.push(node);
+        }
+        for (const l of flowLinksOf(s, targets, timeouts)) {
+            if (memberOf.get(l.stepId) === gid) continue;
+            const from = outerId(l.stepId);
+            if (!node.preconditions!.some(p => p.stepId === from)) node.preconditions!.push({...l, stepId: from});
+        }
+    }
+    return out;
+}
+
+/**
+ * How a collapsed group stands in a run, from its members' states: failed (ERROR/TIMEOUT) wins, then
+ * running, then completed once something completed and nothing is still to run; PENDING when none of
+ * them started.
+ */
+export function groupState(states: (StepState | undefined)[]): StepState | undefined {
+    const known = states.filter((s): s is StepState => !!s);
+    if (known.length === 0) return undefined;
+    if (known.includes("TIMEOUT") && !known.includes("ERROR")) return "TIMEOUT";
+    if (known.includes("ERROR")) return "ERROR";
+    if (known.some(s => s === "RUNNING" || s === "WAITING_ON_LOCK" || s === "REVIEW_REQUIRED")) return "RUNNING";
+    if (known.includes("COMPLETED") || known.includes("COMPENSATED")) {
+        return known.includes("PENDING") ? "RUNNING" : "COMPLETED";
+    }
+    if (known.every(s => s === "CANCELLED")) return "CANCELLED";
+    return "PENDING";
+}
+
+/** Where a group goes when it fails: its onError route, then its onTimeout one (each once). */
+function groupRouteTargets(g: StepGroupSpec): string[] {
+    return [...new Set([g.onError, g.onTimeout].filter((t): t is string => !!t))];
+}
+
 /** `from->to` for every step's on-timeout route, for {@link flowLinksOf}. */
+/**
+ * Where a step goes when it runs out of time: its `onTimeoutStepId`, and a USER_TASK's `escalateTo`, which
+ * routes the step there exactly the same way — so both are drawn as its on-timeout edge.
+ */
+function timeoutTargets(s: WorkflowStep): string[] {
+    const t: string[] = [];
+    if (s.onTimeoutStepId) t.push(s.onTimeoutStepId);
+    for (const level of s.escalation ?? []) if (level?.escalateTo && !t.includes(level.escalateTo)) t.push(level.escalateTo);
+    return t;
+}
+
 function timeoutRoutes(steps: WorkflowStep[]): Set<string> {
     const t = new Set<string>();
-    for (const s of steps) if (s.onTimeoutStepId) t.add(`${s.id}->${s.onTimeoutStepId}`);
+    for (const s of steps) for (const to of timeoutTargets(s)) t.add(`${s.id}->${to}`);
     return t;
 }
 
@@ -1491,10 +1835,17 @@ function allPaths(steps: WorkflowStep[]): string[][] {
             (outgoing[s.id] ??= []).push(s.compensationStepId);
             hasIncoming.add(s.compensationStepId);
         }
+        for (const to of s.groupCompensationStepIds ?? []) {
+            if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
+        }
         // On-timeout edge — the timeout case: a task step can route to its on-timeout step.
-        if (s.onTimeoutStepId && ids.has(s.onTimeoutStepId)) {
-            (outgoing[s.id] ??= []).push(s.onTimeoutStepId);
-            hasIncoming.add(s.onTimeoutStepId);
+        for (const to of timeoutTargets(s)) {
+            if (!ids.has(to)) continue;
+            (outgoing[s.id] ??= []).push(to);
+            hasIncoming.add(to);
+        }
+        for (const to of s.groupRouteStepIds ?? []) {
+            if (ids.has(to)) { (outgoing[s.id] ??= []).push(to); hasIncoming.add(to); }
         }
     }
     const roots = steps.map(s => s.id).filter(id => !hasIncoming.has(id));
@@ -1522,6 +1873,52 @@ function allPaths(steps: WorkflowStep[]): string[][] {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+/**
+ * `<eventconductor-workflow-graph>` — the workflow graph shared by the console, the VS Code extension and the
+ * IntelliJ plugin.
+ *
+ * ## Debugging a local run (host API)
+ *
+ * Off unless a host opts in; the console sets none of these and is unaffected.
+ *
+ * - `breakpoints: string[] | null` (property; attribute `breakpoints` as a JSON array) — the step ids that have a
+ *   breakpoint. `null` (the default) turns node breakpoints off: no gutter, no F9. An array (even empty) turns them
+ *   on: each node gets a gutter dot left of its top-left corner, faint on hover and red when its id is listed.
+ *   The host owns the list: the component never changes it, it only asks.
+ * - `ec-breakpoint-toggle` (CustomEvent, bubbles, composed) — `detail: {stepId}`, fired when the gutter dot is
+ *   clicked, or on F9 with a node selected. The host adds or removes the breakpoint (in VS Code a function
+ *   breakpoint named with the step id, as the runner's DAP contract says) and sets `breakpoints` again. Also
+ *   `toggleBreakpoint(stepId)`, for a host's own action or shortcut. Allowed in read-only views too: a breakpoint
+ *   does not edit the definition.
+ * - `debugStoppedStepId: string` (property; attribute `debug-stopped-step-id`) — the step a debug session is
+ *   stopped at (the runner's `eventconductor.step` event with `stopped: true`, or the top stack frame). Drawn with
+ *   an amber border and an execution arrow in the gutter, apart from the monitoring `overlay`, and scrolled into
+ *   view. Empty when running or not debugging. Step statuses of the run (`eventconductor.step` `status`) can be
+ *   shown with the existing `overlay` (`{stepId: {state}}`).
+ * - `host-local-run` (boolean attribute, `hostLocalRun`) — adds **Run locally** and **Debug locally** to the
+ *   toolbar, beside the engine's Run workflow. They fire `ec-run-local` with `detail: {debug: boolean}`; the host
+ *   starts the runner on this editor's document. Hidden in read-only views, as the toolbar is.
+ *
+ * ## The code behind an ACTION (host API)
+ *
+ * Off unless a host opts in — an IDE, where there is project code to find. The console sets none of it.
+ *
+ * - `implementations: Record<stepId, ImplementationEntry[]> | null` (property; attribute `implementations` as JSON)
+ *   — what the host found for each ACTION step: `{label, kind, ref, weak?}`, e.g. `{label: "EnviarSaludo", kind:
+ *   "TaskHandler", ref: "/abs/EnviarSaludo.java:11"}`. `ref` is opaque to the component: it only hands it back.
+ *   `weak: true` marks a weaker match (the id as a string literal in a `case` or an `equals`), shown muted. A step
+ *   missing from the map (or with an empty list) has none. `null` (the default) turns the feature off: no badge, no
+ *   field. An object (even empty) turns it on.
+ * - With it on, each ACTION node carries a small `</>` badge — solid when the step has an implementation (click or
+ *   double-click the node: go to it; several: the properties panel lists them), muted when it has none (click:
+ *   create one). The properties panel of an ACTION gets an **Implementation** field: one row per entry with
+ *   **Go to**, "None found" otherwise, and **Create implementation…**.
+ * - `ec-open-implementation` (CustomEvent, bubbles, composed) — `detail: {stepId, ref}`: the host opens the code.
+ * - `ec-create-implementation` (CustomEvent, bubbles, composed) — `detail: {stepId, taskRef, stepJson}` (`taskRef`
+ *   the step's `task:` or "", `stepJson` the step as JSON): the host asks how to implement it, writes the files and
+ *   sets `implementations` again. Both are hidden in read-only views (an execution, a snapshot), where the
+ *   properties panel is not shown either.
+ */
 @customElement("eventconductor-workflow-graph")
 export class MateuWorkflowElk extends LitElement {
 
@@ -1533,6 +1930,8 @@ export class MateuWorkflowElk extends LitElement {
     @property() agentCatalogueUrl = "/api/workflow-agents";
     /** IDE hosts supply catalogue metadata through events instead of browser HTTP or credentials. */
     @property({type: Boolean, attribute: "host-agent-catalogue"}) hostAgentCatalogue = false;
+    /** The properties panel's width in px: dragged by its left edge, double-click there for the default. */
+    @state() private propertiesWidth = storedPropertiesWidth();
     @state() private agentCatalogue: AgentCatalogueEntry[] = [];
     @state() private agentCatalogueError = "";
 
@@ -1646,6 +2045,74 @@ export class MateuWorkflowElk extends LitElement {
     @property({type: Boolean, attribute: "host-execution-active"}) hostExecutionActive = false;
     @property({type: Boolean, attribute: "host-execution-stopping"}) hostExecutionStopping = false;
 
+    /** Run / Debug locally in the toolbar (see the class comment): the host runs the workflow-runner. */
+    @property({type: Boolean, attribute: "host-local-run"}) hostLocalRun = false;
+
+    /** Step ids with a node breakpoint; null = node breakpoints off (see the class comment). */
+    @property({type: Array}) breakpoints: string[] | null = null;
+
+    /** The step a debug session is stopped at, or "" (see the class comment). */
+    @property({attribute: "debug-stopped-step-id"}) debugStoppedStepId = "";
+
+    /** What implements each ACTION step, as the host found it; null = the feature is off (see the class comment). */
+    @property({type: Object}) implementations: Record<string, ImplementationEntry[]> | null = null;
+
+    /** The implementations of a step, or null when the feature is off (or the view is read-only, or not an ACTION). */
+    private titleFont?: string;
+
+    /**
+     * A task card's title as it fits between its left edge and the first thing in its top-right corner: the
+     * type glyph, and left of it the code badge when the host shows implementations.
+     */
+    private cardTitle(step: WorkflowStep, w: number, withCodeBadge: boolean): string {
+        // No getComputedStyle where the graph is rendered outside a browser (the IDE plugins' tests run it under Node).
+        this.titleFont ??= `600 13px ${(typeof getComputedStyle === "function" && getComputedStyle(this).fontFamily) || "sans-serif"}`;
+        const font = this.titleFont;
+        const right = (withCodeBadge ? w - 46 : w - 23) - TITLE_GAP;
+        return fitTitle(step.name, right - TITLE_X, text => textWidth(text, font));
+    }
+
+    private implementationsOf(step: WorkflowStep): ImplementationEntry[] | null {
+        if (!this.implementations || typeof this.implementations !== "object" || this.readOnly || step.type !== "ACTION") return null;
+        const list = this.implementations[step.id];
+        return Array.isArray(list) ? list.filter(entry => entry && typeof entry.ref === "string") : [];
+    }
+
+    /** Asks the host to open the code behind a step (one of the entries it found). */
+    public openImplementation(stepId: string, ref: string) {
+        if (!this.implementations || this.readOnly || !stepId || !ref) return;
+        this.dispatchEvent(new CustomEvent("ec-open-implementation", {detail: {stepId, ref}, bubbles: true, composed: true}));
+    }
+
+    /** Asks the host to create the code behind an ACTION step. */
+    public createImplementation(stepId: string) {
+        const step = (this.wf.steps ?? []).find(s => s.id === stepId);
+        if (!step || this.implementationsOf(step) === null) return;
+        this.dispatchEvent(new CustomEvent("ec-create-implementation", {
+            detail: {stepId, taskRef: step.task ?? "", stepJson: JSON.stringify(step)}, bubbles: true, composed: true}));
+    }
+
+    /** The node's code badge, or a double click: one implementation opens; several open the panel's list; none, create. */
+    private goToImplementation(stepId: string, createWhenNone: boolean) {
+        const step = (this.wf.steps ?? []).find(s => s.id === stepId);
+        const list = step ? this.implementationsOf(step) : null;
+        if (!list) return;
+        if (list.length === 1) this.openImplementation(stepId, list[0].ref);
+        else if (list.length > 1) { this.selectedId = stepId; this.selectedEdge = null; }
+        else if (createWhenNone) this.createImplementation(stepId);
+    }
+
+    /** Asks the host to add or remove the breakpoint of a step; the host answers by setting `breakpoints`. */
+    public toggleBreakpoint(stepId: string) {
+        if (!Array.isArray(this.breakpoints) || !stepId) return;
+        this.dispatchEvent(new CustomEvent("ec-breakpoint-toggle", {detail: {stepId}, bubbles: true, composed: true}));
+    }
+
+    private requestLocalRun(debug: boolean) {
+        if (!this.hostLocalRun || this.readOnly) return;
+        this.dispatchEvent(new CustomEvent("ec-run-local", {detail: {debug}, bubbles: true, composed: true}));
+    }
+
     private requestWorkflowStop() {
         if (!this.hostExecution || !this.hostExecutionActive || this.hostExecutionStopping) return;
         this.dispatchEvent(new CustomEvent("ec-stop-workflow", {bubbles: true, composed: true}));
@@ -1687,6 +2154,11 @@ export class MateuWorkflowElk extends LitElement {
      * looking — never written into the definition, never emitted.
      */
     @state() private expanded = new Set<string>();
+    /** The step groups drawn collapsed into one node. A way of looking only, like {@link expanded}. */
+    @state() private collapsedGroups = new Set<string>();
+    /** The arrangement from before the first group was collapsed, restored when the last one opens. */
+    private beforeGroupCollapse: {positions: Record<string, NodePos>; elkPositioned: Set<string>} | null = null;
+    private viewStepsCache: {steps: WorkflowStep[]; groups: StepGroupSpec[] | undefined; collapsed: Set<string>; view: WorkflowStep[]} | null = null;
     /**
      * The arrangement as it was before the first expansion, restored as it was when the last one is
      * collapsed — so opening and closing a forEach leaves the graph exactly where it found it,
@@ -1720,6 +2192,10 @@ export class MateuWorkflowElk extends LitElement {
     @state() private paletteGhost: Pt | null = null;
     /** The node the cursor is over during a palette drag — dropping there connects the new node. */
     @state() private paletteHoverNode: string | null = null;
+    /** What is typed in the palette's search box: items that do not match it are hidden. */
+    @state() private paletteQuery = "";
+    /** The palette sections folded away (by id), remembered across editors in localStorage. */
+    @state() private paletteCollapsed: Set<string> = readPaletteCollapsed();
     /** Node the pointer is over in monitoring view — drives the diagnostic hover tooltip. */
     @state() private hoverId: string | null = null;
     /**
@@ -1819,6 +2295,16 @@ export class MateuWorkflowElk extends LitElement {
     @state() private linkCursor: Pt | null = null;
     /** The node currently hovered as a drop target while drawing. */
     @state() private linkHoverId: string | null = null;
+    /**
+     * The relation picked in the palette, while its link mode is on: a press on a step that may
+     * start it begins the line (the same {@link startLink} as the modifier drags), released over
+     * another step it links them; a click leaves the line on the cursor until a click on the target.
+     */
+    @state() private paletteLink: LinkKind | null = null;
+    /** Palette link mode: the source was clicked (not dragged), so the next release picks the target. */
+    private linkSticky = false;
+    /** The click that ends a palette-link gesture must not also select the step under it. */
+    private swallowNodeClick = false;
 
     // ── Zoom / pan viewport ─────────────────────────────────────────────────────
     /** Scene→screen transform: screen = scene * zoomK + pan. */
@@ -1897,6 +2383,7 @@ export class MateuWorkflowElk extends LitElement {
         if (changed.has("wf")) {
             this.refreshFlowPaths();
         }
+        if (changed.has("debugStoppedStepId") && this.debugStoppedStepId) this.revealStep(this.debugStoppedStepId);
         if (changed.has("overlay")) {
             let data: Record<string, StepOverlay> = {};
             try {
@@ -2098,21 +2585,91 @@ export class MateuWorkflowElk extends LitElement {
                 targets: [s.compensationStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
-        const timeout = steps
-            .filter(s => s.onTimeoutStepId && ids.has(s.onTimeoutStepId) && s.onTimeoutStepId !== s.id)
-            .map(s => ({
-                id: `${s.id}~t~${s.onTimeoutStepId}`,
+        // A collapsed group's members' compensations: laid out from the card, as their lines are drawn.
+        rollback.push(...steps.flatMap(s => (s.groupCompensationStepIds ?? [])
+            .filter(to => ids.has(to))
+            .map(to => ({
+                id: `${s.id}~>${to}`,
                 sources: [s.id],
-                targets: [s.onTimeoutStepId!],
+                targets: [to],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge))));
+        const timeout = steps.flatMap(s => timeoutTargets(s)
+            .filter(to => ids.has(to) && to !== s.id)
+            .map(to => ({
+                id: `${s.id}~t~${to}`,
+                sources: [s.id],
+                targets: [to],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge)));
+        const fallback = steps
+            .filter(s => s.onErrorStepId && ids.has(s.onErrorStepId) && s.onErrorStepId !== s.id)
+            .map(s => ({
+                id: `${s.id}~e~${s.onErrorStepId}`,
+                sources: [s.id],
+                targets: [s.onErrorStepId!],
                 layoutOptions: {"elk.layered.priority.direction": "0"},
             } as ElkExtendedEdge));
-        return [...flow, ...rollback, ...timeout];
+        const collapsedRoutes = steps.flatMap(s => (s.groupRouteStepIds ?? [])
+            .filter(to => !timeoutTargets(s).includes(to) && ids.has(to))
+            .map(to => ({
+                id: `${s.id}~t~${to}`,
+                sources: [s.id],
+                targets: [to],
+                layoutOptions: {"elk.layered.priority.direction": "0"},
+            } as ElkExtendedEdge)));
+        // An open group's routes leave from its frame, as the collapsed card's leave from the card: without
+        // them ELK sees nothing leading to the route's target and lays it out anywhere.
+        const open = this.openGroupIds(steps);
+        const groupRoutes = (this.wf.groups ?? [])
+            .filter(g => open.has(g.id))
+            .flatMap(g => groupRouteTargets(g)
+                .filter(to => ids.has(to) && steps.find(m => m.id === to)?.group !== g.id)
+                .map(to => ({
+                    id: `${GROUP_FRAME_PREFIX}${g.id}~t~${to}`,
+                    sources: [GROUP_FRAME_PREFIX + g.id],
+                    targets: [to],
+                    layoutOptions: {"elk.layered.priority.direction": "0"},
+                } as ElkExtendedEdge)));
+        return [...flow, ...rollback, ...timeout, ...fallback, ...collapsedRoutes, ...groupRoutes];
+    }
+
+    /** The open (not collapsed) step groups with at least one member among the steps drawn. */
+    private openGroupIds(steps: WorkflowStep[]): Set<string> {
+        const declared = new Set((this.wf.groups ?? []).map(g => g.id));
+        const open = new Set<string>();
+        for (const s of steps) if (s.group && declared.has(s.group) && !this.collapsedGroups.has(s.group)) open.add(s.group);
+        return open;
+    }
+
+    /** ELK's nodes: each step, with the members of an open group nested in a frame node of their own. */
+    private layoutChildren(steps: WorkflowStep[]): ElkNode[] {
+        const open = this.openGroupIds(steps);
+        const nodeOf = (s: WorkflowStep): ElkNode => { const {w, h} = this.sizeOfStep(s); return {id: s.id, width: w, height: h}; };
+        const out: ElkNode[] = [];
+        const frames = new Map<string, ElkNode>();
+        for (const s of steps) {
+            if (!s.group || !open.has(s.group)) { out.push(nodeOf(s)); continue; }
+            let frame = frames.get(s.group);
+            if (!frame) {
+                frame = {id: GROUP_FRAME_PREFIX + s.group, children: [],
+                    layoutOptions: {
+                        "elk.padding": `[top=${GROUP_FRAME_PAD + GROUP_FRAME_HEAD},left=${GROUP_FRAME_PAD},bottom=${GROUP_FRAME_PAD + 14},right=${GROUP_FRAME_PAD}]`,
+                        "elk.spacing.nodeNode": "45",
+                        "elk.layered.spacing.nodeNodeBetweenLayers": "70",
+                    }};
+                frames.set(s.group, frame);
+                out.push(frame);
+            }
+            frame.children!.push(nodeOf(s));
+        }
+        return out;
     }
 
     private async runElkLayout() {
         const generation = ++this.layoutGeneration;
         this.layoutPending = true;
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         if (steps.length === 0) {
             this.positions = {};
             this.layoutReady = true;
@@ -2132,11 +2689,10 @@ export class MateuWorkflowElk extends LitElement {
                 "elk.spacing.edgeEdge": "12",
                 "elk.edgeRouting": "ORTHOGONAL",
                 "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
+                // An open step group is a compound node, so its frame holds its steps and nothing else.
+                ...(this.openGroupIds(steps).size > 0 ? {"elk.hierarchyHandling": "INCLUDE_CHILDREN"} : {}),
             },
-            children: steps.map(s => {
-                const {w, h} = this.sizeOfStep(s);
-                return {id: s.id, width: w, height: h};
-            }),
+            children: this.layoutChildren(steps),
             edges: this.layoutEdges(steps),
         };
 
@@ -2145,7 +2701,14 @@ export class MateuWorkflowElk extends LitElement {
             const laid = await elk.layout(graph);
             if (generation !== this.layoutGeneration) return;
             const newPositions: Record<string, NodePos> = {...this.positions};
+            // A group's members come back relative to its frame: lifted to the scene's coordinates.
+            const flat: ElkNode[] = [];
             for (const child of laid.children ?? []) {
+                if (child.id.startsWith(GROUP_FRAME_PREFIX)) {
+                    for (const m of child.children ?? []) flat.push({...m, x: (m.x ?? 0) + (child.x ?? 0), y: (m.y ?? 0) + (child.y ?? 0)});
+                } else flat.push(child);
+            }
+            for (const child of flat) {
                 // Only override position for nodes not manually repositioned
                 if (!this.elkPositioned.has(child.id) || !newPositions[child.id]) {
                     newPositions[child.id] = {
@@ -2286,7 +2849,8 @@ export class MateuWorkflowElk extends LitElement {
         const {w, h} = sizeOf(type);
         this.positions = {
             ...this.positions,
-            [id]: {x: Math.max(0, at.x - w / 2), y: Math.max(0, at.y - h / 2)},
+            // Where it was dropped, even above or left of the other nodes: the canvas grows to its bounds.
+            [id]: {x: at.x - w / 2, y: at.y - h / 2},
         };
         this.elkPositioned.add(id);   // the author placed it — ELK must not move it
         this.selectedEdge = null;
@@ -2334,6 +2898,7 @@ export class MateuWorkflowElk extends LitElement {
     private startPaletteDrag(e: MouseEvent, type: StepType) {
         if (this.readOnly) return;
         e.preventDefault();
+        if (this.paletteLink) this.cancelPaletteLink();
         this.palettePlacing = type;
         this.paletteGhost = {x: e.clientX, y: e.clientY};
         this.paletteHoverNode = null;
@@ -2367,7 +2932,7 @@ export class MateuWorkflowElk extends LitElement {
 
     /** The node whose box contains a scene point, or null. */
     private nodeAtPoint(pt: Pt): string | null {
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const b = this.boxForId(s.id);
             if (b && Math.abs(pt.x - b.x) <= b.w / 2 && Math.abs(pt.y - b.y) <= b.h / 2) return s.id;
         }
@@ -2452,6 +3017,24 @@ export class MateuWorkflowElk extends LitElement {
         if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
             return;
         }
+        // Cmd (macOS) / Ctrl: + (or =, the same key unshifted) zooms in, - out, 0 fits the graph.
+        if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+            const zoom = e.key === "+" || e.key === "=" || e.code === "NumpadAdd" ? () => this.zoomIn()
+                : e.key === "-" || e.key === "_" || e.code === "NumpadSubtract" ? () => this.zoomOut()
+                : e.key === "0" || e.code === "Numpad0" ? () => this.zoomToFit() : null;
+            if (zoom) { e.preventDefault(); e.stopPropagation(); zoom(); return; }
+        }
+        // "/" puts the caret in the palette's search box (no field has focus here: see above).
+        if (e.key === "/" && !this.readOnly && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            this.focusPaletteSearch();
+            return;
+        }
+        if (e.key === "Escape" && (this.paletteLink || this.linkingFrom)) {
+            e.preventDefault();
+            this.cancelPaletteLink();
+            return;
+        }
         if (e.key === "Escape" && this.pinnedId) {
             e.preventDefault();
             this.pinnedId = null;
@@ -2460,6 +3043,12 @@ export class MateuWorkflowElk extends LitElement {
         if (e.key === "Escape" && (this.bodyFrames?.length ?? 0) && !this.palettePlacing && !this.linkCursor) {
             e.preventDefault();
             this.leaveBody();
+            return;
+        }
+        if (e.key === "F9" && Array.isArray(this.breakpoints) && this.selectedId && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.toggleBreakpoint(this.selectedId);
             return;
         }
         if (this.readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
@@ -2476,16 +3065,28 @@ export class MateuWorkflowElk extends LitElement {
 
     private onNodeMouseDown(e: MouseEvent, id: string) {
         this.nodePressed = true;
+        this.swallowNodeClick = false;
+        const type = this.wf.steps.find(s => s.id === id)?.type;
+        // A relation picked in the palette: the press starts its line, from a step that may have it.
+        // While a clicked source waits for its target, the press is left to the release that follows.
+        if (this.paletteLink && !this.readOnly) {
+            if (!this.linkingFrom && type && canStartLink(this.paletteLink, type)) {
+                this.startLink(e, id, this.paletteLink);
+            } else {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            return;
+        }
         // shift+drag = precondition; alt+drag = compensation; shift+alt+drag = on-timeout. The two
         // task-only links start only from a step type that can have them (does work / can time out).
-        const type = this.wf.steps.find(s => s.id === id)?.type;
         if (e.shiftKey && e.altKey) {
-            if (!this.readOnly && type && isTaskStepType(type)) this.startLink(e, id, "timeout");
+            if (!this.readOnly && type && canStartLink("timeout", type)) this.startLink(e, id, "timeout");
             return;
         }
         if (e.shiftKey) { if (!this.readOnly) this.startLink(e, id, "precondition"); return; }
         if (e.altKey) {
-            if (!this.readOnly && type && isTaskStepType(type)) this.startLink(e, id, "compensation");
+            if (!this.readOnly && type && canStartLink("compensation", type)) this.startLink(e, id, "compensation");
             return;
         }
         if (this.readOnly) return;
@@ -2503,9 +3104,12 @@ export class MateuWorkflowElk extends LitElement {
     private onMouseMove = (e: MouseEvent) => {
         if (!this.draggingId || !this.svgEl) return;
         const pt = this.toSvgPoint(e);
+        // No floor at 0: a node can go above or left of where the graph started (layout x/y are plain
+        // integers, negatives included), and the canvas follows the graph's own bounds. Clamping here
+        // stopped a node at the top edge, so a step could not be put above the first one.
         const next = {
-            x: Math.max(0, pt.x - this.dragOffset.x),
-            y: Math.max(0, pt.y - this.dragOffset.y),
+            x: pt.x - this.dragOffset.x,
+            y: pt.y - this.dragOffset.y,
         };
         const pos = this.positions[this.draggingId];
         // A press that does not move the node (a click to select it) is not an arrangement.
@@ -2552,22 +3156,68 @@ export class MateuWorkflowElk extends LitElement {
 
     private onLinkUp = () => {
         const from = this.linkingFrom, to = this.linkHoverId, kind = this.linkingKind;
-        this.linkingFrom = null;
-        this.linkingKind = "precondition";
-        this.linkCursor = null;
-        this.linkHoverId = null;
-        window.removeEventListener("mousemove", this.onLinkMove);
-        window.removeEventListener("mouseup", this.onLinkUp);
+        const fromPalette = this.paletteLink !== null;
+        // Palette link mode, released before reaching another step (a click on the source): the
+        // line stays on the cursor and the next release, over the target, completes it.
+        if (fromPalette && from && !to && !this.linkSticky) {
+            this.linkSticky = true;
+            this.swallowNodeClick = true;
+            return;
+        }
+        this.endLink();
+        if (fromPalette) {                 // one relation per pick, like one step per palette drag
+            this.paletteLink = null;
+            this.swallowNodeClick = true;
+        }
         if (from && to && from !== to) {
             if (kind === "compensation") this.createCompensationLink(from, to);
             else if (kind === "timeout") this.createTimeoutLink(from, to);
+            else if (kind === "loop") this.createLoopBackLink(from, to);
             else this.createLink(from, to);
         }
     };
 
+    /** Drops the line being drawn, if any, and stops following the pointer. */
+    private endLink() {
+        this.linkingFrom = null;
+        this.linkingKind = "precondition";
+        this.linkCursor = null;
+        this.linkHoverId = null;
+        this.linkSticky = false;
+        window.removeEventListener("mousemove", this.onLinkMove);
+        window.removeEventListener("mouseup", this.onLinkUp);
+    }
+
+    /** Leaves palette link mode (Escape, a click on the empty canvas, a second click on the item). */
+    private cancelPaletteLink() {
+        this.endLink();
+        this.paletteLink = null;
+    }
+
+    /**
+     * Picks a relation in the palette (or drops it, picked again). Plain mouse events, like the
+     * step drag: native drag-and-drop is unreliable in IntelliJ's JCEF webview. The press would
+     * keep focus off the editor, so it is handed to the root here: Escape has to reach it.
+     */
+    private togglePaletteLink(e: MouseEvent, kind: LinkKind) {
+        if (this.readOnly || e.button !== 0) return;
+        e.preventDefault();
+        if (this.paletteLink === kind) this.cancelPaletteLink();
+        else this.pickPaletteLink(kind);
+    }
+
+    /** Enters a relation's link mode, focus on the editor so Escape reaches it (the press, or Enter in the search, took it). */
+    private pickPaletteLink(kind: LinkKind) {
+        if (this.readOnly) return;
+        this.cancelPaletteLink();
+        this.paletteLink = kind;
+        this.focusRoot();
+    }
+
     /** The step whose box contains the point (for the drop target), excluding the link source. */
     private nodeAt(pt: Pt): string | null {
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
+            if (isGroupNodeId(s.id)) continue;
             if (s.id === this.linkingFrom) continue;
             const b = this.boxForId(s.id);
             if (b && Math.abs(pt.x - b.x) <= b.w / 2 && Math.abs(pt.y - b.y) <= b.h / 2) return s.id;
@@ -2612,8 +3262,22 @@ export class MateuWorkflowElk extends LitElement {
         const fromStep = this.wf.steps.find(s => s.id === from);
         if (!fromStep || from === to || !isTaskStepType(fromStep.type)) return;
         const patch: Partial<WorkflowStep> = {onTimeoutStepId: to};
-        if (!fromStep.timeout || fromStep.timeout <= 0) patch.timeout = 30000;
+        // Something must run out for the route to be taken. A step with a deadline has it already: a
+        // default timeout on top would end it after 30 s, long before the moment its author chose.
+        if (!fromStep.deadline && (!fromStep.timeout || fromStep.timeout <= 0)) patch.timeout = 30000;
         this.updateStep(from, patch);
+    }
+
+    /**
+     * Make {@code from} loop back to {@code to} — what "Loop back to" in the properties panel sets,
+     * keeping the block's while / maxIterations / delay. Only a step that may carry a loopBack, and
+     * never to itself.
+     */
+    private createLoopBackLink(from: string, to: string) {
+        const fromStep = this.wf.steps.find(s => s.id === from);
+        if (!fromStep || from === to || !canLoopBackFrom(fromStep.type)) return;
+        // maxIterations is required: a line just drawn gets a small one, so the definition stays valid.
+        this.updateStep(from, {loopBack: {maxIterations: 3, ...(fromStep.loopBack ?? {}), to}});
     }
 
     /** All transitive preconditions (ancestors) of a step. */
@@ -2648,6 +3312,184 @@ export class MateuWorkflowElk extends LitElement {
      * the workflow is drawn automatically again. The way out for an arrangement that has stopped
      * helping — and the reason arranging one is safe to try.
      */
+    /** The steps as drawn: the definition's, with each collapsed group folded into one node. */
+    private viewSteps(): WorkflowStep[] {
+        const steps = this.wf.steps ?? [];
+        const c = this.viewStepsCache;
+        if (c && c.steps === steps && c.groups === this.wf.groups && c.collapsed === this.collapsedGroups) return c.view;
+        const view = foldGroups(steps, this.wf.groups, this.collapsedGroups);
+        this.viewStepsCache = {steps, groups: this.wf.groups, collapsed: this.collapsedGroups, view};
+        return view;
+    }
+
+    /** A step as drawn: a real step, or the node a collapsed group is drawn as. */
+    private viewStep(id: string): WorkflowStep | undefined {
+        return this.viewSteps().find(s => s.id === id);
+    }
+
+    /** The members of a declared group, in definition order. */
+    private groupMembers(groupId: string): WorkflowStep[] {
+        return (this.wf.steps ?? []).filter(s => s.group === groupId);
+    }
+
+    /** How a collapsed group stands in the run shown, from its members. */
+    private groupOverlayState(groupId: string): StepState | undefined {
+        return groupState(this.groupMembers(groupId).map(m => this.overlayData[m.id]?.state));
+    }
+
+    /** Collapses a step group into one node, or opens it again; the graph is laid out anew around it. */
+    private toggleGroup(groupId: string) {
+        const next = new Set(this.collapsedGroups);
+        if (next.has(groupId)) next.delete(groupId); else next.add(groupId);
+        if (this.collapsedGroups.size === 0 && next.size > 0) {
+            this.beforeGroupCollapse = {positions: {...this.positions}, elkPositioned: new Set(this.elkPositioned)};
+        }
+        this.collapsedGroups = next;
+        if (this.selectedId && (isGroupNodeId(this.selectedId) || this.groupMembers(groupId).some(m => m.id === this.selectedId))) {
+            this.selectedId = null;
+        }
+        if (next.size === 0 && this.beforeGroupCollapse) {
+            this.positions = this.beforeGroupCollapse.positions;
+            this.elkPositioned = this.beforeGroupCollapse.elkPositioned;
+            this.beforeGroupCollapse = null;
+            return;
+        }
+        this.elkPositioned = new Set();
+        void this.runElkLayout();
+    }
+
+    /**
+     * The frame around each open group: a dashed box round its members with its name, and a toggle
+     * that collapses it. Drawn under the edges and nodes.
+     */
+    private renderGroupFrames() {
+        const groups = this.wf.groups ?? [];
+        if (groups.length === 0) return nothing;
+        const out = [];
+        for (const g of groups) {
+            if (this.collapsedGroups.has(g.id)) continue;
+            const frame = this.groupFrameRect(g.id);
+            if (!frame) continue;
+            const {x1, y1, x2, y2} = frame;
+            const routes = [g.onError && `on error → ${g.onError}`, g.onTimeout && `on timeout → ${g.onTimeout}`,
+                g.timeout ? `timeout ${typeof g.timeout === "number" ? formatTimeout(g.timeout) : g.timeout}` : ""].filter(Boolean).join(" · ");
+            out.push(svg`
+                <g class="group-frame" data-group="${g.id}">
+                    <rect class="group-box" x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" rx="10"/>
+                    <g class="group-head" transform="translate(${x1 + 8}, ${y1 + 15})"
+                       @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+                       @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(g.id); }}">
+                        <title>Collapse the group '${g.name || g.id}' into one node${g.description ? " — " + g.description : ""}</title>
+                        <rect class="group-toggle" x="0" y="-11" width="14" height="14" rx="3"/>
+                        <text class="group-toggle-mark" x="7" y="0" text-anchor="middle">−</text>
+                        <text class="group-label" x="20" y="0">${g.name || g.id}</text>
+                    </g>
+                    ${routes ? svg`<text class="group-routes" x="${x2 - 8}" y="${y1 + 15}" text-anchor="end">${routes}</text>` : nothing}
+                </g>`);
+        }
+        return out;
+    }
+
+    /** The rectangle an open group's frame takes round its members, or null when none is drawn. */
+    private groupFrameRect(groupId: string): {x1: number; y1: number; x2: number; y2: number} | null {
+        const boxes = this.groupMembers(groupId).map(m => this.boxForId(m.id)).filter((b): b is Box => !!b);
+        if (boxes.length === 0) return null;
+        const PADG = GROUP_FRAME_PAD, HEAD = GROUP_FRAME_HEAD;
+        return {
+            x1: Math.min(...boxes.map(b => b.x - b.w / 2)) - PADG,
+            y1: Math.min(...boxes.map(b => b.y - b.h / 2)) - PADG - HEAD,
+            x2: Math.max(...boxes.map(b => b.x + b.w / 2)) + PADG,
+            // Room under the boxes for an event's caption.
+            y2: Math.max(...boxes.map(b => b.y + b.h / 2)) + PADG + 14,
+        };
+    }
+
+    /**
+     * An open group's routes (onError, onTimeout) drawn from its frame to their targets, in the on-timeout
+     * edge's style — the same line the collapsed card draws, so opening a group does not lose its way out.
+     * Leaves the frame on the side facing the target and steers round every other node.
+     */
+    private renderGroupRouteEdges() {
+        const groups = this.wf.groups ?? [];
+        if (groups.length === 0) return nothing;
+        const out: unknown[] = [];
+        const mon = this.hasStateOverlay();
+        for (const g of groups) {
+            if (this.collapsedGroups.has(g.id)) continue;
+            const frame = this.groupFrameRect(g.id);
+            if (!frame) continue;
+            const memberIds = new Set(this.groupMembers(g.id).map(m => m.id));
+            const A: Box = {x: (frame.x1 + frame.x2) / 2, y: (frame.y1 + frame.y2) / 2, w: frame.x2 - frame.x1, h: frame.y2 - frame.y1};
+            groupRouteTargets(g).forEach((to, i) => {
+                if (memberIds.has(to)) return;
+                const B = this.boxForId(to);
+                const target = this.viewStep(to);
+                if (!B || !target) return;
+                // The frame is wide: compare against its edges, not its centre, to pick the side facing the target.
+                const sS: Side = B.x - B.w / 2 >= frame.x2 ? "R" : B.x + B.w / 2 <= frame.x1 ? "L" : B.y >= A.y ? "B" : "T";
+                const tS: Side = sS === "R" ? "L" : sS === "L" ? "R" : sS === "B" ? "T" : "B";
+                const f = 0.5 + i * 0.12;
+                const sPt: Pt = sS === "R" ? {x: frame.x2, y: Math.max(frame.y1 + GROUP_FRAME_HEAD + 6, Math.min(frame.y2 - 6, B.y))}
+                    : sS === "L" ? {x: frame.x1, y: Math.max(frame.y1 + GROUP_FRAME_HEAD + 6, Math.min(frame.y2 - 6, B.y))}
+                    : sS === "B" ? {x: Math.max(frame.x1 + 6, Math.min(frame.x2 - 6, B.x)), y: frame.y2}
+                    : {x: Math.max(frame.x1 + 6, Math.min(frame.x2 - 6, B.x)), y: frame.y1};
+                const raw: Pt = tS === "L" ? {x: B.x - B.w / 2, y: B.y - B.h / 2 + B.h * f} : tS === "R" ? {x: B.x + B.w / 2, y: B.y - B.h / 2 + B.h * f}
+                    : tS === "T" ? {x: B.x - B.w / 2 + B.w * f, y: B.y - B.h / 2} : {x: B.x - B.w / 2 + B.w * f, y: B.y + B.h / 2};
+                const tPt = snapToShape(B.x, B.y, target.type, raw, tS);
+                const obstacles: Box[] = [];
+                for (const s of this.viewSteps()) {
+                    if (s.id === to || memberIds.has(s.id)) continue;
+                    const box = this.boxForId(s.id);
+                    if (box) obstacles.push(box);
+                }
+                const pts = routeThrough(sPt, sS, tPt, tS, obstacles);
+                const key = `${GROUP_FRAME_PREFIX}${g.id}~t~${to}`;
+                const monDim = mon && !(this.isVisited(to) && [...memberIds].some(id => this.isVisited(id))) ? "mon-dim" : "";
+                const focusDim = this.focusPaint && !this.focusPaint.nodes.has(to) ? "focus-dim" : "";
+                const kind = to === g.onError ? "on error" : "on timeout";
+                out.push(svg`<path class="timeout-edge group-route-edge ${monDim} ${focusDim}" data-group-route="${g.id}"
+                                   data-edge="${key}" d="${bridgedPath(pts, [])}" marker-end="url(#ec-arrow-timeout)">
+                                 <title>${g.name || g.id}: ${kind} → ${target.name || to}</title></path>`);
+            });
+        }
+        return out;
+    }
+
+    /** A collapsed group: one card with its name, how many steps it holds and how they stand. */
+    private renderGroupNode(step: WorkflowStep) {
+        const groupId = groupIdOf(step.id);
+        const pos = this.positions[step.id] ?? {x: PAD, y: PAD};
+        const {w, h} = sizeOf(step.type);
+        const state = this.hasStateOverlay() ? this.groupOverlayState(groupId) : undefined;
+        const members = this.groupMembers(groupId).length;
+        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
+        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) ? "mon-dim" : "";
+        const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
+        const sel = this.selectedId === step.id ? "sel" : "";
+        return svg`
+            <g class="node group-node ${sel} ${state ? "ov-" + state.toLowerCase() : ""} ${monDim} ${focusDim}"
+               data-node="${step.id}" data-group-node="${groupId}" transform="translate(${pos.x},${pos.y})"
+               @mousedown="${(e: MouseEvent) => this.onNodeMouseDown(e, step.id)}"
+               @click="${(e: MouseEvent) => this.onNodeClick(e, step.id)}"
+               @dblclick="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(groupId); }}"
+               @mouseenter="${() => this.onNodeHover(step.id)}"
+               @mouseleave="${() => this.onNodeHover(null)}">
+                <title>${step.name} — ${step.description}. Double-click to open the group.</title>
+                <g class="node-inner" data-inner="${step.id}">
+                    <rect class="node-shape group-stack" x="5" y="5" width="${w - 2}" height="${h - 2}" rx="8"/>
+                    <rect class="node-shape" x="1" y="1" width="${w - 4}" height="${h - 4}" rx="8"/>
+                    <text class="node-title" x="${w / 2}" y="${h / 2 - 2}" text-anchor="middle">${label}</text>
+                    <text class="group-count" x="${w / 2}" y="${h / 2 + 14}" text-anchor="middle">${members} step${members === 1 ? "" : "s"} · group</text>
+                </g>
+                <g class="group-head" transform="translate(8, 16)"
+                   @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+                   @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleGroup(groupId); }}">
+                    <rect class="group-toggle" x="0" y="-11" width="14" height="14" rx="3"/>
+                    <text class="group-toggle-mark" x="7" y="0" text-anchor="middle">+</text>
+                </g>
+            </g>`;
+    }
+
     private relayout() {
         this.elkPositioned.clear();
         const {layout: _dropped, ...unarranged} = this.wf;
@@ -2744,6 +3586,12 @@ export class MateuWorkflowElk extends LitElement {
     private onNodeDblClick(e: MouseEvent, id: string) {
         const step = (this.wf.steps ?? []).find(s => s.id === id);
         if (!step) return;
+        // In the editor, an ACTION with code behind it opens that code — "go to implementation".
+        if (!this.hasStateOverlay() && (this.implementationsOf(step)?.length ?? 0) > 0) {
+            e.stopPropagation();
+            this.goToImplementation(id, false);
+            return;
+        }
         // An inline PROCESS body opens in line, wherever there is nothing to edit — a run, or a
         // definition shown read-only. Its node has no one child to go to: each lane opens its own.
         // In the editor the gesture stays as it was; the body shows there as the node's badge.
@@ -2952,7 +3800,6 @@ export class MateuWorkflowElk extends LitElement {
     /** The expanded frame of a forEach: title, then one card per iteration on a fan in and out. */
     private renderExpandedShape(step: WorkflowStep, shown: {items: IterationItem[]; hidden: number},
                                 w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
-        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
         const badge = badgeOf(step);
         const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
         const cw = w - 2 * EXP_SIDE;
@@ -2994,7 +3841,7 @@ export class MateuWorkflowElk extends LitElement {
             <g class="node-symbol" transform="translate(${w - 23}, 9)"
                fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-title" x="${TITLE_X}" y="20">${this.cardTitle(step, w, false)}</text>
             <text class="node-id" x="14" y="34">${step.id} · double-click to collapse</text>
             ${cards}
             ${more}`;
@@ -3008,7 +3855,6 @@ export class MateuWorkflowElk extends LitElement {
      */
     private renderLanesShape(step: WorkflowStep, view: {lanes: BodyLane[]; hidden: number; body: BodyLayout},
                              w: number, h: number, st: {fill: string; stroke: string; symbol: string}) {
-        const label = step.name.length > NODE_LABEL_CHARS ? step.name.slice(0, NODE_LABEL_CHARS - 1) + "…" : step.name;
         const badge = badgeOf(step);
         const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
         const lw = w - 2 * EXP_SIDE;
@@ -3082,7 +3928,7 @@ export class MateuWorkflowElk extends LitElement {
             <g class="node-symbol" transform="translate(${w - 23}, 9)"
                fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-            <text class="node-title" x="14" y="20">${label}</text>
+            <text class="node-title" x="${TITLE_X}" y="20">${this.cardTitle(step, w, false)}</text>
             <text class="node-id" x="14" y="34">${step.id}${step.forEach ? " · ×" + (this.overlayData[step.id]?.iterations?.total ?? "N") : ""} · double-click to collapse</text>
             ${lanes}
             ${more}`;
@@ -3092,7 +3938,7 @@ export class MateuWorkflowElk extends LitElement {
 
     private canvasSize() {
         let w = 600, h = 400;
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const p = this.positions[s.id];
             if (!p) continue;
             const sz = this.sizeOfStep(s);
@@ -3104,7 +3950,7 @@ export class MateuWorkflowElk extends LitElement {
 
     /** Tight bounding box of all laid-out nodes (scene coords), padded. Null if empty. */
     private graphBounds(pad = 60): {minX: number; minY: number; w: number; h: number} | null {
-        const steps = (this.wf.steps ?? []).filter(s => this.positions[s.id]);
+        const steps = this.viewSteps().filter(s => this.positions[s.id]);
         if (steps.length === 0) return null;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (const s of steps) {
@@ -3159,7 +4005,7 @@ export class MateuWorkflowElk extends LitElement {
     /** Whether any node (caption included) lands on {@code r} at zoom {@code k} and pan. */
     private nodeUnder(r: {x: number; y: number; w: number; h: number}, k: number, panX: number, panY: number): boolean {
         const slack = 6;
-        return (this.wf.steps ?? []).some(s => {
+        return this.viewSteps().some(s => {
             const p = this.positions[s.id];
             if (!p) return false;
             const sz = this.sizeOfStep(s);
@@ -3313,6 +4159,24 @@ export class MateuWorkflowElk extends LitElement {
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
     };
 
+    /**
+     * Zoom by a factor about the centre of the visible canvas, as the keyboard and the − / + buttons do
+     * (the wheel zooms about the cursor instead). Public so hosts can bind their own shortcuts: in
+     * IntelliJ, Cmd/Ctrl + / − are the IDE's expand/collapse and would never reach the page.
+     */
+    zoomBy(factor: number) {
+        const cx = this.viewW / 2, cy = this.viewH / 2;
+        const newK = this.clampZoom(this.zoomK * factor);
+        const sx = (cx - this.panX) / this.zoomK, sy = (cy - this.panY) / this.zoomK;
+        this.panX = cx - sx * newK; this.panY = cy - sy * newK;
+        this.zoomK = newK;
+        this.viewTouched = true;
+    }
+    zoomIn() { this.zoomBy(1.2); }
+    zoomOut() { this.zoomBy(1 / 1.2); }
+    /** Fit the whole graph in view (Cmd/Ctrl 0 and the fit button). */
+    zoomToFit() { this.fitToView(); }
+
     private onWheel = (e: WheelEvent) => {
         e.preventDefault();
         if (!this.svgEl) return;
@@ -3332,6 +4196,8 @@ export class MateuWorkflowElk extends LitElement {
         // because a click that starts a node drag has to focus too.
         (this.renderRoot as unknown as ParentNode)
             .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+        // Palette link mode: a press on the empty canvas (nodes stop theirs) leaves it.
+        if (this.paletteLink && !this.linkingFrom && e.button === 0) { this.cancelPaletteLink(); return; }
         if (this.draggingId || this.linkingFrom || e.button !== 0 || e.shiftKey || e.altKey
                 || e.ctrlKey || e.metaKey) return; // node drag / link / focus click
         this.panning = true; this.panMoved = false;
@@ -3358,6 +4224,15 @@ export class MateuWorkflowElk extends LitElement {
         this.nodePressed = false;
     };
 
+    /** Bring a step into view (recentred) when it is outside the viewport or too close to its edge. */
+    private revealStep(id: string) {
+        const box = this.boxForId(id);
+        if (!box || !(this.viewW > 0 && this.viewH > 0)) return;
+        const x = this.panX + this.zoomK * box.x, y = this.panY + this.zoomK * box.y;
+        const mx = this.zoomK * box.w / 2 + 24, my = this.zoomK * box.h / 2 + 24;
+        if (x < mx || y < my || x > this.viewW - mx || y > this.viewH - my) this.centerOn(box.x, box.y);
+    }
+
     /** Recentre the viewport on a scene point (used by minimap click/drag). */
     private centerOn(sceneX: number, sceneY: number) {
         this.panX = this.viewW / 2 - this.zoomK * sceneX;
@@ -3368,7 +4243,7 @@ export class MateuWorkflowElk extends LitElement {
     /** Center-plus-size box of a step (by id), honouring its per-type shape size. */
     private boxForId(id: string): Box | null {
         const pos = this.positions[id];
-        const step = (this.wf.steps ?? []).find(s => s.id === id);
+        const step = this.viewStep(id);
         if (!pos || !step) return null;
         const {w, h} = this.sizeOfStep(step);
         return {x: pos.x + w / 2, y: pos.y + h / 2, w, h};
@@ -3379,7 +4254,7 @@ export class MateuWorkflowElk extends LitElement {
         const a = this.boxForId(fromId), b = this.boxForId(toId);
         if (!a || !b) return null;
         const obstacles: Box[] = [];
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             if (s.id === fromId || s.id === toId) continue;
             const box = this.boxForId(s.id);
             if (box) obstacles.push(box);
@@ -3393,7 +4268,7 @@ export class MateuWorkflowElk extends LitElement {
      * edges first, compensation last. The routes are also cached (by "from->to") for the token.
      */
     private computeEdges(): {key: string; from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean; pts: Pt[]}[] {
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         const targets = compTargets(steps);
         const timeouts = timeoutRoutes(steps);
         const raw: {from: string; to: string; comp: boolean; timeout: boolean; loop?: boolean}[] = [];
@@ -3406,10 +4281,24 @@ export class MateuWorkflowElk extends LitElement {
             if (s.compensable && s.compensationStepId && this.boxForId(s.id) && this.boxForId(s.compensationStepId)) {
                 raw.push({from: s.id, to: s.compensationStepId, comp: true, timeout: false});
             }
+            // A collapsed group's members' compensations: their rollback lines leave from the card.
+            for (const to of s.groupCompensationStepIds ?? []) {
+                if (this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: true, timeout: false});
+            }
+        }
+        // A compensation's fallback (onErrorStepId): drawn as a rollback line too — it runs in its place.
+        for (const s of steps) {
+            if (s.onErrorStepId && s.onErrorStepId !== s.id && this.boxForId(s.id) && this.boxForId(s.onErrorStepId)) {
+                raw.push({from: s.id, to: s.onErrorStepId, comp: true, timeout: false});
+            }
         }
         for (const s of steps) {
-            if (s.onTimeoutStepId && this.boxForId(s.id) && this.boxForId(s.onTimeoutStepId)) {
-                raw.push({from: s.id, to: s.onTimeoutStepId, comp: false, timeout: true});
+            for (const to of timeoutTargets(s)) {
+                if (this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
+            }
+            // A collapsed group's other route (onTimeout, when it has onError too): the same kind of line.
+            for (const to of s.groupRouteStepIds ?? []) {
+                if (!timeoutTargets(s).includes(to) && this.boxForId(s.id) && this.boxForId(to)) raw.push({from: s.id, to, comp: false, timeout: true});
             }
         }
         // A loopBack is a back-edge, drawn from the step back to the one the loop returns to — not a
@@ -3443,7 +4332,7 @@ export class MateuWorkflowElk extends LitElement {
             const sd = k.slice(k.lastIndexOf("|") + 1) as Side;
             const nodeId = k.slice(0, k.lastIndexOf("|"));
             const box = this.boxForId(nodeId)!;
-            const type = (this.wf.steps ?? []).find(s => s.id === nodeId)!.type;
+            const type = this.viewStep(nodeId)!.type;
             members.sort((a, b) => a.perp - b.perp);
             const n = members.length;
             members.forEach((m, i) => {
@@ -3537,6 +4426,7 @@ export class MateuWorkflowElk extends LitElement {
     private onNodeClick(e: MouseEvent, id: string) {
         e.stopPropagation();
         this.nodePressed = false;
+        if (this.swallowNodeClick) { this.swallowNodeClick = false; return; }
         // In a monitoring view a click pins the step's card open (and a second click unpins it):
         // hover only shows it while the pointer is there, and the card is what the click was for.
         if (this.hasStateOverlay() && !e.shiftKey) {
@@ -3580,7 +4470,7 @@ export class MateuWorkflowElk extends LitElement {
      * carries on from a path that exists rather than pointing past the end of the list.
      */
     private refreshFlowPaths() {
-        this.flowPaths = allPaths(this.wf.steps ?? []);
+        this.flowPaths = allPaths(this.viewSteps());
         const focusStillThere = this.focusNodeId != null
             && (this.wf.steps ?? []).some(s => s.id === this.focusNodeId);
         if (this.focusMode !== "auto" && focusStillThere) {
@@ -3710,7 +4600,7 @@ export class MateuWorkflowElk extends LitElement {
         const DWELL_MS = 1800;     // a long-running node holds the token this long…
         const PING_MS = 600;       // …re-pinging at this cadence (≈3 pulses) to signal "this takes a while"
 
-        const byId = new Map((this.wf.steps ?? []).map(s => [s.id, s] as const));
+        const byId = new Map(this.viewSteps().map(s => [s.id, s] as const));
         // Long-running steps — the token pauses on them and the node pulses several times: only the
         // types that wait by nature, USER_TASK (a human is in the loop) and WAIT_FOR_MESSAGE / TIMER.
         // A big `timeout` is NOT one of these: it is a deadline, not a wait — a normal ACTION with a
@@ -3788,7 +4678,7 @@ export class MateuWorkflowElk extends LitElement {
         for (let i = 1; i < path.length; i++) {
             const s = byId.get(path[i - 1]);
             if (s && s.compensable && s.compensationStepId === path[i]) errorNodes.add(path[i - 1]);
-            if (s && s.onTimeoutStepId === path[i]) timeoutNodes.add(path[i - 1]);
+            if (s && timeoutTargets(s).includes(path[i])) timeoutNodes.add(path[i - 1]);
         }
 
         // Fire attempt `n` (1-based) of a node's ping, choosing its colour. A retrying step's failed
@@ -3845,7 +4735,8 @@ export class MateuWorkflowElk extends LitElement {
         for (let i = 1; i < path.length; i++) {
             activeEdges.add(`${path[i - 1]}->${path[i]}`);
             // Light the on-timeout edge (its own key) when this hop is the on-timeout branch.
-            if (byId.get(path[i - 1])?.onTimeoutStepId === path[i]) activeEdges.add(`${path[i - 1]}~t~${path[i]}`);
+            const hop = byId.get(path[i - 1]);
+            if (hop && timeoutTargets(hop).includes(path[i])) activeEdges.add(`${path[i - 1]}~t~${path[i]}`);
         }
         // While the token synchronises at an AND-join, light up ALL its incoming branches (and keep
         // their source nodes lit) — a visual "waiting for every branch to complete".
@@ -3884,7 +4775,7 @@ export class MateuWorkflowElk extends LitElement {
         // the node pings. In a focus mode the whole focus universe stays lit; in auto mode only
         // the current path's nodes stay lit.
         const pathNodes = new Set(path);
-        for (const s of this.wf.steps ?? []) {
+        for (const s of this.viewSteps()) {
             const g = root.querySelector?.(`.node[data-node="${s.id}"]`) as SVGGElement | null;
             const onPath = pathNodes.has(s.id) || syncNodes.has(s.id);
             const dim = focusNodes ? (!focusNodes.has(s.id) && !onPath) : !onPath;
@@ -3913,7 +4804,7 @@ export class MateuWorkflowElk extends LitElement {
         const b = this.boxForId(this.linkingFrom);
         if (!b) return nothing;
         const start = borderTowards(b, this.linkCursor.x, this.linkCursor.y);
-        return svg`<line class="link-draft ${this.linkingKind === "compensation" ? "comp" : this.linkingKind === "timeout" ? "timeout" : ""}" x1="${start.x}" y1="${start.y}"
+        return svg`<line class="link-draft ${this.linkingKind === "compensation" ? "comp" : this.linkingKind === "timeout" ? "timeout" : this.linkingKind === "loop" ? "loop" : ""}" x1="${start.x}" y1="${start.y}"
                          x2="${this.linkCursor.x}" y2="${this.linkCursor.y}"/>`;
     }
 
@@ -3957,7 +4848,7 @@ export class MateuWorkflowElk extends LitElement {
                  @mouseup="${() => { this.miniDrag = false; }}"
                  @mouseleave="${() => { this.miniDrag = false; }}">
                 <svg viewBox="0 0 ${b.w} ${b.h}" width="${mw}" height="${mh}">
-                    ${(this.wf.steps ?? []).map(s => {
+                    ${this.viewSteps().map(s => {
                         const p = this.positions[s.id];
                         if (!p) return nothing;
                         const sz = this.sizeOfStep(s), st = styleOf(s.type);
@@ -3988,8 +4879,14 @@ export class MateuWorkflowElk extends LitElement {
     /** In a monitoring overlay, a step is "visited" once the process has reached it (any state
      *  other than not-yet-started PENDING). Used to dim the parts the process hasn't passed. */
     private isVisited(id: string): boolean {
-        const st = this.overlayData[id]?.state;
-        return !!st && st !== "PENDING";
+        if (isGroupNodeId(id)) return this.groupMembers(groupIdOf(id)).some(m => this.isVisited(m.id));
+        const ov = this.overlayData[id];
+        const st = ov?.state;
+        if (!st || st === "PENDING") return false;
+        // Cancelled before it ever started (the flow went another way, or the process ended first):
+        // the process never passed through it, so it is dimmed with the rest of what did not run.
+        if (st === "CANCELLED" && !ov.startedAt && ov.order == null && !ov.cancelledPass) return false;
+        return true;
     }
 
     /**
@@ -4070,7 +4967,9 @@ export class MateuWorkflowElk extends LitElement {
             <div class="viewbar" @mousedown="${(e: MouseEvent) => e.stopPropagation()}">
                 ${sim}
                 ${heat}
-                <button class="vbtn" title="Fit graph to view" @click="${() => this.fitToView()}">${iconFit}</button>
+                <button class="vbtn" title="Zoom out (⌘− / Ctrl−)" aria-label="Zoom out" @click="${() => this.zoomOut()}">−</button>
+                <button class="vbtn" title="Zoom in (⌘+ / Ctrl+)" aria-label="Zoom in" @click="${() => this.zoomIn()}">+</button>
+                <button class="vbtn" title="Fit graph to view (⌘0 / Ctrl0)" @click="${() => this.fitToView()}">${iconFit}</button>
                 <button class="vbtn" title="Export the graph as SVG (light, on white)"
                         @click="${this.exportGraph}">${iconDownload}</button>
                 ${this.noExpand ? nothing : html`
@@ -4084,7 +4983,7 @@ export class MateuWorkflowElk extends LitElement {
             return html`<div class="loading">Computing layout…</div>`;
         }
 
-        const steps = this.wf.steps ?? [];
+        const steps = this.viewSteps();
         this.focusPaint = this.focusSets(); // read by renderEdges / renderNode / renderGuard below
         // Relative tint scale for the heatmap: the hottest node in the current window is the max.
         this.heatMax = this.heatmapOn && this.hasHeatData()
@@ -4105,7 +5004,8 @@ export class MateuWorkflowElk extends LitElement {
                     <div class="canvas-wrap">
                         ${this.renderBodyCrumbs()}
                         ${this.renderViewbar()}
-                        <svg width="100%" height="100%" class="canvas ${this.panning ? "panning" : ""}"
+                        ${this.paletteLink && !this.readOnly ? html`<div class="link-hint ${(this.bodyFrames?.length ?? 0) ? "below-crumbs" : ""}" role="status">${this.linkHint()}</div>` : nothing}
+                        <svg width="100%" height="100%" class="canvas ${this.panning ? "panning" : ""} ${this.paletteLink && !this.readOnly ? "linking" : ""}"
                              @mousedown="${this.onCanvasMouseDown}">
                             <defs>
                                 <!-- The arrowhead is what tells you which way a line runs. Filled
@@ -4134,8 +5034,10 @@ export class MateuWorkflowElk extends LitElement {
                                 </filter>
                             </defs>
                             <g class="scene" transform="translate(${this.panX},${this.panY}) scale(${this.zoomK})">
+                                ${this.renderGroupFrames()}
                                 ${this.renderEdges()}
-                                ${steps.map(s => this.renderNode(s))}
+                                ${this.renderGroupRouteEdges()}
+                                ${steps.map(s => isGroupNodeId(s.id) ? this.renderGroupNode(s) : this.renderNode(s))}
                                 ${this.renderGuards(steps)}
                                 ${this.renderLinkDraft()}
                                 ${this.flowOn ? svg`<circle class="flow-token" r="5.5" cx="-100" cy="-100"/>` : nothing}
@@ -4173,20 +5075,140 @@ export class MateuWorkflowElk extends LitElement {
             </div>`;
     }
 
-    /** The left rail: one draggable chip per step type. Drag a chip onto the canvas to create it. */
+    /**
+     * The palette's sections as they are shown now: with a search, only the matching items, only the
+     * sections that have one, all unfolded; without one, every item, each section folded or not as
+     * the reader left it.
+     */
+    private visiblePaletteSections(): {id: string; label: string; collapsed: boolean;
+            items: ({kind: "step"; type: StepType} | {kind: "link"; link: LinkKind})[]}[] {
+        const q = this.paletteQuery.trim();
+        const sections = [
+            ...PALETTE_SECTIONS.map(sec => ({id: sec.id, label: sec.label,
+                items: sec.types.filter(t => paletteItemMatches(q, t, t)).map(t => ({kind: "step" as const, type: t}))})),
+            {id: RELATIONS_SECTION.id, label: RELATIONS_SECTION.label,
+                items: RELATIONS.filter(r => paletteItemMatches(q, r.kind, r.label)).map(r => ({kind: "link" as const, link: r.kind}))},
+        ];
+        return q
+            ? sections.filter(sec => sec.items.length).map(sec => ({...sec, collapsed: false}))
+            : sections.map(sec => ({...sec, collapsed: this.paletteCollapsed.has(sec.id)}));
+    }
+
+    /** Folds a palette section away, or opens it again; remembered for the next editor. */
+    private togglePaletteSection(id: string) {
+        const next = new Set(this.paletteCollapsed);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        this.paletteCollapsed = next;
+        try { window.localStorage.setItem(PALETTE_COLLAPSED_KEY, JSON.stringify([...next])); } catch { /* not remembered */ }
+    }
+
+    private onPaletteSearchInput(e: Event) {
+        this.paletteQuery = (e.target as HTMLInputElement).value;
+    }
+
+    /**
+     * Keys in the search box. Escape clears it (and, already empty, hands focus back to the graph);
+     * Enter picks the first match when that is a relation — the palette's only click-to-pick item:
+     * step types are added by dragging them onto the canvas, which a key cannot stand in for.
+     */
+    private onPaletteSearchKeyDown(e: KeyboardEvent) {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (this.paletteQuery) this.paletteQuery = "";
+            else this.focusRoot();
+            return;
+        }
+        if (e.key === "Enter") {
+            e.preventDefault();
+            if (!this.paletteQuery.trim()) return;
+            const first = this.visiblePaletteSections()[0]?.items[0];
+            if (first?.kind === "link" && this.paletteLink !== first.link) this.pickPaletteLink(first.link);
+        }
+    }
+
+    /** Puts the caret in the palette's search box ("/" in the graph), selecting what is typed there. */
+    private focusPaletteSearch() {
+        const input = (this.renderRoot as unknown as ParentNode)
+            .querySelector<HTMLInputElement>(".palette-search input");
+        input?.focus({preventScroll: true});
+        input?.select();
+    }
+
+    private focusRoot() {
+        (this.renderRoot as unknown as ParentNode)
+            .querySelector<HTMLElement>(".root")?.focus({preventScroll: true});
+    }
+
+    /**
+     * The left rail: a search box, then the step types in themed sections and the relations — pick
+     * one, then a source step and its target (the modifier drags do the same without the palette).
+     * Each section folds under its header; chips sit in two columns (one in a narrow editor).
+     */
     private renderPalette() {
+        const sections = this.visiblePaletteSections();
+        const filtering = this.paletteQuery.trim() !== "";
         return html`
             <div class="palette" aria-label="Step palette">
-                <div class="palette-title">Palette</div>
-                ${STEP_TYPES.map(t => html`
-                    <div class="palette-item"
-                         title="Drag onto the canvas to add a ${t} step (drop on a node to connect it)"
-                         @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
-                        ${paletteIcon(t)}
-                        <span class="palette-label">${t}</span>
+                <div class="palette-search">
+                    <input type="search" placeholder="Search steps  /" aria-label="Search the palette"
+                           spellcheck="false" autocomplete="off"
+                           .value="${this.paletteQuery}"
+                           @input="${this.onPaletteSearchInput}"
+                           @keydown="${this.onPaletteSearchKeyDown}">
+                </div>
+                ${filtering && !sections.length ? html`<div class="palette-empty" role="status">No matches</div>` : nothing}
+                ${sections.map(sec => html`
+                    <div class="palette-section" data-section="${sec.id}">
+                        <button class="palette-title palette-header" type="button"
+                                aria-expanded="${sec.collapsed ? "false" : "true"}"
+                                ?disabled="${filtering}"
+                                title="${filtering ? sec.label : (sec.collapsed ? "Show" : "Hide") + " " + sec.label}"
+                                @click="${() => this.togglePaletteSection(sec.id)}">
+                            <span class="palette-chevron" aria-hidden="true">${sec.collapsed ? "▸" : "▾"}</span>${sec.label}
+                        </button>
+                        ${sec.collapsed ? nothing : html`
+                            <div class="palette-grid">
+                                ${sec.items.map(item => item.kind === "step" ? this.renderPaletteStep(item.type) : this.renderPaletteLink(item.link))}
+                            </div>`}
                     </div>`)}
             </div>
         `;
+    }
+
+    private renderPaletteStep(t: StepType) {
+        return html`
+            <div class="palette-item" data-type="${t}"
+                 title="${t} — drag onto the canvas to add one (drop on a node to connect it)"
+                 @mousedown="${(e: MouseEvent) => this.startPaletteDrag(e, t)}">
+                ${paletteIcon(t)}
+                <span class="palette-label">${t.split("_").map((part, i) => i ? html`_<wbr>${part}` : part)}</span>
+            </div>`;
+    }
+
+    private renderPaletteLink(kind: LinkKind) {
+        const r = relationOf(kind);
+        return html`
+            <div class="palette-item palette-link ${this.paletteLink === r.kind ? "active" : ""}"
+                 role="button" aria-pressed="${this.paletteLink === r.kind ? "true" : "false"}" data-link="${r.kind}"
+                 title="${r.label} — or ${r.shortcut}. Click it, then a source step (${r.from}), then the target."
+                 @mousedown="${(e: MouseEvent) => this.togglePaletteLink(e, r.kind)}">
+                ${relationIcon(r.kind)}
+                <span class="palette-label">${r.label}</span>
+            </div>`;
+    }
+
+    /** The canvas hint while a palette relation is picked: what to click next, or why a step cannot start it. */
+    private linkHint(): string {
+        const kind = this.paletteLink;
+        if (!kind) return "";
+        const r = relationOf(kind);
+        if (this.linkingFrom) return `${r.label} from ${this.linkingFrom}: now click the target step · Esc cancels`;
+        const hovered = this.hoverId ? this.wf.steps.find(s => s.id === this.hoverId) : undefined;
+        if (hovered && !canStartLink(kind, hovered.type)) {
+            return `A ${hovered.type} step cannot start a ${r.label.toLowerCase()} link — it starts from ${r.from}`;
+        }
+        return `${r.label}: click the source step (${r.from}), then the target — or drag between them · Esc or a click on the empty canvas cancels`;
     }
 
     /**
@@ -4201,7 +5223,8 @@ export class MateuWorkflowElk extends LitElement {
         const to = this.wf.steps.find(s => s.id === edge.to);
         if (!from || !to) return "";
         return html`
-            <div class="properties">
+            <div class="properties" style="width: ${this.propertiesWidth}px">
+                ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>${edge.comp ? "Compensation" : edge.timeout ? "On timeout" : "Connection"}</span>
                     <button class="del-btn" title="Delete connection"
@@ -4282,6 +5305,15 @@ export class MateuWorkflowElk extends LitElement {
                             @click="${() => this.requestWorkflowExecution()}">
                         <span aria-hidden="true">▶</span> Run workflow
                     </button>` : nothing}
+                ${this.hostLocalRun && !this.readOnly ? html`
+                    <button class="nbtn run-local" title="Run this workflow on this machine with the EventConductor runner, like a main"
+                            @click="${() => this.requestLocalRun(false)}">
+                        <span aria-hidden="true">▷</span> Run locally
+                    </button>
+                    <button class="nbtn debug-local" title="Debug this workflow on this machine: node breakpoints, step through, variables"
+                            @click="${() => this.requestLocalRun(true)}">
+                        <span aria-hidden="true">●</span> Debug locally
+                    </button>` : nothing}
                 ${this.hostExecution && this.hostExecutionActive ? html`
                     <button class="nbtn" title="Cancel the execution shown here and its child workflows on the engine"
                             ?disabled="${this.hostExecutionStopping}" @click="${() => this.requestWorkflowStop()}">
@@ -4325,10 +5357,12 @@ export class MateuWorkflowElk extends LitElement {
                 ${row("Shift + drag", "draw a precondition line (node → node)")}
                 ${row("Alt + drag", "draw a compensation line (from a task step)")}
                 ${row("Shift + Alt + drag", "draw an on-timeout line (from a task step)")}
+                ${row("Relations in palette", "pick one, click the source step, then the target · Esc cancels")}
                 ${row("Click a line", "edit that link's precondition")}
                 ${row("Delete", "remove the selected step or line")}
                 ${row("Drag a node", "move it · drag the canvas to pan · wheel to zoom")}
                 ${row("Double-click inline PROCESS", "edit its body in place of the graph · Esc goes back")}
+                ${Array.isArray(this.breakpoints) ? row("Dot left of a node · F9", "toggle a breakpoint on the step (selected step for F9)") : nothing}
             </div>
         `;
     }
@@ -4426,7 +5460,7 @@ export class MateuWorkflowElk extends LitElement {
         const edges = this.computeEdges();
         this.edgeCache = new Map(edges.map(e => [e.key, e.pts])); // token & guards reuse these routes
         let rects: Rect[] | null = null;
-        const nodeRects = () => rects ??= (this.wf.steps ?? []).flatMap(st => {
+        const nodeRects = () => rects ??= this.viewSteps().flatMap(st => {
             const pos = this.positions[st.id];
             if (!pos) return [];
             const {w, h} = this.sizeOfStep(st);
@@ -4444,7 +5478,7 @@ export class MateuWorkflowElk extends LitElement {
             if (e.loop) {
                 // The back-edge: violet, dashed, with the loop's condition and bound on a chip. Not a
                 // click target — the loop is edited on its step, not on a line.
-                const src = (this.wf.steps ?? []).find(s => s.id === e.from);
+                const src = this.viewStep(e.from);
                 out.push(svg`<path class="loop-edge ${monDim} ${focusDim}" data-loop="${e.from}" data-edge="${e.key}"
                                    d="${d}" marker-end="url(#ec-arrow-loop)"/>`);
                 if (src?.loopBack) out.push(this.renderLoopChip(polylinePointAt(e.pts, 0.5), describeLoopBack(src.loopBack), e.key));
@@ -4462,8 +5496,8 @@ export class MateuWorkflowElk extends LitElement {
             // A clock chip with the timeout, mid-route, so the on-timeout branch reads at a glance.
             // Placed clear of the nodes: a short hop into the next layer would otherwise put the chip
             // over the card it leads to.
-            if (e.timeout) {
-                const src = (this.wf.steps ?? []).find(s => s.id === e.from);
+            if (e.timeout && !isGroupNodeId(e.from)) {
+                const src = this.viewStep(e.from);
                 const timeoutMs = src?.timeout ?? 0, deadline = !!src?.deadline;
                 const at = clearPointOn(e.pts, timeoutChipSize(timeoutChipText(timeoutMs, deadline)), nodeRects());
                 out.push(this.renderTimeoutChip(at, timeoutMs, e.key, deadline, monDim));
@@ -4508,6 +5542,13 @@ export class MateuWorkflowElk extends LitElement {
             if (!pos) continue;
             const {w, h} = this.sizeOfStep(step);
             taken.push({x: pos.x, y: pos.y, w, h});
+            // An event or a gateway writes its name under it: a chip there hides the name of the very
+            // step (a CHOICE, most often) its edge leaves from.
+            if (isEventType(step.type) || isGatewayType(step.type)) {
+                const chars = Math.min(step.name?.length ?? 0, NODE_LABEL_CHARS);
+                const cw = Math.max(w, chars * 6.6);
+                taken.push({x: pos.x + w / 2 - cw / 2, y: pos.y + h + 3, w: cw, h: 16});
+            }
         }
         const chips: {key: string; chip: unknown}[] = [];
         for (const step of steps) {
@@ -4526,7 +5567,7 @@ export class MateuWorkflowElk extends LitElement {
 
         // Only the links that are drawn: a chip on the undrawn compensation anchor would float
         // over the canvas attached to nothing.
-        for (const link of flowLinksOf(step, this.compensationTargets(), timeoutRoutes(this.wf.steps ?? []))) {
+        for (const link of flowLinksOf(step, this.compensationTargets(), timeoutRoutes(this.viewSteps()))) {
             const expr = link.expression?.trim();
             if (!expr) continue;
             const edgeKey = `${link.stepId}->${step.id}`;
@@ -4700,6 +5741,7 @@ export class MateuWorkflowElk extends LitElement {
                 : this.renderLanesShape(step, view, w, h, st);
         } else {
             // BPMN task: rounded card with a corner glyph, an uppercase caption, title + id.
+            const title = this.cardTitle(step, w, this.implementationsOf(step) != null);
             const badge = badgeOf(step);
             const badgeText = badge.length > NODE_BADGE_CHARS ? badge.slice(0, NODE_BADGE_CHARS - 1) + "…" : badge;
             // forEach: two cards peeking out behind this one — BPMN's multi-instance, read at a glance.
@@ -4715,7 +5757,7 @@ export class MateuWorkflowElk extends LitElement {
                 <g class="node-symbol" transform="translate(${w - 23}, 9)"
                    fill="none" stroke="${st.stroke}" stroke-width="1.1" style="--ec-tint: ${st.stroke}"
                    stroke-linejoin="round">${SYMBOLS[st.symbol] ?? svg``}</g>
-                <text class="node-title" x="14" y="${h / 2 - 2}">${label}</text>
+                <text class="node-title" x="${TITLE_X}" y="${h / 2 - 2}">${title}</text>
                 <text class="node-id" x="14" y="${h / 2 + 14}">${step.id}</text>
                 ${step.forEach ? this.renderMiBadge(describeForEach(step.forEach), w, h, "mi-foreach") : nothing}
                 ${step.repeat ? this.renderMiBadge(describeRepeat(step.repeat), w, h, "mi-repeat") : nothing}
@@ -4852,13 +5894,49 @@ export class MateuWorkflowElk extends LitElement {
                 <path class="trigger-spark" d="M 1 -5 L -3 1 H 0 L -1 5 L 4 -1 H 1 Z"/>
             </g>` : nothing;
 
-        const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`;
+        const linkCls = `${(this.linkHoverId === step.id || this.paletteHoverNode === step.id) ? "link-target" : ""} ${this.linkingFrom === step.id ? "link-source" : ""}`
+            + (this.paletteLink && !this.linkingFrom && !this.readOnly
+                ? (canStartLink(this.paletteLink, step.type) ? " link-allowed" : " link-denied") : "");
         // An expanded forEach is never dimmed: it was opened to be read, and its iterations carry
         // their own states (the container may still read PENDING while they run).
-        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) ? "mon-dim" : "";
+        const debugStopped = !!this.debugStoppedStepId && this.debugStoppedStepId === step.id;
+        const monDim = this.hasStateOverlay() && !this.isVisited(step.id) && !this.expandedView(step) && !debugStopped ? "mon-dim" : "";
+        // Node breakpoints (only when a host sets `breakpoints`): a gutter dot left of the card's top-left
+        // corner, as an IDE's gutter sits left of a line. Its own press and click, so it never drags or selects.
+        const bpOn = Array.isArray(this.breakpoints);
+        const hasBp = bpOn && this.breakpoints!.includes(step.id);
+        const bpGutter = bpOn ? svg`
+            <g class="bp-gutter ${hasBp ? "bp-on" : ""}" data-breakpoint="${step.id}" transform="translate(-11, 11)"
+               @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+               @click="${(e: MouseEvent) => { e.stopPropagation(); this.toggleBreakpoint(step.id); }}"
+               @dblclick="${(e: MouseEvent) => e.stopPropagation()}">
+                <title>${hasBp ? `Remove the breakpoint on '${step.id}'` : `Stop before '${step.id}' runs (breakpoint)`} · F9</title>
+                <circle class="bp-hit" r="9"/>
+                <circle class="bp-dot" r="5.5"/>
+            </g>` : nothing;
+        const debugPointer = debugStopped ? svg`
+            <g class="debug-pointer" transform="translate(-11, 11)" pointer-events="none">
+                <path d="M -7 -5 L 1 -5 L 7 0 L 1 5 L -7 5 Z"/>
+            </g>` : nothing;
+        // The code behind an ACTION (only when a host sets `implementations`): a `</>` badge left of the type glyph,
+        // solid when there is code, muted when there is none. Its own press and click, like the breakpoint dot.
+        const impls = this.implementationsOf(step);
+        const implW = this.sizeOfStep(step).w;
+        const implBadge = impls ? svg`
+            <g class="impl-badge ${impls.length ? "impl-found" : "impl-none"}" data-implementation="${step.id}"
+               transform="translate(${implW - 46}, 8)"
+               @mousedown="${(e: MouseEvent) => { e.stopPropagation(); e.preventDefault(); }}"
+               @click="${(e: MouseEvent) => { e.stopPropagation(); this.goToImplementation(step.id, true); }}"
+               @dblclick="${(e: MouseEvent) => e.stopPropagation()}">
+                <title>${impls.length === 1 ? `Go to ${impls[0].label} (${impls[0].kind}) · double-click the node`
+                    : impls.length > 1 ? `${impls.length} implementations: list them in the properties panel`
+                    : `No code found for '${step.task || step.id}': create an implementation…`}</title>
+                <rect width="19" height="13" rx="3.5"/>
+                <text x="9.5" y="9.6" text-anchor="middle">&lt;/&gt;</text>
+            </g>` : nothing;
         const focusDim = this.focusPaint && !this.focusPaint.nodes.has(step.id) ? "focus-dim" : "";
         return svg`
-            <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""}"
+            <g class="node ${sel} ${ovCls} ${linkCls} ${monDim} ${focusDim} ${heatOn ? "heat-on" : ""} ${debugStopped ? "debug-stopped" : ""} ${hasBp ? "has-breakpoint" : ""}"
                style="${heatOn ? `--heat:${heatPct}` : ""}" data-node="${step.id}" transform="translate(${pos.x},${pos.y})"
                @mousedown="${(e: MouseEvent) => this.onNodeMouseDown(e, step.id)}"
                @click="${(e: MouseEvent) => this.onNodeClick(e, step.id)}"
@@ -4877,6 +5955,9 @@ export class MateuWorkflowElk extends LitElement {
                 ${injectedBadge}
                 ${triggerBadge}
                 ${iterationsBadge}
+                ${bpGutter}
+                ${debugPointer}
+                ${implBadge}
             </g>
         `;
     }
@@ -5369,6 +6450,83 @@ export class MateuWorkflowElk extends LitElement {
                 }}"/>`)}`;
     }
 
+    /**
+     * Timeout and Retries, on the step types they apply to ({@link TIME_BOUND_STEP_TYPES}); on another type only
+     * when the step already carries one, with a note that it has no effect there.
+     */
+    private renderTimeoutAndRetries(step: WorkflowStep, ro: boolean, field: (label: string, body: unknown) => unknown) {
+        if (!showsTimeoutAndRetries(step)) return nothing;
+        return html`
+            ${field("Timeout (ms)", html`
+                <input class="inp" type="number" min="0" ?readonly="${ro}"
+                       .value="${String(step.timeout ?? 0)}"
+                       @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {timeout: Number((e.target as HTMLInputElement).value)})}"/>`)}
+            ${field("Retries", html`
+                <input class="inp" type="number" min="0" ?readonly="${ro || step.type === "AGENT"}"
+                       title="${step.type === "AGENT" ? "Agent failures are final. Restart the process explicitly for a new invocation." : ""}"
+                       .value="${String(step.retries ?? 0)}"
+                       @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {retries: Number((e.target as HTMLInputElement).value)})}"/>`)}
+            ${!TIME_BOUND_STEP_TYPES.has(step.type) ? html`<div class="field-problem" data-no-effect="${step.id}">Timeout and retries have no effect on a ${step.type} step.</div>` : nothing}
+        `;
+    }
+
+    /** The ACTION's Implementation field: what the host found, Go to each, Create implementation… (see the class comment). */
+    private renderImplementationField(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
+        const list = this.implementationsOf(step);
+        if (!list) return nothing;
+        return field("Implementation", html`
+            <div class="impl-list" data-implementations="${step.id}">
+                ${list.length ? list.map(entry => html`
+                    <div class="impl-row ${entry.weak ? "impl-weak" : ""}"
+                         title="${entry.weak ? "A weaker match: the id appears as a string literal" : entry.kind}">
+                        <span class="impl-label">${entry.label}</span>
+                        <span class="impl-kind">${entry.kind}</span>
+                        <button class="impl-go" title="Open ${entry.label}"
+                                @click="${() => this.openImplementation(step.id, entry.ref)}">Go to</button>
+                    </div>`)
+                    : html`<div class="impl-none-found">None found for '${step.task || step.id}'</div>`}
+                <button class="impl-create" title="Write a handler for this step (and register it)"
+                        @click="${() => this.createImplementation(step.id)}">Create implementation…</button>
+            </div>`);
+    }
+
+    /**
+     * The handle on the properties panel's left edge: drag it to make the panel wider or narrower (kept within
+     * {@link clampPropertiesWidth}, remembered in localStorage), double-click it to go back to the default.
+     */
+    private renderPropertiesResizer() {
+        const workspaceWidth = () => (this.renderRoot?.querySelector?.(".workspace") as HTMLElement | null)?.clientWidth;
+        const set = (width: number, remember: boolean) => {
+            this.propertiesWidth = clampPropertiesWidth(width, workspaceWidth());
+            if (remember) {
+                try { window.localStorage.setItem(PROPERTIES_WIDTH_KEY, String(this.propertiesWidth)); } catch { /* not remembered */ }
+            }
+        };
+        return html`<div class="prop-resizer" role="separator" aria-orientation="vertical"
+                aria-label="Resize the properties panel" title="Drag to resize · double-click for the default width"
+                @dblclick="${() => set(PROPERTIES_DEFAULT_WIDTH, true)}"
+                @pointerdown="${(e: PointerEvent) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    const handle = e.currentTarget as HTMLElement;
+                    const startX = e.clientX;
+                    const startWidth = this.propertiesWidth;
+                    handle.setPointerCapture?.(e.pointerId);
+                    handle.classList.add("dragging");
+                    const move = (m: PointerEvent) => set(startWidth + (startX - m.clientX), false);
+                    const up = (u: PointerEvent) => {
+                        handle.removeEventListener("pointermove", move);
+                        handle.removeEventListener("pointerup", up);
+                        handle.removeEventListener("pointercancel", up);
+                        handle.classList.remove("dragging");
+                        set(startWidth + (startX - u.clientX), true);
+                    };
+                    handle.addEventListener("pointermove", move);
+                    handle.addEventListener("pointerup", up);
+                    handle.addEventListener("pointercancel", up);
+                }}"></div>`;
+    }
+
     private renderPanel() {
         const step = this.wf.steps.find(s => s.id === this.selectedId);
         if (!step) return "";
@@ -5385,7 +6543,8 @@ export class MateuWorkflowElk extends LitElement {
         `;
 
         return html`
-            <div class="properties">
+            <div class="properties" style="width: ${this.propertiesWidth}px">
+                ${this.renderPropertiesResizer()}
                 <div class="prop-header">
                     <span>Step Properties</span>
                     ${!ro ? html`<button class="del-btn" title="Delete step"
@@ -5433,15 +6592,7 @@ export class MateuWorkflowElk extends LitElement {
                          press Delete to remove it. The legacy step-level condition is not edited
                          here — only through the YAML. -->
 
-                    ${field("Timeout (ms)", html`
-                        <input class="inp" type="number" min="0" ?readonly="${ro}"
-                               .value="${String(step.timeout ?? 0)}"
-                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {timeout: Number((e.target as HTMLInputElement).value)})}"/>`)}
-                    ${field("Retries", html`
-                        <input class="inp" type="number" min="0" ?readonly="${ro || step.type === "AGENT"}"
-                               title="${step.type === "AGENT" ? "Agent failures are final. Restart the process explicitly for a new invocation." : ""}"
-                               .value="${String(step.retries ?? 0)}"
-                               @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {retries: Number((e.target as HTMLInputElement).value)})}"/>`)}
+                    ${this.renderTimeoutAndRetries(step, ro, field)}
                     <!-- Compensation is wired on the graph, not here: alt+drag from a compensable
                          step (ACTION / PROCESS / WAIT_FOR_MESSAGE / DYNAMIC) to the step that undoes
                          it; select the dashed line and press Delete to remove it. -->
@@ -5450,6 +6601,7 @@ export class MateuWorkflowElk extends LitElement {
                                title="The task contract this step runs: <id> or <id>@<version>; a bare id is pinned on import"
                                .value="${step.task ?? ""}"
                                @change="${ro ? nothing : (e: Event) => this.updateStep(step.id, {task: (e.target as HTMLInputElement).value.trim() || undefined})}"/>`) : nothing}
+                    ${this.renderImplementationField(step, field)}
                     ${WORKER_STEP_TYPES.has(step.type) ? field("Topic", html`
                         <input class="inp" ?readonly="${ro}"
                                placeholder="${step.type === "HTTP_CALL" ? "http-calls (default)" : step.type === "LLM_CALL" ? "llm-calls (default)" : step.type === "PUBLISH_EVENT" ? "event-publications (default)" : step.task ? "the contract's topic" : "downstream (default)"}"
@@ -5675,7 +6827,7 @@ export class MateuWorkflowElk extends LitElement {
     private renderLoopFields(step: WorkflowStep, field: (label: string, body: unknown) => unknown) {
         const ro = this.readOnly;
         const repeatable = ["ACTION", "USER_TASK", "PROCESS", "HTTP_CALL", "LLM_CALL", "RULE"].includes(step.type);
-        const canLoopBack = !["START", "END", "REPLY", "CONTINUE_AS_NEW"].includes(step.type);
+        const canLoopBack = canLoopBackFrom(step.type);
         const clean = <T extends object>(o: T): T | undefined => {
             const kept = Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== "" && !(typeof v === "number" && isNaN(v))));
             return Object.keys(kept).length ? kept as T : undefined;
@@ -5994,23 +7146,55 @@ export class MateuWorkflowElk extends LitElement {
         .meta-grid > input[type="checkbox"] {justify-self: start; margin: .45rem 0 0;}
 
         /* workspace */
-        .workspace {display: flex; flex: 1; overflow: hidden;}
+        .workspace {display: flex; flex: 1; overflow: hidden; container: ec-workspace / inline-size;}
         .canvas-wrap {flex: 1; overflow: hidden; position: relative; background: var(--ec-canvas-bg);}
 
-        /* Left palette: one draggable chip per step type. */
+        /* Left palette: a search box, then one draggable chip per step type, in themed sections. */
         .palette {
-            width: 132px; flex-shrink: 0; overflow-y: auto;
+            width: 252px; flex-shrink: 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
             border-right: 1px solid var(--ec-border); background: var(--ec-surface);
             display: flex; flex-direction: column; gap: .2rem; padding: .5rem .4rem;
         }
+        /* two columns of chips: the step types, then the relations, each a group of its own */
+        .palette-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .15rem;}
         .palette-title {
             font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
             color: var(--ec-text-dim); padding: .1rem .3rem .3rem;
         }
+        /* the search box on top, then one foldable section per theme, a rule between sections */
+        .palette-search {padding: 0 .1rem .3rem;}
+        .palette-search input {
+            width: 100%; box-sizing: border-box; padding: .28rem .45rem;
+            border: 1px solid var(--ec-border); border-radius: 6px; outline: none;
+            font: inherit; font-size: .72rem; color: var(--ec-text); background: var(--ec-canvas-bg);
+        }
+        .palette-search input::placeholder {color: var(--ec-text-faint);}
+        .palette-search input:focus {border-color: var(--ec-primary);}
+        .palette-empty {font-size: .72rem; color: var(--ec-text-faint); padding: .3rem .35rem;}
+        .palette-section + .palette-section {margin-top: .15rem; padding-top: .3rem; border-top: 1px solid var(--ec-border);}
+        .palette-header {
+            display: flex; align-items: center; gap: .25rem; width: 100%; text-align: left;
+            background: none; border: none; border-radius: 4px; cursor: pointer; font-family: inherit;
+        }
+        .palette-header:hover:not(:disabled) {background: var(--ec-hover); color: var(--ec-text);}
+        .palette-header:disabled {cursor: default;}
+        .palette-header:focus-visible {outline: 1px solid var(--ec-primary);}
+        .palette-chevron {display: inline-block; width: .7rem; font-size: .65rem;}
         .palette-item {
-            display: flex; align-items: center; gap: .45rem; padding: .3rem .4rem;
-            border-radius: 6px; cursor: grab; font-size: .74rem; color: var(--ec-text);
+            display: flex; align-items: center; gap: .35rem; padding: .28rem .3rem; min-width: 0;
+            border-radius: 6px; cursor: grab; font-size: .7rem; color: var(--ec-text);
             user-select: none; border: 1px solid transparent;
+        }
+        .palette-link {cursor: pointer;}
+        .palette-link:active {cursor: pointer;}
+        .palette-link.active {
+            background: color-mix(in srgb, var(--ec-primary) 14%, transparent);
+            border-color: var(--ec-primary); color: var(--ec-text);
+        }
+        /* a narrow editor pane: back to one column, so the canvas keeps most of the width */
+        @container ec-workspace (max-width: 560px) {
+            .palette {width: 132px;}
+            .palette-grid {grid-template-columns: minmax(0, 1fr);}
         }
         .palette-item:hover {background: var(--ec-hover); border-color: var(--ec-border);}
         .palette-item:active {cursor: grabbing;}
@@ -6022,7 +7206,8 @@ export class MateuWorkflowElk extends LitElement {
             border: 1px solid var(--ec-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, .18); opacity: .96;
         }
         .palette-icon {flex-shrink: 0; display: block;}
-        .palette-label {white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+        /* a long type name wraps at its underscores (a <wbr> follows each) rather than being cut */
+        .palette-label {min-width: 0; line-height: 1.2; overflow-wrap: anywhere;}
 
         /* Connection (edge) properties panel. */
         .edge-route {
@@ -6155,6 +7340,35 @@ export class MateuWorkflowElk extends LitElement {
             .node.ov-active  .node-shape {animation: none;
                                           filter: drop-shadow(0 0 5px color-mix(in srgb, var(--ec-primary) 60%, transparent));}
         }
+        /* Node breakpoints and the debug stop: an IDE's colours (red dot, amber execution pointer), apart from the
+           monitoring overlay's, so a stopped node reads as "the debugger is here", not as a step state. */
+        .bp-gutter {cursor: pointer;}
+        .bp-gutter .bp-hit {fill: transparent; stroke: none;}
+        .bp-gutter .bp-dot {fill: transparent; stroke: none; transition: fill .1s;}
+        .node:hover .bp-gutter .bp-dot {fill: color-mix(in srgb, #e51400 35%, transparent);}
+        .bp-gutter.bp-on .bp-dot, .node:hover .bp-gutter.bp-on .bp-dot {fill: #e51400; stroke: var(--ec-surface); stroke-width: 1.5;}
+        .debug-pointer path {fill: #f5b301; stroke: #92400e; stroke-width: 1;}
+        /* The code behind an ACTION: a small </> badge (solid: found; muted, dashed: none yet) and the panel's list. */
+        .impl-badge {cursor: pointer;}
+        .impl-badge rect {fill: var(--ec-primary); stroke: none;}
+        .impl-badge text {fill: #fff; font-size: 8.5px; font-weight: 700; font-family: ui-monospace, Menlo, monospace;}
+        .impl-badge.impl-none rect {fill: transparent; stroke: var(--ec-text-faint); stroke-dasharray: 2 1.5;}
+        .impl-badge.impl-none text {fill: var(--ec-text-faint);}
+        .impl-badge.impl-none {opacity: .55;}
+        .node:hover .impl-badge.impl-none {opacity: 1;}
+        .impl-list {display: flex; flex-direction: column; gap: 4px;}
+        .impl-row {display: flex; align-items: center; gap: 6px; font-size: .78rem;}
+        .impl-label {font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
+        .impl-kind {color: var(--ec-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;}
+        .impl-weak .impl-label, .impl-weak .impl-kind {color: var(--ec-text-faint); font-weight: 400;}
+        .impl-none-found {font-size: .78rem; color: var(--ec-text-faint);}
+        .impl-go, .impl-create {font: inherit; font-size: .75rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+                                border: 1px solid var(--ec-border); background: var(--ec-surface); color: var(--ec-text);}
+        .impl-go:hover, .impl-create:hover {background: var(--ec-hover);}
+        .impl-create {align-self: flex-start;}
+        .node.debug-stopped .node-shape {stroke: #d97706 !important; stroke-width: 3 !important;
+                                         filter: drop-shadow(0 0 6px rgba(245, 158, 11, .75));}
+        :host([dark]) .node.debug-stopped .node-shape {stroke: #fbbf24 !important;}
         .ov-count circle {fill: var(--ec-primary); stroke: var(--ec-surface); stroke-width: 1.5;}
         .ov-count text {fill: #fff; font-size: 11px; font-weight: 700;}
         /* Amber, not the primary and not the error red: a stopped process is neither progress nor
@@ -6183,6 +7397,22 @@ export class MateuWorkflowElk extends LitElement {
         /* event triggers on the START node: an amber ⚡ */
         .trigger-badge circle {fill: #f59e0b; stroke: var(--ec-surface); stroke-width: 1.5;}
         .trigger-badge .trigger-spark {fill: #fff; stroke: none;}
+        /* step groups: a dashed frame round an open group, one stacked card for a collapsed one */
+        .group-box {fill: color-mix(in srgb, var(--ec-primary) 4%, transparent); stroke: var(--ec-text-faint);
+                    stroke-width: 1.2; stroke-dasharray: 6 4;}
+        .group-label {font-size: 12px; font-weight: 600; fill: var(--ec-text-dim);}
+        .group-routes {font-size: 11px; fill: var(--ec-text-faint);}
+        .group-head {cursor: pointer;}
+        .group-toggle {fill: var(--ec-surface); stroke: var(--ec-border);}
+        .group-head:hover .group-toggle {stroke: var(--ec-primary);}
+        .group-toggle-mark {font-size: 12px; font-weight: 700; fill: var(--ec-text-dim); pointer-events: none;}
+        .group-node .node-shape {fill: var(--ec-surface); stroke: var(--ec-text-faint); stroke-width: 1.5; stroke-dasharray: 6 4;}
+        .group-node .group-stack {opacity: .6;}
+        .group-count {font-size: 11px; fill: var(--ec-text-faint);}
+        .group-node.ov-completed .node-shape {stroke: #16a34a;}
+        .group-node.ov-error .node-shape {stroke: #dc2626;}
+        .group-node.ov-timeout .node-shape {stroke: #d97706;}
+        .group-node.ov-running .node-shape {stroke: var(--ec-primary);}
         /* parts the process hasn't reached yet fade back */
         .node.mon-dim {opacity: .3;}
         /* ...but a PENDING step is not one of them. It has a step execution: the engine has
@@ -6305,6 +7535,18 @@ export class MateuWorkflowElk extends LitElement {
         .link-draft {stroke: var(--ec-primary); stroke-width: 2; stroke-dasharray: 5 4; fill: none; pointer-events: none;}
         .link-draft.comp {stroke: #dc2626; stroke-dasharray: 6 5;}
         .link-draft.timeout {stroke: #d97706; stroke-dasharray: 7 3 1 3;}
+        .link-draft.loop {stroke: #7c3aed; stroke-dasharray: 5 4;}
+        /* palette link mode: steps that may start the picked relation, and those that may not */
+        .canvas.linking, .node.link-allowed {cursor: crosshair;}
+        .node.link-denied {cursor: not-allowed; opacity: .4;}
+        .link-hint {
+            position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 6;
+            max-width: calc(100% - 2rem); box-sizing: border-box; pointer-events: none;
+            padding: .3rem .7rem; border-radius: 6px; font-size: .74rem; line-height: 1.35; text-align: center;
+            background: var(--ec-surface); color: var(--ec-text);
+            border: 1px solid var(--ec-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, .18);
+        }
+        .link-hint.below-crumbs {top: 2.8rem;}
         /* Arrowheads filled here (not via context-stroke, which JCEF ignores). */
         marker#ec-arrow > path {fill: var(--ec-edge);}
         marker#ec-arrow-comp > path {fill: #dc2626;}
@@ -6437,11 +7679,17 @@ export class MateuWorkflowElk extends LitElement {
 
         /* properties panel */
         .properties {
-            width: 280px; flex-shrink: 0; color: var(--ec-text);
+            /* the width is the component's (propertiesWidth): dragged by .prop-resizer, 360px by default */
+            position: relative; width: 360px; flex-shrink: 0; color: var(--ec-text);
             border-left: 1px solid var(--ec-border);
             display: flex; flex-direction: column;
             background: var(--ec-surface);
         }
+        .prop-resizer {
+            position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 2;
+            cursor: col-resize; touch-action: none;
+        }
+        .prop-resizer:hover, .prop-resizer.dragging {background: var(--ec-primary); opacity: .45;}
         .prop-header {
             display: flex; align-items: center; gap: .4rem;
             padding: .6rem .75rem; font-size: .85rem; font-weight: 600;
@@ -6503,7 +7751,8 @@ export class MateuWorkflowElk extends LitElement {
         .field-problem {font-size: .75rem; color: var(--ec-danger); margin: -2px 0 6px;}
         .map-table {display: flex; flex-direction: column; gap: .45rem;}
         .map-row {display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem;}
-        .map-row .inp {flex: 1; min-width: 0;}
+        /* a name or value never shrinks below a few characters: the row wraps instead of cutting it off */
+        .map-row .inp {flex: 1; min-width: 5.5rem;}
         /* The value a mapping writes gets the panel's whole width, on a line of its own under its name. */
         .map-row .map-value {flex: 1 1 100%; order: 3;}
         .map-row.unknown .map-name {color: var(--ec-danger); text-decoration: line-through dotted;}
@@ -6514,7 +7763,7 @@ export class MateuWorkflowElk extends LitElement {
         .req {color: var(--ec-danger); margin-left: 1px;}
         .map-help {font-size: .7rem; color: var(--ec-text-faint);}
         .var-pick, .map-del {font: inherit; font-size: .7rem; padding: 1px 3px; border: 1px solid var(--ec-border, #ccc);
-            border-radius: 4px; background: var(--ec-surface, transparent); color: var(--ec-text-dim); cursor: pointer; max-width: 6.5rem;}
+            border-radius: 4px; background: var(--ec-surface, transparent); color: var(--ec-text-dim); cursor: pointer; max-width: 5rem;}
     `];
 }
 

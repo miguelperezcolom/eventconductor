@@ -5,7 +5,6 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import io.mateu.workflow.application.out.TaskContractRepository;
 import io.mateu.workflow.tasks.TaskContract;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Service;
@@ -27,7 +26,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
  * test paths run on. The JPA implementation is what a deployed engine uses.
  */
 @Service
-@ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "workflow.persistence", havingValue = "memory", matchIfMissing = true)
 @Slf4j
 public class ClasspathTaskContractRepository implements TaskContractRepository {
 

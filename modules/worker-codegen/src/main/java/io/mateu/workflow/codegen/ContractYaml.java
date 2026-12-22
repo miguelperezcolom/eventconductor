@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Writes a task contract as {@code .ectask.yaml} text in the order the reference documents it (id, version,
+ * Writes a task contract as {@code .task.yaml} text in the order the reference documents it (id, version,
  * group, topic, description, input, output, errors). Contracts are small and flat, so this is a few lines
  * rather than a YAML library — which keeps worker-codegen free of one for the IDEs that embed it.
  */

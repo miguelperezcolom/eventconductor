@@ -53,6 +53,20 @@ class FormEditorTest {
     }
 
     @Test
+    void aPlaceholderInTheDefinitionReachesTheEditorAsWrittenAndTheNoteSaysWhereChangesGo() {
+        var repository = mock(FormRepository.class);
+        var header = new Field("title", null, null, null, false, null, null, null, false,
+                "header", "Hi ${guest}", null, null, null, null, null);
+        when(repository.findById("f-1")).thenReturn(Optional.of(new Form("f-1", "Contact", null, List.of(header))));
+
+        var loaded = view(repository).load("f-1");
+
+        // The renderer interpolates attributes: escaped, the editor gets `${guest}` to edit, not an empty string.
+        assertThat(loaded.editor.attributes().get("value")).contains("Hi \\${guest}").doesNotContain("Hi ${guest}");
+        assertThat(loaded.note.text()).contains("replaced by the next import");
+    }
+
+    @Test
     void saveDeserializesTheEmittedValueAndPersistsIt() {
         var repository = mock(FormRepository.class);
         when(repository.findById("f-1")).thenReturn(Optional.of(form("f-1")));
@@ -114,5 +128,67 @@ class FormEditorTest {
         view.save(httpRequest);
 
         verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    private HttpRequest emitting(String json) {
+        var httpRequest = mock(HttpRequest.class);
+        var rq = mock(RunActionRqDto.class);
+        when(httpRequest.runActionRq()).thenReturn(rq);
+        when(rq.componentState()).thenReturn(Map.of("value", json));
+        return httpRequest;
+    }
+
+    private Form guarded(String id) {
+        return new Form(id, "Refund", null,
+                List.of(new Field("email", "Email", FieldDataType.string, FieldStereotype.email, true, null)),
+                List.of("refunds:write"), List.of("finance"));
+    }
+
+    @Test
+    void saveKeepsWhoMayWorkOnTheFormAsEdited() {
+        var repository = mock(FormRepository.class);
+        when(repository.findById("f-1")).thenReturn(Optional.of(guarded("f-1")));
+        var view = view(repository).load("f-1");
+
+        view.save(emitting("""
+                {"id":"f-1","name":"Refund","fields":[],"requiredScopes":["refunds:approve"],"requiredRoles":[]}"""));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Form.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().requiredScopes()).containsExactly("refunds:approve");
+        assertThat(captor.getValue().requiredRoles()).as("an emptied list is saved empty").isEmpty();
+    }
+
+    @Test
+    void anEditorThatDoesNotSendThemDoesNotWipeThem() {
+        var repository = mock(FormRepository.class);
+        when(repository.findById("f-1")).thenReturn(Optional.of(guarded("f-1")));
+        var view = view(repository).load("f-1");
+
+        view.save(emitting("""
+                {"id":"f-1","name":"Refund (renamed)","fields":[]}"""));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Form.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().name()).isEqualTo("Refund (renamed)");
+        assertThat(captor.getValue().requiredScopes()).containsExactly("refunds:write");
+        assertThat(captor.getValue().requiredRoles()).containsExactly("finance");
+    }
+
+    @Test
+    void theDrawingIsNotShownInTheEditorAndASaveKeepsIt() {
+        var repository = mock(FormRepository.class);
+        var drawn = new Form("f-1", "Contact", null, form("f-1").fields(), List.of(), List.of(), "{\"type\":\"Card\"}");
+        when(repository.findById("f-1")).thenReturn(Optional.of(drawn));
+        var editor = view(repository).load("f-1");
+
+        assertThat(editor.editor.attributes().get("value")).doesNotContain("layout", "Card");
+
+        editor.save(emitting("{\"id\":\"f-1\",\"name\":\"Renamed\",\"fields\":[]}"));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Form.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().name()).isEqualTo("Renamed");
+        assertThat(captor.getValue().layout()).isEqualTo(drawn.layout());
     }
 }

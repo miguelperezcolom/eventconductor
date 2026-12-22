@@ -2,6 +2,7 @@ package io.mateu.workflow.infra.out.persistence;
 
 import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LockService;
+import io.mateu.workflow.application.services.EventFailures;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,9 +39,8 @@ import java.util.UUID;
  * otherwise) and retries the {@code FOR UPDATE} path once, by which point the winner's row is visible
  * and it enqueues.
  *
- * <p>Portable across the supported databases: no {@code ON CONFLICT} and no {@code SKIP LOCKED}.
- * {@code LIMIT 1} on the waiter query holds on H2, PostgreSQL and MariaDB; Oracle would route it
- * through {@link DbLockDialect} in a later pass (this deployment is PostgreSQL, tested on H2).
+ * <p>Portable across the supported databases: no {@code ON CONFLICT}, no {@code SKIP LOCKED} and no
+ * {@code LIMIT} (the first waiter is one fetched row). Tested on PostgreSQL, MariaDB, Oracle and H2.
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -177,6 +177,18 @@ public class JdbcLockService implements LockService {
     }
 
     @Override
+    public void pin(String processId) {
+        jdbcTemplate.update("UPDATE process_lock SET lease_deadline_at = NULL WHERE holder_process_id = ?"
+                + " AND lease_deadline_at IS NOT NULL", processId);
+    }
+
+    @Override
+    public void unpin(String processId) {
+        jdbcTemplate.update("UPDATE process_lock SET lease_deadline_at = ? WHERE holder_process_id = ?"
+                + " AND lease_deadline_at IS NULL", newLease(), processId);
+    }
+
+    @Override
     public List<Grant> releaseAll(String processId) {
         migrateLegacyRowIds();
         return transactionTemplate.execute(status -> {
@@ -203,25 +215,37 @@ public class JdbcLockService implements LockService {
     }
 
     @Override
-    public List<Grant> expireLeases(LocalDateTime now) {
+    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
         migrateLegacyRowIds();
-        return transactionTemplate.execute(status -> {
-            var expired = jdbcTemplate.query(
-                    "SELECT lock_name, lock_key FROM process_lock "
-                            + "WHERE lease_deadline_at IS NOT NULL AND lease_deadline_at < ?",
-                    (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, Timestamp.valueOf(now));
-            List<Grant> grants = new ArrayList<>();
-            for (String[] lock : expired) {
-                String id = rowId(lock[0], lock[1]);
-                // Re-lock and re-check the deadline: another pod may have released or renewed it
-                // between the scan and here.
-                if (lockRowForUpdate(id) == null || !leaseExpired(id, now)) {
+        var expired = jdbcTemplate.query(
+                "SELECT lock_name, lock_key FROM process_lock "
+                        + "WHERE lease_deadline_at IS NOT NULL AND lease_deadline_at < ?",
+                (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, Timestamp.valueOf(now));
+        for (String[] lock : expired) {
+            try {
+                transactionTemplate.executeWithoutResult(status -> expire(lock[0], lock[1], now).ifPresent(wake));
+            } catch (RuntimeException e) {
+                if (EventFailures.isRetryable(e)) {
+                    log.warn("Lock '{}' on '{}' expired but its next waiter could not be woken; the next pass tries again",
+                            lock[0], lock[1], e);
                     continue;
                 }
-                reassignOrFree(id, lock[0], lock[1]).ifPresent(grants::add);
+                // A waiter that can never be woken (its step is gone) must not keep the key: it is admitted
+                // all the same, and the lease it gets passes the lock on when it expires.
+                log.error("Lock '{}' on '{}' expired and its next waiter cannot be woken", lock[0], lock[1], e);
+                transactionTemplate.executeWithoutResult(status -> expire(lock[0], lock[1], now));
             }
-            return grants;
-        });
+        }
+    }
+
+    /** Hands one expired lock over, in the caller's transaction; empty when it is freed or no longer expired. */
+    private Optional<Grant> expire(String lockName, String lockKey, LocalDateTime now) {
+        String id = rowId(lockName, lockKey);
+        // Re-lock and re-check the deadline: another pod may have released or renewed it since the scan.
+        if (lockRowForUpdate(id) == null || !leaseExpired(id, now)) {
+            return Optional.empty();
+        }
+        return reassignOrFree(id, lockName, lockKey);
     }
 
     private boolean leaseExpired(String id, LocalDateTime now) {
@@ -234,11 +258,16 @@ public class JdbcLockService implements LockService {
 
     /** Hand the (already row-locked) lock to the earliest waiter, or free it if none wait. */
     private Optional<Grant> reassignOrFree(String id, String lockName, String lockKey) {
-        List<String[]> next = jdbcTemplate.query(
-                "SELECT id, process_id, step_execution_id FROM process_lock_waiter "
-                        + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id LIMIT 1",
-                (rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)},
-                lockName, lockKey);
+        // The first waiter by fetching one row, not LIMIT 1: Oracle has no LIMIT.
+        List<String[]> next = jdbcTemplate.query(connection -> {
+                    var statement = connection.prepareStatement("SELECT id, process_id, step_execution_id FROM process_lock_waiter "
+                            + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id");
+                    statement.setString(1, lockName);
+                    statement.setString(2, lockKey);
+                    statement.setMaxRows(1);
+                    return statement;
+                },
+                (rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)});
         if (!next.isEmpty()) {
             String waiterRowId = next.get(0)[0];
             String waiterProcess = next.get(0)[1];
@@ -297,7 +326,7 @@ public class JdbcLockService implements LockService {
     private String lockRowForUpdate(String id) {
         return jdbcTemplate.execute((ConnectionCallback<String>) con -> {
             try (var ps = con.prepareStatement(
-                    "SELECT holder_process_id FROM process_lock WHERE id = ? FOR UPDATE")) {
+                    "SELECT holder_process_id FROM process_lock WHERE id = ? FOR UPDATE" + waitClause(con))) {
                 ps.setQueryTimeout(waitTimeoutSeconds);
                 ps.setString(1, id);
                 try (var rs = ps.executeQuery()) {
@@ -305,6 +334,21 @@ public class JdbcLockService implements LockService {
                 }
             }
         });
+    }
+
+    /** Null until the first lock row is read: whether the database is Oracle. */
+    private volatile Boolean oracle;
+
+    /**
+     * Oracle's own bound on the row-lock wait, {@code WAIT n}. Its driver cancels a timed-out statement with
+     * an out-of-band break, which a proxy or container port forward can drop — the wait would then outlast
+     * the query timeout. The clause makes the database give up itself (ORA-30006/ORA-00054).
+     */
+    private String waitClause(java.sql.Connection con) throws java.sql.SQLException {
+        if (oracle == null) {
+            oracle = con.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("oracle");
+        }
+        return oracle ? " WAIT " + Math.max(1, waitTimeoutSeconds) : "";
     }
 
     private void enqueueIfAbsent(String lockName, String lockKey, String processId, String stepExecutionId) {

@@ -145,8 +145,14 @@ public class ImportWorkflowDefinitionsFromGitUseCase {
         log.info("Repository cloned successfully");
     }
 
+    /** Deletes the clone. A symbolic link in it is removed as a link: what it points to is not the clone's. */
     private void deleteDirectory(File dir) {
-        if (dir == null || !dir.exists()) return;
+        if (dir == null) return;
+        if (java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+            dir.delete();
+            return;
+        }
+        if (!dir.exists()) return;
         var contents = dir.listFiles();
         if (contents != null) {
             for (var f : contents) {

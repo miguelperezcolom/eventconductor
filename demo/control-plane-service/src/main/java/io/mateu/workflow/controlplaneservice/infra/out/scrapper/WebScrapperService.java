@@ -80,7 +80,7 @@ public class WebScrapperService {
         try {
             var result = new DownloadResult(restClient.get()
                     .uri(URI.create(url))
-                    .header("Cookie", "X-RIU-GP=" + countryCode)
+                    .header("Cookie", "X-SITE-GP=" + countryCode)
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                     .header("Accept-Language", language)
                     .retrieve()

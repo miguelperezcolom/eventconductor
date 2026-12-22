@@ -20,6 +20,7 @@ import lombok.NoArgsConstructor;
 import lombok.With;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -34,6 +35,20 @@ import static io.mateu.core.infra.JsonSerializer.toJson;
 @AllArgsConstructor
 @Getter
 public final class StepExecution extends AggregateRoot implements Identifiable {
+
+    /**
+     * Every task this execution sends carries the namespace of its process (copied onto the step at creation, see
+     * {@link WorkflowDefinition#runtimeStep}): one place, rather than at each of the task's constructions.
+     */
+    @Override
+    public synchronized void send(io.mateu.workflow.ddd.DomainEvent event) {
+        if (event instanceof io.mateu.workflow.dtos.events.integration.TaskExecutionRequested task
+                && task.namespace() == null && stepJson != null && stepJson.contains("\"namespace\"")) {
+            var namespace = pojoFromJson(stepJson, Step.class).namespace();
+            if (namespace != null) event = task.withNamespace(namespace);
+        }
+        super.send(event);
+    }
 
     private String id;
     @HiddenInList
@@ -229,7 +244,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
 
     /**
      * For a forEach iteration, what it reported, as a JSON object (an iteration never writes the
-     * process's variables). For a container, the collected {@code output} once it completed.
+     * process's variables). For a container, the collected {@code output} once it completed. For an
+     * ordinary run of a step that declares a compensation, what that run reported — written to the process
+     * too — so its compensation sees it whatever a later pass of a loop reported since.
      */
     private String outputJson;
 
@@ -238,6 +255,29 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * once, when the iteration was materialised; null without one (the console then says "item N").
      */
     private String itemLabel;
+
+    /**
+     * Who did this step when it was a person, not a worker: {@code user:<subject>} for whoever completed a human
+     * task. Audit only — the process's initiator is who the process runs for; this is who did this step. An
+     * operator's manual operations are audited in the process log ({@code OperatorAudit}). Null otherwise.
+     */
+    private String actor;
+
+    /** Source compatibility for the constructor shape before {@code actor}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson, String itemLabel) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, itemLabel, null);
+    }
 
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
     public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
@@ -345,6 +385,31 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * This in-flight step with its clocks moved forward by {@code pause} — the time its process spent
+     * paused, during which nothing was counting down:
+     *
+     * <ul>
+     *   <li>its start, and with it its timeout, a TIMER's duration, a USER_TASK's escalations and a
+     *       backoff's wake ({@link #withStartedAt});</li>
+     *   <li>the start of its group, frozen into its variables, which the group's timeout is counted
+     *       from ({@link #groupDeadline()});</li>
+     *   <li>the wake of a loop's pass parked for its {@code delay} ({@link #parkUntil}), which has not
+     *       started and so has no start to move.</li>
+     * </ul>
+     */
+    public StepExecution resumedAfter(java.time.Duration pause) {
+        if (startedAt != null) {
+            var groupStarts = io.mateu.workflow.domain.services.StepGroups.shiftedBy(pause, variables);
+            return (groupStarts == variables ? this : toBuilder().variables(groupStarts).build())
+                    .withStartedAt(startedAt.plus(pause));
+        }
+        if (StepExecutionStatus.AWAITING_RETRY.equals(status) && deadlineAt != null) {
+            return toBuilder().deadlineAt(deadlineAt.plus(pause)).build();
+        }
+        return this;
+    }
+
+    /**
      * Recomputes every derived lookup field — the deadline and the message subscription — from
      * the state this step already carries, returning {@code this} untouched when nothing moved.
      *
@@ -380,6 +445,18 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         rearmed.deadlineAt = deadline;
         rearmed.awaitingMessageName = messageName;
         rearmed.awaitingCorrelationKey = correlationKey;
+        if (!Objects.equals(messageName, awaitingMessageName) || !Objects.equals(correlationKey, awaitingCorrelationKey)) {
+            // The subscription moved with the process's data: withdraw the old one and announce the new one, so
+            // routing follows it and a buffered message kept for the new key is handed over.
+            if (awaitingMessageName != null && awaitingCorrelationKey != null) {
+                rearmed.send(new io.mateu.workflow.dtos.events.domain.MessageSubscriptionChanged(
+                        id, awaitingMessageName, awaitingCorrelationKey, false, processId));
+            }
+            if (messageName != null && correlationKey != null) {
+                rearmed.send(new io.mateu.workflow.dtos.events.domain.MessageSubscriptionChanged(
+                        id, messageName, correlationKey, true, processId));
+            }
+        }
         if (followsProcess && deadlineAt != null && !Objects.equals(deadline, deadlineAt)) {
             rearmed.momentMoved(step, deadlineAt, deadline);
         }
@@ -401,6 +478,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return deadlineAt;
         }
         var current = process.getVariables() == null ? List.<Variable>of() : process.getVariables();
+        if (parentExecutionId != null && scopeJson != null) {
+            // An iteration's moment reads its item too ("${d.due}"): the process as this iteration sees it.
+            current = io.mateu.workflow.domain.services.MultiInstance.overlay(current, scope());
+        }
         try {
             var recomputed = pojoFromJson(stepJson, Step.class).deadlineAt(startedAt, current);
             return recomputed == null ? deadlineAt : recomputed;
@@ -438,11 +519,18 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (followsProcess(step) && deadlineAt != null) {
             return deadlineAt;
         }
+        LocalDateTime limit;
         try {
-            return step.deadlineAt(startedAt, variables);
+            limit = step.deadlineAt(startedAt, variables);
         } catch (IllegalArgumentException e) {
-            return null;
+            limit = null;
         }
+        if (StepType.TIMER.equals(step.type())) {
+            return limit;
+        }
+        // Its group's timeout bounds it too (see computeDeadline).
+        var group = groupDeadline();
+        return group != null && (limit == null || group.isBefore(limit)) ? group : limit;
     }
 
     /**
@@ -497,6 +585,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         } catch (IllegalArgumentException e) {
             limit = null;
         }
+        // The step's group's own timeout bounds it too: the earlier of the two is when it times out. Not a
+        // TIMER's: its moment is when it completes, and the timer path would fire it early.
+        var group = isTimer() ? null : groupDeadline();
+        if (group != null && (limit == null || group.isBefore(limit))) {
+            limit = group;
+        }
         // A USER_TASK's next escalation needs the engine's attention as much as its time limit does:
         // the earlier of the two is what the deadline scan finds it by (CheckTimeoutUseCase tells
         // them apart). Derived from the same frozen state plus the count of escalations already fired.
@@ -505,6 +599,60 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return limit;
         }
         return limit == null || escalation.isBefore(limit) ? escalation : limit;
+    }
+
+    // ------------------------------------------------------------------ step groups
+
+    /**
+     * When the group this step belongs to times out — its first step's start (kept on the process, frozen
+     * into this execution's variables at start) plus the group's {@code timeout} — or null when the step is
+     * in no group with a timeout, or has not started.
+     */
+    public LocalDateTime groupDeadline() {
+        if (stepJson == null || variables == null) {
+            return null;
+        }
+        Step step;
+        try {
+            step = pojoFromJson(stepJson, Step.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (!step.inGroup() || step.groupSpec() == null || !step.groupSpec().hasTimeout()) {
+            return null;
+        }
+        var name = io.mateu.workflow.domain.services.StepGroups.startedAtVariable(step.group());
+        return variables.stream()
+                .filter(variable -> name.equals(variable.name()) && variable.value() != null)
+                .findFirst()
+                .map(variable -> {
+                    try {
+                        return LocalDateTime.parse(variable.value().trim()).plus(step.groupSpec().timeout(), ChronoUnit.MILLIS);
+                    } catch (RuntimeException e) {
+                        return null;
+                    }
+                })
+                .orElse(null);
+    }
+
+    private boolean isTimer() {
+        try {
+            return StepType.TIMER.equals(pojoFromJson(stepJson, Step.class).type());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Marks this TIMEOUT as caused by its group's deadline: the group routes it, the step's own on-timeout does not. */
+    public void markTimedOutByGroup() {
+        var updated = new ArrayList<Variable>();
+        if (variables != null) {
+            variables.stream()
+                    .filter(variable -> !io.mateu.workflow.domain.services.StepGroups.TIMED_OUT_BY_GROUP_VARIABLE.equals(variable.name()))
+                    .forEach(updated::add);
+        }
+        updated.add(new Variable(io.mateu.workflow.domain.services.StepGroups.TIMED_OUT_BY_GROUP_VARIABLE, "true"));
+        this.variables = updated;
     }
 
     // ------------------------------------------------------------------ human task escalation
@@ -526,19 +674,15 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (variables == null) {
             return 0;
         }
-        return variables.stream()
-                .filter(variable -> ESCALATIONS_VARIABLE.equals(variable.name()))
-                .map(Variable::value)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .map(value -> {
-                    try {
-                        return Integer.parseInt(value.trim());
-                    } catch (NumberFormatException e) {
-                        return 0;
-                    }
-                })
-                .orElse(0);
+        var fired = engineValue(ESCALATIONS_VARIABLE);
+        if (fired == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(fired.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**
@@ -628,11 +772,43 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (variables == null) {
             return null;
         }
+        var assignment = engineValue(io.mateu.workflow.dtos.humantasks.HumanTaskAssignment.VARIABLE);
+        return assignment == null ? null : io.mateu.workflow.dtos.humantasks.HumanTaskAssignment.fromJson(assignment);
+    }
+
+    /**
+     * The value of one of the engine's own variables of this execution: the last of that name. The engine
+     * writes its own after the process's ({@link #start}, {@link #escalated}), so this is its value even on
+     * an execution frozen before process data was kept from using the name.
+     */
+    private String engineValue(String name) {
+        String value = null;
+        if (variables != null) {
+            for (var variable : variables) {
+                if (name.equals(variable.name())) {
+                    value = variable.value();
+                }
+            }
+        }
+        return value;
+    }
+
+    /**
+     * The process's variables as a task receives them: without the names reserved for the engine
+     * ({@link io.mateu.workflow.dtos.ReservedVariables}), so nothing the process holds can stand in for what
+     * the engine tells the task — its assignment, its rendered request, its escalation count. The one
+     * exception is the clock of a step group, which the engine itself keeps on the process and this
+     * execution's deadline is derived from. {@code alsoOwned} are the engine's unprefixed names for this
+     * kind of task ({@code formId}, {@code ruleId}).
+     */
+    private static List<Variable> processVariables(List<Variable> variables, String... alsoOwned) {
+        var owned = java.util.Set.of(alsoOwned);
         return variables.stream()
-                .filter(variable -> io.mateu.workflow.dtos.humantasks.HumanTaskAssignment.VARIABLE.equals(variable.name()))
-                .findFirst()
-                .map(variable -> io.mateu.workflow.dtos.humantasks.HumanTaskAssignment.fromJson(variable.value()))
-                .orElse(null);
+                .filter(variable -> variable != null && variable.name() != null)
+                .filter(variable -> !owned.contains(variable.name()))
+                .filter(variable -> !io.mateu.workflow.dtos.ReservedVariables.isReserved(variable.name())
+                        || io.mateu.workflow.domain.services.StepGroups.isStartedAtVariable(variable.name()))
+                .toList();
     }
 
     public StepExecution start(Process process) {
@@ -645,7 +821,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             process = process.withVariables(io.mateu.workflow.domain.services.MultiInstance.overlay(
                     process.getVariables(), scope));
         }
-        var variables = process.getVariables() == null ? List.<Variable>of() : process.getVariables();
+        var variables = processVariables(process.getVariables() == null ? List.<Variable>of() : process.getVariables());
         this.variables = variables;
         this.startedAt = EngineClock.now();
         var step = pojoFromJson(stepJson, Step.class);
@@ -711,8 +887,8 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 updateStatus(StepExecutionStatus.ERROR);
                 return this;
             }
-            var taskVariables = new ArrayList<>(variables);
-            taskVariables.add(new Variable("formId", step.formId()));
+            var taskVariables = new ArrayList<>(processVariables(variables, io.mateu.workflow.dtos.ReservedVariables.FORM_ID));
+            taskVariables.add(new Variable(io.mateu.workflow.dtos.ReservedVariables.FORM_ID, step.formId()));
             taskVariables.add(new Variable(io.mateu.workflow.dtos.humantasks.HumanTaskAssignment.VARIABLE, assignment.toJson()));
             this.variables = taskVariables;
             if (assignment.restricted()) {
@@ -850,8 +1026,8 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 updateStatus(StepExecutionStatus.ERROR);
                 return this;
             }
-            var taskVariables = new ArrayList<>(variables);
-            taskVariables.add(new Variable("ruleId", step.ruleId()));
+            var taskVariables = new ArrayList<>(processVariables(variables, io.mateu.workflow.dtos.ReservedVariables.RULE_ID));
+            taskVariables.add(new Variable(io.mateu.workflow.dtos.ReservedVariables.RULE_ID, step.ruleId()));
             this.variables = taskVariables;
             send(new TaskExecutionRequested(id, processId, workflowDefinitionId, stepId,
                     io.mateu.workflow.domain.services.BuiltInTasks.taskIdOf(StepType.RULE), taskVariables.stream()
@@ -1050,6 +1226,24 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /**
+     * Records who holds this execution's task — the worker a RUNNING report names (an HTTP worker's
+     * activation does). A redelivery to another worker replaces it; a retry or a rerun clears it.
+     * Blank is ignored: the holder stays what it was.
+     */
+    /** Records the person who did this step (see {@link #actor}); null or blank changes nothing. */
+    public void recordActor(String actor) {
+        if (actor != null && !actor.isBlank()) {
+            this.actor = actor;
+        }
+    }
+
+    public void assignWorker(String workerId) {
+        if (workerId != null && !workerId.isBlank()) {
+            this.workerId = workerId;
+        }
+    }
+
+    /**
      * Announces this execution's current status again, unchanged, so the process is looked at once
      * more by the handler of status changes — which derives everything from persisted state, so an
      * extra look is harmless. Used to wake a parent whose saga rollback waits on a child that has just
@@ -1169,6 +1363,14 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * the backoff deadline; {@link #start(Process)} arms a new one. Does NOT emit a domain event —
      * the caller drives the next step-over.
      */
+    /**
+     * The cancellation of this step's current dispatch. It names the attempt, so a worker that receives it
+     * after the step was retried does not drop the retry (see {@code CancelledTasks}).
+     */
+    public io.mateu.workflow.dtos.events.integration.TaskCancellationRequested cancellation() {
+        return new io.mateu.workflow.dtos.events.integration.TaskCancellationRequested(id, invocationId, dispatchCount);
+    }
+
     public void releaseForRetry() {
         this.dispatchCount++;
         this.status = StepExecutionStatus.CREATED;
@@ -1290,7 +1492,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         var scope = new java.util.LinkedHashMap<String, String>(scope());
         scope.put("cleanup", reason);
         this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
-        send(new TaskLogEmitted(id, MessageType.Info, "Cleanup compensation of step " + compensatedStepId()
+        send(new TaskLogEmitted(id, MessageType.Info, compensatedStepId() == null
+                ? "Cleanup (" + reason + "): step " + stepId + " goes on undoing the completed work of an abandoned branch."
+                : "Cleanup compensation of step " + compensatedStepId()
                 + " (" + reason + "): undoing the completed work of an abandoned branch."));
     }
 
@@ -1400,6 +1604,41 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     }
 
     /** Marks this execution as replaced by a later pass (history from now on). */
+    /**
+     * A forEach re-plan kept this iteration: its item is still in the list (same key), maybe changed and at
+     * another position. Takes the new position, scope and label; a started iteration whose moment follows the
+     * process (an {@code until} or {@code deadline} over its item) has it re-rendered, as a change of a process
+     * variable would. True when the item itself changed.
+     */
+    public boolean rescope(int index, java.util.Map<String, String> newScope, String label, Process process) {
+        boolean changed = !java.util.Objects.equals(new java.util.LinkedHashMap<>(newScope), new java.util.LinkedHashMap<>(scope()));
+        this.itemIndex = index;
+        this.itemLabel = label;
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(newScope);
+        if (changed && startedAt != null && process != null) {
+            var step = pojoFromJson(stepJson, Step.class);
+            if (followsProcess(step)) {
+                var before = deadlineAt;
+                var after = deadlineFollowing(process);
+                if (after != null && !after.equals(before)) {
+                    this.deadlineAt = after;
+                    if (before != null) {
+                        momentMoved(step, before, after);
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    /** A forEach container re-planned to {@code total} items (see {@code ForEachReplan}); the rest of its scope stays. */
+    public void replanned(int total, String why) {
+        var scope = new java.util.LinkedHashMap<String, Object>(scope());
+        scope.put("total", total);
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
+        logInfo(why);
+    }
+
     public void supersede(String decision) {
         this.superseded = true;
         if (decision != null) {
@@ -1448,6 +1687,27 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         var merged = new java.util.LinkedHashMap<String, String>(output());
         reported.forEach(variable -> merged.put(variable.name(), variable.value()));
         this.outputJson = io.mateu.workflow.domain.services.MultiInstance.toJson(merged);
+    }
+
+    /**
+     * Keeps what an ordinary run reported on the run itself as well, when its step declares a compensation:
+     * the report went to the process variables, which the next pass of a loop ({@code repeat}, a
+     * {@code loopBack} section) overwrites — and the compensation that undoes <em>this</em> pass needs what
+     * this pass reported (the booking it made), not what the last one did. Nothing is kept for a step with
+     * no compensation, nor for an iteration or a container, which keep theirs already.
+     */
+    public void keepOutputForCompensation(List<Variable> reported) {
+        if (isIteration() || isContainer() || reported == null || reported.isEmpty() || stepJson == null) {
+            return;
+        }
+        try {
+            var step = pojoFromJson(stepJson, Step.class);
+            if (step.compensable() && step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
+                recordOutput(reported);
+            }
+        } catch (RuntimeException e) {
+            // A step that cannot be read declares nothing.
+        }
     }
 
     /** Completes this container with its collected {@code output} (null when it declares none). */

@@ -164,6 +164,10 @@ class ProcessIndexDBRepositoryTest {
                 .extracting(ProcessIndexRow::processId).containsExactly("p1");
         assertThat(store.search("order-2", false, 0, 10).orElseThrow().content())
                 .extracting(ProcessIndexRow::processId).containsExactly("p2");
+        // And literally: a wildcard in the text is a character to find, with or without attribute conditions.
+        assertThat(store.search("order_2", false, 0, 10).orElseThrow().content()).isEmpty();
+        assertThat(store.search("%", false, 0, 10).orElseThrow().content()).isEmpty();
+        assertThat(store.search("order_2", false, List.of(), false, 0, 10).orElseThrow().content()).isEmpty();
         var errors = store.search(null, true, 0, 10).orElseThrow();
         assertThat(errors.totalElements()).isEqualTo(1);
         assertThat(errors.content()).extracting(ProcessIndexRow::processId).containsExactly("p3");

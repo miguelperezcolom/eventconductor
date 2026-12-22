@@ -43,17 +43,25 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
             List<String> candidateUsers, List<String> candidateGroups, int priority, String dueDate,
             boolean overdue, int escalationLevel) {}
 
+    /** The shape before namespaces. */
+    public List<TaskSummary> searchTasks(String scope, Boolean overdueOnly, Integer minPriority,
+                                         String processId, String businessKey) {
+        return searchTasks(scope, overdueOnly, minPriority, processId, businessKey, null);
+    }
+
     @Tool(description = "Search the human tasks (user tasks) the current user may see, most urgent first. "
             + "scope: all (default), mine (assigned to me), candidate (unassigned and offered to me or my groups), "
             + "groups (unassigned and offered to my groups). overdueOnly: only tasks past their due date. "
-            + "minPriority: 0-100. processId / businessKey: the tasks of one process.")
+            + "minPriority: 0-100. processId / businessKey: the tasks of one process. namespace: the tasks of the "
+            + "processes in one namespace (\"-\" for none).")
     public List<TaskSummary> searchTasks(String scope, Boolean overdueOnly, Integer minPriority,
-                                         String processId, String businessKey) {
+                                         String processId, String businessKey,
+                                         @org.springframework.ai.tool.annotation.ToolParam(required = false) String namespace) {
         log.info("Searching tasks");
         var query = new io.mateu.workflow.domain.TaskQuery(io.mateu.workflow.domain.TaskQuery.Scope.parse(scope),
                 null, minPriority, Boolean.TRUE.equals(overdueOnly) ? Boolean.TRUE : null, null, processId,
                 businessKey, null, io.mateu.workflow.domain.TaskQuery.Sort.PRIORITY, 0,
-                io.mateu.workflow.domain.TaskQuery.DEFAULT_SIZE);
+                io.mateu.workflow.domain.TaskQuery.DEFAULT_SIZE).withNamespace(namespace);
         var now = io.mateu.workflow.application.services.TaskInboxOrder.nowUtc();
         return taskInbox.search(query, taskCallers.current()).items().stream()
                 .map(task -> new TaskSummary(task.id(), task.formId(), task.processId(), task.businessKey(),
@@ -85,10 +93,15 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
                 .toList();
     }
 
-    @Tool(description = "List all form executions (pending user tasks) with their status and assignment")
+    @Tool(description = "List the form executions (user tasks, whatever their status) the current user may see, "
+            + "with their status and assignment")
     public List<FormExecutionSummary> listFormExecutions() {
         log.info("Listing form executions");
+        // The caller's, by the inbox's rule (what the task names, what its form requires) — as searchTasks,
+        // the REST API and the pages answer. A task admin sees them all.
+        var caller = taskCallers.current();
         return formExecutionRepository.findAll().stream()
+                .filter(fe -> taskInbox.sees(fe, caller))
                 .map(fe -> new FormExecutionSummary(
                         fe.id(), fe.formId(), fe.processId(),
                         fe.stepExecutionId(), fe.status().name(),
@@ -114,10 +127,13 @@ public class FormsMcpTools implements McpTools, McpSystemContext {
         return sb.toString();
     }
 
-    @Tool(description = "Get full details of a form execution including variable values")
+    @Tool(description = "Get full details of a form execution the current user may see, including variable values")
     public FormExecutionDetail getFormExecution(String id) {
         log.info("Getting form execution " + id);
+        // One the caller may not see is one that does not exist, as the REST API answers 404 for both.
+        var caller = taskCallers.current();
         var fe = formExecutionRepository.findById(id)
+                .filter(task -> taskInbox.sees(task, caller))
                 .orElseThrow(() -> new IllegalArgumentException("FormExecution not found: " + id));
         var vars = fe.variables() != null
                 ? fe.variables().stream().map(v -> v.name() + "=" + v.value()).toList()

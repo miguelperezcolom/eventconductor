@@ -137,4 +137,100 @@ class ImportFormsFromDirectoryTest {
         assertThat(result.errors()).hasSize(1);
         assertThat(saved()).extracting(Form::id).containsExactly("checkin.walk");
     }
+
+    /**
+     * An invalid form is reported by the import and not kept, on the default (memory) store as on a
+     * database: the check is the store's, whichever it is.
+     */
+    @Test
+    void anInvalidFormIsRefusedByTheImportOnTheMemoryStoreToo(@TempDir Path dir) throws Exception {
+        write(dir, "good.ecform", "good");
+        Files.writeString(dir.resolve("dup.ecform"), """
+                id: dup
+                name: Two fields, one id
+                fields:
+                  - { id: decision, label: Decision, dataType: string, required: true }
+                  - { id: decision, label: Other decision, dataType: string }
+                """);
+        Files.writeString(dir.resolve("script.ecform"), """
+                id: script
+                name: A script for an image
+                fields:
+                  - { id: logo, element: image, src: "javascript:alert(1)" }
+                """);
+        var memory = new io.mateu.workflow.infra.out.memory.InMemoryFormRepository();
+
+        var result = new ImportFormsFromDirectoryUseCase(mock(FormsDirectoryImportProperties.class), memory,
+                mock(FormsMetrics.class), new InMemoryImportedDefinitionsRegistry()).handle(List.of(dir.toString()));
+
+        assertThat(memory.findAll()).extracting(Form::id).containsExactly("good");
+        assertThat(result.errors()).hasSize(2);
+    }
+
+    /** An id belongs to one file: two declaring it used to be saved one over the other, in no fixed order. */
+    @Test
+    void twoFilesDeclaringOneIdAreAnErrorNamingBothAndNeitherIsImported(@TempDir Path dir) throws Exception {
+        write(dir, "approval.yml", "approval");
+        write(dir, "approval-copy.ecform", "approval");
+        write(dir, "survey.yml", "survey");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).hasSize(2)
+                .anySatisfy(e -> assertThat(e).startsWith("File approval.yml:").contains("the id 'approval'")
+                        .contains("approval-copy.ecform"))
+                .anySatisfy(e -> assertThat(e).startsWith("File approval-copy.ecform:").contains("approval.yml"));
+        assertThat(saved()).extracting(Form::id).containsExactly("survey");
+    }
+
+    @Test
+    void formsAreImportedInPathOrder(@TempDir Path dir) throws Exception {
+        for (var name : List.of("m", "z", "a", "k", "b")) {
+            write(dir, name + ".yml", name);
+        }
+
+        useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).extracting(Form::id).containsExactly("a", "b", "k", "m", "z");
+    }
+
+    private static final String DRAWING = """
+            layout:
+              type: HorizontalLayout
+              content:
+                - { type: FormField, id: comment }
+            """;
+
+    @Test
+    void theUiFileWithTheFormsNameArrangesIt(@TempDir Path dir) throws Exception {
+        write(dir, "drawn.form.yaml", "drawn");
+        Files.writeString(dir.resolve("drawn.ui.yaml"), DRAWING);
+        write(dir, "plain.form.yaml", "plain");
+        // a UI of its own: none of this engine's business, a form with fields or not
+        Files.writeString(dir.resolve("customers.ui.yaml"), "type: UI\nname: Customers\nfields: []\n");
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(saved()).extracting(Form::id).containsExactly("drawn", "plain");
+        assertThat(saved().get(0).layout()).contains("HorizontalLayout", "comment");
+        assertThat(saved().get(1).layout()).isNull();
+    }
+
+    @Test
+    void aFormFileOnlyDefinesAForm(@TempDir Path dir) throws Exception {
+        write(dir, "looks.form.yaml", "looks");
+        Files.writeString(dir.resolve("looks.form.yaml"), Files.readString(dir.resolve("looks.form.yaml")) + DRAWING);
+        Files.writeString(dir.resolve("page.form.yaml"), DRAWING);
+        write(dir, "wrong.form.yaml", "wrong");
+        Files.writeString(dir.resolve("wrong.ui.yaml"), DRAWING.replace("comment", "gone"));
+
+        var result = useCase.handle(List.of(dir.toString()));
+
+        assertThat(saved()).isEmpty();
+        assertThat(result.errors()).hasSize(3)
+                .anySatisfy(e -> assertThat(e).startsWith("File looks.form.yaml").contains("looks.ui.yaml"))
+                .anySatisfy(e -> assertThat(e).startsWith("File page.form.yaml").contains("needs 'name' and 'fields'"))
+                .anySatisfy(e -> assertThat(e).startsWith("File wrong.form.yaml").contains("wrong.ui.yaml", "'gone'"));
+    }
 }

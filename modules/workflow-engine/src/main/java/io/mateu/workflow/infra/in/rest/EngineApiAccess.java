@@ -115,6 +115,10 @@ public class EngineApiAccess implements SmartInitializingSingleton {
      * @param received      the {@code X-Api-Key} header, or null
      */
     public static void verify(MessageApiProperties apiProperties, String received) {
+        // A bearer token the engine verified itself (workflow.security.jwt.*) is a caller: it comes in.
+        if (io.mateu.workflow.security.VerifiedBearerCallerResolver.verifiedCaller() != null) {
+            return;
+        }
         if (hasKey(apiProperties)) {
             // constant-time comparison to prevent timing attacks
             if (received == null || !MessageDigest.isEqual(apiProperties.getApiKey().getBytes(StandardCharsets.UTF_8),

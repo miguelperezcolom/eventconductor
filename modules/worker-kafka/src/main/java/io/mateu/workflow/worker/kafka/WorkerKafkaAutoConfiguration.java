@@ -75,12 +75,17 @@ public class WorkerKafkaAutoConfiguration {
     public TaskDispatcher taskDispatcher(TaskRegistry registry, TaskReplySink sink,
                                          Cancellations cancellations, WorkerProperties properties,
                                          ObjectProvider<TaskTracing> tracing,
-                                         ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys) {
+                                         ObjectProvider<io.mateu.workflow.crypto.VariableEncryption> keys,
+                                         ObjectProvider<io.mateu.workflow.worker.api.TaskTokens> tokens) {
         // A Kafka worker receives the engine's sensitive variables sealed: with the same keys it opens them
         // (and seals its answer); without, its handlers see the ec:enc:v1:… strings.
         return new TaskDispatcher(registry, sink, cancellations, properties.isStrict(),
                 tracing.getIfAvailable(() -> TaskTracing.NOOP),
-                properties.workerEncryption(keys.getIfAvailable()));
+                properties.workerEncryption(keys.getIfAvailable()))
+                // eventconductor.worker.task-assertions.*: refuse (enforce) or flag (warn) a task the engine did not sign.
+                .verifyingAssertions(properties.taskAssertionVerifier(null, null))
+                // eventconductor.worker.token-exchange.*: TaskContext.tokenFor, or an application's TaskTokens bean.
+                .withTokens(tokens.getIfAvailable(() -> properties.taskTokens(null, null)));
     }
 
     /**

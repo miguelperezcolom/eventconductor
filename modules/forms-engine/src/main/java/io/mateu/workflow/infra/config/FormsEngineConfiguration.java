@@ -8,7 +8,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@EnableConfigurationProperties({FormsGitImportProperties.class, FormsDirectoryImportProperties.class})
+@EnableConfigurationProperties({FormsGitImportProperties.class, FormsDirectoryImportProperties.class,
+        FormsWebComponentsProperties.class})
 public class FormsEngineConfiguration {
 
     /**

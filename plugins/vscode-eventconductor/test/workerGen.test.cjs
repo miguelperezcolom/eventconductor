@@ -61,6 +61,6 @@ test("inserts task: under the step's id and changes nothing else", () => {
 
 test("runs the generate-worker goal with every target id", () => {
   assert.equal(WORKER_TARGETS.length, 9);
-  const command = generateWorkerCommand({ pluginVersion: "2.49.0", contract: "/w/a b.ectask.yaml", target: "python", outputDirectory: "/w/out", workflow: "/w/f.ec.yaml" });
-  assert.equal(command, "mvn -q io.mateu.workflow:workflow-maven-plugin:2.49.0:generate-worker -Deventconductor.worker.contract='/w/a b.ectask.yaml' -Deventconductor.worker.target=python -Deventconductor.worker.outputDirectory='/w/out' -Deventconductor.worker.workflow='/w/f.ec.yaml'");
+  const command = generateWorkerCommand({ pluginVersion: "2.49.0", contract: "/w/a b.task.yaml", target: "python", outputDirectory: "/w/out", workflow: "/w/f.ec.yaml" });
+  assert.equal(command, "mvn -q io.mateu.workflow:workflow-maven-plugin:2.49.0:generate-worker -Deventconductor.worker.contract='/w/a b.task.yaml' -Deventconductor.worker.target=python -Deventconductor.worker.outputDirectory='/w/out' -Deventconductor.worker.workflow='/w/f.ec.yaml'");
 });

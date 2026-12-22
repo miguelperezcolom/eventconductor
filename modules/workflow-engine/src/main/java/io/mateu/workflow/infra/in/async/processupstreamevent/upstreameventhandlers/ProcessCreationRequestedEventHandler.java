@@ -44,7 +44,7 @@ public class ProcessCreationRequestedEventHandler implements DomainEventHandler<
                 e.parentStepExecutionId(),
                 e.caller(),
                 traceContext
-        );
+        ).withOnBehalfOf(e.onBehalfOf());
         if (traceContext == null || !workflowTracing.enabled()) {
             createProcessUseCase.handle(command);
             return;

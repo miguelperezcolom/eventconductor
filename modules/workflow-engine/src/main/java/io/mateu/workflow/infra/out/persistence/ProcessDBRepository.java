@@ -74,6 +74,15 @@ public class ProcessDBRepository implements ProcessRepository {
     }
 
     @Override
+    public Optional<io.mateu.workflow.security.Initiator> findInitiator(String processId) {
+        var rows = processEntityRepository.findInitiatorJson(processId);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return Optional.ofNullable(io.mateu.workflow.security.Initiator.fromJson((String) rows.get(0)[1]));
+    }
+
+    @Override
     public ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
         var found = processEntityRepository.findDirectChildren(parentProcessId, stepId, PageRequest.of(page, size));
         return new ChildrenPage(found.getContent().stream().map(this::map).toList(), page, size, found.getTotalElements());
@@ -120,7 +129,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getContinuedAsProcessId(),
                 entity.getBusinessKey() == null && entity.getReleasedBusinessKey() != null,
                 entity.getInitiatingActor(), entity.isTestRun(), entity.getTestRunRequestDigest(),
-                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables()
+                entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables(),
+                io.mateu.workflow.security.Initiator.fromJson(entity.getInitiatorJson())
         );
         // Registered, so its step executions and events find the process's policy without loading it again.
         protection().policies().of(process);
@@ -148,8 +158,36 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getRepliedAt());
     }
 
+    /**
+     * The row and the outbox rows of its events commit together: in one transaction of its own, or the
+     * caller's when there is one. Saved one after the other with nothing around them (a start through the
+     * API), a database that went away in between left the row without its events. For a new process that
+     * meant PENDING forever, with nothing to drive it. Found by the pre-2.53 chaos campaign.
+     *
+     * <p>Programmatic, not {@code @Transactional}: a proxy of this class breaks the admin UI, which handles
+     * the repository by its fields. Not final, and so not one of the fields the UI treats as injected: an
+     * instance the UI rebuilt has none, and saves as it always did.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient org.springframework.transaction.support.TransactionTemplate rowWithItsEvents;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void rowWithItsEvents(org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.PlatformTransactionManager> manager) {
+        var unique = manager.getIfUnique();
+        this.rowWithItsEvents = unique == null ? null : new org.springframework.transaction.support.TransactionTemplate(unique);
+    }
+
     @Override
     public String save(Process process) {
+        var transactions = rowWithItsEvents;
+        if (transactions == null
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return saveRowAndEvents(process);
+        }
+        return transactions.execute(status -> saveRowAndEvents(process));
+    }
+
+    private String saveRowAndEvents(Process process) {
         // The failure contract of synchronous invocation: a process that reaches an end without
         // having replied gets the engine's answer recorded now, in this save — so it commits with
         // the transition that decided it, whichever use case made that transition.
@@ -205,7 +243,8 @@ public class ProcessDBRepository implements ProcessRepository {
                 process.getContinuedAsProcessId(),
                 released ? businessKey : null,
                 process.getInitiatingActor(), process.isTestRun(), process.getTestRunRequestDigest(),
-                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables()
+                process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables(),
+                io.mateu.workflow.security.Initiator.toJson(process.getInitiator())
         ));
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
@@ -383,13 +422,13 @@ public class ProcessDBRepository implements ProcessRepository {
             io.mateu.workflow.application.out.ProcessListingFilter filter, int page, int size) {
         // The fixed query has a slot per field it was written with; attribute conditions and the
         // top-level toggle are answered by the query built per filter, with the same conditions.
-        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly()) {
+        if (filter.normalisedSearchAttributes() != null || filter.topLevelOnly() || filter.normalisedStartedBy() != null) {
             return searchWithAttributes(filter, page, size);
         }
         var searchText = filter.normalisedSearchText();
-        var pattern = searchText == null ? null : "%" + searchText.toLowerCase() + "%";
+        var pattern = searchText == null ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         var businessKey = filter.normalisedBusinessKey();
-        var businessKeyPattern = businessKey == null ? null : "%" + businessKey.toLowerCase() + "%";
+        var businessKeyPattern = businessKey == null ? null : io.mateu.workflow.search.LikePattern.containing(businessKey);
         // The statuses travel as their names: the column is a string, and passing the enum would
         // leave the comparison to however the provider chooses to bind it. No status filter is a
         // flag plus a placeholder list (see searchSummaries): never a null or empty list in an IN.
@@ -422,17 +461,31 @@ public class ProcessDBRepository implements ProcessRepository {
         return new ProcessSummaryPage(content, total, served.number(), served.size());
     }
 
-    /** The listing narrowed by search attributes: the same conditions, built per filter (see ProcessListingJpql). */
+    /** A sorted listing: the per-filter query, ordered by the whitelisted column (see ProcessListingJpql#orderBy). */
+    @Override
+    public ProcessSummaryPage searchSummaries(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                              int page, int size,
+                                              io.mateu.workflow.application.out.ProcessListingSort sort) {
+        return sort == null ? searchSummaries(filter, page, size) : searchWithAttributes(filter, page, size, sort);
+    }
+
     private ProcessSummaryPage searchWithAttributes(io.mateu.workflow.application.out.ProcessListingFilter filter,
                                                     int page, int size) {
+        return searchWithAttributes(filter, page, size, null);
+    }
+
+    /** The listing narrowed by search attributes: the same conditions, built per filter (see ProcessListingJpql). */
+    private ProcessSummaryPage searchWithAttributes(io.mateu.workflow.application.out.ProcessListingFilter filter,
+                                                    int page, int size,
+                                                    io.mateu.workflow.application.out.ProcessListingSort sort) {
         var where = ProcessListingJpql.of(filter);
         var count = entityManager.createQuery("select count(p) from ProcessEntity p" + where.text(), Long.class);
         where.params().forEach(count::setParameter);
         long total = count.getSingleResult();
         var served = ServedPage.of(page, size, total);
         var select = entityManager.createQuery("select p.id, p.name, p.status, p.completionPercentage, p.created,"
-                + " p.started, p.finished, p.businessKey, p.workflowDefinitionId from ProcessEntity p"
-                + where.text() + " order by p.created desc nulls last", Object[].class);
+                + " p.started, p.finished, coalesce(p.businessKey, p.releasedBusinessKey), p.workflowDefinitionId from ProcessEntity p"
+                + where.text() + ProcessListingJpql.orderBy(sort), Object[].class);
         where.params().forEach(select::setParameter);
         select.setFirstResult((int) served.offset());
         select.setMaxResults(served.size());
@@ -446,6 +499,15 @@ public class ProcessDBRepository implements ProcessRepository {
     }
 
     /** One query: the filter's conditions, after the id, in id order — the batch operation's walk. */
+    @Override
+    public List<String> findTestRunDefinitionIds(int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        return entityManager.createQuery("select p.workflowDefinitionId from ProcessEntity p"
+                + " where p.testRun = true order by p.created desc", String.class).setMaxResults(limit).getResultList();
+    }
+
     @Override
     public List<String> findIdsMatching(io.mateu.workflow.application.out.ProcessListingFilter filter,
                                         String afterId, int limit) {

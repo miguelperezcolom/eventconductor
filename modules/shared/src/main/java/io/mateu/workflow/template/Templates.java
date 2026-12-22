@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.analysis.TemplateSyntax;
 import io.mateu.workflow.expression.ExpressionGuard;
 import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
-import org.apache.commons.jexl3.JexlBuilder;
 import org.apache.commons.jexl3.JexlEngine;
 import org.apache.commons.jexl3.JexlFeatures;
 import org.apache.commons.jexl3.MapContext;
@@ -40,13 +39,10 @@ public final class Templates {
             .loops(false).lambda(true).newInstance(false).script(false)
             .annotation(false).pragma(false).sideEffectGlobal(false).sideEffect(false);
 
-    private static final JexlEngine JEXL = new JexlBuilder()
-            .arithmetic(new LinearTimeRegexArithmetic(true))
-            .permissions(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
+    private static final JexlEngine JEXL = io.mateu.workflow.expression.ExpressionSandbox
+            .builder(io.mateu.workflow.expression.JsonFunctions.PERMISSIONS)
             .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(FEATURES)
-            .cache(512)
-            .strict(false)
             .create();
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -94,6 +90,75 @@ public final class Templates {
             }
         }
         return out.toString();
+    }
+
+    /**
+     * Renders the {@code path} of a request: text interpolation, with every value percent-encoded as <b>one path
+     * segment</b>. A value is data, and data must not be able to change where a request goes: rendered as it
+     * is, a {@code bookingId} of {@code ../admin/refunds?confirm=true&x=} turns {@code /charges/${bookingId}}
+     * into another resource with a query of its own, called with the connection's credential. Encoded,
+     * {@code /}, {@code ?}, {@code #} and the rest are characters of the id ({@code %2F}, {@code %3F}, …).
+     *
+     * <p>Two things are left alone. The template's own text is the author's and is not touched. And an
+     * expression that calls {@code urlEncode} is the author doing the encoding — and deciding what sits between
+     * the encoded parts — so its value is used as written rather than encoded twice.
+     *
+     * <p>A value that is exactly {@code .} or {@code ..} is refused: encoding cannot make a dot segment mean
+     * anything but "this directory" or "the one above".
+     */
+    public static String renderPath(String template, Map<String, ?> context) {
+        return renderAddress(template, context, false);
+    }
+
+    /**
+     * Renders an absolute {@code url} the same way as {@link #renderPath}, except for an expression the template
+     * <em>begins</em> with: that one is the address itself ({@code ${callbackUrl}},
+     * {@code ${pmsBaseUrl}/bookings/${bookingId}}) and is used as written; every later value is a value
+     * inside it and is encoded.
+     */
+    public static String renderUrl(String template, Map<String, ?> context) {
+        return renderAddress(template, context, true);
+    }
+
+    private static final java.util.regex.Pattern ENCODED_BY_AUTHOR = java.util.regex.Pattern.compile("\\burlEncode\\s*\\(");
+
+    private static String renderAddress(String template, Map<String, ?> context, boolean leadingExpressionIsTheAddress) {
+        if (template == null || !TemplateSyntax.isTemplate(template)) {
+            return template;
+        }
+        var out = new StringBuilder();
+        boolean first = true;
+        for (var segment : parse(template)) {
+            if (!segment.expression()) {
+                out.append(segment.text());
+            } else {
+                var value = evaluate(segment.text(), context);
+                var text = value == null ? "" : textOf(value);
+                if ((first && leadingExpressionIsTheAddress) || ENCODED_BY_AUTHOR.matcher(segment.text()).find()) {
+                    out.append(text);
+                } else if (text.equals(".") || text.equals("..")) {
+                    throw new TemplateException("${" + segment.text() + "} could not be used in a path: its value is '"
+                            + text + "', which is not a name but a way to another path", null);
+                } else {
+                    var encoded = io.mateu.workflow.template.functions.TemplateFunctions.percentEncode(text);
+                    // ':' and '@' are ordinary characters of a path or a query (RFC 3986 pchar) and ids are made
+                    // of them ("19:abc@thread.tacv2", "parent:7eb7…"); before the path begins they would name a
+                    // port or a user, so there they stay encoded. Every '%' of the value is "%25" by now, so
+                    // these two sequences can only be what the encoder made of those characters.
+                    out.append(pastTheAuthority(out) ? encoded.replace("%3A", ":").replace("%40", "@") : encoded);
+                }
+            }
+            first = false;
+        }
+        return out.toString();
+    }
+
+    /** Whether what has been written so far already reached the path (or the query) of the address. */
+    private static boolean pastTheAuthority(CharSequence written) {
+        var text = written.toString();
+        int scheme = text.indexOf("://");
+        var rest = scheme >= 0 ? text.substring(scheme + 3) : text.startsWith("//") ? text.substring(2) : text;
+        return rest.indexOf('/') >= 0 || rest.indexOf('?') >= 0;
     }
 
     /** The rendered structured template as JSON text. */
@@ -162,7 +227,7 @@ public final class Templates {
             var trimmed = text.strip();
             if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
                 try {
-                    return JSON.readValue(trimmed, Object.class);
+                    return io.mateu.workflow.json.WholeJson.read(trimmed);
                 } catch (Exception notJson) {
                     return text;
                 }
@@ -178,7 +243,8 @@ public final class Templates {
             if (context != null) {
                 context.forEach(jexlContext::set);
             }
-            return ExpressionGuard.failClosed("template", () -> JEXL.createExpression(expression).evaluate(jexlContext));
+            return ExpressionGuard.failClosed("template", () ->
+                    io.mateu.workflow.expression.ExpressionBudget.weighed(JEXL.createExpression(expression).evaluate(jexlContext)));
         } catch (RuntimeException e) {
             throw new TemplateException("${" + expression + "} could not be evaluated: " + reason(e), e);
         }
@@ -209,7 +275,9 @@ public final class Templates {
      */
     private static String reason(Throwable error) {
         for (var cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof IllegalArgumentException && !(cause instanceof org.apache.commons.jexl3.JexlException)) {
+            if ((cause instanceof IllegalArgumentException || cause instanceof ExpressionGuard.ExpressionRejectedException
+                    || cause instanceof LinearTimeRegexArithmetic.UnsupportedRegexException)
+                    && !(cause instanceof org.apache.commons.jexl3.JexlException)) {
                 return firstLine(cause.getMessage());
             }
             if (cause.getCause() == cause) {

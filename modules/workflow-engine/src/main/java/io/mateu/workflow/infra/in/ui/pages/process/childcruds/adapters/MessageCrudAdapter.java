@@ -43,7 +43,7 @@ public class MessageCrudAdapter  {
             public List<Message> findAll() {
                 return repository.findAllByProcessId(processId).stream()
                         .filter(entity -> !io.mateu.workflow.dtos.MessageType.isError(entity.getMessageType()))
-                        .map(entity -> new Message(processId, entity.getId(), entity.getTimestamp(), entity.getMessage()))
+                        .map(entity -> new Message(processId, entity.getId(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(entity.getTimestamp()), entity.getMessage()))
                         .toList();
             }
 

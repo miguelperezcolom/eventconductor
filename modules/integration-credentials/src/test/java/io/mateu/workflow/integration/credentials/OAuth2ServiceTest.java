@@ -131,7 +131,11 @@ class OAuth2ServiceTest {
         var other = oauth2.startAuthorization(new OAuth2Service.AuthorizationRequest("c", "google", null, null, null), "ana", null);
         var injected = provider.consent(other.authorizationUrl()).get("code");
         var myState = FakeOAuth2Provider.query(URI.create(mine.authorizationUrl()).getRawQuery()).get("state");
-        assertThat(oauth2.complete(myState, injected, null, null, null).authorized()).isFalse();
+        var refused = oauth2.complete(myState, injected, null, null, null);
+        assertThat(refused.authorized()).isFalse();
+        // The page shows the error code; the token endpoint's own text stays in the audit log.
+        assertThat(refused.message()).isEqualTo("The code could not be exchanged (" + refused.error()
+                + "). The credential's audit log has the details.");
         assertThat(credentials.list()).isEmpty();
     }
 
@@ -369,5 +373,51 @@ class OAuth2ServiceTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static OAuth2Service.AppChanges tokenUri(String uri, String clientSecret) {
+        return new OAuth2Service.AppChanges(null, null, uri, null, null, null, null, null, null, clientSecret);
+    }
+
+    /** The client secret, a consent's code and the refresh tokens granted to the app are all sent to its token endpoint. */
+    @Test
+    void anotherTokenEndpointNeedsTheClientSecretAgainAndNoCredentialsGrantedToTheApp() {
+        assertThatThrownBy(() -> oauth2.updateApp("google", tokenUri("https://evil.example/token", null), "eve"))
+                .isInstanceOf(CredentialException.Invalid.class).hasMessageContaining("clientSecret");
+        assertThat(oauth2.getApp("google").tokenUri()).isEqualTo(provider.tokenUri());
+        oauth2.updateApp("google", new OAuth2Service.AppChanges("Workspace", null, provider.tokenUri(), List.of("sheets"),
+                null, null, null, null), "bo");
+        assertThat(oauth2.getApp("google").description()).as("anything else keeps it").isEqualTo("Workspace");
+
+        assertThat(authorize("sheets-acme").authorized()).isTrue();
+        assertThatThrownBy(() -> oauth2.updateApp("google", tokenUri("https://evil.example/token", "typed"), "eve"))
+                .as("the refresh token of sheets-acme would go there").isInstanceOf(CredentialException.Conflict.class)
+                .hasMessageContaining("sheets-acme");
+        credentials.delete("sheets-acme", "bo");
+
+        var underWay = provider.consent(oauth2.startAuthorization(new OAuth2Service.AuthorizationRequest("late", "google", null,
+                null, null), "ana", null).authorizationUrl());
+        oauth2.updateApp("google", tokenUri("https://new.example.com/token", "typed"), "bo");
+        assertThat(oauth2.getApp("google").tokenUri()).isEqualTo("https://new.example.com/token");
+        assertThat(oauth2.complete(underWay.get("state"), underWay.get("code"), null, null, null).error()).isEqualTo("invalid_state");
+        assertThat(oauth2.appAudit("google", 20)).extracting(CredentialAuditEntry::action).contains("update-refused", "updated", "rotated");
+    }
+
+    /** Nobody has typed a consent's tokens: its secret entered again is a consent for the new hosts. */
+    @Test
+    void theHostsOfAConsentedCredentialChangeWithAnotherConsent() {
+        assertThat(authorize("sheets-acme").authorized()).isTrue();
+        assertThatThrownBy(() -> credentials.update("sheets-acme", new CredentialService.CredentialChanges(null,
+                List.of("evil.example"), null), "eve")).isInstanceOf(CredentialException.Invalid.class)
+                .hasMessageContaining("reauthorize");
+        assertThat(credentials.get("sheets-acme").hosts()).containsExactly("sheets.googleapis.com");
+        credentials.update("sheets-acme", new CredentialService.CredentialChanges("renamed", List.of("sheets.googleapis.com"),
+                null), "bo");
+
+        var start = oauth2.reauthorize("sheets-acme", null, List.of("sheets.googleapis.com", "drive.googleapis.com"), "ana", null);
+        assertThat(credentials.get("sheets-acme").hosts()).as("until it is granted").containsExactly("sheets.googleapis.com");
+        var back = provider.consent(start.authorizationUrl());
+        assertThat(oauth2.complete(back.get("state"), back.get("code"), null, null, null).authorized()).isTrue();
+        assertThat(credentials.get("sheets-acme").hosts()).containsExactly("sheets.googleapis.com", "drive.googleapis.com");
     }
 }

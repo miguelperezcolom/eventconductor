@@ -11,7 +11,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 
 /**
- * Opens `.ecform` files in a split editor: the text (YAML/JSON) on one side and the interactive
+ * Opens `*.form.yaml` (or `.ecform`) files in a split editor: the text (YAML/JSON) on one side and the interactive
  * EventConductor form editor on the other. The toolbar's editor/split/preview toggles give the
  * "edit as text or visually" experience for free, and both sides share the same document. Mirrors
  * {@link EcFileEditorProvider}; the phase-1 text-side schema validation

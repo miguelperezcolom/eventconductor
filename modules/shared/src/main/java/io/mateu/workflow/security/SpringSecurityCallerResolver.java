@@ -54,6 +54,38 @@ public class SpringSecurityCallerResolver implements CallerResolver {
                 roles.add(authority);
             }
         }
-        return new AuthorizationContext(authentication.getName(), scopes, roles);
+        return new AuthorizationContext(authentication.getName(), scopes, roles, claimsOf(authentication));
+    }
+
+    /**
+     * The scalar claims of the authenticated principal or token, when it has any: a resource server's JWT
+     * ({@code Jwt.getClaims()}), an OIDC login ({@code OidcUser.getClaims()}), an opaque token's attributes
+     * ({@code getTokenAttributes()}). Read reflectively so this module does not need Spring's OAuth2 jars; a
+     * login with none (HTTP Basic) has none.
+     */
+    static java.util.Map<String, String> claimsOf(Authentication authentication) {
+        var claims = new java.util.LinkedHashMap<String, String>();
+        for (var source : new Object[]{authentication.getPrincipal(), authentication}) {
+            if (source == null) continue;
+            for (var method : new String[]{"getClaims", "getTokenAttributes", "getAttributes"}) {
+                try {
+                    var m = source.getClass().getMethod(method);
+                    if (m.getParameterCount() == 0 && java.util.Map.class.isAssignableFrom(m.getReturnType())) {
+                        var map = (java.util.Map<?, ?>) m.invoke(source);
+                        if (map != null) {
+                            map.forEach((k, v) -> {
+                                if (k != null && (v instanceof CharSequence || v instanceof Number || v instanceof Boolean)) {
+                                    claims.putIfAbsent(k.toString(), v.toString());
+                                }
+                            });
+                        }
+                        if (!claims.isEmpty()) return claims;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // Not this shape.
+                }
+            }
+        }
+        return claims;
     }
 }

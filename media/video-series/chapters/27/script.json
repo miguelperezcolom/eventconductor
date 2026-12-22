@@ -1,0 +1,190 @@
+{
+ "chapter": 27,
+ "badge": "10",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "timer-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "appArgs": "--workflow.timeout-scan-interval-ms=1000",
+ "docs": "reference/step-types/#timer",
+ "code": "examples/video-series",
+ "title": {
+  "en": "TIMER: wait for the moment",
+  "es": "TIMER: esperar al momento"
+ },
+ "hook": {
+  "en": "Three days before a guest arrives, the hotel reminds them of the balance. Nobody should have to remember to do it, and nothing should run while the process waits.",
+  "es": "Tres días antes de que llegue un huésped, el hotel le recuerda el saldo pendiente. Nadie debería tener que acordarse, y nada debería estar corriendo mientras el proceso espera."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 10: the TIMER step. In the VS Code graph editor's palette (Waiting & time) and its panel; the three ways to say when (a duration, a variable holding a date, a moment computed from the data with until: date, offset, zone); ifPast for a booking made too late (fire, the default, or timeout and the on-timeout route); a TIMER ignores timeout and survives restarts; the process log of a timer armed and fired; and how a TIMER differs from a step's timeout, a deadline and a user task's escalation. Real runs on the series app (examples/video-series, pre-arrival.ec.yaml), with short waits so the timers fire on camera.",
+  "es": "EventConductor a fondo, 10: el paso TIMER. En la paleta del editor del grafo de VS Code (Waiting & time) y su panel; las tres formas de decir cuándo (una duración, una variable con una fecha, un momento calculado con los datos con until: date, offset, zone); ifPast para una reserva hecha demasiado tarde (fire, por defecto, o timeout y la ruta de timeout); un TIMER ignora timeout y sobrevive a los reinicios; el log del proceso de un temporizador armado y disparado; y en qué se diferencia un TIMER del timeout de un paso, de un deadline y del escalado de una tarea de usuario. Ejecuciones reales en la app de la serie (examples/video-series, pre-arrival.ec.yaml), con esperas cortas para que los temporizadores se disparen en cámara."
+ },
+ "youtubeChapters": [
+  { "at": "title", "en": "Start", "es": "Inicio" },
+  { "at": "palette", "en": "In the palette", "es": "En la paleta" },
+  { "at": "yaml", "en": "A moment, a duration", "es": "Un momento, una duración" },
+  { "at": "runs", "en": "Two guests", "es": "Dos huéspedes" },
+  { "at": "console", "en": "Armed and fired", "es": "Armado y disparado" },
+  { "at": "kin", "en": "Not to be confused with", "es": "No confundir con" }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": { "eyebrow": "eyebrow", "title": "title", "sub": "sub", "subAt": "c1" },
+   "narration": {
+    "en": [
+     "Three days before a guest arrives, the hotel reminds them of the balance. Nobody should have to remember to do it.",
+     "That is a TIMER: the process waits for a moment, and nothing runs while it waits."
+    ],
+    "es": [
+     "Tres días antes de que llegue un huésped, el hotel le recuerda el saldo pendiente. Nadie debería tener que acordarse.",
+     "Eso es un TIMER: el proceso espera a un momento, y mientras espera no corre nada."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's Waiting and time section, beside WAIT_FOR_MESSAGE.",
+     "Here there are two of them: three days before the arrival, and then a day for the guest to pay.",
+     "The panel gives three ways to say when: a duration, a variable that holds a date, or a moment worked out from the data."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección Waiting and time de la paleta, junto a WAIT_FOR_MESSAGE.",
+     "Aquí hay dos: tres días antes de la llegada, y después un día para que el huésped pague.",
+     "El panel da tres formas de decir cuándo: una duración, una variable que guarda una fecha, o un momento calculado a partir de los datos."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/pre-arrival.ec.yaml",
+    "from": "- id: three-days-before$",
+    "to": "duration: PT20S"
+   },
+   "spec": {
+    "geom": { "x": 60, "y": 60, "w": 1180, "h": 960 },
+    "fontSize": 21,
+    "emphasis": [
+     { "at": "c0", "match": ["until:", "date:", "offset: -P3D", "zone: Europe/Madrid"] },
+     { "at": "c1", "match": ["ifPast: fire"] },
+     { "at": "c2", "match": ["duration: PT20S"] },
+     { "at": "c3", "match": ["type: TIMER"] }
+    ],
+    "notes": [
+     { "at": "c0", "key": "yaml.n1" },
+     { "at": "c1", "key": "yaml.n2" },
+     { "at": "c2", "key": "yaml.n3" },
+     { "at": "c3", "key": "yaml.n4" }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the first timer waits until a moment: the arrival, three calendar days earlier, in the hotel's time zone. If the arrival changes, the moment follows it.",
+     "If the booking comes too late for that, ifPast decides: fire, the default, reminds at once; timeout takes the step's on-timeout route instead.",
+     "The second waits for a duration, counted from when it starts. At the hotel that is a day; here, twenty seconds, so it fires on camera.",
+     "A timer ignores the step's timeout. And it is durable: the moment is kept with the step, so the wait survives a restart."
+    ],
+    "es": [
+     "En el fichero, el primer temporizador espera hasta un momento: la llegada, tres días naturales antes, en la zona horaria del hotel. Si la llegada cambia, el momento la sigue.",
+     "Si la reserva llega demasiado tarde para eso, decide ifPast: fire, por defecto, recuerda en el acto; timeout toma en su lugar la ruta de timeout del paso.",
+     "El segundo espera una duración, contada desde que empieza. En el hotel es un día; aquí, veinte segundos, para que se dispare en cámara.",
+     "Un temporizador ignora el timeout del paso. Y es duradero: el momento se guarda con el paso, así que la espera sobrevive a un reinicio."
+    ]
+   }
+  },
+  {
+   "id": "runs",
+   "view": "terminal",
+   "spec": {
+    "geom": { "x": 90, "y": 110, "w": 1740, "h": 860 },
+    "title": "examples/video-series",
+    "items": [
+     { "id": "marta", "at": 0.3, "prompt": "$" },
+     { "id": "armed", "at": "c1", "prompt": "$" },
+     { "id": "fired", "at": "c2", "prompt": "$" },
+     { "id": "jonas", "at": "c3", "prompt": "$" }
+    ],
+    "opts": { "cps": 120, "lineGap": 0.1 }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Marta arrives in three days and twenty seconds, so her reminder is due twenty seconds from now.",
+     "The process log says when: the timer is armed, with the moment it worked out, in the hotel's zone.",
+     "Twenty seconds later the timer has fired on its own, the reminder has gone out, and the day to pay has begun.",
+     "Jonas books two days before he arrives. Three days before is already past, so his reminder goes at once."
+    ],
+    "es": [
+     "Marta llega dentro de tres días y veinte segundos, así que su recordatorio toca dentro de veinte segundos.",
+     "El log del proceso dice cuándo: el temporizador queda armado, con el momento que ha calculado, en la zona del hotel.",
+     "Veinte segundos después el temporizador se ha disparado solo, el recordatorio ha salido y ha empezado el día para pagar.",
+     "Jonas reserva dos días antes de llegar. Tres días antes ya ha pasado, así que su recordatorio sale en el acto."
+    ]
+   }
+  },
+  {
+   "id": "console",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console, Marta's process has finished: both timers fired, and the balance was checked for the front desk.",
+     "Its messages tell the timers' story: armed, with the moment, then fired, with the moment it was due."
+    ],
+    "es": [
+     "En la consola, el proceso de Marta ha terminado: los dos temporizadores se dispararon y se comprobó el saldo para recepción.",
+     "Sus mensajes cuentan la historia de los temporizadores: armado, con el momento, y luego disparado, con el momento en que tocaba."
+    ]
+   }
+  },
+  {
+   "id": "kin",
+   "view": "cards",
+   "spec": { "head": "kin.head", "items": "kin.items", "cols": 2, "cardH": 300 },
+   "narration": {
+    "en": [
+     "A TIMER is a step of its own: the process waits for a moment.",
+     "A timeout is a budget for each attempt of a step, and it starts again with every retry.",
+     "A deadline is a moment by which a waiting step must finish. Retries do not move it, and reaching it takes the on-timeout route.",
+     "And a user task's escalation acts while nobody has taken the task. That was deep dive six."
+    ],
+    "es": [
+     "Un TIMER es un paso en sí mismo: el proceso espera a un momento.",
+     "Un timeout es un presupuesto para cada intento de un paso, y vuelve a empezar con cada reintento.",
+     "Un deadline es un momento antes del cual un paso que espera tiene que terminar. Los reintentos no lo mueven, y al alcanzarlo se toma la ruta de timeout.",
+     "Y el escalado de una tarea de usuario actúa mientras nadie la ha cogido. Eso fue el sexto a fondo."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": { "line": "close.line", "next": "close.next", "links": ["close.docs", "close.guide", "close.license"] },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Waiting for days costs nothing: no worker, nothing running, just a moment kept with the step.",
+     "The TIMER step: the step types reference and the scheduling guide are linked below."
+    ],
+    "es": [
+     "Esperar días no cuesta nada: ni worker ni nada corriendo, solo un momento guardado con el paso.",
+     "El paso TIMER: la referencia de tipos de paso y la guía de planificación están enlazadas abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the waits are seconds instead of days, and the reminder and balance come from local stand-in workers",
+  "es": "las esperas son de segundos en vez de días, y el recordatorio y el saldo vienen de workers sustitutos locales"
+ }
+}

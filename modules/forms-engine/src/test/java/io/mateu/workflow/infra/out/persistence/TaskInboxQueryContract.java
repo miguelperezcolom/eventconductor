@@ -40,11 +40,14 @@ abstract class TaskInboxQueryContract {
     static final TaskCaller CAROL = TaskCaller.of("carol", List.of("finance"), false);
     static final TaskCaller ERIN = TaskCaller.of("erin", List.of("/finance", "ops"), false);
     static final TaskCaller ADMIN = TaskCaller.of("root", List.of("task-admin"), true);
-    static final List<TaskCaller> CALLERS = List.of(ANONYMOUS, ALICE, BOB, CAROL, ERIN, ADMIN);
+    static final TaskCaller BILLING_ADMIN = TaskCaller.of("bea", List.of("task-admin"), true)
+            .withNamespaces(java.util.Set.of("billing"));
+    static final TaskCaller NO_NAMESPACES = TaskCaller.of("nina", List.of(), false).withNamespaces(java.util.Set.of());
+    static final List<TaskCaller> CALLERS = List.of(ANONYMOUS, ALICE, BOB, CAROL, ERIN, ADMIN, BILLING_ADMIN, NO_NAMESPACES);
 
     DataSource dataSource;
     AnnotationConfigApplicationContext context;
-    FormExecutionDBRepository db;
+    io.mateu.workflow.application.out.FormExecutionRepository db;
     InMemoryFormExecutionRepository memory;
 
     abstract DataSource newDatabase();
@@ -53,11 +56,7 @@ abstract class TaskInboxQueryContract {
 
     @BeforeEach
     void open() {
-        dataSource = newDatabase();
-        FormsJpaTestContext.migrate(dataSource);
-        // Opens only if every mapping matches a migrated column (hbm2ddl=validate).
-        context = FormsJpaTestContext.open(dataSource);
-        db = new FormExecutionDBRepository(context.getBean(FormExecutionEntityRepository.class));
+        db = openStore();
         memory = new InMemoryFormExecutionRepository();
 
         save(task("t-open").formId("approve").processId("p-1").businessKey("bk-1").priority(50)
@@ -75,13 +74,30 @@ abstract class TaskInboxQueryContract {
         save(task("t-released").priority(40).createdAt(NOW.minusHours(4)).restricted(true).build());
         save(task("t-done").status(FormExecutionStatus.COMPLETED).userId("alice").priority(30)
                 .dueDate(NOW.minusDays(3)).createdAt(NOW.minusHours(3)).restricted(false).build());
-        // A task from before assignment existed: every new column null.
-        new JdbcTemplate(dataSource).update("""
-                insert into form_execution_entity (id, form_id, process_id, step_id, step_execution_id, variables,
-                    "values", status, user_id, user_group)
-                values ('t-legacy', 'approve', 'p-9', 's1', 'se-t-legacy', '[]', '[]', 'PENDING', null, null)
-                """);
+        insertLegacyTask();
         memory.save(task("t-legacy").formId("approve").processId("p-9").build());
+    }
+
+    /** The store under test, opened on a fresh database: the JPA store by default. */
+    io.mateu.workflow.application.out.FormExecutionRepository openStore() {
+        dataSource = newDatabase();
+        FormsJpaTestContext.migrate(dataSource);
+        // Opens only if every mapping matches a migrated column (hbm2ddl=validate).
+        context = FormsJpaTestContext.open(dataSource);
+        return new FormExecutionDBRepository(context.getBean(FormExecutionEntityRepository.class));
+    }
+
+    /** A task from before assignment existed, written as that version wrote it. */
+    void insertLegacyTask() {
+        // A task from before assignment existed: every new column null.
+        // "values" is reserved: quoted the way this database quotes (MariaDB with backticks).
+        var jdbc = new JdbcTemplate(dataSource);
+        var quote = jdbc.execute((java.sql.Connection c) -> c.getMetaData().getIdentifierQuoteString());
+        jdbc.update("""
+                insert into form_execution_entity (id, form_id, process_id, step_id, step_execution_id, variables,
+                    %svalues%s, status, user_id, user_group)
+                values ('t-legacy', 'approve', 'p-9', 's1', 'se-t-legacy', '[]', '[]', 'PENDING', null, null)
+                """.formatted(quote, quote));
     }
 
     @AfterEach
@@ -116,6 +132,29 @@ abstract class TaskInboxQueryContract {
         return fromDb;
     }
 
+    /** A field's label is the question a person reads, stored whole (forms V13); H2 alone would not tell. */
+    @Test
+    void aLongFieldLabelIsStoredWhole() {
+        var label = "Do you accept the conditions described above, in full? ".repeat(40).substring(0, 2000);
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("INSERT INTO field_entity (form_id, id, label, required, field_order, output_only) VALUES (?, ?, ?, ?, ?, ?)",
+                "long-label-form", "accept", label, false, 0, false);
+        assertThat(jdbc.queryForObject("SELECT label FROM field_entity WHERE form_id = ? AND id = ?", String.class,
+                "long-label-form", "accept")).isEqualTo(label);
+    }
+
+    @Test
+    void aCallerSeesTheTasksOfItsNamespacesAndTheOnesWithNoneAndTheFilterNarrowsToOne() {
+        save(task("t-billing").priority(20).createdAt(NOW.minusHours(6)).namespace("billing").restricted(false).build());
+        save(task("t-hr").priority(20).createdAt(NOW.minusHours(7)).namespace("hr").restricted(false).build());
+        assertThat(search(TaskQuery.open(), BILLING_ADMIN)).contains("t-billing").doesNotContain("t-hr").contains("t-open");
+        assertThat(search(TaskQuery.open(), NO_NAMESPACES)).doesNotContain("t-billing", "t-hr").contains("t-open");
+        assertThat(search(TaskQuery.open(), ADMIN)).contains("t-billing", "t-hr");
+        assertThat(search(TaskQuery.open().withNamespace("hr"), ADMIN)).containsExactly("t-hr");
+        assertThat(search(TaskQuery.open().withNamespace("hr"), BILLING_ADMIN)).isEmpty();
+        assertThat(search(TaskQuery.open().withNamespace("-"), ADMIN)).doesNotContain("t-billing", "t-hr").contains("t-open");
+    }
+
     @Test
     void theSqlAnswersWhatTaskVisibilityAnswersForEveryCallerScopeAndOrder() {
         var queries = new ArrayList<TaskQuery>();
@@ -134,6 +173,8 @@ abstract class TaskInboxQueryContract {
         queries.add(new TaskQuery(null, null, null, null, null, null, "bk-2", null, null, 0, 50));
         queries.add(new TaskQuery(null, null, null, null, null, null, null, "refund", null, 0, 50));
         queries.add(new TaskQuery(null, null, null, null, null, null, null, null, null, 1, 2));
+        queries.add(TaskQuery.open().withNamespace("billing"));
+        queries.add(TaskQuery.open().withNamespace("-"));
         for (var caller : CALLERS) {
             for (var query : queries) {
                 search(query, caller);
@@ -190,6 +231,44 @@ abstract class TaskInboxQueryContract {
         assertThat(ids(db.search(TaskQuery.open(), ADMIN, Set.of("refund")))).containsExactly("t-cand-group");
         assertThat(ids(memory.search(TaskQuery.open(), ADMIN, Set.of("refund")))).containsExactly("t-cand-group");
         assertThat(db.search(TaskQuery.open(), ADMIN, Set.of()).total()).isZero();
+    }
+
+    /**
+     * A transition decides on the task as it is stored when it writes: told to leave it alone, nothing is
+     * written; a task that is not there is left out; and of two writers at once neither loses the other's
+     * change — which is what keeps an escalation from reopening a task completed at the same moment.
+     */
+    @Test
+    void anUpdateIsAppliedToTheTaskAsStoredAndTwoAtOnceDoNotOverwriteEachOther() throws Exception {
+        for (var store : List.of(db, memory)) {
+            assertThat(store.update("missing", task -> task.withPriority(1))).isEmpty();
+            assertThat(store.update("t-done", task -> task.isOpen() ? task.withUserId("mallory") : null)).isEmpty();
+            assertThat(store.findById("t-done").orElseThrow().userId()).isEqualTo("alice");
+            assertThat(store.update("t-open", task -> task.withStatus(FormExecutionStatus.CANCELLED)))
+                    .get().extracting(FormExecution::status).isEqualTo(FormExecutionStatus.CANCELLED);
+            assertThat(store.findById("t-open").orElseThrow().status()).isEqualTo(FormExecutionStatus.CANCELLED);
+
+            var rounds = 25;
+            var writers = java.util.concurrent.Executors.newFixedThreadPool(4);
+            try {
+                var done = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+                for (int writer = 0; writer < 4; writer++) {
+                    done.add(writers.submit(() -> {
+                        for (int i = 0; i < rounds; i++) {
+                            store.update("t-cand-group", task -> task.withEscalationLevel(task.escalations() + 1));
+                        }
+                    }));
+                }
+                for (var writer : done) {
+                    writer.get(60, java.util.concurrent.TimeUnit.SECONDS);
+                }
+            } finally {
+                writers.shutdownNow();
+            }
+            var counted = store.findById("t-cand-group").orElseThrow();
+            assertThat(counted.escalations()).isEqualTo(4 * rounds);
+            assertThat(counted.candidateGroups()).as("the rest of the task is kept").containsExactly("finance");
+        }
     }
 
     @Test

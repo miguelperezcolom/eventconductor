@@ -1,0 +1,11 @@
+# The refund fails and has a fallback: the rollback runs refund-by-hand and ends COMPENSATED.
+id: c-saga-fallback
+name: Chaos - saga with a compensation fallback
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: charge, type: ACTION, name: Charge, retries: 1, preconditionStepId: start, compensable: true, compensationStepId: refund, timeout: 300000 }
+  - { id: ship, type: ACTION, name: Ship, retries: 1, preconditionStepId: charge, timeout: 300000 }
+  - { id: end, type: END, name: End, preconditionStepId: ship }
+  - { id: refund, type: ACTION, name: Refund, retries: 1, onErrorStepId: refund-by-hand, timeout: 300000 }
+  - { id: refund-by-hand, type: ACTION, name: Refund by hand, topic: hwork, retries: 0 }

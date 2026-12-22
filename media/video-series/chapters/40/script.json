@@ -1,0 +1,292 @@
+{
+ "chapter": 40,
+ "badge": "23",
+ "recordedOn": "2.53",
+ "codeRef": "main",
+ "app": null,
+ "port": null,
+ "prompt": "~/eventconductor $",
+ "code": "modules/workflow-chaos",
+ "slug": "how-eventconductor-is-tested",
+ "docs": "guides/quality/how-eventconductor-is-tested/",
+ "standIns": {
+  "en": "nothing is simulated: real containers, real faults, the recorded run's own verdict",
+  "es": "no hay nada simulado: contenedores de verdad, fallos de verdad, el veredicto de la ejecución grabada"
+ },
+ "title": {
+  "en": "How EventConductor is tested",
+  "es": "Cómo se prueba EventConductor"
+ },
+ "hook": {
+  "en": "We kill the database, the brokers and the engine while it works. Then we check every process, one by one.",
+  "es": "Matamos la base de datos, los brokers y el motor mientras trabaja. Después revisamos todos los procesos, uno por uno."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 23: how EventConductor itself is tested. The layers (unit and module tests, the JPA suite on every supported database, the distributed suite on Kafka, the browser suite, the documentation's own examples); and the chaos campaign: deployment mode by database, every worker transport at the same time, a mixed workload whose outcome is known before it starts, faults on a seeded schedule, and invariants checked on every process. One real run of one cell from the command line, how a failure is reproduced from its seed, what runs on each pull request, every night and every week, and what it does not cover. To test your own workflows: chapter 12.",
+  "es": "EventConductor a fondo, 23: cómo se prueba el propio EventConductor. Las capas (tests de unidad y de módulo, la suite JPA en cada base de datos soportada, la suite distribuida sobre Kafka, la del navegador, los ejemplos de la propia documentación); y la campaña de caos: modo de despliegue por base de datos, todos los transportes de workers a la vez, una carga variada cuyo resultado se conoce antes de empezar, fallos con un calendario que sale de una semilla, e invariantes comprobadas en cada proceso. Una ejecución real de una celda desde la línea de comandos, cómo se reproduce un fallo con su semilla, qué se ejecuta en cada pull request, cada noche y cada semana, y qué no cubre. Para probar tus propios workflows: capítulo 12."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "layers",
+   "en": "The layers",
+   "es": "Las capas"
+  },
+  {
+   "at": "matrix",
+   "en": "The matrix",
+   "es": "La matriz"
+  },
+  {
+   "at": "faults",
+   "en": "The faults",
+   "es": "Los fallos"
+  },
+  {
+   "at": "run",
+   "en": "One cell, for real",
+   "es": "Una celda, de verdad"
+  },
+  {
+   "at": "checks",
+   "en": "What is checked",
+   "es": "Qué se comprueba"
+  },
+  {
+   "at": "ci",
+   "en": "When it runs",
+   "es": "Cuándo se ejecuta"
+  },
+  {
+   "at": "limits",
+   "en": "What it does not cover",
+   "es": "Qué no cubre"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "An engine that promises not to lose your processes has to prove it.",
+     "So we kill the database, the brokers and the engine itself while it works. And then we check every process, one by one."
+    ],
+    "es": [
+     "Un motor que promete no perder tus procesos tiene que demostrarlo.",
+     "Así que matamos la base de datos, los brokers y el propio motor mientras trabaja. Y después revisamos todos los procesos, uno por uno."
+    ]
+   }
+  },
+  {
+   "id": "layers",
+   "view": "cards",
+   "spec": {
+    "head": "layers.head",
+    "items": "layers.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "First, the usual: unit and module tests, with a coverage floor in every module.",
+     "The same end-to-end suite on each database, with that database's own migrations.",
+     "The distributed one: orchestrator and workers as separate processes, over Kafka.",
+     "And every example in the documentation is checked against the schema. If it is wrong, the build fails."
+    ],
+    "es": [
+     "Primero, lo habitual: tests de unidad y de módulo, con un mínimo de cobertura en cada uno.",
+     "La misma suite de extremo a extremo en cada base de datos, con sus propias migraciones.",
+     "La distribuida: orquestador y workers como procesos separados, sobre Kafka.",
+     "Y cada ejemplo de la documentación se valida contra el esquema. Si está mal, la build falla."
+    ]
+   }
+  },
+  {
+   "id": "matrix",
+   "view": "cards",
+   "spec": {
+    "head": "matrix.head",
+    "items": "matrix.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "But those test one thing at a time. The chaos campaign tests the whole system. One cell is a mode, and a database.",
+     "In every cell, every kind of worker takes tasks from the same queues, at the same time.",
+     "And the work is mixed: eighteen definitions that, between them, use every type of step."
+    ],
+    "es": [
+     "Pero esos prueban una cosa cada vez. La campaña de caos prueba el sistema entero. Una celda es un modo y una base de datos.",
+     "En cada celda, todos los tipos de worker cogen tareas de las mismas colas, a la vez.",
+     "Y el trabajo es variado: dieciocho definiciones que, entre todas, usan todos los tipos de paso."
+    ]
+   }
+  },
+  {
+   "id": "faults",
+   "view": "cards",
+   "spec": {
+    "head": "faults.head",
+    "items": "faults.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "While it works, things break. Engines are killed, or frozen.",
+     "The database goes away, or gets slow.",
+     "Brokers are cut off from the rest.",
+     "And workers die with a task in their hands. One seed decides all of it, so a bad night can be played again."
+    ],
+    "es": [
+     "Mientras trabaja, se rompen cosas. Los motores se matan, o se congelan.",
+     "La base de datos desaparece, o va lenta.",
+     "Los brokers se quedan aislados.",
+     "Y los workers mueren con una tarea entre manos. Todo lo decide una semilla, así que una mala noche se puede repetir."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "eventconductor",
+    "items": [
+     {
+      "id": "run-cell",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "run-verdict",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 130,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "It is one command, and you can run it on your laptop: the cell, and the seed.",
+     "And this is the end of that run: the faults that were injected, and the verdict."
+    ],
+    "es": [
+     "Es un solo comando, y lo puedes ejecutar en tu portátil: la celda y la semilla.",
+     "Y este es el final de esa ejecución: los fallos que se inyectaron, y el veredicto."
+    ]
+   }
+  },
+  {
+   "id": "checks",
+   "view": "cards",
+   "spec": {
+    "head": "checks.head",
+    "items": "checks.items",
+    "cols": 2,
+    "cardH": 250
+   },
+   "narration": {
+    "en": [
+     "Each process is started knowing how it must end. So the check is simple. No process is lost.",
+     "None is left waiting for ever.",
+     "No step completes twice.",
+     "And each one ends exactly as predicted: completed, failed or compensated."
+    ],
+    "es": [
+     "Cada proceso arranca sabiendo cómo tiene que acabar. Así que comprobarlo es sencillo. No se pierde ningún proceso.",
+     "Ninguno se queda esperando para siempre.",
+     "Ningún paso se completa dos veces.",
+     "Y cada uno acaba exactamente como estaba previsto: completado, con error o compensado."
+    ]
+   }
+  },
+  {
+   "id": "ci",
+   "view": "cards",
+   "spec": {
+    "head": "ci.head",
+    "items": "ci.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "On each pull request that touches code, two cells, for three minutes.",
+     "Every night, the ten cells. If the last night failed, there is no release.",
+     "And every week, a long one: two hours, with three engines and three brokers."
+    ],
+    "es": [
+     "En cada pull request que toca código, dos celdas, durante tres minutos.",
+     "Cada noche, las diez celdas. Si la última noche falló, no hay release.",
+     "Y cada semana, una larga: dos horas, con tres motores y tres brokers."
+    ]
+   }
+  },
+  {
+   "id": "limits",
+   "view": "cards",
+   "spec": {
+    "head": "limits.head",
+    "items": "limits.items",
+    "cols": 3,
+    "cardH": 340
+   },
+   "narration": {
+    "en": [
+     "It has limits, and they are written down. It runs on one machine, so the network is simulated.",
+     "It does not test volume: that is done apart, on a cluster.",
+     "And what your worker does outside the engine is yours: a retry can run it again, so make it idempotent."
+    ],
+    "es": [
+     "Tiene límites, y están escritos. Se ejecuta en una sola máquina, así que la red es simulada.",
+     "No prueba el volumen: eso se hace aparte, en un clúster.",
+     "Y lo que tu worker hace fuera del motor es cosa tuya: un reintento puede repetirlo, así que hazlo idempotente."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "That is how we test the engine. To test your own workflows, see chapter twelve. Both are linked below."
+    ],
+    "es": [
+     "Así probamos el motor. Para probar tus propios workflows, mira el capítulo doce. Los dos están enlazados abajo."
+    ]
+   }
+  }
+ ]
+}

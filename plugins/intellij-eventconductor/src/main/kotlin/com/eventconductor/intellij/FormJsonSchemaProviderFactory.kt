@@ -6,7 +6,7 @@ import com.jetbrains.jsonSchema.extension.JsonSchemaFileProvider
 import com.jetbrains.jsonSchema.extension.JsonSchemaProviderFactory
 import com.jetbrains.jsonSchema.extension.SchemaType
 
-/** Associates the bundled form JSON schema with every `.ecform` file (JSON or YAML). */
+/** Associates the bundled form JSON schema with every `*.form.yaml` (or `.ecform`) file (JSON or YAML). */
 class FormJsonSchemaProviderFactory : JsonSchemaProviderFactory {
     override fun getProviders(project: Project): List<JsonSchemaFileProvider> = listOf(FormSchemaProvider())
 }

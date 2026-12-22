@@ -41,6 +41,13 @@ public class ResumeProcessUseCase {
     final ProcessUpdateStepExecutionUpdateUseCase processUpdateStepExecutionUpdateUseCase;
     final ProcessLockService processLockService;
 
+    /**
+     * Engages what the pause held back. Not a constructor dependency, so hand-built use cases (tests)
+     * still compile; absent, the flow is stepped over and the status recomputed, as before.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<ResumedProcessDriver> resumedProcessDriver;
+
     public void handle(ResumeProcessCommand command) {
         // Under the process lock, like every other writer of a running process. Unlocked, the
         // resume raced the relay delivering that process's events (a step completing during the
@@ -77,13 +84,18 @@ public class ResumeProcessUseCase {
         // concurrent scheduler scan cannot fire a timer/timeout in between with the stale
         // (pre-pause) startedAt.
         for (var stepExecution : stepExecutionRepository.findByProcess(process)) {
-            if (!stepExecution.getStatus().isTerminal() && stepExecution.getStartedAt() != null) {
-                stepExecutionRepository.save(
-                        stepExecution.withStartedAt(stepExecution.getStartedAt().plus(pauseDuration)));
+            if (!stepExecution.getStatus().isTerminal()) {
+                var shifted = stepExecution.resumedAfter(pauseDuration);
+                if (shifted != stepExecution) {
+                    stepExecutionRepository.save(shifted);
+                }
             }
         }
 
-        var resumed = process.withStatus(ProcessStatus.RUNNING).withPausedAt(null);
+        // And the clock of every step group with a timeout, which is kept on the process: the steps of
+        // the group still to start take their deadline from it.
+        var resumed = process.withStatus(ProcessStatus.RUNNING).withPausedAt(null)
+                .withVariables(io.mateu.workflow.domain.services.StepGroups.shiftedBy(pauseDuration, process.getVariables()));
         processRepository.save(resumed);
 
         logMessageRepository.save(new LogMessage(
@@ -98,6 +110,13 @@ public class ResumeProcessUseCase {
 
         // Drive the flow forward: successors of steps that completed during the pause start
         // now, and the process status/completion is recomputed from its steps.
+        // A failure that came in during the pause was only recorded: its group recovers, or its saga
+        // starts rolling back, here.
+        var driver = resumedProcessDriver == null ? null : resumedProcessDriver.getIfAvailable();
+        if (driver != null) {
+            driver.processResumed(process.getId());
+            return;
+        }
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(process.getId()));
     }

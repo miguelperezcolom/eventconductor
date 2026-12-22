@@ -31,6 +31,19 @@ class CredentialsAutoConfigurationTest {
     }
 
     @Test
+    void withAMongoDbAndNoDataSourceTheStoresAreInMongo() {
+        var mongo = MongoCredentialStoresTest.freshDatabase();
+        runner.withBean(org.springframework.data.mongodb.core.MongoTemplate.class, () -> mongo).run(context -> {
+            assertThat(context.getBean(CredentialRepository.class)).isInstanceOf(MongoCredentialRepository.class);
+            assertThat(context.getBean(OAuth2Repository.class)).isInstanceOf(MongoOAuth2Repository.class);
+        });
+        runner.withPropertyValues("workflow.credentials.persistence=memory")
+                .withBean(org.springframework.data.mongodb.core.MongoTemplate.class, () -> mongo)
+                .run(context -> assertThat(context.getBean(CredentialRepository.class)).isInstanceOf(InMemoryCredentialRepository.class));
+        runner.withPropertyValues("workflow.credentials.persistence=mongo").run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
     void aBadKeyStopsTheApplication() {
         runner.withPropertyValues("workflow.credentials.master-key=short").run(context -> assertThat(context).hasFailed());
     }

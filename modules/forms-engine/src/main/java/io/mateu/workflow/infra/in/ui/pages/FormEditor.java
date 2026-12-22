@@ -52,17 +52,31 @@ public class FormEditor implements TriggersSupplier {
     String formId;
 
     @Label("")
+    io.mateu.uidl.data.Notice note;
+
+    @Label("")
     Element editor;
 
     public FormEditor load(String workflowId) {
         this.formId = workflowId;
         var def = repository.findById(workflowId).orElseThrow();
+        // Saved here, kept here — unless the form came from a definitions repository, whose next import puts
+        // the file's version back. Said before anyone edits, rather than discovered after.
+        this.note = io.mateu.uidl.data.Notice.builder()
+                .text("Every change is saved to this engine as you make it. A form imported from git or a directory"
+                        + " is replaced by the next import of its file: to keep a change to one, commit the form"
+                        + " (its JSON or YAML) where its definition lives.")
+                .theme("info")
+                .build();
         // Rendered through mateu's Element/import mechanism: mateu dynamically imports the module the
         // first time the tag is used, and the custom element upgrades in place. `value` carries the
         // form JSON; edits are pushed back through the value-changed event wired below in triggers().
         var attrs = new java.util.HashMap<String, String>();
         attrs.put("import", EDITOR_MODULE);
-        attrs.put("value", toJson(def));
+        // Escaped for the renderer, which interpolates attributes: a `${guest}` in an entry's text is the
+        // definition's own placeholder, to be edited as written, not something to fill in on this page.
+        attrs.put("value", io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(toJson(new Form(def.id(),
+                def.name(), def.description(), def.fields(), def.requiredScopes(), def.requiredRoles()))));
         // Bind the component's value-changed event to the save action, so an edit persists. The
         // trigger below (OnCustomEventTrigger) is the subscription; this is the DOM-level wiring.
         this.editor = Element.builder()
@@ -91,7 +105,14 @@ public class FormEditor implements TriggersSupplier {
             // Keep the identity of the form being edited: the editor round-trips the id, but fall
             // back to the loaded formId so a save can never fork a new form by losing it.
             var id = edited.id() != null && !edited.id().isBlank() ? edited.id() : formId;
-            var toSave = new Form(id, edited.name(), edited.description(), edited.fields());
+            // Who may work on the form's tasks: as edited. An editor that predates the fields sends neither key,
+            // and must not wipe what the form declares, so a missing key keeps the stored value.
+            var stored = repository.findById(id).orElse(null);
+            var scopes = declares(json, "requiredScopes") || stored == null ? edited.requiredScopes() : stored.requiredScopes();
+            var roles = declares(json, "requiredRoles") || stored == null ? edited.requiredRoles() : stored.requiredRoles();
+            var toSave = new Form(id, edited.name(), edited.description(), edited.fields(), scopes, roles,
+                    // the editor knows the definition, not the drawing: that one stays
+                    stored == null ? null : stored.layout());
             repository.save(toSave);
         } catch (RuntimeException e) {
             // A transient invalid document (mid-edit) must not blow up the view; the next valid
@@ -130,5 +151,15 @@ public class FormEditor implements TriggersSupplier {
             return s;
         }
         return null;
+    }
+
+    /** Whether the emitted form JSON has this top-level key at all. */
+    private static boolean declares(String json, String key) {
+        try {
+            var tree = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+            return tree != null && tree.has(key);
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

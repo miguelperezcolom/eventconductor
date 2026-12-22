@@ -22,7 +22,8 @@ import java.util.Optional;
  * <p>A permit is one conditional {@code UPDATE}: {@code used = used + 1 WHERE used < permits} in the current
  * window, or a reset to a new window once the old one is over — atomic on any database, and taken in the
  * dispatch's own transaction, so a dispatch that rolls back gives its permit back. A waiting task is claimed with
- * a {@code DELETE} that only one pod's statement can count.
+ * a {@code DELETE} that only one pod's statement can count — run in the transaction that dispatches the task,
+ * so a dispatch that does not commit (it failed, the pod died) leaves the task waiting.
  */
 @Component
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -104,8 +105,16 @@ public class JdbcRateLimitStore implements RateLimitStore {
     @Override
     public List<Deferred> deferred(String topic, int max) {
         return jdbc.query(con -> {
-            var ps = con.prepareStatement("SELECT step_execution_id, process_id, topic, priority, deferred_at "
-                    + "FROM deferred_dispatch WHERE topic = ? ORDER BY priority DESC, deferred_at, step_execution_id");
+            // Fair over all the topic's waiting tasks (RateLimitStore#deferred): each task's turn within its
+            // process (1 for the process's oldest, 2 for the next…) orders them before their age does. A window
+            // function every supported database has (PostgreSQL, MariaDB 10.2+, Oracle, H2). It reads the topic's
+            // whole queue, which is why the limiter only asks when the topic has a permit to give.
+            var ps = con.prepareStatement("SELECT step_execution_id, process_id, topic, priority, deferred_at FROM ("
+                    + "SELECT step_execution_id, process_id, topic, priority, deferred_at, "
+                    + "ROW_NUMBER() OVER (PARTITION BY priority, process_id ORDER BY deferred_at, step_execution_id) AS turn_no, "
+                    + "MIN(deferred_at) OVER (PARTITION BY priority, process_id) AS process_since "
+                    + "FROM deferred_dispatch WHERE topic = ?) waiting "
+                    + "ORDER BY priority DESC, turn_no, process_since, process_id, deferred_at, step_execution_id");
             ps.setString(1, topic);
             ps.setMaxRows(max);
             return ps;

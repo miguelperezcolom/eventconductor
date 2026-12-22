@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <!--
       Builds and tests the Java example workers in one go (CI: example-workers.yml). Not part of the root
-      reactor: each example is a standalone project, generated from contract/reservar-habitacion.ectask.yaml,
+      reactor: each example is a standalone project, generated from contract/reservar-habitacion.task.yaml,
       exactly as a team would get it. The Spring and embedded ones need the EventConductor modules of this
       commit in the local repository first (`mvn install` at the root).
     -->

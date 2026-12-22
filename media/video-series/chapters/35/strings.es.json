@@ -1,0 +1,40 @@
+{
+  "eyebrow": "EventConductor a fondo · 18",
+  "title": "LLM_CALL y AGENT: **IA dentro de un proceso**",
+  "sub": "paleta · prompt · responseSchema · ref del agente · input",
+  "llm.n1": "`connection`: un **nombre** · la clave está en la configuración",
+  "llm.n2": "`prompt`: una **plantilla** sobre las variables",
+  "llm.n3": "`responseSchema`: ¿no encaja? **se rechaza y se repite**",
+  "llm.n4": "`output`: variables normales · `usageVariable`: los **tokens**",
+  "agent.n1": "`ref`: **publicado** en el catálogo, con su modelo y herramientas",
+  "agent.n2": "`input`: al agente le llega **solo esto**",
+  "agent.n3": "`retries: 0`: nunca se ejecuta **dos veces** por su cuenta",
+  "kin.head": "¿Cuál de los dos?",
+  "kin.items": [
+    [
+      "Una pregunta",
+      "LLM_CALL",
+      "**un** prompt, **una** respuesta: clasificar, extraer, redactar",
+      "c0"
+    ],
+    [
+      "Un trabajo",
+      "AGENT",
+      "**varios pasos**, con **herramientas** para consultar cosas",
+      "c1"
+    ],
+    [
+      "Una regla",
+      "RULE",
+      "**ninguno**: más barata, y siempre dice lo mismo",
+      "c2"
+    ]
+  ],
+  "close.line": "El modelo lee. **El proceso decide.**",
+  "close.next": "Próximos a fondo · DYNAMIC, LOCK y UNLOCK",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · LLM · Agentes",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**LLM_CALL** + **AGENT**",
+  "thumb.sub": "IA dentro de un proceso"
+}

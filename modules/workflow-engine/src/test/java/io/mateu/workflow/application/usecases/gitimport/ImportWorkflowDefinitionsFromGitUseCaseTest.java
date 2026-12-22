@@ -279,4 +279,21 @@ class ImportWorkflowDefinitionsFromGitUseCaseTest {
             other.close();
         }
     }
+
+    /**
+     * The clone is deleted once imported, and the delete walked into whatever a directory entry led to: a
+     * committed symbolic link to a directory outside the clone had that directory emptied.
+     */
+    @Test
+    void cleaningUpTheCloneDoesNotFollowASymbolicLinkOutOfIt() throws Exception {
+        var outside = Files.createDirectories(tmp.resolve("outside"));
+        var kept = Files.writeString(outside.resolve("keep.txt"), "not the clone's");
+        git.push(files("flows/a.ec.yaml", definition("a", "A"))).pushSymlink("flows/escape", outside);
+        repo(git.url(), "flows");
+
+        useCase.handle();
+
+        assertThat(kept).exists();
+        assertThat(outside).exists();
+    }
 }

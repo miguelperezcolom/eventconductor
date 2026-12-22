@@ -47,6 +47,23 @@ Or with an absolute URL:
 
 For a known API, a [connector](/guides/connectors/) writes the request for you: `http: { operation: slack/chat.postMessage, input: {...} }`.
 
+### Values in the path and the url
+
+A `${…}` in `path` or `url` is a **value**, and a value cannot change where the request goes: it is percent-encoded as one path segment (or one query value), so with `path: "/charges/${bookingId}"` a `bookingId` of `../admin/refunds?confirm=true` asks for the charge named `..%2Fadmin%2Frefunds%3Fconfirm%3Dtrue` — a 404 — and not for another resource under the connection's credential. The text you write around the expressions is yours and is sent as written, a literal `?lang=en` included. Letters, digits and `-._~` are left as they are, and so are `:` and `@` once the path has begun (ids such as `19:4a95f7d8@thread.tacv2` are made of them and they separate nothing there); everything else is encoded.
+
+- A value that is exactly `.` or `..` fails the step: no encoding makes a dot segment a name.
+- An expression that calls `urlEncode` is you doing the encoding, and is used as written rather than encoded twice: `/values/${urlEncode(range)}:append`, `/${urlEncode(base) + '/' + urlEncode(table)}`.
+- The expression an absolute `url` **begins with** is the address itself and is used as written — `url: "${callbackUrl}"`, `url: "${pmsBaseUrl}/bookings/${bookingId}"` (there, `bookingId` is still encoded). It is subject to the host rules below like any absolute URL. This is also how to call an address another system handed you whole (a `next` link, a callback URL).
+- Query parameters belong in `query:`, where each value is encoded for you.
+- Whatever reaches it, the worker refuses (`HTTP_REQUEST`, not retried) a request on a connection whose path has a `.` or `..` segment — `%2e%2e` included — or does not stay under the connection's base URL.
+
+Connector operations and polling triggers render their `path` and `url` the same way.
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/pLSz4Hd6sS0" title="EventConductor deep dive · HTTP_CALL: call an API without a worker" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 14 (2:36) · English, with English and Spanish subtitles</p>
+</div>
+
 ## How it runs
 
 The engine renders the request — URL/path, query, headers and body are [payload templates](/guides/payload-templates/) — and dispatches it to the built-in task **`http-call@1`**. So everything a worker step has applies: `timeout`, `retries` with backoff, compensation, cancellation. The call itself is made by **`worker-http`**:
@@ -58,6 +75,7 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 
 - A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name.
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
+- A request that cannot be built — a header whose value contains a line break (a variable interpolated into it, typically), a header name that is not a token or that the HTTP client sets itself (`Host`, `Content-Length`…), a method that is not one — fails with `HTTP_REQUEST` and is **never retried**, whatever `retryOn` says: it would be refused the same way every time. The reason names the header, not its value.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.
 - **`errorWhen`** fails a response the status accepted — for the APIs that answer `200` with `{"ok": false}`. It is a JEXL over the same `{status, headers, body}`, and the failure (`HTTP_ERROR`) is final.
 - **Named `errors`** tell an API's own errors apart: checked in order on every response, before the status, the first whose `when` holds fails the step with **its name as the error code** — so the Errors tab, incidents and alerts say `channel_not_found`, not `HTTP_200`. It is retried only with `retryable: true`.
@@ -228,13 +246,20 @@ workflow:
 ```
 
 - **Stored credentials**: `auth: { credential: NAME }` names a credential an operator created at runtime — encrypted, bound to hosts, rotated without a redeploy. See [Stored Credentials](/guides/credentials/).
-- **Auth types**: `none`, `basic`, `bearer`, `api-key` (`in: header` or `query`), `oauth2-client-credentials` (token cached until it expires, refreshed once on a 401).
+- **Auth types**: `none`, `basic`, `bearer`, `api-key` (`in: header` or `query`), `oauth2-client-credentials` (token cached until it expires, refreshed once on a 401), `on-behalf-of` (below).
+- **On behalf of the user**: `auth: { type: on-behalf-of, audience: orders-api, scope: "orders:read" }` (inline, or as a
+  named profile with `hosts`) sends a token for the user the process runs for, obtained by the worker's token
+  exchange (`eventconductor.worker.token-exchange.*`, or the engine's when the HTTP worker runs in it; see
+  [Security defaults](/guides/security-defaults/#tokens-on-behalf-of-the-initiator-token-exchange)). The user's
+  token is a credential: it goes through a connection, to a named profile's `hosts`, or to an absolute URL only
+  when `allowed-hosts` is set (`HTTP_FORBIDDEN_AUTH` otherwise). A process with no user initiator fails with
+  `HTTP_NO_INITIATOR`; a refused exchange with `HTTP_TOKEN_EXCHANGE`; both are final.
 - **No secret literal in a definition.** Definitions live in git. In an inline `auth` block, credential fields (`token`, `password`, `value`, `clientSecret`) accept only `${secret:NAME}`, resolved **in the worker, at call time**, from `workflow.http.secrets.NAME` or the `NAME` property/environment variable. A literal fails the build; a `${secret:…}` anywhere else (a header, the body) fails it too — it would end up in a task variable.
 - **Which values a definition can reach.** Only what is listed under `workflow.http.secrets` (map environment variables into it explicitly: `PARTNER_TOKEN: "${PARTNER_TOKEN}"`). Since 2.27.0 that is the default; before, `${secret:NAME}` fell back to *any* property or environment variable of the worker, so a definition author could send a database password or a cloud credential to a host of their choosing. `workflow.http.secrets-from-environment: true` restores that fallback — then restrict `allowed-hosts`; the worker logs a WARN at startup while the fallback is on and `allowed-hosts` is empty.
 - **Absolute URLs are guarded**: they must match `allowed-hosts` when it is set, and they may never reach an internal address — loopback, private ranges, carrier-grade NAT (`100.64.0.0/10`), benchmarking (`198.18.0.0/15`), link-local (including the cloud metadata endpoint `169.254.169.254`), and the same addresses embedded in IPv6 (IPv4-mapped, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`). A host that does not resolve is refused rather than attempted (a retryable `HTTP_IO`). The `token-uri` of an **inline** `oauth2-client-credentials` block is checked the same way before the client secret is posted to it, and its response is capped at `max-response-bytes`; a named auth profile's `token-uri` is configuration and is trusted. Reach internal services through a **connection**, which is trusted configuration. (Pair it with an egress network policy: DNS rebinding between the check and the connection is not closed by the check alone.)
 - **Credentials are bound to hosts** (since 2.28.0). A step chooses both its URL and its `auth`, so without a binding a definition such as `url: https://attacker.example, auth: payments-oauth` would hand the operator's credentials to anyone. Checked in the worker before any secret is resolved or token fetched; a refusal fails the step with the non-retryable `HTTP_FORBIDDEN_AUTH`:
   - a **named profile** goes through a **connection** (it is bound to that connection's base URL), or to an absolute URL whose host matches the profile's **`hosts`** (`api.partner.com`, `*.partner.com`). With no `hosts`, an absolute URL may use it only when `allowed-hosts` is set (the host already passed that list). When `hosts` is set it restricts connections too;
-  - an **inline block** whose credentials are `${secret:…}` references goes through a connection, or to an absolute URL only when `allowed-hosts` is set;
+  - an **inline block** whose credentials are `${secret:…}` references goes through a connection, or to an absolute URL only when `allowed-hosts` is set. Through a connection, an inline `oauth2-client-credentials` block's `tokenUri` must be on the connection's host too (since 2.54.0), unless `allowed-hosts` is set, which then judges it;
   - `workflow.http.credentials-to-any-host: true` restores the pre-2.28 behaviour (not recommended).
 - Redirects are not followed. URLs are logged without their query string; bodies and headers are not logged.
 

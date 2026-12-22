@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Keeps the AI-facing material honest: every JSON/YAML example in the Claude Code skills
- * ({@code .claude/skills/**}) and in the published AI reference files
+ * ({@code plugins/eventconductor/skills/**}) and in the published AI reference files
  * ({@code doc/public/eventconductor-ai-*.md}) is validated with the same {@link SpecValidator}
  * the {@code validate} goal runs, so an example that stops matching the schema or the engine's
  * rules fails the build instead of teaching an assistant something wrong.
@@ -103,8 +103,8 @@ class AiReferenceExamplesTest {
         // A guard against the classifier silently skipping everything: these files must keep
         // a minimum of whole, validated workflow definitions.
         return Stream.of(
-                        ".claude/skills/eventconductor/SKILL.md",
-                        ".claude/skills/eventconductor/reference/patterns.md",
+                        "plugins/eventconductor/skills/eventconductor/SKILL.md",
+                        "plugins/eventconductor/skills/eventconductor/reference/patterns.md",
                         "doc/public/eventconductor-ai-compact.md",
                         "doc/public/eventconductor-ai-full.md")
                 .map(REPO::resolve)
@@ -297,7 +297,8 @@ class AiReferenceExamplesTest {
 
     private static List<Path> aiFiles() throws IOException {
         List<Path> files = new ArrayList<>();
-        Path skills = REPO.resolve(".claude/skills");
+        // The skills live in the Claude Code plugin; .claude/skills only links to them.
+        Path skills = REPO.resolve("plugins/eventconductor/skills");
         if (Files.isDirectory(skills)) {
             try (Stream<Path> walk = Files.walk(skills)) {
                 walk.filter(p -> p.toString().endsWith(".md")).sorted().forEach(files::add);

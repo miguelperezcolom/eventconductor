@@ -36,7 +36,9 @@ public class CheckTimeoutUseCase {
         var expired = due.stream()
                 .filter(se -> {
                     var step = pojoFromJson(se.getStepJson(), Step.class);
-                    if (!step.hasTimeLimit()) {
+                    // A step bounded only by its group's timeout can time out too (never a TIMER).
+                    if (!step.hasTimeLimit() && (step.type() == io.mateu.workflow.domain.aggregates.StepType.TIMER
+                            || se.groupDeadline() == null)) {
                         return false;
                     }
                     var limit = se.currentDeadline();

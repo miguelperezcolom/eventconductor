@@ -20,7 +20,8 @@ schema cannot express:
 
 - **Workflows** — schema, duplicate step ids, self-referencing / dangling precondition
   (`preconditions` / `preconditionStepIds` / `preconditionStepId`) and `compensationStepId`
-  references, the
+  references, on-timeout branches (`onTimeoutStepId` / `escalateTo`: an existing step that is not
+  the step itself, the `START` or one it waits for — the engine's own `RouteRules`), the
   entry-point rule (every step with no preconditions must be a `START` or a
   `WAIT_FOR_MESSAGE`, and a `START` must have none), precondition-cycle detection (DFS over
   the multi-edge precondition graph), the `PROCESS` child id (`childWorkflowDefinitionId`
@@ -33,7 +34,7 @@ schema cannot express:
 - **Rules** — schema, decision-table row arity (one `when` cell per input, one `then` cell
   per output) and JEXL parseability of expressions.
 - **Forms** — schema validation.
-- **Tasks** — schema validation of each `.ectask.yaml`, plus cross-file checks: an `id` belongs to
+- **Tasks** — schema validation of each `.task.yaml`, plus cross-file checks: an `id` belongs to
   exactly one `group`, no two files define the same `id@version`, and every task an ACTION step
   references exists (with the pinned version, if one is given). Checking that a referenced task's
   `required` inputs are actually reachable in the graph (start variables, branches, JOINs) is a
@@ -83,7 +84,7 @@ The same extensions the engine imports. Workflows, rules and task contracts are 
 load from the classpath. **Forms are not**: the forms engine imports them with
 `forms.directory-import.directories` or `forms.git-import` (whose `directory` can name this folder in the
 repository), so `src/main/resources/forms/` is only the default place the plugin validates them — point
-`formsDirectory` at wherever your forms really live. The plugin logs a reminder when it validates forms. `.ec`, `.ecform.yaml` and `.ecrule` are what the graph editor and the
+`formsDirectory` at wherever your forms really live. The plugin logs a reminder when it validates forms. A form is checked together with the `.ui.yaml` that [draws it](/guides/form-definitions/#drawing-a-form), if there is one. `.ec`, `.form.yaml` (or `.ecform`) and `.ecrule` are what the graph editor and the
 two IDE plugins write (alongside `*.ec.yaml`, the recommended name for a workflow, collected as a `.yaml`), and they were not collected before 2.2.3 — a repository of them was walked,
 nothing was found, and the build passed. Anything that is not `.json` is read by the YAML parser,
 which reads JSON too, so an `.ec` holding either parses.
@@ -107,7 +108,7 @@ src/main/resources/workflows/order.ec.yaml:
 | `formsDirectory` | | `${basedir}/src/main/resources/forms` | Form definitions directory (validated only; forms ship via forms directory/git import). |
 | `rulesDirectory` | | `${basedir}/src/main/resources/rules` | Rule definitions directory. |
 | `tasksDirectory` | | `${basedir}/src/main/resources/tasks` | Task contracts directory. |
-| `connectorsDirectory` | | `${basedir}/src/main/resources/connectors` | Connectors (`.ecconnector.yaml`): validated, and what an `HTTP_CALL` step's `operation` is checked against — with the connectors on the plugin's own classpath (add a connector pack to the plugin's `<dependencies>`). See [Connectors](/guides/connectors/). |
+| `connectorsDirectory` | | `${basedir}/src/main/resources/connectors` | Connectors (`.connector.yaml`): validated, and what an `HTTP_CALL` step's `operation` is checked against — with the connectors on the plugin's own classpath (add a connector pack to the plugin's `<dependencies>`). See [Connectors](/guides/connectors/). |
 | `validateWorkflows` | `eventconductor.validate.workflows` | `true` | Validate workflows. |
 | `validateForms` | `eventconductor.validate.forms` | `true` | Validate forms. |
 | `validateRules` | `eventconductor.validate.rules` | `true` | Validate rules. |
@@ -231,7 +232,7 @@ subset with `group` or `tasks`.
 
 Turns an OpenAPI 3.x document (a file or an `https` URL, JSON or YAML) into an editable
 [connector](/guides/connectors/#generating-a-connector-from-openapi) in
-`src/main/resources/connectors/<id>.ecconnector.yaml`. A one-off you run by hand — it has no default phase and
+`src/main/resources/connectors/<id>.connector.yaml`. A one-off you run by hand — it has no default phase and
 needs no project — and it never replaces an existing file unless `force`, because the file is yours to edit
 from then on.
 

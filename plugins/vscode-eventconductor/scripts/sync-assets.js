@@ -66,4 +66,16 @@ if (fs.existsSync(packFrom)) {
   console.error(`[sync-assets] MISSING source: ${packFrom}`);
   ok = false;
 }
+// The worker archetype's templates and descriptor, for "New EventConductor Worker" (src/workerArchetype.ts renders them).
+const archetypeFrom = path.join(repo, "modules/worker-archetype/src/main/resources");
+const archetypeTo = path.join(root, "worker-archetype");
+if (fs.existsSync(path.join(archetypeFrom, "archetype-resources"))) {
+  fs.rmSync(archetypeTo, { recursive: true, force: true });
+  fs.cpSync(path.join(archetypeFrom, "archetype-resources"), path.join(archetypeTo, "archetype-resources"), { recursive: true });
+  fs.copyFileSync(path.join(archetypeFrom, "META-INF/maven/archetype-metadata.xml"), path.join(archetypeTo, "archetype-metadata.xml"));
+  console.log("[sync-assets] worker-archetype/");
+} else {
+  console.error(`[sync-assets] MISSING source: ${archetypeFrom}/archetype-resources`);
+  ok = false;
+}
 if (!ok) process.exit(1);

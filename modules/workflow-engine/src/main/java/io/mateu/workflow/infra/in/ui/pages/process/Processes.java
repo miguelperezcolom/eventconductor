@@ -51,6 +51,13 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     // A provider, as Schedules holds its resolver: the page's own state must not reach into the service
     // (its repositories are proxies the page's serializer cannot write).
     final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.BatchOperationService> batchOperations;
+    // A provider too, for the same reason: to tell, after create, whether the process exists.
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+    // Namespace isolation for New: the REST and MCP doors refuse a start in a namespace the caller is not granted
+    // (ProcessOperationsService), and the use case this page calls does not, so the page asks too. Field-injected,
+    // as a provider, so the constructor (and what the page's state serializes) stays as it was.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
     @Override
     public Class<ProcessFilters> filtersClass() {
@@ -76,7 +83,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     @Override
     public ListingData<ProcessRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         return processCrudAdapter.search(searchRequest.searchText(),
-                (ProcessFilters) searchRequest.filters(), searchRequest.pageable(), httpRequest);
+                (ProcessFilters) searchRequest.filters(), searchRequest.pageable(), httpRequest, callerResolver.current());
     }
 
     @Override
@@ -139,23 +146,60 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      *
      * <p>Returns the new id, which is what the Crud navigates to — landing on the new process's
      * detail — so the form does not have to describe where to go next.
+     *
+     * <p>The engine treats a business key as an idempotency key: a creation for a key another run holds
+     * (and its definition does not let go, see {@code businessKeyPolicy}) is dropped with a log line. The
+     * page then navigated to an id that was never created and showed «not found», saying nothing about
+     * why. So it checks: no process under the new id means it was not created, and the operator is told
+     * so — and which process holds the key.
      */
     @Override
     public String create(HttpRequest httpRequest) {
         var form = httpRequest.getComponentState(CreateProcessForm.class);
         InputLimits.checkIdentifier(form.workflowDefinitionId, "workflowDefinitionId");
         InputLimits.checkIdentifier(form.businessKey, "businessKey");
-        InputLimits.checkNamedValues(form.variables, Variable::name, Variable::value, "this process");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(form.businessKey);
+        var variables = io.mateu.workflow.infra.in.ui.VariableRows.listed(form.variables);
+        InputLimits.checkNamedValues(variables, Variable::name, Variable::value, "this process");
 
         var processId = UUID.randomUUID().toString();
-        createProcessUseCase.handle(new CreateProcessCommand(
+        // A definition the caller may not start (requiredRoles/requiredScopes, another namespace) is refused by
+        // the use case: shown as what it is — "Not allowed", naming the grant — not as an unexpected error.
+        var caller = callerResolver.current();
+        var namespaces = namespaceAccess == null ? null : namespaceAccess.getIfAvailable();
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> {
+            if (namespaces != null) {
+                namespaces.refuseIfHidden(form.workflowDefinitionId, caller,
+                        "start workflow '" + form.workflowDefinitionId + "'");
+            }
+        });
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> createProcessUseCase.handle(new CreateProcessCommand(
                 processId,
                 form.workflowDefinitionId,
                 form.businessKey,
-                form.variables,
+                variables,
                 null,
-                callerResolver.current()));
+                caller)));
+        requireCreated(processId, form.businessKey);
         return processId;
+    }
+
+    /** Fails with a message for the operator when the process {@code processId} was not created. */
+    void requireCreated(String processId, String businessKey) {
+        var repository = processes == null ? null : processes.getIfAvailable();
+        if (repository == null || repository.findById(processId).isPresent()) {
+            return;
+        }
+        var holder = businessKey == null || businessKey.isBlank() ? null
+                : repository.findByBusinessKey(businessKey).orElse(null);
+        if (holder != null) {
+            throw new io.mateu.uidl.UserFacingException("Process not created",
+                    "There is already a process with business key '" + businessKey + "' (" + holder.getId()
+                            + ", " + holder.getStatus() + "). A business key identifies one process: use another"
+                            + " one, or open that process.");
+        }
+        throw new io.mateu.uidl.UserFacingException("Process not created",
+                "The engine did not create the process. Check the engine log for the reason.");
     }
 
     @Override
@@ -223,6 +267,10 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      * may be out of date by the time the click lands.
      */
     @ListToolbarButton(rowsSelectedRequired = true, confirmationRequired = true)
+    // No message: the dialog says how many processes are selected.
+    @io.mateu.uidl.annotations.Action(confirmationRequired = true, rowsSelectedRequired = true,
+            confirmationTitle = "Cancel processes", confirmationText = "Cancel processes",
+            confirmationDenialText = "Keep running")
     @Label("Cancel")
     public void cancel(List<ProcessRow> selectedRows) {
         selectedRows.forEach(row ->
@@ -234,7 +282,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      * batch operation, walked in the background (see the Batch operations page for its progress). Asks
      * first. A filter is required: an unfiltered list is never "all of them" by accident.
      */
-    @ListToolbarButton
+    @ListToolbarButton(rowsSelectedRequired = false)
     @io.mateu.uidl.annotations.Action(confirmationRequired = true, confirmationTitle = "Retry all matching",
             confirmationMessage = "Retry every process this filter matches, in the background?",
             confirmationText = "Retry all", confirmationDenialText = "Cancel")
@@ -244,7 +292,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     }
 
     /** Cancels every process the filter on screen matches, as a batch operation. Asks first. */
-    @ListToolbarButton
+    @ListToolbarButton(rowsSelectedRequired = false)
     @io.mateu.uidl.annotations.Action(confirmationRequired = true, confirmationTitle = "Cancel all matching",
             confirmationMessage = "Cancel every process this filter matches, in the background?",
             confirmationText = "Cancel all", confirmationDenialText = "Keep them")
@@ -262,7 +310,7 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
                     .text("Batch operation " + created.id() + " created: " + type + " over " + created.matched()
                             + " process(es). Follow it on the Batch operations page.")
                     .build();
-        } catch (IllegalArgumentException refused) {
+        } catch (IllegalArgumentException | io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
             return io.mateu.uidl.data.Message.builder()
                     .variant(io.mateu.uidl.data.NotificationVariant.error)
                     .text(refused.getMessage())

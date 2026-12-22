@@ -12,6 +12,8 @@ import java.util.List;
  *                     null when the reporter did not say — then it is applied unchecked. A report
  *                     for any other attempt than the step's current one is a late reply from an
  *                     attempt that was abandoned (restart, retry after a timeout) and is dropped.
+ * @param workerId     on a RUNNING report, who holds the task (an HTTP worker's activation names it);
+ *                     recorded on the step execution. Null leaves the holder as it was.
  */
 public record UpdateStepExecutionCommand(
         String stepId,
@@ -22,8 +24,26 @@ public record UpdateStepExecutionCommand(
         Integer attempt,
         String invocationId,
         boolean reviewResolved,
-        Long stateSequence
+        Long stateSequence,
+        String workerId,
+        /** The person who did the work ({@code user:<subject>}, a human task), recorded on the step; null otherwise. */
+        String actor
 ) {
+
+    /** The shape before the acting person was named. */
+    public UpdateStepExecutionCommand(String stepId, List<Variable> variables, String log, StepExecutionStatus status,
+                                      boolean nonRetryable, Integer attempt, String invocationId,
+                                      boolean reviewResolved, Long stateSequence, String workerId) {
+        this(stepId, variables, log, status, nonRetryable, attempt, invocationId, reviewResolved, stateSequence,
+                workerId, null);
+    }
+
+    /** The shape before the worker was named (2.49). */
+    public UpdateStepExecutionCommand(String stepId, List<Variable> variables, String log, StepExecutionStatus status,
+                                      boolean nonRetryable, Integer attempt, String invocationId,
+                                      boolean reviewResolved, Long stateSequence) {
+        this(stepId, variables, log, status, nonRetryable, attempt, invocationId, reviewResolved, stateSequence, null);
+    }
 
     public UpdateStepExecutionCommand(String stepId, List<Variable> variables, String log, StepExecutionStatus status,
                                       boolean nonRetryable, Integer attempt) {

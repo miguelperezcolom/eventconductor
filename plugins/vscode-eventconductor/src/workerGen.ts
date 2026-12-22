@@ -117,7 +117,7 @@ function outputNames(step: Record<string, unknown>): string[] {
   return [...names];
 }
 
-/** The contract as `.ectask.yaml` text — the same layout as ContractYaml.write. */
+/** The contract as `.task.yaml` text — the same layout as ContractYaml.write. */
 export function contractYaml(contract: DraftContract): string {
   const scalar = (value: unknown) => {
     if (typeof value === "number" || typeof value === "boolean") return String(value);

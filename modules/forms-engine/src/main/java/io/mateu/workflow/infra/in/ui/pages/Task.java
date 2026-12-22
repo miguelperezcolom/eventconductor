@@ -9,6 +9,7 @@ import io.mateu.uidl.fluent.Form;
 import io.mateu.uidl.interfaces.*;
 import io.mateu.workflow.application.out.FormExecutionRepository;
 import io.mateu.workflow.application.out.FormRepository;
+import io.mateu.workflow.application.services.TaskFormValues;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase;
 import io.mateu.workflow.domain.Field;
@@ -60,6 +61,8 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
     final io.mateu.workflow.application.services.TaskCallers taskCallers;
     final io.mateu.workflow.application.usecases.claimtask.ClaimTaskUseCase claimTaskUseCase;
     final io.mateu.workflow.application.usecases.releasetask.ReleaseTaskUseCase releaseTaskUseCase;
+    /** The operator's web components (forms.web-components); absent in a context that does not bind them. */
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> webComponents;
 
     String _taskId;
 
@@ -151,43 +154,76 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 .orElse(List.of());
     }
 
+    /**
+     * The task this page is on, if the person asking may see it: by what it names
+     * ({@code TaskVisibility}) and by what its form requires ({@code TaskAuthorization}) — the rule of
+     * the lists and of the REST API ({@code TaskInbox#get}), here because a task's link travels. Every
+     * method that sends anything of the task to the browser reads it through here; a task that does
+     * not exist and one that is not theirs to see are the same answer.
+     */
+    private java.util.Optional<io.mateu.workflow.domain.FormExecution> visibleTask(HttpRequest httpRequest) {
+        if (_taskId == null || _taskId.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        var caller = taskCallers.forUser(SignedInUser.name(httpRequest).orElse(null));
+        return formExecutionRepository.findById(_taskId)
+                .filter(task -> caller != null
+                        && io.mateu.workflow.application.services.TaskVisibility.canSee(task, caller)
+                        && (!taskAuthorization.enabled()
+                        || taskAuthorization.permittedFormIds().contains(task.formId())));
+    }
+
+    /** The page of a task there is nothing to show of: a line saying why, and the way back. */
+    private Component notice(String message) {
+        return Form.builder()
+                .title("Task " + _taskId)
+                .style(StyleConstants.CONTAINER)
+                .subtitle(message)
+                .content(List.of())
+                .button(Button.builder().label("Back to list").actionId("back").build())
+                .build();
+    }
+
     @Override
     public Component component(HttpRequest httpRequest) {
 
-        var execution = formExecutionRepository.findById(_taskId).orElseThrow();
-        var form = formRepository.findById(execution.formId()).orElseThrow();
-        var username = SignedInUser.name(httpRequest).orElse(null);
-        // A task that names who it is for is shown to them (and to task admins) only: the same rule
-        // the lists apply, here because a task's link travels.
-        if (!io.mateu.workflow.application.services.TaskVisibility.canSee(execution, taskCallers.forUser(username))) {
-            return Form.builder()
-                    .title("Task " + _taskId)
-                    .style(StyleConstants.CONTAINER)
-                    .subtitle("This task is not offered to you.")
-                    .content(List.of())
-                    .button(Button.builder().label("Back to list").actionId("back").build())
-                    .build();
+        var visible = visibleTask(httpRequest);
+        if (visible.isEmpty()) {
+            return notice("This task is not offered to you.");
         }
+        var execution = visible.get();
+        var found = formRepository.findById(execution.formId());
+        if (found.isEmpty()) {
+            // Never imported, or removed while the task was open: said, rather than a server error.
+            return notice("The form of this task ('" + execution.formId() + "') is not in the catalogue,"
+                    + " so it cannot be filled in. Ask whoever manages the forms to import it.");
+        }
+        var form = found.get();
+        var username = SignedInUser.name(httpRequest).orElse(null);
         var open = isOpen(execution);
         var unassigned = execution.userId() == null || execution.userId().isBlank();
         // Editable by whoever claimed it while it is open — the rule Complete enforces, so a field is
         // never offered to someone whose answer would be refused.
         var mine = open && username != null && username.equals(execution.userId());
 
-        List<Component> rows = new ArrayList<>();
-        form.fields().forEach(field -> {
-            rows.add(FormField.builder()
-                            .id(field.id())
-                            .label(field.label())
-                            .dataType(field.dataType())
-                            .stereotype(field.stereotype())
-                            .required(field.required())
-                            .readOnly(!mine)
-                            .description(field.description())
-                            .options(options(field))
-                            .optionsSource(optionsSource(field))
-                            .build());
-        });
+        var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(execution);
+        var registry = webComponentRegistry(webComponents);
+        // Entries sharing a row side by side; each one a display element (a header, a notice, a web
+        // component — shown, never an input, unless it answers) or an input field.
+        List<Component> rows = io.mateu.workflow.infra.in.ui.FormDisplay.layout(form, field ->
+                io.mateu.workflow.infra.in.ui.FormDisplay.component(field, variables, registry, mine)
+                        .orElseGet(() -> FormField.builder()
+                                .id(field.id())
+                                .label(field.label())
+                                .dataType(field.dataType())
+                                .stereotype(field.stereotype())
+                                .required(field.required() && !field.output())
+                                // An output shows a process variable: never editable, whoever holds the task.
+                                .readOnly(!mine || field.output())
+                                .description(field.description())
+                                .options(options(field))
+                                .optionsSource(optionsSource(field))
+                                .build()));
 
         var page = Form.builder()
                 .title(form.name() == null || form.name().isBlank() ? "Task " + _taskId : form.name())
@@ -221,6 +257,13 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 .build();
     }
 
+    /** The registry of web components a form may show, or none when it is not configured. */
+    static Map<String, String> webComponentRegistry(
+            org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> provider) {
+        var properties = provider == null ? null : provider.getIfAvailable();
+        return properties == null || properties.getWebComponents() == null ? Map.of() : properties.getWebComponents();
+    }
+
     /** Where the task stands, in the words the person needs to know what to do next. */
     static String subtitle(io.mateu.workflow.domain.FormExecution execution, boolean open, boolean unassigned,
                            boolean mine) {
@@ -242,10 +285,15 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
 
     @Override
     public List<Validation> validations() {
-        var execution = formExecutionRepository.findById(_taskId).orElseThrow();
-        var form = formRepository.findById(execution.formId()).orElseThrow();
+        // Which fields the form requires — its definition, nothing of the task. None for a task or a form
+        // that is not there: the page says so instead.
+        var form = _taskId == null ? null : formExecutionRepository.findById(_taskId)
+                .flatMap(execution -> formRepository.findById(execution.formId())).orElse(null);
         List<Validation> validations = new ArrayList<>();
-        form.fields().stream().filter(Field::required).forEach(field -> {
+        if (form == null) {
+            return validations;
+        }
+        form.fields().stream().filter(field -> field.required() && field.asks()).forEach(field -> {
             validations.add(Validation.builder()
                             .fieldId(field.id())
                     .condition("state['" + field.id() + "']")
@@ -257,8 +305,14 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
 
     @Override
     public Object handleAction(String actionId, HttpRequest httpRequest) {
+        if (actionId != null && actionId.startsWith(io.mateu.workflow.infra.in.ui.FormDisplay.ANSWER_ACTION)) {
+            return answer(actionId.substring(io.mateu.workflow.infra.in.ui.FormDisplay.ANSWER_ACTION.length()), httpRequest);
+        }
         if ("complete".equals(actionId)) {
-            var execution = formExecutionRepository.findById(_taskId).orElseThrow();
+            var execution = visibleTask(httpRequest).orElse(null);
+            if (execution == null) {
+                return this;
+            }
             var username = SignedInUser.name(httpRequest).orElse(null);
             // Done by whoever claimed it, and only by them — the button is disabled for anyone else,
             // and this is what makes that more than a hint. The same rule as Tasks v2.
@@ -268,11 +322,20 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
                 return this;
             }
             Map<String, Object> state = httpRequest.getComponentState(Map.class);
-            completeTaskUseCase.handle(new CompleteTaskCommand(_taskId,
-                    state.keySet().stream()
-                            .filter(key -> !"_taskId".equals(key))
-                            .filter(key -> state.get(key) != null)
-                            .map(key -> new Value(key, state.get(key).toString())).toList()));
+            try {
+                completeTaskUseCase.handle(new CompleteTaskCommand(_taskId,
+                        state.keySet().stream()
+                                .filter(key -> !"_taskId".equals(key))
+                                .filter(key -> state.get(key) != null)
+                                .map(key -> new Value(key, state.get(key).toString())).toList()));
+            } catch (io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException
+                     | io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException
+                     | io.mateu.workflow.application.services.FormSubmission.OversizedValueException
+                     | io.mateu.workflow.application.services.TaskActionRefusedException e) {
+                // What the form refused is the person's to fix, not a bug: said as it is, the task stays open.
+                // So is a task whose form is missing from the catalogue.
+                throw new io.mateu.uidl.UserFacingException("Not completed", e.getMessage(), e);
+            }
 
             return toTasks(httpRequest);
         }
@@ -307,6 +370,37 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         return this;
     }
 
+    /**
+     * A web component that answers reported a new value: it goes into the page's state under the entry's id,
+     * as a typed field's value would, and is submitted with the rest on Complete — where it is checked like
+     * any answer. Only for whoever holds the open task, and only for an entry that answers: anything else is
+     * left as it was.
+     */
+    Object answer(String fieldId, HttpRequest httpRequest) {
+        var execution = visibleTask(httpRequest).orElse(null);
+        var form = execution == null ? null : formRepository.findById(execution.formId()).orElse(null);
+        var username = SignedInUser.name(httpRequest).orElse(null);
+        var field = form == null ? java.util.Optional.<Field>empty()
+                : form.fields().stream().filter(f -> fieldId.equals(f.id()) && f.answers()).findFirst();
+        Map<String, Object> state = new HashMap<>();
+        var current = httpRequest.runActionRq() == null ? null : httpRequest.runActionRq().componentState();
+        if (current != null) {
+            state.putAll(current);
+        }
+        if (field.isEmpty() || !isOpen(execution) || username == null || !username.equals(execution.userId())) {
+            log.info("task {}: answer for '{}' from {} ignored", _taskId, fieldId, username);
+            return new State(state);
+        }
+        var parameters = httpRequest.runActionRq().parameters();
+        var value = io.mateu.workflow.infra.in.ui.FormDisplay.answered(parameters == null ? null : parameters.get("event"));
+        if (value == null) {
+            state.remove(fieldId);
+        } else {
+            state.put(fieldId, value);
+        }
+        return new State(state);
+    }
+
     private static boolean isOpen(io.mateu.workflow.domain.FormExecution execution) {
         return FormExecutionStatus.PENDING.equals(execution.status())
                 || FormExecutionStatus.ASSIGNED.equals(execution.status());
@@ -335,14 +429,13 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
 
     @Override
     public Object state(HttpRequest httpRequest) {
-        var execution = formExecutionRepository.findById(_taskId).orElseThrow();
         Map<String, Object> state = new HashMap<>();
-        var form = formRepository.findById(execution.formId()).orElseThrow();
-        form.fields().stream().filter(field -> FieldDataType.bool.equals(field.dataType())).forEach(field -> state.put(field.id(), false));
+        // The task's values are the task: sent only to whoever may see it (the rule the page itself
+        // applies), and only for a form that is there to say which of them it shows.
+        visibleTask(httpRequest).ifPresent(execution -> formRepository.findById(execution.formId())
+                // Saved answers, else the process variable of the same id (outputs show it, inputs start from it).
+                .ifPresent(form -> state.putAll(TaskFormValues.initial(form, execution))));
         state.put("_taskId", _taskId);
-        if (execution.values() != null) {
-            execution.values().forEach(value -> state.put(value.name(), value.value()));
-        }
         return state;
     }
 }

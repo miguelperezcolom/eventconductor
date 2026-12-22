@@ -95,4 +95,33 @@ abstract class ProcessListingQueryContract {
         assertThat(search(false, List.of("order", "invoice"), true, List.of(""))).containsExactly("p1", "p3", "p4");
         assertThat(search(true, List.of(""), false, List.of("COMPLETED"))).containsExactly("p1", "p3");
     }
+
+    /** A sorted listing orders in the query, by the whitelisted column, both ways, missing values last. */
+    @Test
+    void theSortedListingOrdersInTheQuery() {
+        jdbc.update("UPDATE process_entity SET name = 'b-name' WHERE id = 'p1'");
+        jdbc.update("UPDATE process_entity SET name = 'A-name' WHERE id = 'p3'");
+        jdbc.update("UPDATE process_entity SET name = NULL WHERE id = 'p2'");
+        jdbc.update("UPDATE process_entity SET name = 'c-name' WHERE id = 'p4'");
+        assertThat(sorted(io.mateu.workflow.application.out.ProcessListingSort.of("name", true)))
+                .containsExactly("p3", "p1", "p4", "p2");
+        assertThat(sorted(io.mateu.workflow.application.out.ProcessListingSort.of("name", false)))
+                .containsExactly("p4", "p1", "p3", "p2");
+        assertThat(sorted(io.mateu.workflow.application.out.ProcessListingSort.of("created", true)))
+                .containsExactly("p1", "p2", "p3", "p4");
+        assertThat(sorted(null)).containsExactly("p4", "p3", "p2", "p1");
+    }
+
+    private List<String> sorted(io.mateu.workflow.application.out.ProcessListingSort sort) {
+        var entityManager = context.getBean(jakarta.persistence.EntityManagerFactory.class).createEntityManager();
+        try {
+            var where = ProcessListingJpql.of(io.mateu.workflow.application.out.ProcessListingFilter.of(null, false));
+            var query = entityManager.createQuery("select p.id from ProcessEntity p" + where.text()
+                    + ProcessListingJpql.orderBy(sort), String.class);
+            where.params().forEach(query::setParameter);
+            return query.getResultList();
+        } finally {
+            entityManager.close();
+        }
+    }
 }

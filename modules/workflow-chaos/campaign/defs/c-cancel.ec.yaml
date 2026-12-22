@@ -1,0 +1,9 @@
+# Parks on a long timer; the driver cancels it.
+id: c-cancel
+name: Chaos - cancelled by an operator
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: prepare, type: ACTION, name: Prepare, retries: 2, preconditionStepId: start, timeout: 300000 }
+  - { id: wait, type: TIMER, name: Wait a day, duration: P1D, preconditionStepId: prepare }
+  - { id: end, type: END, name: End, preconditionStepId: wait }

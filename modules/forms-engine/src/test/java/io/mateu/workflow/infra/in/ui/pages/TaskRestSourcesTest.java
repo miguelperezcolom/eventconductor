@@ -47,7 +47,8 @@ class TaskRestSourcesTest {
                 mock(io.mateu.workflow.application.services.TaskAuthorization.class),
                 mock(io.mateu.workflow.application.services.TaskCallers.class),
                 mock(io.mateu.workflow.application.usecases.claimtask.ClaimTaskUseCase.class),
-                mock(io.mateu.workflow.application.usecases.releasetask.ReleaseTaskUseCase.class));
+                mock(io.mateu.workflow.application.usecases.releasetask.ReleaseTaskUseCase.class),
+                null);
         task._taskId = "t-1";
         when(executions.findById("t-1"))
                 .thenReturn(Optional.of(FormExecution.builder().id("t-1").formId("f-1").build()));

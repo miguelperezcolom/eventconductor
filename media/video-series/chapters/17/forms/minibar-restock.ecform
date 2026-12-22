@@ -1,0 +1,9 @@
+id: minibar-restock
+name: Minibar restock
+description: Housekeeping restocks a room's minibar.
+fields:
+  - id: restocked
+    label: Minibar restocked
+    dataType: bool
+    stereotype: checkbox
+    required: true

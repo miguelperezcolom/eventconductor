@@ -82,10 +82,10 @@ class BatchOperationMcpToolsTest {
 
     @Test
     void readsListsAndCancels() {
-        when(service.list()).thenReturn(List.of(batch()));
-        when(service.get("b1")).thenReturn(Optional.of(batch()));
-        when(service.get("nope")).thenReturn(Optional.empty());
-        when(service.cancel("b1")).thenReturn(batch());
+        when(service.list(any())).thenReturn(List.of(batch()));
+        when(service.get(eq("b1"), any())).thenReturn(Optional.of(batch()));
+        when(service.get(eq("nope"), any())).thenReturn(Optional.empty());
+        when(service.cancel(eq("b1"), any())).thenReturn(batch());
         assertThat(tools.listBatchOperations()).extracting(BatchOperationMcpTools.BatchOperationSummary::id).containsExactly("b1");
         assertThat(tools.getBatchOperation("b1").matched()).isEqualTo(7);
         assertThatThrownBy(() -> tools.getBatchOperation("nope")).hasMessageContaining("No batch operation");

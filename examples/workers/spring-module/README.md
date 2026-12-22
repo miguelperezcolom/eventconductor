@@ -15,6 +15,6 @@ Hold a room of a type for a stay and return the booking reference and the price.
 
 ## Your code
 
-`src/main/java/com/example/rooms/impl/ReservarHabitacionHandler.java` implements the generated interface. Build with `mvn verify`: the interface and records are generated from `src/main/resources/tasks/reservar-habitacion.ectask.yaml`, and the test runs `src/test/resources/workflows/book-a-room.ec.yaml` in memory with your handler answering the task.
+`src/main/java/com/example/rooms/impl/ReservarHabitacionHandler.java` implements the generated interface. Build with `mvn verify`: the interface and records are generated from `src/main/resources/tasks/reservar-habitacion.task.yaml`, and the test runs `src/test/resources/workflows/book-a-room.ec.yaml` in memory with your handler answering the task.
 
 Add this module as a dependency of any Spring Boot service that embeds the engine or runs the Kafka worker.

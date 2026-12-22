@@ -4,7 +4,16 @@ import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.e2e.support.AbstractE2eTest;
 import io.mateu.workflow.e2e.support.TestWorker;
+import io.mateu.workflow.application.services.BatchOperationService;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.domain.batch.BatchOperationFilter;
+import io.mateu.workflow.domain.batch.BatchOperationStatus;
+import io.mateu.workflow.domain.batch.BatchOperationType;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -16,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * a compensation is declared on the step it undoes, and the rollback pipeline starts it.
  */
 class CompensationE2eTest extends AbstractE2eTest {
+
+    @Autowired BatchOperationService batchOperationService;
 
     @Test
     void aLaterFailureCompensatesTheCompletedStepButNotTheFailedOne() {
@@ -96,5 +107,41 @@ class CompensationE2eTest extends AbstractE2eTest {
         assertThat(step("comp-2", "refund").getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
         assertThat(step("comp-2", "unship").getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
         assertThat(process("comp-2").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+    }
+
+    @Test
+    void aBatchRetryOrCancelSkipsAProcessThatIsRollingBackOrRolledBack() {
+        worker.on("charge", TestWorker.succeed());
+        worker.on("ship", TestWorker.fail());
+        worker.on("refund", TestWorker.deferForever());   // the rollback is under way
+        createProcess("compensation", "comp-batch-1");
+        assertThat(process("comp-batch-1").getStatus()).isEqualTo(ProcessStatus.ERROR);
+        assertThat(step("comp-batch-1", "refund").getStatus()).isEqualTo(StepExecutionStatus.PENDING);
+
+        var retry = batchOperationService.create(BatchOperationType.RETRY, new BatchOperationFilter("compensation", null,
+                Set.of(ProcessStatus.ERROR), null, null, "comp-batch-", null, false, null), null, null);
+        awaitCompleted(retry.id());
+
+        // Skipped, not "retried": the saga goes on undoing, and the step that failed is not run again.
+        assertThat(batchOperationService.get(retry.id()).orElseThrow().succeeded()).isZero();
+        assertThat(batchOperationService.get(retry.id()).orElseThrow().skippedByReason()).containsEntry("notApplicable", 1L);
+        assertThat(process("comp-batch-1").getStatus()).isEqualTo(ProcessStatus.ERROR);
+        assertThat(worker.invocationsOf("ship")).isEqualTo(1);
+
+        updateStepExecutionUseCase.handle(new UpdateStepExecutionCommand(step("comp-batch-1", "refund").getId(),
+                List.of(), "", StepExecutionStatus.COMPLETED));
+        assertThat(process("comp-batch-1").getStatus()).isEqualTo(ProcessStatus.COMPENSATED);
+
+        var cancel = batchOperationService.create(BatchOperationType.CANCEL, new BatchOperationFilter("compensation", null,
+                Set.of(ProcessStatus.COMPENSATED), null, null, "comp-batch-", null, false, null), null, null);
+        awaitCompleted(cancel.id());
+
+        assertThat(batchOperationService.get(cancel.id()).orElseThrow().skippedByReason()).containsEntry("notApplicable", 1L);
+        assertThat(process("comp-batch-1").getStatus()).isEqualTo(ProcessStatus.COMPENSATED);
+    }
+
+    private void awaitCompleted(String batchId) {
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20)).untilAsserted(() ->
+                assertThat(batchOperationService.get(batchId).orElseThrow().status()).isEqualTo(BatchOperationStatus.COMPLETED));
     }
 }

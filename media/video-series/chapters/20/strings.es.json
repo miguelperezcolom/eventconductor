@@ -1,0 +1,16 @@
+{
+  "eyebrow": "EventConductor deep dive · 3",
+  "title": "CHOICE: **one way out**",
+  "sub": "palette · Decisions & branches · guards · the default",
+  "yaml.n1": "the guards live **on the links** out of the `CHOICE`",
+  "yaml.n2": "tried **longest first** — the most specific wins",
+  "yaml.n3": "**no guard** = the default, tried last",
+  "yaml.n4": "meet again at an **`XOR` join** — never an `AND`",
+  "close.line": "Most specific first. **Always leave a default.**",
+  "close.next": "Next deep dives · START and END, FORK and JOIN, USER_TASK",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · CHOICE",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**CHOICE**",
+  "thumb.sub": "One way out, the most specific first"
+}

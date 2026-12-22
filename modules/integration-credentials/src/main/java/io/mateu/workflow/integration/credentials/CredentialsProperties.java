@@ -13,7 +13,7 @@ import java.util.Map;
  *     credentials:
  *       master-key: ${CREDENTIALS_MASTER_KEY}   # 32 random bytes, base64 (openssl rand -base64 32)
  *       service-key: ${CREDENTIALS_SERVICE_KEY} # what standalone HTTP workers send as X-Service-Key
- *       persistence: auto                        # auto (jdbc when there is a data source) | jdbc | memory
+ *       persistence: auto                        # auto (jdbc with a data source, else mongo with a MongoDB) | jdbc | mongo | memory
  * </pre>
  * Without a master key the store is disabled: it lists nothing new, creates nothing, resolves nothing —
  * credentials are never kept in clear.

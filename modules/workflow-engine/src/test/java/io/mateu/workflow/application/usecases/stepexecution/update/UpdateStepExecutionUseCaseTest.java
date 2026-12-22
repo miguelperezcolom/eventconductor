@@ -322,4 +322,172 @@ class UpdateStepExecutionUseCaseTest {
             assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
         }
     }
+
+    /**
+     * A report says what became of a task. CREATED and PENDING are the engine's own states — applied as
+     * reported, CREATED had the step dispatched again on every report — and CANCELLED, from anything but
+     * an agent's invocation, ended the step with nothing after it and the process completed around it.
+     */
+    @Test
+    void aStatusNoTaskIsReportedInIsIgnored() {
+        for (var reported : new StepExecutionStatus[]{StepExecutionStatus.CREATED, StepExecutionStatus.PENDING,
+                StepExecutionStatus.AWAITING_RETRY, StepExecutionStatus.WAITING_ON_LOCK, StepExecutionStatus.CANCELLED}) {
+            var se = StepExecution.builder().id("se-1").processId("p-1")
+                    .status(StepExecutionStatus.RUNNING).dispatchCount(1).build();
+            when(repository.findById("se-1")).thenReturn(Optional.of(se));
+            when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+            useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", reported));
+
+            assertThat(se.getStatus()).as("reported %s", reported).isEqualTo(StepExecutionStatus.RUNNING);
+        }
+        verify(repository, never()).save(any());
+        verify(processRepository, never()).save(any());
+    }
+
+    /** Its turn has not come: there is no task a report could be the outcome of. */
+    @Test
+    void aReportForAStepThatWasNeverDispatchedIsIgnored() {
+        for (var reported : new StepExecutionStatus[]{StepExecutionStatus.COMPLETED, StepExecutionStatus.ERROR,
+                StepExecutionStatus.RUNNING}) {
+            var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.CREATED).build();
+            when(repository.findById("se-1")).thenReturn(Optional.of(se));
+            when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+            useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", reported));
+
+            assertThat(se.getStatus()).as("reported %s", reported).isEqualTo(StepExecutionStatus.CREATED);
+        }
+        verify(repository, never()).save(any());
+        verify(processRepository, never()).save(any());
+    }
+
+    /** An agent's invocation is the one thing that reports a review and a cancellation. */
+    @Test
+    void anAgentsInvocationMayStillReportAReviewAndACancellation() {
+        var agent = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.RUNNING)
+                .invocationId("inv-1").build();
+        var task = StepExecution.builder().id("se-2").processId("p-1").status(StepExecutionStatus.RUNNING).build();
+
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.REVIEW_REQUIRED, agent)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.CANCELLED, agent)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.CANCELLED, task)).isFalse();
+        assertThat(UpdateStepExecutionUseCase.isReportable(StepExecutionStatus.TIMEOUT, task)).isTrue();
+        assertThat(UpdateStepExecutionUseCase.isReportable(null, task)).isFalse();
+    }
+
+    // --- 2.49: a RUNNING report that names its worker records the holder ---
+
+    @Test
+    void aRunningReportNamingItsWorkerRecordsTheHolderAndARedeliveryReplacesIt() {
+        var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.PENDING)
+                .dispatchCount(2).build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process("p-1")));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "Running on worker py-1",
+                StepExecutionStatus.RUNNING, false, 2, null, false, null, "py-1"));
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(se.getWorkerId()).isEqualTo("py-1");
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "Running on worker py-2",
+                StepExecutionStatus.RUNNING, false, 2, null, false, null, "py-2"));
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(se.getWorkerId()).isEqualTo("py-2");
+
+        var saved = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(LogMessage::getMessage)
+                .containsExactly("Running on worker py-1", "Running on worker py-2");
+        verify(workflowMetrics, never()).stepExecutionFinished(any(), any(), any());
+    }
+
+    @Test
+    void aRunningReportForAReplacedAttemptOrAFinishedStepChangesNothing() {
+        var replaced = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.PENDING)
+                .dispatchCount(3).build();
+        var finished = StepExecution.builder().id("se-2").processId("p-1").status(StepExecutionStatus.COMPLETED)
+                .workerId("py-1").dispatchCount(1).build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(replaced));
+        when(repository.findById("se-2")).thenReturn(Optional.of(finished));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", StepExecutionStatus.RUNNING, false, 2,
+                null, false, null, "py-9"));
+        useCase.handle(new UpdateStepExecutionCommand("se-2", List.of(), "", StepExecutionStatus.RUNNING, false, 1,
+                null, false, null, "py-9"));
+
+        assertThat(replaced.getStatus()).isEqualTo(StepExecutionStatus.PENDING);
+        assertThat(replaced.getWorkerId()).isNull();
+        assertThat(finished.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(finished.getWorkerId()).isEqualTo("py-1");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void aCompletionKeepsTheHolderWhoRanIt() {
+        var se = StepExecution.builder().id("se-1").processId("p-1").status(StepExecutionStatus.RUNNING)
+                .workerId("py-2").build();
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process("p-1")));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(), "", StepExecutionStatus.COMPLETED));
+
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(se.getWorkerId()).isEqualTo("py-2");
+    }
+
+    // --- variables a task reports while it runs (2.50) ---
+
+    private StepExecution runningAction(java.util.Map<String, String> output) {
+        Step step = new Step("s1", "wd-1", StepType.ACTION, "Step", null, null, null, null, false, "t", null, null,
+                null, null, 0, null, null, null, null, 0, 0, false, null, 0, null).withOutput(output);
+        return StepExecution.builder()
+                .id("se-1").processId("p-1").workflowDefinitionId("wd-1").stepId("s1")
+                .stepJson(io.mateu.core.infra.JsonSerializer.toJson(step))
+                .status(StepExecutionStatus.RUNNING).build();
+    }
+
+    @Test
+    void variablesReportedWhileRunningReachTheProcessAndSaySoInTheLog() {
+        var se = runningAction(null);
+        var proc = process("p-1");
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(proc));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("progress", "50")), "",
+                StepExecutionStatus.RUNNING));
+
+        var saved = ArgumentCaptor.forClass(Process.class);
+        verify(processRepository).save(saved.capture());
+        assertThat(saved.getValue().getVariables()).contains(new Variable("progress", "50"));
+        var line = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository).save(line.capture());
+        assertThat(line.getValue().getMessage()).isEqualTo("Task reported variables [progress] while running");
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+    }
+
+    @Test
+    void variablesReportedWhileRunningAreNotAppliedWhenTheStepMapsItsOutput() {
+        var se = runningAction(java.util.Map.of("chargeId", "id"));
+        var proc = process("p-1");
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(proc));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handle(new UpdateStepExecutionCommand("se-1", List.of(new Variable("progress", "50")), "",
+                StepExecutionStatus.RUNNING));
+
+        assertThat(proc.getVariables()).doesNotContain(new Variable("progress", "50"));
+        var lines = ArgumentCaptor.forClass(LogMessage.class);
+        verify(logMessageRepository, atLeastOnce()).save(lines.capture());
+        assertThat(lines.getAllValues()).anySatisfy(line -> {
+            assertThat(line.getMessageType()).isEqualTo(MessageType.Warning.name());
+            assertThat(line.getMessage()).contains("[progress]").contains("output mapping");
+        });
+        assertThat(lines.getAllValues()).noneSatisfy(line -> assertThat(MessageType.isError(line.getMessageType())).isTrue());
+    }
 }

@@ -233,17 +233,55 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                                Set<String> importedIds) throws IOException {
         var declaredIds = DerivedIds.declaredUnder(repoRoot,
                 ImportWorkflowDefinitionsFromDirectoryUseCase::isDefinitionFile, this::readTree);
-        try (var stream = io.mateu.workflow.imports.ImportFiles.walk(repoRoot)) {
-            stream.filter(ImportWorkflowDefinitionsFromDirectoryUseCase::isDefinitionFile)
-                    .forEach(file -> {
-                        try {
-                            importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
-                        } catch (Exception e) {
-                            log.warn("Skipping {}: {}", file, e.getMessage());
-                            errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
-                        }
-                    });
+        // In a fixed order, and never two files for one id: see DerivedIds.
+        var files = DerivedIds.filesUnder(repoRoot, ImportWorkflowDefinitionsFromDirectoryUseCase::isDefinitionFile);
+        var declaredTwice = DerivedIds.declaredTwice(repoRoot, files, this::readTree,
+                ImportWorkflowDefinitionsFromDirectoryUseCase::isWorkflowDocument);
+        for (var file : files) {
+            try {
+                if (declaredTwice.containsKey(file)) {
+                    throw new IllegalStateException(declaredTwice.get(file));
+                }
+                importDefinitionFile(file, repoRoot, imported, importedIds, declaredIds);
+            } catch (Exception e) {
+                log.warn("Skipping {}: {}", file, e.getMessage());
+                errors.add("File " + repoRoot.relativize(file) + ": " + e.getMessage());
+            }
         }
+    }
+
+    /** What the scan imports: a document with a {@code name} and {@code steps}. */
+    private static boolean isWorkflowDocument(JsonNode node) {
+        return node != null && node.has("name") && node.has("steps");
+    }
+
+    /**
+     * Whether a file that is not a workflow document was nevertheless meant as one — so that leaving it out is
+     * an error, not a silence. The scan reads every {@code .json} and {@code .yaml} under the root, and a
+     * repository holds many that are no workflow (a form, a rule, a {@code package.json}): those are skipped.
+     * But a file that says what it is in its name ({@code .ec}, {@code .ec.yaml}, {@code .workflow.yaml}), or
+     * whose {@code steps} are workflow steps, is a definition with a misspelled {@code name}, a missing
+     * {@code steps} or nothing in it at all; skipped silently, its definition looked removed from the source
+     * and the prune archived it.
+     */
+    private static boolean isMeantAsAWorkflow(Path file, JsonNode node) {
+        var name = file.getFileName().toString().toLowerCase();
+        if (name.endsWith(DefinitionFileFormat.EC_EXTENSION)
+                || DefinitionFileFormat.YAML_WORKFLOW_SUFFIXES.stream().anyMatch(name::endsWith)) {
+            return true;
+        }
+        var steps = node == null ? null : node.get("steps");
+        if (steps == null || !steps.isArray()) {
+            return false;
+        }
+        for (var step : steps) {
+            var type = step.path("type").asText("");
+            if (java.util.Arrays.stream(io.mateu.workflow.domain.aggregates.StepType.values())
+                    .anyMatch(known -> known.name().equals(type))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** .ec content may be JSON or YAML; sniff to pick the parser (.json/.yaml decide by extension). */
@@ -260,7 +298,12 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
         var node = readTree(file);
 
         // Quick pre-check: must have both "name" and "steps" to be a workflow definition at all.
-        if (!node.has("name") || !node.has("steps")) {
+        if (!isWorkflowDocument(node)) {
+            if (isMeantAsAWorkflow(file, node)) {
+                throw new IllegalStateException("it is not a workflow definition: it has no "
+                        + (node == null || !node.has("name") ? "'name'" : "'steps'")
+                        + " — a definition needs a name and steps");
+            }
             return;
         }
 
@@ -339,6 +382,10 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                     .withUpdates(definition.updates())
                     .withStartPolicy(definition.startPolicy())
                     .withBusinessKeyPolicy(definition.businessKeyPolicy())
+
+                    .withGroups(definition.groups())
+                    .withNamespace(definition.namespace())
+                    .withRequirements(definition.requiredScopes(), definition.requiredRoles())
                     // The narrower constructor above declares ACTIVE: keep what the file says.
                     .withDeclaredStatus(definition.declaredStatus());
         }
@@ -420,7 +467,11 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
                 .withSensitiveVariables(fromFile.sensitiveVariables())
                 .withUpdates(fromFile.updates())
                 .withStartPolicy(fromFile.startPolicy())
-                .withBusinessKeyPolicy(fromFile.businessKeyPolicy());
+                .withBusinessKeyPolicy(fromFile.businessKeyPolicy())
+
+                .withGroups(fromFile.groups())
+                .withNamespace(fromFile.namespace())
+                .withRequirements(fromFile.requiredScopes(), fromFile.requiredRoles());
     }
 
     /**

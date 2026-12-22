@@ -1,0 +1,12 @@
+# A flow that ends on a repeating step, with no END after it: it is over when the loop is.
+id: repeat-no-end
+name: Poll until settled, nothing after
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: poll
+    type: ACTION
+    name: Poll the payment
+    topic: work
+    preconditionStepId: start
+    repeat: { until: "paymentStatus == 'SETTLED'", maxIterations: 4 }

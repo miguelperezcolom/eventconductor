@@ -1,0 +1,25 @@
+# Deep dive 7 — incidents. Every booking is guaranteed with the guest's card before arrival. When the payment
+# provider is down, the guarantee fails after its retries and the run stops in ERROR: an incident, waiting for
+# an operator. Nothing here cancels the booking.
+id: card-guarantee
+name: Guarantee the booking
+steps:
+  - id: start
+    type: START
+    name: Booking received
+
+  - id: guarantee-card
+    type: ACTION
+    name: Guarantee the card
+    preconditionStepId: start
+    retries: 2                                # a provider outage outlasts them: then the run waits for you
+
+  - id: confirm-card
+    type: ACTION
+    name: Confirm to the guest
+    preconditionStepId: guarantee-card
+
+  - id: guaranteed
+    type: END
+    name: Booking guaranteed
+    preconditionStepId: confirm-card

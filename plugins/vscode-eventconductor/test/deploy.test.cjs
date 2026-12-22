@@ -16,7 +16,7 @@ function body(req) {
 }
 
 test('a file deploys under the id it declares, else its name without the workflow suffix', () => {
-  assert.equal(deploymentId('/w/reserva.ec.yaml', 'id: riu-reserva\nname: R\nsteps: []\n'), 'riu-reserva');
+  assert.equal(deploymentId('/w/reserva.ec.yaml', 'id: hotel-booking\nname: R\nsteps: []\n'), 'hotel-booking');
   assert.equal(deploymentId('/w/x.ec', '{"id":"from-json","name":"X","steps":[]}'), 'from-json');
   assert.equal(deploymentId('/w/reserva.ec.yaml', 'name: R\nsteps:\n  - id: start\n'), 'reserva');
   assert.equal(deploymentId('C:\\w\\hola mundo.workflow.yaml', 'name: X\n'), 'hola-mundo');

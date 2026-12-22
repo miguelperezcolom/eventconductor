@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor a fondo · 21",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "CONTINUE_AS_NEW: **un proceso que nunca pesa**",
+  "sub": "paleta · version · variables · una clave, muchas ejecuciones",
+  "yaml.n1": "termina esta ejecución, **arranca la siguiente** · misma clave",
+  "yaml.n2": "`latest`: la definición más nueva · por defecto: **la misma**",
+  "yaml.n3": "pasan **solo estas** · sin ello, **todas**",
+  "yaml.n4": "las variables son **texto**: `* 1` lo hace número",
+  "which.head": "¿Cuál uso?",
+  "which.items": [
+    [
+      "loopBack",
+      "",
+      "unas pocas vueltas **dentro de una ejecución** · acaba pronto",
+      "c0"
+    ],
+    [
+      "CONTINUE_AS_NEW",
+      "",
+      "sin final a la vista: **una ejecución nueva** cada vez · todas pequeñas",
+      "c1"
+    ],
+    [
+      "businessKeyPolicy",
+      "",
+      "se vuelve a arrancar desde fuera: si una clave **se puede volver a usar**",
+      "c2"
+    ]
+  ],
+  "close.line": "Años de negocio, **de mes en mes.**",
+  "close.next": "Próximo a fondo · Relaciones",
+  "close.guide": "Guías · Procesos de larga duración",
+  "thumb.title": "**CONTINUE_AS_NEW**",
+  "thumb.sub": "Un proceso que nunca pesa"
+}

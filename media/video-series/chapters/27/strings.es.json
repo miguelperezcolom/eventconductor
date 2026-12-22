@@ -1,0 +1,23 @@
+{
+  "eyebrow": "EventConductor a fondo · 10",
+  "title": "TIMER: **esperar al momento**",
+  "sub": "paleta · Waiting & time · until · duration · ifPast",
+  "yaml.n1": "`until`: un **momento** calculado — fecha, desplazamiento, zona · **sigue** a la llegada si cambia",
+  "yaml.n2": "¿reserva tardía? `ifPast`: **fire** (por defecto) o `timeout` → la ruta de timeout",
+  "yaml.n3": "`duration`: contada desde que el paso **empieza** · `P1D` en el hotel, `PT20S` en cámara",
+  "yaml.n4": "un TIMER **ignora** `timeout` · su momento se guarda con el paso: **sobrevive a reinicios**",
+  "kin.head": "No confundir con",
+  "kin.items": [
+    ["TIMER", "un paso", "el proceso espera **a** un momento · sin worker", "c0"],
+    ["timeout", "cualquier paso", "un presupuesto **por intento** · vuelve a empezar con cada reintento", "c1"],
+    ["deadline", "pasos que esperan", "un momento para **terminar antes** · los reintentos no lo mueven · luego la ruta de timeout", "c2"],
+    ["escalado", "USER_TASK", "mientras nadie actúa: reassign, notify, `escalateTo` · sexto a fondo", "c3"]
+  ],
+  "close.line": "Espera al momento. **Mientras, no corre nada.**",
+  "close.next": "Próximos a fondo · WAIT_FOR_MESSAGE, TRANSFORM",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Planificación y plazos",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**TIMER**",
+  "thumb.sub": "Esperar al momento, de forma duradera"
+}

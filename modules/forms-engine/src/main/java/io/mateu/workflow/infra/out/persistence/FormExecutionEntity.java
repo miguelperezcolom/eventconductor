@@ -82,6 +82,13 @@ public class FormExecutionEntity {
     /** Null on rows from before V8: not restricted. */
     Boolean restricted;
 
+    /** Null on rows from before V10, and for a task of a process with no namespace. */
+    @Column(length = 63)
+    String namespace;
+
+    /** Which dispatch of the step it was opened for. Null on rows from before V14. */
+    Integer attempt;
+
     /** The shape this entity had before assignment, for the callers that predate it. */
     public FormExecutionEntity(String id, String formId, String processId, String stepId, String stepExecutionId,
                                String variables, String values, String status, String userId, String userGroup) {

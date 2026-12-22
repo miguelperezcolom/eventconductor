@@ -100,6 +100,18 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
+    public synchronized void pin(String processId) {
+        held.replaceAll((id, holder) -> holder.processId().equals(processId)
+                ? new Holder(holder.processId(), holder.stepExecutionId(), null) : holder);
+    }
+
+    @Override
+    public synchronized void unpin(String processId) {
+        held.replaceAll((id, holder) -> holder.processId().equals(processId) && holder.leaseDeadline() == null
+                ? new Holder(holder.processId(), holder.stepExecutionId(), newLease()) : holder);
+    }
+
+    @Override
     public synchronized List<Grant> releaseAll(String processId) {
         List<Grant> grants = new ArrayList<>();
         List<String> heldByMe = held.entrySet().stream()
@@ -115,7 +127,12 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
-    public synchronized List<Grant> expireLeases(LocalDateTime now) {
+    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
+        // Outside the monitor: waking a process takes that process's own lock.
+        expire(now).forEach(wake);
+    }
+
+    private synchronized List<Grant> expire(LocalDateTime now) {
         List<Grant> grants = new ArrayList<>();
         List<String> expired = held.entrySet().stream()
                 .filter(e -> e.getValue().leaseDeadline() != null && e.getValue().leaseDeadline().isBefore(now))

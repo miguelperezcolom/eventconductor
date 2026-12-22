@@ -1,0 +1,25 @@
+# Chapter 16 — the refund approval: the manager's answer decides the branch. The form itself (output fields,
+# prefilled amount) is the forms engine's; here the USER_TASK is completed with what the form submits.
+workflow: refund-approval
+variables:
+  guest: Alba Ruiz
+  reason: "Room 214: no hot water for two nights"
+  amount: 180
+
+scenarios:
+  - name: an approved refund keeps the amount the manager set
+    then:
+      - completeUserTask: { step: review, values: { amount: "120", approved: "true" } }
+    expect:
+      status: COMPLETED
+      passedSteps: [review, decision, approved]
+      notPassedSteps: [rejected]
+      variables: { amount: "120", guest: Alba Ruiz }
+
+  - name: a refund the manager does not approve ends rejected
+    then:
+      - completeUserTask: { step: review, values: { approved: "false" } }
+    expect:
+      status: COMPLETED
+      passedSteps: [rejected]
+      notPassedSteps: [approved]

@@ -160,4 +160,16 @@ class SensitiveVariableRulesTest {
         assertThat(SensitiveVariableRules.patternsOf(null)).isEmpty();
     }
 
+
+    /** The same for the patterns of sensitiveVariables, matched against every variable name a caller sends. */
+    @Test
+    void aSensitivePatternWithManyStarsIsMatchedInLinearTime() {
+        var matcher = SensitiveVariableRules.matcher(java.util.List.of("*a".repeat(20) + "*b", "card?.*"));
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2),
+                () -> assertThat(matcher.test("a".repeat(255))).isFalse());
+        assertThat(matcher.test("a".repeat(30) + "b")).isTrue();
+        assertThat(matcher.test("card1.number")).isTrue();
+        assertThat(matcher.test("card1")).isTrue();
+        assertThat(matcher.test("card.number")).isFalse();
+    }
 }

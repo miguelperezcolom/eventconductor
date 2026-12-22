@@ -1,0 +1,107 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>io.mateu.workflow</groupId>
+        <artifactId>eventconductor</artifactId>
+        <version>1.0-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <!--
+      The remote worker: the same TaskHandler / TaskRegistration code that runs embedded (worker-embedded)
+      or over Kafka (worker-kafka) served from a separate process that talks to the engine over a network
+      transport chosen by configuration. HTTP against the engine's worker API (/workflow/api/workers), tasks
+      received by long-polling (default), or with delivery=sse over an SSE stream (2.50); or one bidirectional
+      gRPC stream with delivery=grpc (2.50, needs the optional worker-grpc-api). WebSocket is designed in
+      WORKER-TRANSPORTS-PLAN.md. Not to be confused with worker-http, the built-in HTTP_CALL task. No broker, no
+      engine on the classpath.
+    -->
+    <artifactId>worker-remote</artifactId>
+    <packaging>jar</packaging>
+    <name>worker-remote</name>
+
+    <properties>
+        <jacoco.line.minimum>0.90</jacoco.line.minimum>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <grpc.version>1.86.0</grpc.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <!-- The root pom gives every module spring-aspects; here it is optional, so a worker without Spring
+             (plain Java, Micronaut, Quarkus) does not get it through this module. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aspects</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- The transport-agnostic runtime: TaskRegistry, TaskDispatcher, TaskReplySink, Cancellations. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-api</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>shared</artifactId>
+            <version>1.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <!-- Spring is optional: a Spring Boot worker has it anyway, and WorkerRemoteAutoConfiguration wires the
+             worker there; without Spring (plain Java, Micronaut, Quarkus), RemoteWorkers builds it. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- gRPC delivery (eventconductor.worker.remote.delivery=grpc): optional, a worker that wants it adds
+             io.mateu.workflow:worker-grpc-api (stubs + transport); a polling worker carries no gRPC. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-grpc-api</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <optional>true</optional>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-inprocess</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

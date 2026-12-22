@@ -108,17 +108,15 @@ public class Credentials extends Crud<Object, CredentialForm, CredentialForm, Cr
         return CredentialForm.of(credentials.get(id));
     }
 
-    /** Settings and hosts as the form says; the secrets only when one was typed (a rotation). */
+    /**
+     * Settings, hosts and, when one was typed, the secrets, as one change: other hosts, or another token endpoint,
+     * are refused without them.
+     */
     @Override
     public String save(HttpRequest httpRequest) {
         var form = httpRequest.getComponentState(CredentialForm.class);
         var current = credentials.get(form.name);
-        var actor = caller();
-        credentials.update(current.name(), form.changes(current.type()), actor);
-        var typed = form.typedSecrets(current.type());
-        if (!typed.isEmpty()) {
-            credentials.rotate(current.name(), typed, actor);
-        }
+        credentials.update(current.name(), form.changes(current.type()), caller());
         return current.name();
     }
 

@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor deep dive · 21",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "CONTINUE_AS_NEW: **a process that never gets heavy**",
+  "sub": "palette · version · variables · one key, many runs",
+  "yaml.n1": "ends this run, **starts the next** · same business key",
+  "yaml.n2": "`latest`: the newest definition · default: **same**",
+  "yaml.n3": "**only these** cross · without it, **everything**",
+  "yaml.n4": "variables are **text**: `* 1` makes a number",
+  "which.head": "Which one?",
+  "which.items": [
+    [
+      "loopBack",
+      "",
+      "a few passes **inside one run** · it ends soon",
+      "c0"
+    ],
+    [
+      "CONTINUE_AS_NEW",
+      "",
+      "no end in sight: **a new run** each time · every one stays small",
+      "c1"
+    ],
+    [
+      "businessKeyPolicy",
+      "",
+      "started again from outside: whether a key **may be used again**",
+      "c2"
+    ]
+  ],
+  "close.line": "Years of business, **one month at a time.**",
+  "close.next": "Next deep dive · Relations",
+  "close.guide": "Guides · Long-running processes",
+  "thumb.title": "**CONTINUE_AS_NEW**",
+  "thumb.sub": "A process that never gets heavy"
+}

@@ -81,8 +81,21 @@ public class CredentialService {
         }
     }
 
-    /** What may change on an existing credential; null fields are left as they are. */
-    public record CredentialChanges(String description, List<String> hosts, Map<String, String> settings) {
+    /**
+     * What may change on an existing credential; null fields are left as they are. {@code secrets} — all of the
+     * type's, in clear — are needed when the change says where the secret goes: other hosts, another token endpoint.
+     */
+    public record CredentialChanges(String description, List<String> hosts, Map<String, String> settings,
+                                    Map<String, String> secrets) {
+        public CredentialChanges(String description, List<String> hosts, Map<String, String> settings) {
+            this(description, hosts, settings, null);
+        }
+
+        @Override
+        public String toString() {
+            return "CredentialChanges[" + description + ", hosts=" + hosts + ", settings=" + settings + ", secrets="
+                    + (secrets == null ? "" : secrets.keySet()) + "]";
+        }
     }
 
     public List<Credential> list() {
@@ -130,6 +143,13 @@ public class CredentialService {
         return credential;
     }
 
+    /**
+     * Changes a credential. The secret stays as it is — unless the change sends it somewhere else (other hosts,
+     * another token endpoint): then it has to be entered again. Whoever may edit a credential could otherwise point
+     * a secret they cannot read at a server of theirs and read it there.
+     *
+     * @throws CredentialException.Invalid the destination changes and the secrets were not given
+     */
     public Credential update(String name, CredentialChanges changes, String actor) {
         requireEnabled();
         var stored = stored(name);
@@ -142,14 +162,50 @@ public class CredentialService {
             throw new CredentialException.Invalid("An oauth2-authorization-code credential's app cannot change: its"
                     + " tokens were granted to that app. Authorise a new credential instead.");
         }
+        var typed = secrets(current.type(), changes == null ? null : changes.secrets(), false);
+        var moved = moved(current, hosts, settings);
+        if (moved != null && typed.isEmpty()) {
+            log.warn("Refused to change the {} of credential '{}' without its secret, asked by {}", moved, name, actor);
+            audit(name, "update-refused", actor, moved + " changed without the secret");
+            throw new CredentialException.Invalid(secretNeeded(current, moved));
+        }
+        var sealed = stored.secrets();
+        if (!typed.isEmpty()) {
+            typed = secrets(current.type(), typed, true);
+            checkAuthorizationCode(current.type(), settings, typed);
+            sealed = cipher.seal(name, typed);
+        }
         var description = changes == null || changes.description() == null ? current.description() : changes.description();
         var now = clock.instant();
-        var updated = new Credential(name, current.type(), description, hosts, settings, current.status(),
-                current.statusReason(), current.createdAt(), current.createdBy(), now, actor, current.lastUsedAt());
-        repository.update(new CredentialRepository.Stored(updated, stored.secrets()));
+        var renewed = !typed.isEmpty() && current.status() == CredentialStatus.NEEDS_REAUTH;
+        var updated = new Credential(name, current.type(), description, hosts, settings,
+                renewed ? CredentialStatus.ACTIVE : current.status(), renewed ? null : current.statusReason(),
+                current.createdAt(), current.createdBy(), now, actor, current.lastUsedAt());
+        repository.update(new CredentialRepository.Stored(updated, sealed));
         tokens.invalidate(name);
         audit(name, "updated", actor, hosts.equals(current.hosts()) ? null : "hosts " + current.hosts() + " → " + hosts);
+        if (!typed.isEmpty()) {
+            audit(name, "rotated", actor, null);
+        }
         return updated;
+    }
+
+    /** What of where the secret is sent a change alters, or null when it goes where it went (in whatever order they are listed). */
+    private static String moved(Credential current, List<String> hosts, Map<String, String> settings) {
+        if (!new java.util.HashSet<>(hosts).equals(new java.util.HashSet<>(current.hosts()))) {
+            return "hosts";
+        }
+        return java.util.Objects.equals(settings.get("tokenUri"), current.settings().get("tokenUri")) ? null : "token endpoint";
+    }
+
+    private static String secretNeeded(Credential credential, String moved) {
+        var type = credential.type();
+        var how = type == CredentialType.OAUTH2_AUTHORIZATION_CODE
+                ? "authorise it again for the new hosts (POST /workflow/api/credentials/" + credential.name()
+                        + "/reauthorize with \"hosts\"), or send its refreshToken in secrets"
+                : "enter " + type.requiredSecrets() + " together with the change (secrets, or the secret fields of the form)";
+        return "Changing the " + moved + " of credential '" + credential.name() + "' sends its secret somewhere else, so"
+                + " the secret has to be entered again: " + how + ". Nothing was changed.";
     }
 
     /** Replaces the secrets — every secret field of the type — and re-seals them under the active key. */

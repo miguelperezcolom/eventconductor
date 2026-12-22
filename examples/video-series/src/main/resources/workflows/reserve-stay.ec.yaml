@@ -1,0 +1,86 @@
+# Chapter 15 — Step groups (2.52). Holding the room, taking the deposit and getting the hotel's confirmation
+# succeed or fail as ONE part of the flow: if one of them fails, the engine undoes what of the group was done
+# (newest first) and the booking goes on at offer-alternatives — nothing is cancelled behind the guest's back,
+# the guest is offered other rooms and decides. A refund that bounces has a plan B: accounts refund by hand.
+id: reserve-stay
+name: Reserve a stay
+groups:
+  - id: reserve
+    name: Reserve the stay
+    timeout: PT10M                    # the hotel has ten minutes, from the first step of the group
+    onError: offer-alternatives       # a step of the group failed: undo the group, then go on here
+    onTimeout: ask-front-desk         # the ten minutes ran out: undo the group, then go on here
+steps:
+  - id: start
+    type: START
+    name: Stay requested
+
+  - id: hold-room
+    type: ACTION
+    name: Hold the room
+    preconditionStepId: start
+    group: reserve
+    retries: 3
+    compensable: true
+    compensationStepId: release-hold
+
+  - id: charge-deposit
+    type: ACTION
+    name: Charge the deposit
+    preconditionStepId: hold-room
+    group: reserve
+    retries: 3
+    compensable: true
+    compensationStepId: refund-deposit
+
+  - id: confirm-stay
+    type: ACTION
+    name: Confirm with the hotel
+    preconditionStepId: charge-deposit
+    group: reserve
+    retries: 3
+
+  - id: reserved
+    type: END
+    name: Stay reserved
+    preconditionStepId: confirm-stay
+
+  # --- Where the flow goes on when the group fails -------------------------------------------------
+
+  - id: offer-alternatives
+    type: ACTION
+    name: Offer the guest alternatives
+    retries: 3
+
+  - id: alternatives-offered
+    type: END
+    name: Alternatives offered
+    preconditionStepId: offer-alternatives
+
+  - id: ask-front-desk
+    type: ACTION
+    name: Ask the front desk to call the hotel
+    retries: 3
+
+  - id: front-desk-asked
+    type: END
+    name: Front desk asked
+    preconditionStepId: ask-front-desk
+
+  # --- Compensations, and a plan B for one that fails ------------------------------------------------
+
+  - id: release-hold
+    type: ACTION
+    name: Release the room
+    retries: 3
+
+  - id: refund-deposit
+    type: ACTION
+    name: Refund the deposit
+    retries: 3
+    onErrorStepId: refund-by-hand     # the refund failed for good: accounts refund it by hand
+
+  - id: refund-by-hand
+    type: ACTION
+    name: Ask accounts to refund by hand
+    retries: 3

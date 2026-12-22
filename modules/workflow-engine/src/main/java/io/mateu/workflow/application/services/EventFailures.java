@@ -1,5 +1,6 @@
 package io.mateu.workflow.application.services;
 
+import io.mateu.workflow.application.out.BrokerUnavailableException;
 import io.mateu.workflow.application.out.ConcurrentProcessAccessException;
 import io.mateu.workflow.application.out.PoisonEventException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -57,10 +58,17 @@ public final class EventFailures {
                     // A full embedded worker pool. Nothing is wrong with the message: there is
                     // no room for it this instant, and the outbox is the one place that can hold
                     // it until there is. Parking it would dead-letter a queue being busy.
-                    || cause instanceof RejectedExecutionException) {
+                    || cause instanceof RejectedExecutionException
+                    // The broker would not take what the handler publishes: a refused send, a binding
+                    // that could not be created while the brokers were away ("Dispatcher has no
+                    // subscribers"), a Kafka client error Kafka itself calls retriable. The command is
+                    // fine; parking it dead-lettered operators' cancels during a broker outage.
+                    || cause instanceof BrokerUnavailableException
+                    || cause instanceof org.springframework.messaging.MessageDeliveryException
+                    || isKafkaRetriable(cause)) {
                 return true;
             }
-            if (cause instanceof SQLException sql && isConnectionFailure(sql)) {
+            if (cause instanceof SQLException sql && (isConnectionFailure(sql) || rolledBackByTheDatabase(sql))) {
                 return true;
             }
         }
@@ -90,6 +98,14 @@ public final class EventFailures {
             return true;
         }
         var state = sql.getSQLState();
+        if (state == null && "Connection is closed".equals(sql.getMessage())) {
+            // HikariCP's stand-in for a connection it has already evicted (ProxyConnection.ClosedConnection) throws
+            // exactly this, with no SQLState. Hikari evicts a connection after a fatal error, so the rollback that
+            // follows lands on the stand-in, and Hibernate reports "Unable to rollback against JDBC Connection".
+            // The pre-2.53 chaos campaign saw events parked this way while the database was killed, on PostgreSQL
+            // and on Oracle: a message and a step's status, dead-lettered by an outage.
+            return true;
+        }
         if (state == null || state.length() < 2) {
             return false;
         }
@@ -98,6 +114,66 @@ public final class EventFailures {
                 || state.equals("57P01") || state.equals("57P02") || state.equals("57P03");
     }
 
+    /**
+     * Whether the database rolled the transaction back itself (a deadlock victim, a serialization failure), here or
+     * in any exception chained to this one with {@link SQLException#setNextException}.
+     *
+     * <p>The chained part is what matters. On MariaDB, a JDBC batch went on past a deadlock: InnoDB had rolled the
+     * transaction back, the next statement ran in a fresh one and failed on what the rolled-back statements would
+     * have changed first. The pre-2.53 chaos campaign hit this with a CONTINUE_AS_NEW: the old run's release of its
+     * business key was rolled back, and the new run's insert of that key failed. Spring translated the batch by its
+     * last error, "Duplicate entry", into a {@code DataIntegrityViolationException}, and the event was parked as
+     * defective. The process then stayed RUNNING for good. The deadlock was in the chain all along.
+     *
+     * <p>SQLState {@code 40001} (serialization failure; MySQL/MariaDB report deadlocks with it) and {@code 40P01}
+     * (PostgreSQL's deadlock), and the MySQL/MariaDB error codes 1213 (deadlock) and 1205 (lock wait timeout) for
+     * drivers that set no state. Oracle's ORA-00060 arrives as {@code 61000} with error code 60.
+     */
+    static boolean rolledBackByTheDatabase(SQLException sql) {
+        var depth = 0;
+        for (var e = sql; e != null && depth++ < MAX_CAUSE_DEPTH; e = e.getNextException()) {
+            var state = e.getSQLState();
+            if ("40001".equals(state) || "40P01".equals(state)
+                    || e.getErrorCode() == 1213 || e.getErrorCode() == 1205
+                    || ("61000".equals(state) && e.getErrorCode() == 60)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * For the places that log a failure and carry on because what they do is secondary (a trace, a lookup, a
+     * ledger row): rethrows the failures that are not theirs to absorb, those that lost the caller's transaction.
+     *
+     * <p>A JPA read flushes the writes pending in its transaction, so a best-effort read can be where the database
+     * rolls the caller's work back. Absorbed there, the handler went on in a transaction that no longer held its
+     * earlier writes: the first chaos nightly (kafka-mariadb, seed 38812) saw the trace of a continued process
+     * take the deadlock, the next statement fail with "Duplicate entry" on the business key whose release had been
+     * rolled back, and the event be parked as defective with the process left RUNNING.
+     *
+     * <p>Outside a transaction there is nothing to lose, and the failure stays the caller's to absorb.
+     */
+    public static void rethrowIfTransactionLost(RuntimeException failure) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                && isRetryable(failure)) {
+            throw failure;
+        }
+    }
+
     private EventFailures() {
+    }
+
+    /**
+     * Kafka's own retriable errors (a timeout waiting for a node, no leader for a partition, ...), named by
+     * class so this stays free of a compile-time dependency on the Kafka client.
+     */
+    private static boolean isKafkaRetriable(Throwable cause) {
+        for (Class<?> type = cause.getClass(); type != null; type = type.getSuperclass()) {
+            if ("org.apache.kafka.common.errors.RetriableException".equals(type.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

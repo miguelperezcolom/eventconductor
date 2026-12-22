@@ -132,6 +132,7 @@ public class SensitiveVariablePolicies {
         try {
             return repository.findById(processId).map(this::of).orElse(null);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of process {}: {}", processId, e.toString());
             return null;
         }
@@ -152,6 +153,7 @@ public class SensitiveVariablePolicies {
             names = repository == null ? SensitiveNames.NONE : repository.findById(definitionId)
                     .map(SensitiveVariablePolicies::of).orElse(SensitiveNames.NONE);
         } catch (RuntimeException e) {
+            EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of definition {}: {}", definitionId, e.toString());
             names = SensitiveNames.NONE;
         }
@@ -173,6 +175,7 @@ public class SensitiveVariablePolicies {
                     all.addAll(definition.sensitiveVariablePatterns());
                 }
             } catch (RuntimeException e) {
+                EventFailures.rethrowIfTransactionLost(e);
                 log.debug("Could not list the definitions' sensitive variables: {}", e.toString());
             }
         }
@@ -232,6 +235,7 @@ public class SensitiveVariablePolicies {
                 });
             }
             var stepOutputs = new ArrayList<List<String>>();
+            var forEaches = new ArrayList<String[]>();
             var steps = root.get("steps");
             if (steps != null && steps.isArray()) {
                 for (var step : steps) {
@@ -251,10 +255,15 @@ public class SensitiveVariablePolicies {
                         }
                         if (!names.isEmpty()) stepOutputs.add(names);
                     }
+                    var forEach = step.get("forEach");
+                    if (forEach != null && forEach.isObject() && forEach.path("items").isTextual()) {
+                        forEaches.add(new String[] {forEach.path("items").asText(),
+                                forEach.path("as").isTextual() ? forEach.path("as").asText() : null});
+                    }
                 }
             }
-            return withCarriers(SensitiveNames.of(
-                    io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(patterns, stepOutputs)));
+            return withCarriers(SensitiveNames.of(io.mateu.workflow.analysis.SensitiveVariableRules.withForEachItems(
+                    io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(patterns, stepOutputs), forEaches)));
         } catch (Exception e) {
             // A snapshot that cannot be read protects everything it can: refusing to guess would leak.
             log.warn("Could not read the sensitive variables of a definition snapshot ({}); sealing every variable",

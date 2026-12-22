@@ -1,0 +1,87 @@
+{
+  "eyebrow": "EventConductor · security 4",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "Secure **by default**",
+  "sub": "secrets · sign-in · who a process runs for",
+  "close.line": "Closed until **you** open it.",
+  "close.next": "Back to · Security 1: the lifecycle",
+  "close.guide": "Guides · Secure by default",
+  "thumb.title": "**Secure defaults**",
+  "thumb.sub": "secrets · identity",
+  "doors.head": "Nobody anonymous",
+  "doors.items": [
+    [
+      "An API key",
+      "X-Api-Key",
+      "`workflow.message-api.api-key`",
+      "c0"
+    ],
+    [
+      "Spring Security",
+      "any chain",
+      "your sign-in, your rules",
+      "c0"
+    ],
+    [
+      "allow-anonymous",
+      "laptop only",
+      "a workshop, a test suite · **never on a network**",
+      "c1"
+    ],
+    [
+      "Otherwise",
+      "401 · 403",
+      "the API answers 401 · consoles and MCP 403",
+      "c2"
+    ]
+  ],
+  "initiator.head": "Who a process runs for",
+  "initiator.items": [
+    [
+      "The initiator",
+      "an identity",
+      "subject, roles, scopes · **never a token**",
+      "c0"
+    ],
+    [
+      "From a verified credential",
+      "only",
+      "a verified token, a login, a signed message · or `system`",
+      "c1"
+    ],
+    [
+      "Signed tasks",
+      "JWS",
+      "every task signed by the engine · workers can **verify** it (opt-in)",
+      "c2"
+    ]
+  ],
+  "switches.head": "The laptop switches · all off by default",
+  "switches.items": [
+    [
+      "allow-anonymous",
+      "false",
+      "opens the API, the consoles and MCP",
+      "c0"
+    ],
+    [
+      "trust-forwarded-token",
+      "false",
+      "believes a token nobody verified",
+      "c0"
+    ],
+    [
+      "secrets-from-environment",
+      "false",
+      "lets a definition read **any** variable",
+      "c1"
+    ],
+    [
+      "credentials-to-any-host",
+      "false",
+      "sends credentials **anywhere**",
+      "c1"
+    ]
+  ]
+}

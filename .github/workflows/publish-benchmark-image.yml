@@ -20,6 +20,10 @@ on:
         required: false
         default: dev
 
+# Read-only: the image goes to Docker Hub with its own credentials, nothing is written to this repository.
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -33,7 +37,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # Built here rather than inside the image: Maven caching works, and the jar is bytecode, so
       # the same one serves whatever architecture the image targets.

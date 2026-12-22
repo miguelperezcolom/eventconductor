@@ -19,8 +19,18 @@ import io.mateu.workflow.ddd.DomainEvent;
  * @param stepsJson       a JSON array of step objects, in the same schema a workflow definition
  *                        uses. Carried as a string because this leaf module cannot reference the
  *                        engine's (large, UI-annotated) domain {@code Step}.
+ * @param attempt         echoed from {@link TaskExecutionRequested#attempt()} (2.55): which dispatch of the
+ *                        step is injecting, so the late reply of an abandoned one injects nothing. Null from a
+ *                        worker that does not echo it; left out of the JSON then.
  */
-public record StepsInjected(String taskExecutionId, String processId, String stepsJson) implements DomainEvent {
+public record StepsInjected(String taskExecutionId, String processId, String stepsJson,
+                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                            Integer attempt) implements DomainEvent {
+
+    /** The shape before the attempt was echoed: the injection is applied without the attempt check. */
+    public StepsInjected(String taskExecutionId, String processId, String stepsJson) {
+        this(taskExecutionId, processId, stepsJson, null);
+    }
 
     @Override
     public String partitionKey() {

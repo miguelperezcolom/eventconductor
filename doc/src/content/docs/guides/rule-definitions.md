@@ -5,7 +5,7 @@ description: Defining business rules (expression rules and decision tables) in t
 
 The rule engine is the **catalog** of business rules: it stores, validates, versions and serves rule definitions — it does not execute them. Evaluation happens in the embeddable [rule runtime](/guides/rule-evaluation/), wherever your data lives.
 
-Rules can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.ecrule`, which the IDE plugins highlight and validate against the rule schema), stored in version control, and referenced by `RULE` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importRulesFromGit`, or automatically via a **GitHub webhook** (`POST /rules/webhooks/github`, HMAC-signed with `rules.git-import.webhook-secret`).
+Rules can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.rule.yaml` — the older `.ecrule` is read too — which the IDE plugins highlight and validate against the rule schema), stored in version control, and referenced by `RULE` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importRulesFromGit`, or automatically via a **GitHub webhook** (`POST /rules/webhooks/github`, HMAC-signed with `rules.git-import.webhook-secret`).
 
 There are two rule types:
 
@@ -66,6 +66,8 @@ Each row's `when` has one cell per input, and its `then` one JEXL expression per
 | `'express'` | equality, as written |
 | `VIP` | string equality |
 
+A cell is a **number** when it is a plain decimal literal — an optional minus, digits without a leading zero, an optional fraction: `100`, `-3`, `99.5`, `0.50`. Anything else is text: `12F` and `12D` (two seats, not the Java float 12.0 twice), `0123` (a code keeps its zeros), `1E5`, `NaN`. Process variables are typed by the same test before the rule sees them (see [Rule evaluation](/guides/rule-evaluation/#facts)), so a cell and a variable holding the same text are always the same kind of value, and a text equals a number only when it is that number written plainly: the row for `0123` does not answer `123`, nor the other way round. An operator cell asks for a number and still reads one leniently: `> 5000` matches the zip code `08001`.
+
 **Hit policies:**
 
 - `FIRST` (default): the first matching row wins; its outputs are the result.
@@ -89,7 +91,7 @@ Definitions are validated on save against the JSON schema (`rule-schema.json`) p
 
 ## Storage, API and UI
 
-- `rules.persistence=memory` (default) or `jpa`.
+- `rules.persistence=memory` (default), `jpa` or `mongo` (collection `ec_rule`; needs `spring.mongodb.uri`).
 - Read API for remote runtimes: `GET /rules` (optional `?tag=`), `GET /rules/{id}` — and the same over **gRPC** (`RuleService.GetRule` / `ListRules`) when `rules.grpc.enabled=true` (port `rules.grpc.port`, default 9090; off by default). The gRPC API is **plaintext and unauthenticated** — anyone who reaches the port reads every rule — so enable it only behind mTLS from a service mesh and a network policy; the REST read API sits behind the application's authentication.
 - Management UI at `/_rules` (Mateu), with the definition editable as JSON/YAML.
 - MCP tools: `listRules`, `getRule`, `saveRule`, `validateRule`, `deleteRule`, `evaluateRule`, `importRulesFromGit`.

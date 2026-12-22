@@ -1,0 +1,19 @@
+{
+  "id": "ui-choice-guards",
+  "name": "UI Choice Guards",
+  "version": 1,
+  "description": "A CHOICE whose guarded ways leave close under its name — where a chip must not land.",
+  "steps": [
+    { "id": "start", "type": "START", "name": "Late checkout asked" },
+    { "id": "decide", "type": "CHOICE", "name": "Which late checkout?", "preconditionStepId": "start" },
+    { "id": "free", "type": "ACTION", "name": "Grant it free", "topic": "work",
+      "preconditions": [ { "stepId": "decide", "expression": "tier == 'gold' && hours <= 4" } ] },
+    { "id": "paid", "type": "ACTION", "name": "Offer it for a fee", "topic": "work",
+      "preconditions": [ { "stepId": "decide", "expression": "hours <= 2" } ] },
+    { "id": "luggage", "type": "ACTION", "name": "Offer to keep the luggage", "topic": "work",
+      "preconditions": [ { "stepId": "decide" } ] },
+    { "id": "answered", "type": "JOIN", "name": "Guest answered", "joinType": "XOR",
+      "preconditionStepIds": ["free", "paid", "luggage"] },
+    { "id": "done", "type": "END", "name": "Request answered", "preconditionStepId": "answered" }
+  ]
+}

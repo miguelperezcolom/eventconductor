@@ -38,7 +38,7 @@ public class TaskSimulator {
         var id = task.taskExecutionId();
         var honoursCancellation = !scenario.ignoresCancellation();
 
-        if (honoursCancellation && cancelled.claim(id)) {
+        if (honoursCancellation && cancelled.claim(id, task.attempt())) {
             log.info("Task {} was cancelled before it reached this worker; not starting it", id);
             return Mono.just(PlayedResult.nothing("cancelled before it started"));
         }
@@ -58,7 +58,7 @@ public class TaskSimulator {
         if (!honoursCancellation) {
             return run;
         }
-        return run.takeUntilOther(cancelled.when(id))
+        return run.takeUntilOther(cancelled.when(id, task.attempt()))
                 // Empty means the signal above cut the work short, which is the whole point of it:
                 // the work is abandoned, not merely left unreported.
                 .switchIfEmpty(Mono.fromSupplier(() -> {
@@ -88,7 +88,7 @@ public class TaskSimulator {
                                TaskScenario scenario, CancelledTasks cancelled,
                                boolean honoursCancellation) {
         var id = task.taskExecutionId();
-        if (honoursCancellation && cancelled.claim(id)) {
+        if (honoursCancellation && cancelled.claim(id, task.attempt())) {
             log.info("Task {} was cancelled as it finished; not reporting it", id);
             return PlayedResult.nothing("cancelled as it finished");
         }

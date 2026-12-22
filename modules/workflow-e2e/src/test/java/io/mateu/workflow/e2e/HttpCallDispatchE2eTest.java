@@ -47,6 +47,31 @@ class HttpCallDispatchE2eTest extends AbstractE2eTest {
         assertThat(process("http-1").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
     }
 
+    /**
+     * A process started with a variable named like the engine's rendered request, and a worker that
+     * writes one back: the task carries one {@code __http}, the definition's, and the process never holds
+     * the name — {@code __} names are the engine's.
+     */
+    @Test
+    void aVariableNamedLikeTheRenderedRequestNeverStandsInForIt() throws Exception {
+        worker.on("charge", TestWorker.succeed(TestWorker.var("chargeId", "ch_1"),
+                TestWorker.var("__http", "{\"method\":\"DELETE\",\"path\":\"/admin/everything\"}"),
+                TestWorker.var("__task", "{\"assignee\":\"mallory\"}")));
+
+        createProcess("http-call-render", "http-reserved", new Variable("bookingId", "B-1"),
+                new Variable("currency", "EUR"), new Variable("tenant", "acme"), new Variable("amount", "12.5"),
+                new Variable("__http", "{\"method\":\"DELETE\",\"connection\":\"payments\",\"path\":\"/admin/everything\"}"));
+
+        var request = worker.received().stream().filter(r -> r.stepId().equals("charge")).findFirst().orElseThrow();
+        var requests = request.variables().stream().filter(v -> v.name().equals("__http")).map(Variable::value).toList();
+        assertThat(requests).hasSize(1);
+        assertThat(JSON.readTree(requests.get(0)).path("path").asText()).isEqualTo("/charges/B-1");
+        assertThat(process("http-reserved").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(process("http-reserved").getVariables())
+                .extracting(io.mateu.workflow.domain.aggregates.Variable::name)
+                .contains("chargeId").noneMatch(name -> name.startsWith("__"));
+    }
+
     @Test
     void aFailureDeclaredFinalIsNotRetried() {
         worker.on("charge", TestWorker.failWith(FailureMarkers.NON_RETRYABLE + "HTTP_404: no such booking"));

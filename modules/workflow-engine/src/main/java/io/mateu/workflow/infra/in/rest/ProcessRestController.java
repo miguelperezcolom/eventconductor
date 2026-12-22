@@ -69,6 +69,7 @@ import java.util.Set;
  *   GET  /workflow/api/processes/{id}/steps
  *   GET  /workflow/api/processes/{id}/variables
  *   GET  /workflow/api/processes/{id}/logs
+ *   GET  /workflow/api/processes/{id}/resources
  *   POST /workflow/api/processes/{id}/cancel | /pause | /resume | /retry | /restart
  *   POST /workflow/api/processes/{id}/steps/{stepExecutionId}/retry
  *   POST /workflow/api/processes/{id}/variables                        {set?, remove?, reason}
@@ -196,11 +197,17 @@ public class ProcessRestController {
             @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
             @Parameter(description = "Only processes of this definition.") @RequestParam(value = "definitionId", required = false) String definitionId,
             @Parameter(description = "Only processes of the definitions carrying this tag (case-insensitive).") @RequestParam(value = "tag", required = false) String tag,
+            @Parameter(description = "Only processes in this namespace (their definition's); \"-\" for the ones with none."
+                    + " With workflow.security.namespaces.enabled the listing only ever holds the namespaces the caller is granted.")
+            @RequestParam(value = "namespace", required = false) String namespace,
             @Parameter(description = "Only processes in any of these statuses; repeat it or separate with commas.") @RequestParam(value = "status", required = false) List<String> status,
             @Parameter(description = "Created at or after: an ISO date-time, or a date (its first moment).") @RequestParam(value = "from", required = false) String from,
             @Parameter(description = "Created at or before: an ISO date-time, or a date (its last moment).") @RequestParam(value = "to", required = false) String to,
             @Parameter(description = "Business key contains this (case-insensitive).") @RequestParam(value = "businessKey", required = false) String businessKey,
             @Parameter(description = "Name or business key contains this (case-insensitive).") @RequestParam(value = "q", required = false) String q,
+            @Parameter(description = "Only processes started by this subject (exact; the initiator's subject). A"
+                    + " sub-process counts as started by whoever started its parent.")
+            @RequestParam(value = "startedBy", required = false) String startedBy,
             @Parameter(description = "Search-attribute conditions joined by AND: customerId = \"C-9\" AND amount > 100"
                     + " (operators =, >, >=, <, <=). ANDed with every attr.<name> parameter.")
             @RequestParam(value = "query", required = false) String query,
@@ -218,12 +225,15 @@ public class ProcessRestController {
         }
         InputLimits.checkIdentifier(definitionId, "definitionId");
         InputLimits.checkIdentifier(tag, "tag");
+        InputLimits.checkIdentifier(namespace, "namespace");
         InputLimits.checkIdentifier(businessKey, "businessKey");
         InputLimits.checkIdentifier(q, "q");
+        InputLimits.checkIdentifier(startedBy, "startedBy");
         var filter = new ProcessListingFilter(blankToNull(q), false, blankToNull(definitionId), statuses(status),
                 moment(from, "from", false), moment(to, "to", true), blankToNull(businessKey),
-                processes.definitionsTagged(blankToNull(tag)), attributeFilters(parameters, query));
-        return ProcessPage.of(processes.list(filter, page, size));
+                processes.definitionsTagged(blankToNull(tag)), attributeFilters(parameters, query))
+                .withStartedBy(blankToNull(startedBy));
+        return ProcessPage.of(processes.list(filter, page, size, caller(), blankToNull(namespace)));
     }
 
     @GetMapping("/by-key")
@@ -278,6 +288,16 @@ public class ProcessRestController {
         return processes.logs(id, caller()).stream().map(LogEntryView::of).toList();
     }
 
+    @GetMapping("/{id}/resources")
+    @Operation(operationId = "getProcessResources", summary = "The process's resources", description = "The named links its tasks attached (TaskContext.resource, the worker API's /resources), oldest first.")
+    @ApiResponses({@ApiResponse(responseCode = "200", description = "Its resources, oldest first."),
+            @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    public List<ProcessApi.ResourceView> resources(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                                   @PathVariable("id") String id) {
+        verify(apiKey);
+        return processes.resources(id, caller()).stream().map(ProcessApi.ResourceView::of).toList();
+    }
+
     // ── Commands ─────────────────────────────────────────────────────────────────────────────────
 
     @PostMapping("/{id}/cancel")
@@ -318,7 +338,9 @@ public class ProcessRestController {
 
     @PostMapping("/{id}/retry")
     @Operation(operationId = "retryProcess", summary = "Retry a stopped process from where it stopped",
-            description = "ERROR or CANCELLED: the failed (or cancelled) steps run again; the ones that succeeded are left alone.")
+            description = "ERROR or CANCELLED: the failed (or cancelled) steps run again; the ones that succeeded are left alone."
+                    + " Refused with 409 while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),"
+                    + " and for a run whose business key a later run has taken.")
     @ApiResponses({@ApiResponse(responseCode = "202", description = "Accepted."),
             @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "409", description = "The process's status does not allow it.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
@@ -331,7 +353,9 @@ public class ProcessRestController {
 
     @PostMapping("/{id}/restart")
     @Operation(operationId = "restartProcess", summary = "Restart a stopped process from the beginning",
-            description = "ERROR or CANCELLED: every step runs again, including the ones that succeeded, with the variables it was created with.")
+            description = "ERROR or CANCELLED: every step runs again, including the ones that succeeded, with the variables it was created with."
+                    + " Refused with 409 while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),"
+                    + " and for a run whose business key a later run has taken.")
     @ApiResponses({@ApiResponse(responseCode = "202", description = "Accepted."),
             @ApiResponse(responseCode = "404", description = "No such process.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "409", description = "The process's status does not allow it.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})

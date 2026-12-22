@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 48" width="117" height="34" role="img" aria-label="Ficta Hotels (an invented brand)">
+  <title>Ficta Hotels</title>
+  <circle cx="24" cy="22" r="9" fill="#f59e0b"/>
+  <path d="M4 32 q6 -5 12 0 t12 0 t12 0" stroke="#0e7490" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <path d="M4 40 q6 -5 12 0 t12 0 t12 0" stroke="#0e7490" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <text x="52" y="29" font-family="Georgia, 'Times New Roman', serif" font-size="24" font-weight="700" fill="#0e7490" letter-spacing="1">FICTA</text>
+  <text x="53" y="43" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10" fill="#475569" letter-spacing="3">HOTELS</text>
+</svg>

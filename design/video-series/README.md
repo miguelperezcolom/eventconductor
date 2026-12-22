@@ -304,3 +304,44 @@ Defaults agreed with the owner; the owner can override any of them.
 | 14 | https://youtu.be/JJJTiJYDISY |
 
 Spanish masters and further languages: after the Mateu video work (owner decision). Order then: pt-BR, zh (only with a Bilibili owner), fr + it, ru (only on demand).
+
+## Published — what's new in 2.52 (English, 2026-12-17)
+
+| Chapter | Video |
+|---|---|
+| 15 Step groups | https://youtu.be/NQPm-XgdSrI |
+| 16 Forms: output fields and prefilled answers | https://youtu.be/9jiO6m0H_0I |
+| 17 Namespaces | https://youtu.be/qZEa0LqWFDg (re-recorded 2026-12-18; first cut olaXi5imsJ0, now private) |
+
+## Season 2 · EventConductor deep dives (from 2026-12-17)
+
+One video per palette element, plus step inputs and outputs: plan, episode order and batches in
+[season-2-deep-dives.md](season-2-deep-dives.md). Chapters 18 onwards in `media/video-series/chapters`.
+
+Published (English, EN + ES subtitles), playlist https://www.youtube.com/playlist?list=PLP8gq0-zi_eE:
+
+| Chapter | Video |
+|---|---|
+| 18 Inputs and outputs | https://youtu.be/EwAWPZkSWCc |
+| 19 ACTION | https://youtu.be/3pDUzpZ4FXw |
+| 20 CHOICE | https://youtu.be/1El8zBo29HI |
+| 21 START and END | https://youtu.be/2BchkfsrWaA |
+| 22 FORK and JOIN | https://youtu.be/w5-oMawH_9U |
+| 23 USER_TASK | https://youtu.be/ja8zPV4ClNM |
+| 24 Incidents | https://youtu.be/ALT07Mw9DuU |
+| 25 Workers I | https://youtu.be/CYCEKhOBE7c |
+| 26 Workers II | https://youtu.be/zqTyLljHum4 |
+| 27 TIMER | https://youtu.be/vXOIBCqW-9Y |
+| 28 WAIT_FOR_MESSAGE | https://youtu.be/43b1ktNTIF8 |
+| 29 TRANSFORM | https://youtu.be/yfM10E916E4 |
+| 30 RULE | https://youtu.be/y2pPNqhBfaY |
+| 31 HTTP_CALL | https://youtu.be/pLSz4Hd6sS0 |
+| 32 PUBLISH_EVENT, SEND_MESSAGE | https://youtu.be/k-fpw_5kLcs |
+| 33 REPLY | https://youtu.be/KhqBHysoJR0 |
+| 34 PROCESS | https://youtu.be/1zAy-O_B9zk |
+| 35 LLM_CALL, AGENT | https://youtu.be/M_0_xOZ9Bug |
+| 36 DYNAMIC | https://youtu.be/PAhXOaMcdRg |
+| 37 LOCK, UNLOCK | https://youtu.be/_VVlBSlAqD0 |
+| 38 CONTINUE_AS_NEW | https://youtu.be/J2l3WAtAdjs |
+| 39 Relations | https://youtu.be/IUhtabaMrwA |
+| 40 How EventConductor is tested | https://youtu.be/FT4oKWuM4Lg |

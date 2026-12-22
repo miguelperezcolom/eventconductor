@@ -81,12 +81,41 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 protection().openBlob(entity.getScopeJson()),
                 protection().openBlob(entity.getOutputJson()),
                 // A label is made from the item, which may be sensitive: sealed like the scope.
-                protection().openBlob(entity.getItemLabel())
+                protection().openBlob(entity.getItemLabel()),
+                entity.getActor()
         );
+    }
+
+    /**
+     * The row and the outbox rows of its events commit together: in one transaction of its own, or the
+     * caller's when there is one. Saved one after the other with nothing around them (a start through the
+     * API), a database that went away in between left the row without its events. For a new process that
+     * meant PENDING forever, with nothing to drive it. Found by the pre-2.53 chaos campaign.
+     *
+     * <p>Programmatic, not {@code @Transactional}: a proxy of this class breaks the admin UI, which handles
+     * the repository by its fields. Not final, and so not one of the fields the UI treats as injected: an
+     * instance the UI rebuilt has none, and saves as it always did.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient org.springframework.transaction.support.TransactionTemplate rowWithItsEvents;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void rowWithItsEvents(org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.PlatformTransactionManager> manager) {
+        var unique = manager.getIfUnique();
+        this.rowWithItsEvents = unique == null ? null : new org.springframework.transaction.support.TransactionTemplate(unique);
     }
 
     @Override
     public String save(StepExecution stepExecution) {
+        var transactions = rowWithItsEvents;
+        if (transactions == null
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return saveRowAndEvents(stepExecution);
+        }
+        return transactions.execute(status -> saveRowAndEvents(stepExecution));
+    }
+
+    private String saveRowAndEvents(StepExecution stepExecution) {
         // The policy of the step's process: its rendered requests, forEach scope and collected output too.
         var sensitive = protection().policies().ofProcessId(stepExecution.getProcessId());
         var entity = new StepExecutionEntity(
@@ -123,6 +152,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         entity.setScopeJson(protection().sealBlob(stepExecution.getScopeJson(), sensitive));
         entity.setOutputJson(protection().sealBlob(stepExecution.getOutputJson(), sensitive));
         entity.setItemLabel(protection().sealBlob(stepExecution.getItemLabel(), sensitive));
+        entity.setActor(stepExecution.getActor());
         stepExecutionEntityRepository.save(entity);
 
         // Captured here, at the one moment the event and the context that produced it are both
@@ -329,13 +359,21 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
      */
     @Override
     public StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size) {
+        return searchSummaries(searchText, onlyErrors, page, size, null);
+    }
+
+    @Override
+    public StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size,
+                                                    java.util.Set<String> definitionIds) {
+        boolean anyDefinition = definitionIds == null;
+        var ids = anyDefinition ? java.util.List.of("") : java.util.List.copyOf(definitionIds);
         var pattern = (searchText == null || searchText.isBlank())
-                ? null : "%" + searchText.toLowerCase() + "%";
+                ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
         // Counted first: which page can be served depends on how many there are — see ServedPage.
-        var total = stepExecutionEntityRepository.countSummaries(onlyErrors, pattern);
+        var total = stepExecutionEntityRepository.countSummaries(onlyErrors, pattern, anyDefinition, ids);
         var served = ServedPage.of(page, size, total);
         var content = stepExecutionEntityRepository
-                .searchSummaries(onlyErrors, pattern, PageRequest.of(served.number(), served.size()))
+                .searchSummaries(onlyErrors, pattern, anyDefinition, ids, PageRequest.of(served.number(), served.size()))
                 .stream()
                 .map(view -> new StepExecutionSummary(
                         view.getId(),

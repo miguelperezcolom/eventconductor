@@ -1,21 +1,21 @@
 ---
 title: "Task contracts and the worker protocol"
-description: The .ectask.yaml task contract format and the wire protocol between the engine and a worker, documented so workers — and worker generators — can be built in any language.
+description: The .task.yaml task contract format and the wire protocol between the engine and a worker, documented so workers — and worker generators — can be built in any language.
 ---
 
 A **task contract** is the shape an `ACTION` step commits to when it references a task by id. It
-lives in a `.ectask.yaml` file (JSON or YAML) and is shared by everything that needs it: the engine
+lives in a `.task.yaml` file (JSON or YAML) and is shared by everything that needs it: the engine
 pins its version onto a step at import and routes by its default topic, the
 [Maven plugin](/reference/maven-plugin/) validates it, and the code generator turns it into typed
 interfaces. This page documents the format and the underlying wire protocol so a worker — or a
 generator for another language — can be built against them directly. The canonical schema is
 `task-contract-schema.json` (`urn:eventconductor:task-contract-schema:1`).
 
-## The `.ectask.yaml` format
+## The `.task.yaml` format
 
-The file name ends in `.ectask.yaml` (or `.ectask.yml`), so every editor reads it as YAML. The bare `.ectask`
+The file name ends in `.task.yaml` (or `.task.yml`), so every editor reads it as YAML. The bare `.ectask`
 of earlier releases still works everywhere; a JSON contract is fine under either name. A file that says it is
-another kind — `*.ec.yaml`, `*.ecform.yaml`, `*.ecconnector.yaml` — is never read as a contract, and a contract is
+another kind — `*.ec.yaml`, `*.form.yaml`, `*.connector.yaml` — is never read as a contract, and a contract is
 never read as a workflow. [Generating Workers](/guides/generating-workers/) turns a contract into a worker in
 any of nine targets.
 
@@ -51,6 +51,15 @@ errors:                   # business errors the task may report
   components.
 - **`errors`** — each has a `code` (a valid Java identifier) and an optional `description`. A
   handler throws one to fail the step with that code as the reason.
+
+**Names in the generated Java.** Contract names are free-form; Java's are not. An id, a group and an
+error code become `PascalCase` type names (`confirm-booking` → `ConfirmBookingV1Task`, `SOLD_OUT` →
+`SoldOut`); an attribute keeps its name when Java allows it and is otherwise renamed and bound with
+`@JsonProperty` (`order-id` → `orderId`, `class` → `_class`, `notify` → `notify_`: a record component
+cannot be called like a method of `Object`). The wire names never change. Two names that would become
+the same Java name — the ids `confirm-booking` and `confirm_booking` in one group, the attributes
+`first-name` and `firstName`, the error codes `SOLD_OUT` and `SoldOut` — **fail the generation** with
+a message naming both: rename one. Descriptions may contain any text.
 
 ### Attribute types
 
@@ -151,9 +160,9 @@ on.
 
 ## Building a worker in another language
 
-Everything above is language-agnostic: the `.ectask.yaml` schema, the type mapping, the three events and
+Everything above is language-agnostic: the `.task.yaml` schema, the type mapping, the three events and
 their topics, and the at-least-once reply contract. A generator for another language would read the
-same `.ectask.yaml` files, emit that language's equivalents of the input/output types, the handler
+same `.task.yaml` files, emit that language's equivalents of the input/output types, the handler
 interface and the typed errors, and provide a small runtime that consumes `TaskExecutionRequested`,
 binds the variables, invokes the handler, and publishes `TaskStatusChanged` with the same
 retry-or-fail discipline. The JVM implementation (`worker-api`, `worker-kafka`, `worker-embedded`)

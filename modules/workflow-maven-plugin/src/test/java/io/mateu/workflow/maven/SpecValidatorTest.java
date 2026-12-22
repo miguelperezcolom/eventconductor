@@ -60,6 +60,57 @@ class SpecValidatorTest {
                 new YAMLMapper().readTree(USER_TASK_WORKFLOW.formatted(approveExtra.indent(4).stripTrailing())));
     }
 
+    private List<String> waitWithBuffer(String type, String buffer) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree("""
+                name: Deposit
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                  - id: wait
+                    type: %s
+                    name: Wait for the deposit
+                    messageName: deposit-paid
+                    correlationExpression: businessKey
+                    buffer: "%s"
+                    preconditionStepId: start
+                """.formatted(type, buffer)));
+    }
+
+    @Test
+    void aRetryPolicyHasPositiveDurationsAndAMaxNoShorterThanItsBackoff() throws Exception {
+        var doc = new YAMLMapper().readTree("""
+                name: Retries
+                groups:
+                  - { id: g, retryPolicy: { backoff: PT1M, max: PT10S } }
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: a, type: ACTION, name: A, preconditionStepId: start, group: g,
+                      retryPolicy: { retries: 2, backoff: PT5S, multiplier: 2, max: PT1M } }
+                  - { id: b, type: ACTION, name: B, preconditionStepId: a, retryPolicy: { backoff: PT0S } }
+                  - { id: end, type: END, name: End, preconditionStepId: b }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, doc))
+                .anySatisfy(v -> assertThat(v).isEqualTo("Group 'g': retryPolicy.max is shorter than its backoff"))
+                .anySatisfy(v -> assertThat(v).contains("Step 'b': retryPolicy.backoff 'PT0S'"))
+                .noneSatisfy(v -> assertThat(v).contains("Step 'a'"));
+        var bad = new YAMLMapper().readTree("""
+                name: Retries
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - { id: a, type: ACTION, name: A, preconditionStepId: start, retryPolicy: { multiplier: 0.5, retries: -1 } }
+                  - { id: end, type: END, name: End, preconditionStepId: a }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, bad)).isNotEmpty();
+    }
+
+    @Test
+    void aBufferIsAPositiveIsoDurationOnAWaitForMessageOnly() throws Exception {
+        assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT24H")).isEmpty();
+        assertThat(waitWithBuffer("WAIT_FOR_MESSAGE", "PT0S")).anySatisfy(v -> assertThat(v).contains("positive"));
+        assertThat(waitWithBuffer("SEND_MESSAGE", "PT1H")).anySatisfy(v -> assertThat(v).contains("only a WAIT_FOR_MESSAGE"));
+    }
+
     @Test
     void aUserTasksAssignmentAndEscalationAreValidatedAsTheEngineDoes() throws Exception {
         assertThat(userTask("""
@@ -110,6 +161,44 @@ class SpecValidatorTest {
                   date: "${checkIn}"
                 escalation:
                   - after: P1D""")).anyMatch(v -> v.contains("deadline"));
+    }
+
+    private static final String TIMEOUT_ROUTE_WORKFLOW = """
+            name: Charge with a deadline
+            steps:
+              - {id: start, type: START, name: Start}
+              - {id: quote, type: ACTION, name: Quote, topic: t, preconditionStepId: start}
+              - {id: charge, type: ACTION, name: Charge, topic: t, timeout: 60, onTimeoutStepId: %s,
+                 compensable: true, compensationStepId: %s, preconditionStepId: quote}
+              - {id: done, type: END, name: Done, preconditionStepId: charge}
+              - {id: cancel-booking, type: ACTION, name: Cancel, topic: t, preconditions: [{stepId: charge, expression: "false"}]}
+              - {id: refund, type: ACTION, name: Refund, topic: t, preconditions: [{stepId: charge, expression: "false"}]}
+            """;
+
+    private List<String> timeoutRoute(String onTimeoutStepId, String compensationStepId) throws Exception {
+        return validator.validate(SpecValidator.Kind.WORKFLOW,
+                new YAMLMapper().readTree(TIMEOUT_ROUTE_WORKFLOW.formatted(onTimeoutStepId, compensationStepId)));
+    }
+
+    /** The engine's own RouteRules: an on-timeout branch that cannot run swallows the timeout. */
+    @Test
+    void onTimeoutBranchesAndCompensationTargetsAreValidatedAsTheEngineDoes() throws Exception {
+        assertThat(timeoutRoute("cancel-booking", "refund")).isEmpty();
+        // The engine starts an on-timeout branch itself: it needs no precondition of its own.
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, new YAMLMapper().readTree(
+                TIMEOUT_ROUTE_WORKFLOW.formatted("cancel-booking", "refund")
+                        .replace("topic: t, preconditions: [{stepId: charge, expression: \"false\"}]}", "topic: t}"))))
+                .isEmpty();
+        assertThat(timeoutRoute("cancel-bookng", "refund"))
+                .anyMatch(v -> v.contains("Step 'charge' references unknown on-timeout step 'cancel-bookng'"));
+        assertThat(timeoutRoute("charge", "refund")).anyMatch(v -> v.contains("cannot have itself as its on-timeout step"));
+        assertThat(timeoutRoute("start", "refund")).anyMatch(v -> v.contains("is step 'start', the START"));
+        assertThat(timeoutRoute("quote", "refund")).anyMatch(v -> v.contains("which 'charge' waits for"));
+        assertThat(timeoutRoute("cancel-booking", "done")).anyMatch(v -> v.contains("compensationStepId is step 'done', a END"));
+        assertThat(userTask("""
+                escalation:
+                  - after: P5D
+                    escalateTo: start""")).anyMatch(v -> v.contains("escalateTo is step 'start', the START"));
     }
 
     @Test
@@ -747,6 +836,32 @@ class SpecValidatorTest {
         assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, doc))
                 .containsExactly("schedules[1]: '0 9 * * *' is not a valid cron expression"
                         + " (six fields, seconds first, e.g. \"0 0 9 * * MON-FRI\")");
+    }
+
+    @Test
+    void scheduleCatchUpAndOverlapAreValidated() throws Exception {
+        var good = new YAMLMapper().readTree("""
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: fireAll, misfireGrace: PT15M, overlap: skip }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CRON, good)).isEmpty();
+
+        var doc = new YAMLMapper().readTree("""
+                name: Bad policies
+                schedules:
+                  - { cron: "0 0 2 * * *", misfireGrace: PT0S }
+                  - { cron: "0 0 2 * * *", misfireGrace: PXYZ }
+                steps:
+                  - id: start
+                    type: START
+                    name: Start
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.WORKFLOW, doc))
+                .anySatisfy(v -> assertThat(v).contains("schedules[0]: misfireGrace 'PT0S' is not a positive ISO-8601"))
+                .anySatisfy(v -> assertThat(v).contains("schedules[1]: misfireGrace 'PXYZ'"));
+        var unknown = new YAMLMapper().readTree("""
+                - { cron: "0 0 2 * * *", workflow: nightly, misfire: later, overlap: queue }
+                """);
+        assertThat(validator.validate(SpecValidator.Kind.CRON, unknown)).isNotEmpty();
     }
 
     @Test

@@ -46,7 +46,7 @@ public class R2ReleaseFolderPublisherService {
         // 1. Conectar con GitHub
         var client = R2Client.getClient();
 
-        String bucketName = "riu-assets";
+        String bucketName = "ficta-assets";
 
         var resourcesCount = resourceEntityRepository.count();
 
@@ -123,8 +123,8 @@ public class R2ReleaseFolderPublisherService {
                                             """ +
                             "</body");
                     html = html.replaceAll("</body",
-                            "<!-- RIU VERSION " + versionTag + " -->\n" +
-                                    "<!-- RIU RESOURCE " + resource.getName() + " -->\n" +
+                            "<!-- SITE VERSION " + versionTag + " -->\n" +
+                                    "<!-- SITE RESOURCE " + resource.getName() + " -->\n" +
                                     "</body");
 
                     var path = resource.getPath();

@@ -22,7 +22,7 @@ import org.apache.maven.plugins.annotations.Parameter;
  *
  * <pre>
  * mvn io.mateu.workflow:workflow-maven-plugin:generate-worker \
- *     -Deventconductor.worker.contract=tasks/reservar-habitacion.ectask.yaml \
+ *     -Deventconductor.worker.contract=tasks/reservar-habitacion.task.yaml \
  *     -Deventconductor.worker.target=java-http -Deventconductor.worker.outputDirectory=workers/rooms
  * </pre>
  *
@@ -34,7 +34,7 @@ import org.apache.maven.plugins.annotations.Parameter;
 @Mojo(name = "generate-worker", requiresProject = false, threadSafe = true)
 public class GenerateWorkerMojo extends AbstractMojo {
 
-    /** The task contract ({@code .ectask.yaml}, {@code .ectask}, JSON or YAML). */
+    /** The task contract ({@code .task.yaml}, {@code .ectask}, JSON or YAML). */
     @Parameter(property = "eventconductor.worker.contract", required = true)
     private File contract;
 

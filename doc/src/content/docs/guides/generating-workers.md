@@ -11,7 +11,7 @@ the body of `handle` and nothing else.
 ## From a step
 
 On an `ACTION` step, **Generate worker…** drafts the contract from the step and writes it as
-`<task>.ectask.yaml` next to the workflow:
+`<task>.task.yaml` next to the workflow:
 
 - **id** — the step's `task` (without its version), or the step id; **version** — the one in `task: id@n`, or 1;
   **topic** — the step's, or the id; **description** — the step's name.
@@ -25,7 +25,7 @@ If the step has no `task:`, it gets `task: <id>@1`, inserted under its `id` line
 changes. Then pick the target.
 
 Where: IntelliJ (intention on the step's line, *Alt+Enter → Generate worker…*, and *Generate Worker…* on a
-`.ectask.yaml`), VS Code (*Generate worker…* above every `ACTION` step and on a `.ectask.yaml`), and the Maven
+`.task.yaml`), VS Code (*Generate worker…* above every `ACTION` step and on a `.task.yaml`), and the Maven
 goal below.
 
 ## Targets
@@ -67,7 +67,7 @@ The same generator, from the command line (no project needed):
 
 ```bash
 mvn io.mateu.workflow:workflow-maven-plugin:generate-worker \
-    -Deventconductor.worker.contract=tasks/reservar-habitacion.ectask.yaml \
+    -Deventconductor.worker.contract=tasks/reservar-habitacion.task.yaml \
     -Deventconductor.worker.target=python \
     -Deventconductor.worker.outputDirectory=workers/rooms
 ```
@@ -94,7 +94,7 @@ the contract (`tasks.*` import, or the classpath) before a workflow with `task:`
 ## Examples
 
 [`examples/workers`](https://github.com/miguelperezcolom/eventconductor/tree/main/examples/workers) holds one
-project per target, all generated from one contract, `reservar-habitacion.ectask.yaml` (hold a room for a stay;
+project per target, all generated from one contract, `reservar-habitacion.task.yaml` (hold a room for a stay;
 errors `NO_AVAILABILITY` and `TOO_MANY_GUESTS`), and one workflow, `book-a-room.ec.yaml`, that maps the step's
 input and output. Each has the same business logic and its tests — the Spring ones run the workflow in memory
 with the real handler — and `regenerate.sh` rebuilds them with the goal. CI builds and tests them all and fails

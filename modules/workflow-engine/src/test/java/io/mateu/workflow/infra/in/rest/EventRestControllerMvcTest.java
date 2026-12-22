@@ -315,7 +315,7 @@ class EventRestControllerMvcTest {
     void inputTheEngineRejectsFurtherInIsA400NotA500() throws Exception {
         // In embedded mode the engine checks the event's data as it receives it, inside this request.
         var inbound = mock(InboundEventService.class);
-        when(inbound.receive(org.mockito.ArgumentMatchers.any())).thenThrow(
+        when(inbound.receive(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenThrow(
                 new io.mateu.workflow.input.InputLimits.InputRejectedException("variables: too large"));
         var controller = new EventRestController(inbound, mock(EventTriggerService.class), apiProperties,
                 mock(ObjectProvider.class));

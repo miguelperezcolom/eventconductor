@@ -1,0 +1,27 @@
+{
+  "eyebrow": "EventConductor deep dive · 13",
+  "title": "RULE: **business rules out of code**",
+  "sub": "palette · Work · ruleId · decision tables · FIRST · where it runs",
+  "yaml.n1": "the step names the rule: `ruleId` · **no** condition, **no** numbers here",
+  "yaml.n2": "the rule's outputs are **process variables**: the next step reads them",
+  "rule.n1": "a **decision table**: inputs, outputs, one row per case",
+  "rule.n2": "`FIRST`: the first row that matches **wins** · the most specific on top",
+  "rule.n3": "silver, **3 nights** or more, under 80% full: a sea view, for a fee",
+  "rule.n4": "**always** a last row for everyone else · no match = **no outputs**",
+  "run.n1": "a RULE is the task `evaluate-rule` · Kafka mode: the rule runtime answers it",
+  "run.n2": "embedded: hand it to the **rule runtime** · rules from the classpath or a catalog",
+  "kin.head": "Not to be confused with",
+  "kin.items": [
+    ["RULE", "a step", "values decided by a table the **business** owns · changed without a release", "c0"],
+    ["CHOICE", "routing", "picks **the way out** · its guards read what a RULE wrote", "c1"],
+    ["TRANSFORM", "a step", "shapes data with **templates** · deep dive 12", "c2"],
+    ["ACTION", "a worker", "the outside world · code with **its own tests**", "c3"]
+  ],
+  "close.line": "Decide in a table. **Change it without a release.**",
+  "close.next": "Next deep dives · HTTP_CALL, PUBLISH_EVENT",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Rule definitions",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**RULE**",
+  "thumb.sub": "Business rules out of code"
+}

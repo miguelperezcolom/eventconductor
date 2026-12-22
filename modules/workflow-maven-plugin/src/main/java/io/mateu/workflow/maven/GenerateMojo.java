@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import io.mateu.workflow.codegen.GeneratedJavaFile;
+import io.mateu.workflow.codegen.GeneratedTasks;
 import io.mateu.workflow.codegen.TaskSourceGenerator;
 import java.io.File;
 import java.io.IOException;
@@ -156,7 +157,13 @@ public class GenerateMojo extends AbstractMojo {
         }
 
         var generator = new TaskSourceGenerator(basePackage);
-        var generated = generator.generate(contracts);
+        GeneratedTasks generated;
+        try {
+            generated = generator.generate(contracts);
+        } catch (IllegalArgumentException clash) {
+            // Two contract names that become one Java name: the contracts' fault, said as a build error.
+            throw new MojoExecutionException(clash.getMessage(), clash);
+        }
         var javaFiles = new ArrayList<>(generated.javaFiles());
         if (applicationClass != null && !applicationClass.isBlank()) {
             javaFiles.add(generator.applicationClass(applicationClass.trim()));
@@ -364,7 +371,7 @@ public class GenerateMojo extends AbstractMojo {
 
     private static boolean isDefinitionFile(Path path) {
         var name = path.getFileName().toString().toLowerCase();
-        // charge.ectask.yaml is a .yaml; a file that says it is another kind is not a contract.
+        // charge.task.yaml is a .yaml; a file that says it is another kind is not a contract.
         return DEFINITION_EXTENSIONS.stream().anyMatch(name::endsWith)
                 && !io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(name, io.mateu.workflow.analysis.EcFileKinds.Kind.TASK);
     }

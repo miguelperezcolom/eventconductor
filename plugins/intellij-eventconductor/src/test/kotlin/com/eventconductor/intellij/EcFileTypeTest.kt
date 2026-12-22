@@ -45,17 +45,17 @@ class EcFileTypeTest : BasePlatformTestCase() {
 
     /** The kind suffixes that stay `.yaml`: never workflows, each recognised as its own kind. */
     fun testKindSuffixesAreNotWorkflows() {
-        for (name in listOf("charge.ectask.yaml", "checkout.ecform.yaml", "slack.ecconnector.yaml", "pricing.ecrule.yml")) {
+        for (name in listOf("charge.task.yaml", "checkout.form.yaml", "slack.connector.yaml", "pricing.rule.yml")) {
             assertFalse(name, EcFiles.isWorkflowName(name))
         }
-        assertTrue(EcFiles.isKind("charge.ectask.yaml", "ectask"))
-        assertTrue(EcFiles.isKind("charge.ectask", "ectask"))
-        assertTrue(EcFiles.isKind("checkout.ecform.yml", "ecform"))
-        assertTrue(EcFiles.isConnectorName("slack.ecconnector.yaml"))
+        assertTrue(EcFiles.isKind("charge.task.yaml", "task"))
+        assertTrue(EcFiles.isKind("charge.ectask", "task"))
+        assertTrue(EcFiles.isKind("checkout.form.yml", "form"))
+        assertTrue(EcFiles.isConnectorName("slack.connector.yaml"))
         assertTrue(EcFiles.isConnectorName("slack.ecconnector"))
         assertFalse(EcFiles.isConnectorName("ecconnector.yaml"))
-        assertFalse(EcFiles.isKind("order.ec.yaml", "ectask"))
-        val task = myFixture.configureByText("charge.ectask.yaml", "id: charge\n")
+        assertFalse(EcFiles.isKind("order.ec.yaml", "task"))
+        val task = myFixture.configureByText("charge.task.yaml", "id: charge\n")
         assertTrue(EcFiles.isTask(task.virtualFile))
         assertFalse(EcFiles.isWorkflow(task.virtualFile))
     }
@@ -85,6 +85,33 @@ class EcFileTypeTest : BasePlatformTestCase() {
         val other = myFixture.configureByText("application.yaml", "a: 1\n")
         val schemas = JsonSchemaService.Impl.get(project).getSchemaFilesForFile(other.virtualFile)
         assertFalse("$schemas", schemas.any { it.name == "ec.schema.json" })
+    }
+
+    fun testAFormIsRecognisedByItsNameAndGetsItsSchema() {
+        val form = "name: Approval\nfields:\n  - id: ok\n    label: OK\n    dataType: bool\n"
+        for (name in listOf("approval.form.yaml", "approval.form.yml", "approval.ecform")) {
+            val file = myFixture.configureByText(name, form)
+            assertTrue(name, EcFiles.isForm(file.virtualFile))
+            assertEquals("approval", EcFiles.formBase(name))
+            val schemas = JsonSchemaService.Impl.get(project).getSchemaFilesForFile(file.virtualFile)
+            assertTrue("$name: $schemas", schemas.any { it.name == "form.schema.json" })
+        }
+        for (name in listOf("approval.ui.yaml", "form.yaml", "approval.ec.yaml")) {
+            assertFalse(name, EcFiles.isForm(myFixture.configureByText(name, form).virtualFile))
+        }
+    }
+
+    fun testDrawingAFormStartsWithEveryEntryAndIsNeverOverwritten() {
+        val form = myFixture.configureByText("approval.form.yaml", "name: A\nfields:\n  - {id: ok, label: OK, dataType: bool}\n  - {id: t, element: header, text: Hi}\n")
+        myFixture.testAction(DrawFormAction())
+        val drawing = form.virtualFile.parent.findChild("approval.ui.yaml")!!
+        val text = String(drawing.contentsToByteArray())
+        assertTrue(text, text.contains("id: ok") && text.contains("dataType: bool") && text.contains("label: Hi"))
+
+        WriteAction.runAndWait<Throwable> { drawing.setBinaryContent("layout: {}\n".toByteArray()) }
+        myFixture.openFileInEditor(form.virtualFile)
+        myFixture.testAction(DrawFormAction())
+        assertEquals("layout: {}\n", String(drawing.contentsToByteArray()))
     }
 
     fun testASchemaViolationIsReported() {

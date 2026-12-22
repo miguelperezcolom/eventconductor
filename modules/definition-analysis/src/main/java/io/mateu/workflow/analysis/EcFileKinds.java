@@ -8,47 +8,40 @@ import java.util.Optional;
  * What kind of EventConductor file a name says it is.
  *
  * <p>Every kind has a suffix of its own that editors already read as YAML — {@code order.ec.yaml},
- * {@code charge.ectask.yaml}, {@code checkout.ecform.yaml}, {@code slack.ecconnector.yaml},
- * {@code pricing.ecrule.yaml} (and the {@code .yml} twins) — besides the older bare extensions
+ * {@code charge.task.yaml}, {@code checkout.form.yaml}, {@code slack.connector.yaml},
+ * {@code pricing.rule.yaml} (and the {@code .yml} twins) — besides the older bare extensions
  * ({@code .ec}, {@code .ectask}, {@code .ecform}, {@code .ecconnector}, {@code .ecrule}), which keep
  * working. A plain {@code .yaml}/{@code .yml}/{@code .json} says nothing: it is whatever the directory
  * it was found in holds.
  *
  * <p>The point of the explicit suffixes is that a file never changes kind by where it lands: an
  * importer accepts its own kind and plain files, and skips a file that says it is another kind — a
- * {@code charge.ectask.yaml} left among the workflows is not imported as a broken workflow.
+ * {@code charge.task.yaml} left among the workflows is not imported as a broken workflow.
  */
 public final class EcFileKinds {
 
     /** The kinds of EventConductor files. */
     public enum Kind {
-        WORKFLOW(".ec", ".workflow"),
-        TASK(".ectask"),
-        FORM(".ecform"),
-        CONNECTOR(".ecconnector"),
-        RULE(".ecrule");
+        WORKFLOW(".ec.yaml", ".ec.yml", ".workflow.yaml", ".workflow.yml", ".ec"),
+        TASK(".task.yaml", ".task.yml", ".ectask"),
+        FORM(".form.yaml", ".form.yml", ".ecform"),
+        CONNECTOR(".connector.yaml", ".connector.yml", ".ecconnector"),
+        RULE(".rule.yaml", ".rule.yml", ".ecrule");
 
-        private final List<String> markers;
+        private final List<String> suffixes;
 
-        Kind(String... markers) {
-            this.markers = List.of(markers);
+        Kind(String... suffixes) {
+            this.suffixes = List.of(suffixes);
         }
 
-        /** The suffixes that mark a file as this kind: {@code .ectask}, {@code .ectask.yaml}, {@code .ectask.yml}… */
+        /** The suffixes that mark a file as this kind: {@code .task.yaml}, {@code .task.yml}, {@code .ectask}… */
         public List<String> suffixes() {
-            var all = new java.util.ArrayList<String>();
-            for (var marker : markers) {
-                all.add(marker + ".yaml");
-                all.add(marker + ".yml");
-                // A bare ".workflow" was never an extension: only ".workflow.yaml" / ".workflow.yml".
-                if (!marker.equals(".workflow")) all.add(marker);
-            }
-            return List.copyOf(all);
+            return suffixes;
         }
 
-        /** The suffix new files of this kind are written with: {@code .ectask.yaml}, {@code .ec.yaml}… */
+        /** The suffix new files of this kind are written with: {@code .task.yaml}, {@code .ec.yaml}… */
         public String preferredSuffix() {
-            return markers.get(0) + ".yaml";
+            return suffixes.get(0);
         }
     }
 
@@ -83,7 +76,7 @@ public final class EcFileKinds {
     }
 
     /**
-     * The name without its kind suffix ({@code charge.ectask.yaml} → {@code charge}); a plain file
+     * The name without its kind suffix ({@code charge.task.yaml} → {@code charge}); a plain file
      * loses its {@code .yaml}/{@code .yml}/{@code .json}. Anything else is returned as it is.
      */
     public static String baseName(String fileName) {

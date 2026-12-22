@@ -85,10 +85,10 @@ class ImportTasksFromDirectoryUseCaseTest {
 
     @Test
     void the_yaml_suffix_is_a_contract_and_other_kinds_are_not() {
-        assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/charge.ectask.yaml"))).isTrue();
+        assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/charge.task.yaml"))).isTrue();
         assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/charge.ectask"))).isTrue();
         assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/charge.yaml"))).isTrue();
         assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/order.ec.yaml"))).isFalse();
-        assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/checkout.ecform.yaml"))).isFalse();
+        assertThat(ImportTasksFromDirectoryUseCase.isDefinitionFile(Path.of("tasks/checkout.form.yaml"))).isFalse();
     }
 }

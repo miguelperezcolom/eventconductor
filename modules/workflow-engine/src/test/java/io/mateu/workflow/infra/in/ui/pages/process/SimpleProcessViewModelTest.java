@@ -272,11 +272,10 @@ class SimpleProcessViewModelTest {
     @Test
     void retryPublishesARetryRequestForThisProcessOnTheOwningPod() {
         var publisher = mock(CommandDispatcher.class);
-        var view = new SimpleProcessViewModel(
-                publisher, null, null, null, null, null, null, null, null, null);
+        var view = requesting(publisher);
         view.id = "p-1";
 
-        view.retryProcess();
+        view.retryProcess(null);
 
         verify(publisher).dispatch(new RetryProcessRequested("p-1"));
     }
@@ -284,13 +283,43 @@ class SimpleProcessViewModelTest {
     @Test
     void restartPublishesARestartRequestForThisProcessOnTheOwningPod() {
         var publisher = mock(CommandDispatcher.class);
-        var view = new SimpleProcessViewModel(
-                publisher, null, null, null, null, null, null, null, null, null);
+        var view = requesting(publisher);
         view.id = "p-1";
 
-        view.restartProcess();
+        view.restartProcess(null);
 
         verify(publisher).dispatch(new RestartProcessRequested("p-1"));
+    }
+
+    /** A view whose toolbar requests go to {@code publisher}; reloading it answers itself (no repositories here). */
+    private static SimpleProcessViewModel requesting(CommandDispatcher publisher) {
+        return new SimpleProcessViewModel(publisher, null, null, null, null, null, null, null, null, null) {
+            @Override
+            public Object load(String id, io.mateu.uidl.interfaces.HttpRequest httpRequest) {
+                return this;
+            }
+        };
+    }
+
+    @Test
+    void aToolbarRequestAnswersTheProcessLoadedAgainSoTheDiagramIsDrawn() {
+        var publisher = mock(CommandDispatcher.class);
+        var reloaded = new Object();
+        var view = new SimpleProcessViewModel(
+                publisher, null, null, null, null, null, null, null, null, null) {
+            @Override
+            public Object load(String id, io.mateu.uidl.interfaces.HttpRequest httpRequest) {
+                return "p-1".equals(id) ? reloaded : null;
+            }
+        };
+        view.id = "p-1";
+
+        assertThat(view.cancelProcess(null)).isSameAs(reloaded);
+        assertThat(view.pauseProcess(null)).isSameAs(reloaded);
+        assertThat(view.resumeProcess(null)).isSameAs(reloaded);
+        assertThat(view.retryProcess(null)).isSameAs(reloaded);
+        assertThat(view.restartProcess(null)).isSameAs(reloaded);
+        verify(publisher).dispatch(new io.mateu.workflow.dtos.events.domain.ProcessCancellationRequested(null, "p-1"));
     }
 
     // --- runtime-injected steps in the diagram --------------------------------------------------
@@ -672,11 +701,25 @@ class SimpleProcessViewModelTest {
         var before = view.toolbarSignature();
         assertThat(before).doesNotContain("operations");
 
-        view.operations = List.of(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.Message(
+        view.operations = List.of(io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine.of(
                 "p-1", "l-1", java.time.LocalDateTime.now(), "Step approve completed by hand by ops: ok"));
         view.toolbar = view.toolbarSignature();
 
         assertThat(view.toolbar).endsWith("|operations");
         assertThat(SimpleProcessViewModel.toolbarChanged(before, view)).isTrue();
+    }
+
+    /**
+     * Reflection keeps no declaration order, so without one the buttons came in a different order from one start
+     * of the app to the next.
+     */
+    @org.junit.jupiter.api.Test
+    void theToolbarHasAFixedOrderTheOneTheActionsAreListedIn() {
+        var names = new java.util.ArrayList<>(SimpleProcessViewModel.TOOLBAR_ACTIONS);
+        names.add("copyState");
+        var orders = names.stream().map(name -> java.util.Arrays.stream(SimpleProcessViewModel.class.getDeclaredMethods())
+                .filter(method -> method.getName().equals(name)).findFirst().orElseThrow()
+                .getAnnotation(io.mateu.uidl.annotations.Toolbar.class).order()).toList();
+        org.assertj.core.api.Assertions.assertThat(orders).isSorted().doesNotHaveDuplicates().doesNotContain(0);
     }
 }

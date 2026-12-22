@@ -94,6 +94,17 @@ public class FlowControlService {
     @Value("${workflow.flow-control.creation-grace:PT5M}")
     Duration creationGrace = Duration.ofMinutes(5);
 
+    /**
+     * Optional, so the narrower wirings need not have it: with it, a singleton's last process that failed
+     * and is still rolling back counts as running (see {@link #runningOf}).
+     */
+    private io.mateu.workflow.application.out.StepExecutionRepository stepExecutions;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStepExecutions(io.mateu.workflow.application.out.StepExecutionRepository stepExecutions) {
+        this.stepExecutions = stepExecutions;
+    }
+
     public FlowControlService(FlowControlStore store, ProcessRepository processes,
                               ObjectProvider<CancelProcessUseCase> cancelProcessUseCase,
                               ObjectProvider<IngressRouter> ingressRouter, WorkflowMetrics metrics) {
@@ -140,6 +151,9 @@ public class FlowControlService {
             dueAt = firstAt.plus(maxWait);
         }
         var id = tx.state().keyId();
+        // Named now, not when it is released: the singleton knows the last start by this name, and a release
+        // repeated after a crash is recognised by it.
+        start = named(start);
         var pending = new FlowControlStore.Pending(id, id, FlowControlStore.Kind.DEBOUNCE, start.workflowId(),
                 write(start), dueAt, firstAt, existing.map(p -> p.absorbed() + 1).orElse(1));
         tx.savePending(pending);
@@ -168,7 +182,9 @@ public class FlowControlService {
                             "skipped: a start of this key is still running ("
                                     + (p.processId() == null ? "business key " + p.businessKey() : "process " + p.processId()) + ")");
                 }
-                running = holder.get().process();
+                // Replaced, unless it is already ending: a failed run that is rolling back is not cancelled
+                // — the cancel would stop its rollback half way — and the new one starts beside it.
+                running = holder.get().rollingBack() ? null : holder.get().process();
             }
         }
         var throttle = policy.throttle();
@@ -186,8 +202,7 @@ public class FlowControlService {
                     return new Decision(Outcome.DROPPED, null, start.businessKey(), windowEnd,
                             "dropped: " + throttle.limit() + " start(s) per " + throttle.period() + " already admitted");
                 }
-                var queued = start.businessKey() == null
-                        ? start.withBusinessKey(start.workflowId() + "-flow-" + UUID.randomUUID()) : start;
+                var queued = named(start);
                 tx.savePending(new FlowControlStore.Pending(nextQueueId(tx), state.keyId(),
                         FlowControlStore.Kind.THROTTLE, start.workflowId(), write(queued), windowEnd, now, 1));
                 return new Decision(Outcome.THROTTLED, null, queued.businessKey(), windowEnd,
@@ -204,6 +219,12 @@ public class FlowControlService {
         tx.saveState(state.withLastStart(started.processId(), started.businessKey(), now));
         return new Decision(running != null ? Outcome.REPLACED : Outcome.STARTED, started.processId(),
                 started.businessKey(), null, running != null ? "started; replaced process " + running.getId() : "started");
+    }
+
+    /** The start with a business key: its own, or one made for it. */
+    private static FlowStart named(FlowStart start) {
+        return start.businessKey() == null
+                ? start.withBusinessKey(start.workflowId() + "-flow-" + UUID.randomUUID()) : start;
     }
 
     /**
@@ -238,17 +259,27 @@ public class FlowControlService {
         if (process == null && state.lastBusinessKey() != null) {
             process = processes.findByBusinessKey(state.lastBusinessKey()).orElse(null);
         }
+        // A run that continued as new goes on in the next one: that is the one still running.
+        for (var hops = 0; process != null && process.getContinuedAsProcessId() != null && hops < 10_000; hops++) {
+            var next = processes.findById(process.getContinuedAsProcessId()).orElse(null);
+            if (next == null) break;
+            process = next;
+        }
         if (process != null) {
-            return BusinessKeyPolicy.ended(process.getStatus()) ? Optional.empty()
-                    : Optional.of(new Holder(process.getId(), process.getBusinessKey(), process));
+            // Failed and still undoing its work: not ended yet, so a `skip` singleton does not start the
+            // next run beside the compensations of this one.
+            boolean rollingBack = stepExecutions != null && io.mateu.workflow.application.usecases.process.operate
+                    .ProcessOperationRules.rollingBack(process, stepExecutions.findByProcess(process));
+            return BusinessKeyPolicy.ended(process.getStatus(), rollingBack) ? Optional.empty()
+                    : Optional.of(new Holder(process.getId(), process.getBusinessKey(), process, rollingBack));
         }
         // Not visible yet: routed for creation and not created (or refused). Running, for a while.
         var startedAt = state.lastStartedAt();
         return startedAt != null && now.isBefore(startedAt.plus(creationGrace))
-                ? Optional.of(new Holder(state.lastProcessId(), state.lastBusinessKey(), null)) : Optional.empty();
+                ? Optional.of(new Holder(state.lastProcessId(), state.lastBusinessKey(), null, false)) : Optional.empty();
     }
 
-    private record Holder(String processId, String businessKey, Process process) {
+    private record Holder(String processId, String businessKey, Process process, boolean rollingBack) {
     }
 
     // ── releasing ────────────────────────────────────────────────────────────────────────────────
@@ -289,10 +320,10 @@ public class FlowControlService {
         int released = 0;
         var debounce = tx.debounce();
         if (debounce.isPresent() && !debounce.get().dueAt().isAfter(now)) {
-            tx.deletePending(debounce.get().id());
             var start = read(debounce.get().requestJson()).asDebounced()
                     .withFoldedStarts(debounce.get().absorbed(), debounce.get().enqueuedAt());
-            var decision = admitNow(tx, start, this::route, now, false, true);
+            var decision = admitNow(tx, start, routeThenForget(tx, debounce.get().id()), now, false, true);
+            tx.deletePending(debounce.get().id());
             record(start, decision, debounce.get().absorbed());
             released++;
         }
@@ -308,8 +339,8 @@ public class FlowControlService {
                 tx.queued().forEach(waiting -> tx.savePending(waiting.withDueAt(windowEnd)));
                 break;
             }
+            var decision = admitNow(tx, start, routeThenForget(tx, queued.id()), now, true, true);
             tx.deletePending(queued.id());
-            var decision = admitNow(tx, start, this::route, now, true, true);
             record(start, decision, 1);
             released++;
         }
@@ -321,6 +352,20 @@ public class FlowControlService {
         metrics.flowControlDecision(start.workflowId(), start.scope(), decision.outcome().text());
         log.info("startPolicy of '{}' (key '{}'): a waiting start ({} folded) was released — {}", start.scope(),
                 start.flowKey(), absorbed, decision.detail());
+    }
+
+    /**
+     * Routes a waiting start and only then stops it waiting. A store with no transaction over the key (MongoDB)
+     * loses nothing to a crash in between: the start is still waiting, and is released again under the same
+     * business key, which creates its process once. It is forgotten before the key's state says it started, so
+     * that the repeated release does not take itself for the run that is still going on.
+     */
+    private Starter routeThenForget(FlowControlStore.KeyTx tx, String pendingId) {
+        return start -> {
+            var started = route(start);
+            tx.deletePending(pendingId);
+            return started;
+        };
     }
 
     /** A released start goes through the ingress, as cron and the triggers start processes. */

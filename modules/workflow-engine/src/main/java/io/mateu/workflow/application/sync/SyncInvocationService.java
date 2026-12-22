@@ -112,6 +112,18 @@ public class SyncInvocationService {
     public Started start(StartRequest request) {
         var definition = workflowDefinitionRepository.findById(request.workflowDefinitionId())
                 .orElseThrow(() -> new UnknownWorkflowDefinitionException(request.workflowDefinitionId()));
+        // Before anything is looked up or created: a retry with a known key answers with the first call's reply,
+        // so it is a read of that process as much as a start.
+        access().authorizeStart(definition, request.caller(), "invoke workflow '" + definition.id() + "'");
+        var wait = waitFor(definition, request.requestedWait());
+        var hash = encryption.fingerprint(canonicalOf(request));
+
+        // Before asking whether the definition takes new instances: a retry starts none, and its reply is there
+        // whatever became of the definition since.
+        var existing = invocationRepository.findByKey(definition.id(), request.idempotencyKey());
+        if (existing.isPresent()) {
+            return retried(existing.get(), request, wait);
+        }
         if (!definition.isSyncInvocable()) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.NOT_SYNC_INVOCABLE,
                     "Workflow '" + definition.id() + "' cannot be invoked synchronously"
@@ -120,13 +132,6 @@ public class SyncInvocationService {
         if (!definition.status().accceptsNewInstances()) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.NOT_ACCEPTING,
                     "Workflow '" + definition.id() + "' is " + definition.status() + " and accepts no new instances.");
-        }
-        var wait = waitFor(definition, request.requestedWait());
-        var hash = encryption.fingerprint(canonicalOf(request));
-
-        var existing = invocationRepository.findByKey(definition.id(), request.idempotencyKey());
-        if (existing.isPresent()) {
-            return retried(existing.get(), request, wait);
         }
 
         placeOnThisShardOrRefuse(definition.id(), request);
@@ -183,12 +188,36 @@ public class SyncInvocationService {
                         .orElseGet(() -> view(invocation)));
     }
 
-    public Optional<Invocation> find(String invocationId) {
-        return invocationRepository.findById(invocationId);
+    /**
+     * The invocation with this id, for a caller who may read its process (the reply is the process's): the
+     * definition's namespace and flow authorization, as for the process itself.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not read it
+     */
+    public Optional<Invocation> find(String invocationId, AuthorizationContext caller) {
+        var invocation = invocationRepository.findById(invocationId);
+        invocation.ifPresent(found -> access().authorize(found.workflowDefinitionId(), caller,
+                "read invocation '" + invocationId + "'"));
+        return invocation;
     }
 
-    public Optional<Invocation> findByKey(String workflowDefinitionId, String idempotencyKey) {
+    /**
+     * The invocation a definition's idempotency key names, for a caller who may read the definition's processes.
+     * Judged before the look-up, so a key that exists and one that does not are refused alike.
+     *
+     * @throws io.mateu.workflow.security.FlowAuthorizationDeniedException the caller may not read it
+     */
+    public Optional<Invocation> findByKey(String workflowDefinitionId, String idempotencyKey, AuthorizationContext caller) {
+        access().authorize(workflowDefinitionId, caller, "read the invocations of workflow '" + workflowDefinitionId + "'");
         return invocationRepository.findByKey(workflowDefinitionId, idempotencyKey);
+    }
+
+    /** Who may invoke and read what ({@link io.mateu.workflow.application.services.ProcessAccess}); absent in hand-built instances (tests): everyone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.ProcessAccess access;
+
+    private io.mateu.workflow.application.services.ProcessAccess access() {
+        return access != null ? access : io.mateu.workflow.application.services.ProcessAccess.open();
     }
 
     /** One look at a streamed invocation: what happened since the last look, and where it stands. */
@@ -262,7 +291,8 @@ public class SyncInvocationService {
             var holder = processRepository.findByBusinessKey(businessKey);
             // Taken, unless the definition's businessKeyPolicy lets a new run take the key over from it.
             if (holder.isPresent() && (!definition.id().equals(holder.get().getWorkflowDefinitionId())
-                    || definition.keyPolicy().decide(holder.get().getStatus())
+                    || definition.keyPolicy().decide(holder.get().getStatus(),
+                            io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules.rollingBack(holder.get(), stepExecutionRepository.findByProcess(holder.get())))
                     == io.mateu.workflow.domain.aggregates.BusinessKeyPolicy.Decision.KEEP)) {
                 throw reject(definition.id(), SyncInvocationRejectedException.Reason.BUSINESS_KEY_TAKEN,
                         "A process with business key '" + businessKey + "' already exists.");
@@ -420,9 +450,15 @@ public class SyncInvocationService {
     /** The request in the canonical form its fingerprint is computed over. */
     static String canonicalOf(StartRequest request) {
         var canonical = new StringBuilder();
-        canonical.append("bk=").append(request.businessKey() == null ? "" : request.businessKey()).append('\n');
+        canonical.append("bk=").append(request.businessKey() == null ? "" : escaped(request.businessKey())).append('\n');
         new TreeMap<>(request.variables() == null ? Map.<String, String>of() : request.variables())
-                .forEach((name, value) -> canonical.append(name).append('=').append(value).append('\n'));
+                .forEach((name, value) -> canonical.append(escaped(name).replace("=", "\\e")).append('=')
+                        .append(escaped(value)).append('\n'));
         return canonical.toString();
+    }
+
+    /** With no line end in it, so a value cannot read as another variable. A plain one is written as it is. */
+    private static String escaped(String text) {
+        return text == null ? null : text.replace("\\", "\\\\").replace("\n", "\\n");
     }
 }

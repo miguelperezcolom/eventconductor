@@ -3,6 +3,8 @@ package io.mateu.workflow.application.services;
 import io.mateu.uidl.data.FieldDataType;
 import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException;
+import io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException;
+import io.mateu.workflow.domain.FieldOption;
 import io.mateu.workflow.application.services.FormSubmission.OversizedValueException;
 import io.mateu.workflow.domain.Field;
 import io.mateu.workflow.domain.Form;
@@ -169,5 +171,110 @@ class HostileSubmissionTest {
     void aFormWithoutFieldsAcceptsNothing() {
         var bare = new Form("f-1", "Ack", "", null);
         assertThat(FormSubmission.accepted(bare, List.of(new Value("anything", "x")), "task-1")).isEmpty();
+    }
+
+    private Field output(String id) {
+        return new Field(id, "Label " + id, FieldDataType.string, FieldStereotype.regular, false, "",
+                List.of(), null, true);
+    }
+
+    /**
+     * An output field shows a process variable; a value posted under its id is dropped like an
+     * undeclared name, so completing the task can never overwrite the variable it displays.
+     */
+    @Test
+    void aValueForAnOutputFieldIsDropped() {
+        var result = accepted(form(output("amount"), field("approved", true)),
+                new Value("amount", "1"), new Value("approved", "true"));
+
+        assertThat(result).containsExactly(new Value("approved", "true"));
+    }
+
+    /** A display element is shown, never asked: a value posted under its id is dropped too. */
+    @Test
+    void aValueUnderADisplayElementsIdIsDropped() {
+        var header = new Field("intro", null, null, null, false, null, List.of(), null, false,
+                "header", "Refund", null, null, null, null, null);
+        var result = accepted(form(header, field("amount", false)),
+                new Value("intro", "overwritten"), new Value("amount", "100"));
+
+        assertThat(result).containsExactly(new Value("amount", "100"));
+    }
+
+    private static Field component(String id, boolean answers, FieldDataType type, boolean required, List<FieldOption> options) {
+        return new Field(id, "Rating", type, null, required, null, options, null, false,
+                "component", null, null, null, "star-rating", null, null, null, answers);
+    }
+
+    /** A web component that answers is submitted like an input field: accepted, and required when it says so. */
+    @Test
+    void anAnsweringComponentsValueIsAcceptedAndCanBeRequired() {
+        var form = form(component("rating", true, FieldDataType.integer, true, List.of()));
+        assertThat(accepted(form, new Value("rating", "4"))).containsExactly(new Value("rating", "4"));
+        assertThatThrownBy(() -> accepted(form)).isInstanceOf(IncompleteSubmissionException.class);
+    }
+
+    /** One that does not answer is shown, never asked: its value is dropped like any display element's. */
+    @Test
+    void aComponentThatDoesNotAnswerHasItsValueDropped() {
+        var form = form(component("rating", false, null, false, List.of()), field("comment", false));
+        assertThat(accepted(form, new Value("rating", "4"), new Value("comment", "ok")))
+                .containsExactly(new Value("comment", "ok"));
+    }
+
+    /** What a component reports is held to its declaration: its data type, and one of its options. */
+    @Test
+    void anAnsweringComponentsValueMustMatchItsTypeAndOptions() {
+        assertThatThrownBy(() -> accepted(form(component("rating", true, FieldDataType.integer, false, List.of())),
+                new Value("rating", "five"))).isInstanceOf(InvalidSubmissionException.class);
+        assertThatThrownBy(() -> accepted(form(component("ok", true, FieldDataType.bool, false, List.of())),
+                new Value("ok", "maybe"))).isInstanceOf(InvalidSubmissionException.class);
+        var options = List.of(new FieldOption("low", "Low"), new FieldOption("high", "High"));
+        assertThat(accepted(form(component("level", true, FieldDataType.string, false, options)), new Value("level", "high")))
+                .containsExactly(new Value("level", "high"));
+        assertThatThrownBy(() -> accepted(form(component("level", true, FieldDataType.string, false, options)),
+                new Value("level", "root"))).isInstanceOf(InvalidSubmissionException.class);
+    }
+
+    /**
+     * And so is every other answer: an input field's value is posted like a component's, by whoever
+     * holds the task, and becomes a process variable. A select offering APPROVE and REJECT accepts
+     * those two; an integer is a whole number; a date is a date.
+     */
+    @Test
+    void anInputFieldsValueMustMatchItsTypeAndOptionsToo() {
+        var decision = new Field("decision", "Decision", FieldDataType.string, FieldStereotype.select, true, null,
+                List.of(new FieldOption("APPROVE", "Approve"), new FieldOption("REJECT", "Reject")));
+        var amount = new Field("amount", "Amount", FieldDataType.integer, FieldStereotype.regular, false, null);
+        var when = new Field("when", "When", FieldDataType.date, FieldStereotype.regular, false, null);
+        var at = new Field("at", "At", FieldDataType.dateTime, FieldStereotype.regular, false, null);
+        var sure = new Field("sure", "Sure", FieldDataType.bool, FieldStereotype.regular, false, null);
+        var form = form(decision, amount, when, at, sure);
+
+        assertThat(accepted(form, new Value("decision", "REJECT"), new Value("amount", "5"),
+                new Value("when", "2026-10-19"), new Value("at", "2026-10-19T10:00"), new Value("sure", "true")))
+                .hasSize(5);
+        assertThat(accepted(form, new Value("decision", "APPROVE"), new Value("amount", ""), new Value("when", " ")))
+                .as("an optional field left empty is not a wrong value").hasSize(3);
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "SUPER_APPROVE")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'decision'")
+                .hasMessageContaining("does not offer");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("amount", "five")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'amount'");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("when", "not-a-date")))
+                .isInstanceOf(InvalidSubmissionException.class).hasMessageContaining("'when'");
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("at", "tomorrow")))
+                .isInstanceOf(InvalidSubmissionException.class);
+        assertThatThrownBy(() -> accepted(form, new Value("decision", "APPROVE"), new Value("sure", "maybe")))
+                .isInstanceOf(InvalidSubmissionException.class);
+    }
+
+    /** Not checked against the options: a field that takes several of them, and an output (dropped anyway). */
+    @Test
+    void aFieldThatTakesSeveralChoicesIsNotHeldToOneOfThem() {
+        var options = List.of(new FieldOption("a", "A"), new FieldOption("b", "B"));
+        var several = new Field("tags", "Tags", FieldDataType.array, FieldStereotype.multiSelect, false, null, options);
+
+        assertThat(accepted(form(several), new Value("tags", "[a, b]"))).containsExactly(new Value("tags", "[a, b]"));
     }
 }

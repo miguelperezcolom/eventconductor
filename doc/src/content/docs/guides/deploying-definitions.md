@@ -22,20 +22,20 @@ the schema, connector expansion, task-contract pinning and versioning. A new ver
 the content changed, so deploying the same text twice is a no-op (`"changed": false`).
 
 ```bash
-curl -X PUT https://engine.example.com/workflow/api/definitions/riu-reserva \
+curl -X PUT https://engine.example.com/workflow/api/definitions/hotel-booking \
   -H 'X-Api-Key: '"$EC_DEPLOY_KEY" -H 'Content-Type: application/yaml' \
-  --data-binary @workflows/riu-reserva.ec.yaml
+  --data-binary @workflows/hotel-booking.ec.yaml
 ```
 
 ```json
-{"id":"riu-reserva","name":"Reserva","version":4,"previousVersion":3,"created":false,"changed":true,"status":"ACTIVE"}
+{"id":"hotel-booking","name":"Reserva","version":4,"previousVersion":3,"created":false,"changed":true,"status":"ACTIVE"}
 ```
 
 A definition that does not validate is a `400` whose `problems` list each problem on its own, which is what
 the IDE shows:
 
 ```json
-{"status":400,"detail":"Workflow definition file 'deployment of riu-reserva' is invalid:\n/steps/2/type: …","problems":["/steps/2/type: …"]}
+{"status":400,"detail":"Workflow definition file 'deployment of hotel-booking' is invalid:\n/steps/2/type: …","problems":["/steps/2/type: …"]}
 ```
 
 The `{id}` in the path is the definition id. A document that declares another `id:` is refused (`400`); one

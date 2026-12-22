@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Deep dive 9 (Workers II): the series app's door-card handler, hosted in a process of its own.
+  It compiles the same source folder the series app compiles (../door-tasks/src/main/java) and adds worker-remote:
+  it long-polls the engine over HTTP for the tasks of topic "doors". Run the engine with the remote-doors profile
+  (it serves that topic over HTTP), then:
+    mvn package && ENGINE_URL=http://localhost:8096 java -jar target/door-worker.jar
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.0</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.example</groupId>
+    <artifactId>door-worker</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <name>door-worker</name>
+
+    <properties>
+        <java.version>21</java.version>
+        <eventconductor.version>1.0-SNAPSHOT</eventconductor.version>
+    </properties>
+
+    <dependencies>
+        <!-- The transport, remote: the handler, served to an engine elsewhere over HTTP. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-remote</artifactId>
+            <version>${eventconductor.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>door-worker</finalName>
+        <plugins>
+            <!-- The handler: the same source folder the series app compiles. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <compileSourceRoots>
+                                <source>${project.basedir}/src/main/java</source>
+                                <source>${project.basedir}/../door-tasks/src/main/java</source>
+                            </compileSourceRoots>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

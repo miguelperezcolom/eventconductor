@@ -110,6 +110,9 @@ class HumanTaskAssignmentsTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("candidateUsers");
         assertThatThrownBy(() -> HumanTaskAssignments.names("[oops", "candidateGroups"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("candidateGroups");
+        // not a list followed by something the parser never looked at: bob would silently not be a candidate
+        assertThatThrownBy(() -> HumanTaskAssignments.names("[\"alice\"] and bob", "candidateUsers"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("candidateUsers");
     }
 
     @Test

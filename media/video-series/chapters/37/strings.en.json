@@ -1,0 +1,44 @@
+{
+  "eyebrow": "EventConductor deep dive · 20",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "LOCK and UNLOCK: **one at a time**",
+  "sub": "palette · lockName · lockKey · WAITING_ON_LOCK · UNLOCK",
+  "lock.n1": "`lockKey`: **who waits for whom** · an expression",
+  "lock.n2": "`lockName`: the domain · **shared** across workflows",
+  "lock.n3": "read **after** the lock, never before",
+  "unlock.n1": "the **same pair** · as early as you can",
+  "unlock.n2": "the process **ends**, and releases what it holds",
+  "free.head": "What releases a lock",
+  "free.items": [
+    [
+      "UNLOCK",
+      "",
+      "the next in line goes in, **in order of arrival**",
+      "c0"
+    ],
+    [
+      "The end",
+      "of the process",
+      "completed, failed or cancelled · **after** compensating",
+      "c1"
+    ],
+    [
+      "The lease",
+      "lease-ms",
+      "a pod **died** while it held one",
+      "c2"
+    ],
+    [
+      "processLock",
+      "on the definition",
+      "the **whole process** runs alone: no steps needed",
+      "c3"
+    ]
+  ],
+  "close.line": "One at a time, **only where it matters.**",
+  "close.next": "Next deep dives · CONTINUE_AS_NEW, Relations",
+  "close.guide": "Reference · Step types · LOCK",
+  "thumb.title": "**LOCK · UNLOCK**",
+  "thumb.sub": "One at a time"
+}

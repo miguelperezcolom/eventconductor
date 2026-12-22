@@ -32,7 +32,8 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  *       process had already finished — reports COMPLETED after the process ended, and that work must
  *       be undone: it is compensated, always. With {@code compensateAbandoned: true} on the END, the
  *       compensable steps that completed <em>in time</em> on the branches it cut short are compensated
- *       too.</li>
+ *       too. A CONTINUE_AS_NEW, which ends its run, is an END in this; and a step group that had failed
+ *       and was still undoing its work when the END came has the rest of it undone here.</li>
  *   <li><b>An XOR join went on with another branch</b> — only with {@code compensateLosers: true} on
  *       the join (without it the other branches run on, as they always have). The losing branches are
  *       cancelled where they stand, and every compensable step of theirs that completed, in time or
@@ -89,6 +90,8 @@ public class AbandonedBranchService {
         }
         var graph = new Graph(steps);
 
+        var failedGroups = StepGroups.failures(current).keySet();
+
         // Units to undo, by compensable step, with what abandoned them.
         Map<String, String> reasonByStep = new HashMap<>();
         Map<String, List<StepExecution>> unitsByStep = new HashMap<>();
@@ -107,15 +110,23 @@ public class AbandonedBranchService {
                     if (loser != null && LIVE.contains(loser.getStatus())) {
                         toCancel.add(loser);
                     }
-                    collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, u -> true);
                 }
+                // Inside a loop the join fires once per pass, and a branch that loses this pass may have
+                // won an earlier one: what it completed then is work the flow went on with, not a loser's.
+                // Each pass's losers are that pass's own.
+                lostPerPass(execution, step, losing, executions, graph).forEach((stepId, lost) ->
+                        collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, lost));
             }
-            if (step.type() == StepType.END) {
+            // A CONTINUE_AS_NEW ends its run as an END does.
+            if (step.type() == StepType.END || step.type() == StepType.CONTINUE_AS_NEW) {
                 var kept = graph.ancestorsInclusive(Set.of(step.id()));
                 var endedAt = execution.getFinishedAt();
                 var reason = "end:" + step.id();
                 for (var stepId : steps.keySet()) {
-                    if (step.compensatesAbandoned() && !kept.contains(stepId) && graph.descendants(stepId).stream()
+                    if (failedGroups.contains(steps.get(stepId).group())) {
+                        // A group that failed undoes its work, and the END came before it was done with it.
+                        collect(stepId, steps, executions, reason, unitsByStep, reasonByStep, u -> true);
+                    } else if (step.compensatesAbandoned() && !kept.contains(stepId) && graph.descendants(stepId).stream()
                             .map(byStepId::get)
                             .anyMatch(d -> d != null && d.getStatus() == StepExecutionStatus.CANCELLED)) {
                         // Opted in: what a branch the END cut short completed in time.
@@ -140,6 +151,9 @@ public class AbandonedBranchService {
         boolean anyCompensationInFlight = steps.values().stream()
                 .map(Step::compensationStepId)
                 .filter(id -> id != null && !id.isBlank())
+                // A compensation's fallback is one of them.
+                .flatMap(id -> steps.get(id) == null || steps.get(id).onErrorStepId() == null ? java.util.stream.Stream.of(id)
+                        : java.util.stream.Stream.of(id, steps.get(id).onErrorStepId()))
                 .map(byStepId::get)
                 .anyMatch(c -> c != null && c.getStatus().keepsTheProcessInFlight());
         if (anyCompensationInFlight) {
@@ -170,6 +184,70 @@ public class AbandonedBranchService {
             return new Plan(List.of(), new Cleanup(compensation, notUndone, reasonByStep.get(entry.getKey())));
         }
         return Plan.NOTHING;
+    }
+
+    /**
+     * For each step on a branch that lost a pass of this XOR join, which of its units that pass lost.
+     *
+     * <p>A join outside any loop fired once: every unit of the steps that lost it. Inside a loop it fires
+     * once per pass and its branches run once per pass with it, so each pass is judged with its own
+     * executions — the pass's winner keeps its work, whatever a later pass decides, and a loser a looping
+     * flow left behind before it was cleaned up is still undone. A step that does not run in step with
+     * the join (it repeats on its own) cannot be paired with the join's passes: of that one, only what
+     * it completed since the join last fired is undone.
+     */
+    private static Map<String, java.util.function.Predicate<StepExecution>> lostPerPass(
+            StepExecution join, Step joinStep, Set<String> losingNow, List<StepExecution> executions, Graph graph) {
+        Map<String, java.util.function.Predicate<StepExecution>> lost = new HashMap<>();
+        var joinPasses = passesOf(join.getStepId(), executions);
+        if (joinPasses.size() <= 1) {
+            losingNow.forEach(stepId -> lost.put(stepId, unit -> true));
+            return lost;
+        }
+        var firedBefore = joinPasses.stream()
+                .filter(pass -> pass != join && pass.getStatus() == StepExecutionStatus.COMPLETED && pass.getFinishedAt() != null)
+                .map(StepExecution::getFinishedAt).max(Comparator.naturalOrder()).orElse(null);
+        java.util.function.Predicate<StepExecution> sinceItLastFired = unit -> !unit.isSuperseded() || firedBefore == null
+                || (unit.getFinishedAt() != null && unit.getFinishedAt().isAfter(firedBefore));
+        Map<String, Set<String>> lostRuns = new HashMap<>();
+        Set<String> unpaired = new HashSet<>();
+        for (int pass = 0; pass < joinPasses.size(); pass++) {
+            var fired = joinPasses.get(pass);
+            if (fired.getStatus() != StepExecutionStatus.COMPLETED) {
+                continue;
+            }
+            Map<String, StepExecution> inThatPass = new HashMap<>();
+            for (Precondition link : joinStep.resolvedPreconditions()) {
+                var linkPasses = passesOf(link.stepId(), executions);
+                if (linkPasses.size() == joinPasses.size()) {
+                    inThatPass.put(link.stepId(), linkPasses.get(pass));
+                }
+            }
+            var winner = fired == join ? null : winningLink(joinStep, inThatPass,
+                    fired.getFinishedAt() != null ? fired.getFinishedAt() : fired.getStartedAt());
+            var losing = fired == join ? losingNow : winner == null ? Set.<String>of() : branchesLosingTo(winner, joinStep, graph);
+            for (var stepId : losing) {
+                var passes = passesOf(stepId, executions);
+                if (passes.size() == joinPasses.size()) {
+                    lostRuns.computeIfAbsent(stepId, id -> new HashSet<>()).add(passes.get(pass).getId());
+                } else if (fired == join) {
+                    unpaired.add(stepId);
+                }
+            }
+        }
+        lostRuns.forEach((stepId, runs) -> lost.put(stepId,
+                unit -> runs.contains(unit.isIteration() ? unit.getParentExecutionId() : unit.getId())));
+        unpaired.forEach(stepId -> lost.put(stepId, sinceItLastFired));
+        return lost;
+    }
+
+    /** A step's runs, one per loop pass, oldest first: no forEach iteration, nothing a restart discarded. */
+    private static List<StepExecution> passesOf(String stepId, List<StepExecution> executions) {
+        return executions.stream()
+                .filter(e -> stepId.equals(e.getStepId()) && !e.isIteration()
+                        && !StepExecution.LOOP_DISCARDED.equals(e.getLoopDecision()))
+                .sorted(Comparator.comparing(StepExecution::getIteration))
+                .toList();
     }
 
     private static void collect(String stepId, Map<String, Step> steps, List<StepExecution> executions, String reason,

@@ -1,0 +1,367 @@
+{
+ "chapter": 16,
+ "slug": "form-output-fields",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/form-definitions/",
+ "code": "examples/video-series",
+ "codeRef": "main",
+ "recordedOn": "2.52.0",
+ "title": {
+  "en": "Forms that show the process: output fields and prefilled answers",
+  "es": "Formularios que muestran el proceso: campos de salida y respuestas precargadas"
+ },
+ "hook": {
+  "en": "A manager approving a refund needs to see who it is for and why — and those are already process variables. New in EventConductor 2.52: forms that show them, and answers that start from them.",
+  "es": "Un responsable que aprueba un reembolso necesita ver para quién es y por qué, y eso ya son variables del proceso. Novedad de EventConductor 2.52: formularios que las muestran y respuestas que parten de ellas."
+ },
+ "about": {
+  "en": "What's new in EventConductor 2.52 for human tasks: a form field with output: true shows the process variable of the same id, read-only, and is never submitted — a value posted under its id is dropped, so the form cannot overwrite the variable it shows; an input field whose id matches a process variable starts from that value. Shown on a refund approval (refund-approval.ec.yaml + refund-approval.ecform), decided in the forms console's task inbox and over the task API. Recorded on the series app (examples/video-series); the manager signs in with a test token, a laptop-only switch.",
+  "es": "Novedades de EventConductor 2.52 para tareas humanas: un campo de formulario con output: true muestra la variable del proceso con el mismo id, de solo lectura, y nunca se envía —un valor enviado con su id se descarta, así que el formulario no puede sobrescribir la variable que muestra—; un campo de entrada cuyo id coincide con una variable del proceso parte de ese valor. Se ve en la aprobación de un reembolso (refund-approval.ec.yaml + refund-approval.ecform), decidida en la bandeja de tareas de la consola de formularios y por la API de tareas. Grabado sobre la app de la serie (examples/video-series); el responsable entra con un token de prueba, un interruptor solo para el portátil."
+ },
+ "standIns": {
+  "en": "the manager signs in with a test token (a laptop-only switch)",
+  "es": "el responsable entra con un token de prueba (un interruptor solo para el portátil)"
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "form",
+   "en": "The form",
+   "es": "El formulario"
+  },
+  {
+   "at": "inbox",
+   "en": "In the task inbox",
+   "es": "En la bandeja de tareas"
+  },
+  {
+   "at": "api",
+   "en": "Over the task API",
+   "es": "Por la API de tareas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A manager approving a refund needs to see who it is for, and why — and the process already knows both.",
+     {
+      "text": "New in EventConductor 2.52: forms that show the process's values, and answers that start from them.",
+      "say": "New in Event Conductor two point fifty-two: forms that show the process's values, and answers that start from them."
+     }
+    ],
+    "es": [
+     "Un responsable que aprueba un reembolso necesita ver para quién es y por qué, y el proceso ya sabe las dos cosas.",
+     {
+      "text": "Novedad de EventConductor 2.52: formularios que muestran los valores del proceso y respuestas que parten de ellos.",
+      "say": "Novedad de Event Conductor dos cincuenta y dos: formularios que muestran los valores del proceso y respuestas que parten de ellos."
+     }
+    ]
+   }
+  },
+  {
+   "id": "process",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/refund-approval.ec.yaml",
+    "from": "^id: refund-approval",
+    "to": "candidateGroups"
+   },
+   "spec": {
+    "geom": {
+     "x": 70,
+     "y": 150,
+     "w": 1250,
+     "h": 700
+    },
+    "fontSize": 25,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: USER_TASK",
+       "formId: refund-approval"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "candidateGroups"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "process.n1"
+     },
+     {
+      "at": "c1",
+      "key": "process.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     {
+      "text": "The process is short: a refund is requested, and a USER_TASK asks a manager to review it, through a form.",
+      "say": "The process is short: a refund is requested, and a user task asks a manager to review it, through a form."
+     },
+     "The task is offered to the front-desk managers. It starts with the guest, the reason and the amount as process variables."
+    ],
+    "es": [
+     {
+      "text": "El proceso es corto: se pide un reembolso y un USER_TASK le pide a un responsable que lo revise, con un formulario.",
+      "say": "El proceso es corto: se pide un reembolso y un iúser task le pide a un responsable que lo revise, con un formulario."
+     },
+     "La tarea se ofrece a los responsables de recepción. El proceso arranca con el huésped, el motivo y el importe como variables."
+    ]
+   }
+  },
+  {
+   "id": "form",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/forms/refund-approval.ecform"
+   },
+   "spec": {
+    "geom": {
+     "x": 70,
+     "y": 90,
+     "w": 1350,
+     "h": 900
+    },
+    "fontSize": 23,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "^fields:",
+       "- id: guest ",
+       "- id: reason",
+       "- id: amount",
+       "- id: approved"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "output: true"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "output: true",
+       "never submitted"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "- id: amount",
+       "starts from the process variable"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c1",
+      "key": "form.n1"
+     },
+     {
+      "at": "c2",
+      "key": "form.n2"
+     },
+     {
+      "at": "c3",
+      "key": "form.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The form is a file, and its fields meet the process's variables by id.",
+     "A field with output, true, shows the variable of the same id, read-only: here, the guest and the reason.",
+     "It is never submitted, so the form can never overwrite what it shows — and it cannot be required.",
+     "An input field whose id matches a variable starts from its value: the amount the front desk asked for."
+    ],
+    "es": [
+     "El formulario es un fichero, y sus campos se encuentran con las variables del proceso por id.",
+     "Un campo con output, true, muestra la variable con el mismo id, de solo lectura: aquí, el huésped y el motivo.",
+     "Nunca se envía, así que el formulario no puede sobrescribir lo que muestra, y no puede ser obligatorio.",
+     "Un campo de entrada cuyo id coincide con una variable parte de su valor: el importe que pidió recepción."
+    ]
+   }
+  },
+  {
+   "id": "waiting",
+   "view": "live",
+   "spec": {
+    "terms": [
+     {
+      "items": [
+       {
+        "id": "refund-16",
+        "at": 0.2,
+        "prompt": "$"
+       }
+      ],
+      "opts": {
+       "cps": 140
+      },
+      "from": 0,
+      "to": "c0+2.8",
+      "x": 120,
+      "y": 600,
+      "w": 1680,
+      "h": 300
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "A refund of one hundred and eighty euros is requested for Alba Ruiz: no hot water in room two fourteen, for two nights.",
+     "The run stops at the manager's review, and waits."
+    ],
+    "es": [
+     "Se pide un reembolso de ciento ochenta euros para Alba Ruiz: sin agua caliente en la habitación doscientos catorce, dos noches.",
+     "La ejecución se detiene en la revisión del responsable, y espera."
+    ]
+   }
+  },
+  {
+   "id": "inbox",
+   "view": "live",
+   "spec": {
+    "pills": [
+     {
+      "key": "token",
+      "from": 0.4,
+      "right": 130,
+      "y": 950,
+      "cls": "amber"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The manager opens Forms, Tasks, and runs the refund's task.",
+     "The guest and the reason are there to read, not to edit.",
+     "The amount starts at one hundred and eighty. The manager lowers it to one hundred and twenty, approves, and completes the task."
+    ],
+    "es": [
+     "El responsable abre Forms, Tasks, y ejecuta la tarea del reembolso.",
+     "El huésped y el motivo están ahí para leerlos, no para editarlos.",
+     "El importe empieza en ciento ochenta. El responsable lo baja a ciento veinte, aprueba y completa la tarea."
+    ]
+   }
+  },
+  {
+   "id": "after",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "The process goes on at once, and its variables hold the answer: the new amount, and the approval.",
+     "The guest and the reason are exactly what the process had."
+    ],
+    "es": [
+     "El proceso sigue en el acto, y sus variables guardan la respuesta: el nuevo importe y la aprobación.",
+     "El huésped y el motivo son exactamente los que tenía el proceso."
+    ]
+   }
+  },
+  {
+   "id": "api",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 140,
+     "w": 1740,
+     "h": 780
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "refund-17",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "refund-17-post",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "refund-17-vars",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The rule holds over the task API too.",
+     "Here a caller completes another refund's task, and posts a value under the guest's id anyway.",
+     "It is dropped, like a name the form does not declare: the amount and the approval are saved, and the guest is still the one the process had."
+    ],
+    "es": [
+     "La regla vale también por la API de tareas.",
+     "Aquí alguien completa la tarea de otro reembolso y, aun así, envía un valor con el id del huésped.",
+     "Se descarta, como un nombre que el formulario no declara: se guardan el importe y la aprobación, y el huésped sigue siendo el que tenía el proceso."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Show what the person decides on; ask only what is theirs to answer.",
+     {
+      "text": "Output fields and prefilled answers: in EventConductor 2.52. The forms guide is linked below.",
+      "say": "Output fields and prefilled answers: in Event Conductor two point fifty-two. The forms guide is linked below."
+     }
+    ],
+    "es": [
+     "Muestra sobre qué decide la persona; pregunta solo lo que le toca responder.",
+     {
+      "text": "Campos de salida y respuestas precargadas: en EventConductor 2.52. La guía de formularios está enlazada abajo.",
+      "say": "Campos de salida y respuestas precargadas: en Event Conductor dos cincuenta y dos. La guía de formularios está enlazada abajo."
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -202,4 +202,32 @@ class InMemoryProcessRepositoryTest {
         // Saving the holder again is no duplicate.
         repo.save(second);
     }
+
+    @Test
+    void aKeyClaimedByTwoAtOnceIsHeldByOne() throws Exception {
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            for (int round = 0; round < 3_000; round++) {
+                var key = "race-" + round;
+                var go = new java.util.concurrent.CyclicBarrier(4);
+                var saves = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+                for (int i = 0; i < 4; i++) {
+                    var process = process(key + "-" + i, key);
+                    saves.add(pool.submit(() -> {
+                        go.await();
+                        return repo.save(process);
+                    }));
+                }
+                int held = 0;
+                for (var save : saves) {
+                    try {
+                        save.get();
+                        held++;
+                    } catch (java.util.concurrent.ExecutionException refused) {
+                        assertThat(refused).hasCauseInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+                    }
+                }
+                assertThat(held).as(key).isEqualTo(1);
+            }
+        }
+    }
 }

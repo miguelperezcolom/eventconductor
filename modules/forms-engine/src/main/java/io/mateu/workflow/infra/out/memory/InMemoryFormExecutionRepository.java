@@ -59,11 +59,23 @@ public class InMemoryFormExecutionRepository implements FormExecutionRepository 
                 .filter(task -> query.processId() == null || query.processId().equals(task.processId()))
                 .filter(task -> query.businessKey() == null || query.businessKey().equals(task.businessKey()))
                 .filter(task -> query.formId() == null || query.formId().equals(task.formId()))
+                .filter(task -> query.matchesNamespace(task.namespace()))
                 .sorted(TaskInboxOrder.comparator(query.sort()))
                 .toList();
         var from = Math.min(matching.size(), query.page() * query.size());
         var to = Math.min(matching.size(), from + query.size());
         return new TaskPage(matching.subList(from, to), matching.size(), query.page(), query.size());
+    }
+
+    @Override
+    public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
+        var written = new FormExecution[1];
+        store.computeIfPresent(taskId, (id, task) -> {
+            var changed = change.apply(task);
+            written[0] = changed;
+            return changed == null ? task : changed;
+        });
+        return Optional.ofNullable(written[0]);
     }
 
     @Override

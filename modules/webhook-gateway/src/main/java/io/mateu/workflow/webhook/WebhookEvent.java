@@ -6,8 +6,9 @@ import java.util.Map;
  * A webhook as a CloudEvent, the shape the engine receives: the attributes, the record key and the
  * payload — exactly what {@code PUBLISH_EVENT} writes and the engine's inbound consumer reads.
  *
- * @param id              the CloudEvents id: the sender's delivery id when it has one, so a redelivery
- *                        is the same event and the engine uses it once
+ * @param id              the CloudEvents id: for a signed delivery a digest of what was signed, so a
+ *                        redelivery — or a replay under other headers — is the same event and the engine
+ *                        uses it once; for an unsigned one the sender's id, else a random one
  * @param source          the CloudEvents source
  * @param type            the CloudEvents type, what triggers match on
  * @param subject         the CloudEvents subject, optional

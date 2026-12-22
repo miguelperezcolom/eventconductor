@@ -31,7 +31,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandler<StepExecutionStatusChanged> {
+public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandler<StepExecutionStatusChanged>,
+        io.mateu.workflow.application.usecases.process.resume.ResumedProcessDriver {
 
     final ProcessUpdateStepExecutionUpdateUseCase processUpdateStepExecutionUpdateUseCase;
     final StepOverProcessUseCase stepOverProcessUseCase;
@@ -45,6 +46,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /** Pure, so a plain instance serves; not a constructor dependency, so hand-built handlers (tests) still compile. */
     io.mateu.workflow.domain.services.AbandonedBranchService abandonedBranchService =
             new io.mateu.workflow.domain.services.AbandonedBranchService();
+    /** Pure, like the one above. */
+    io.mateu.workflow.domain.services.GroupRecoveryService groupRecoveryService =
+            new io.mateu.workflow.domain.services.GroupRecoveryService();
 
     /**
      * Tells a parent PROCESS step that this child's rollback ended. Not a constructor dependency, so
@@ -75,7 +79,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
             processRepository.save(process.withStatus(ProcessStatus.PAUSED).withPausedAt(io.mateu.workflow.time.EngineClock.now()));
             if (stepExecution.getAgentHoldReason() != null)
-                downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.id(), stepExecution.getInvocationId()),
+                downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
             return;
         }
@@ -99,7 +103,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             // the step has moved on: the cancellation is keyed by the step execution, so on a stale
             // event it would reach the retry's worker, not the one that timed out.
             if (TaskStatus.TIMEOUT.equals(e.status()) && (stillFailed || awaitingRetry)) {
-                downstreamEventPublisher.publish(new TaskCancellationRequested(e.stepExecutionId(), stepExecution.getInvocationId()),
+                downstreamEventPublisher.publish(stepExecution.cancellation(),
                         stepExecution.topic());
             }
             if (awaitingRetry) {
@@ -143,7 +147,34 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             }
         }
 
+        driveOn(processId, executions);
+    }
+
+    /**
+     * What a resume runs: the failures that came in during the pause were only recorded (see
+     * {@link #driveOn}), so this is where their group recovers, or their saga starts rolling back.
+     */
+    @Override
+    public void processResumed(String processId) {
+        driveOn(processId, stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow()));
+    }
+
+    private void driveOn(String processId, List<StepExecution> executions) {
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        if (processRepository.findById(processId).orElseThrow().getStatus() == ProcessStatus.PAUSED) {
+            // A paused process holds everything, the handling of a failure included: no group recovery,
+            // no compensation and no cleanup starts until it is resumed — a rollback begun here ran on a
+            // process that still read PAUSED, and ended it COMPENSATED under an operator who had only
+            // paused it. The step-over holds the flow of a paused process by itself.
+            stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
+            return;
+        }
+        // A failed step group recovers before anything else moves: its live steps are cancelled and its
+        // completed ones compensated, so the step-over below finds it recovered and starts its route.
+        if (recoverGroups(processId)) {
+            executions = stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow());
+            processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        }
         // Drive saga rollback before stepping the process over: a failed process starts (or
         // continues) compensating executed steps in reverse order here; step-over then just
         // sees the blocking error and holds the normal flow.
@@ -154,6 +185,86 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         if (cleanUpAbandonedBranches(processId)) {
             stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
         }
+    }
+
+    /**
+     * Applies {@link io.mateu.workflow.domain.services.GroupRecoveryService}: cancels what a failed step
+     * group still has running or waiting, then starts at most one compensation of its completed steps (or the
+     * fallback of one that failed).
+     *
+     * @return whether anything changed, so the caller reads the steps again
+     */
+    private boolean recoverGroups(String processId) {
+        boolean changed = false;
+        for (int round = 0; round < 3; round++) {
+            var process = processRepository.findById(processId).orElseThrow();
+            var executions = stepExecutionRepository.findByProcess(process);
+            var plan = groupRecoveryService.decide(process, executions);
+            if (plan.isEmpty()) {
+                return changed;
+            }
+            changed = true;
+            if (!plan.toCancel().isEmpty()) {
+                for (var execution : plan.toCancel()) {
+                    if (execution.getStatus().isInFlightAtAWorker()) {
+                        downstreamEventPublisher.publish(execution.cancellation(),
+                                execution.topic());
+                    }
+                    if (execution.isContainer()) {
+                        for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
+                            if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
+                                if (iteration.getStatus().isInFlightAtAWorker()) {
+                                    downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
+                                }
+                                cancelChildProcessService.rollBackChildrenOf(iteration,
+                                        "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
+                                iteration.cancelQuietly();
+                                stepExecutionRepository.save(iteration);
+                            }
+                        }
+                    }
+                    if (execution.getStatus() == StepExecutionStatus.CREATED) {
+                        // Never started: nothing to tell a worker or a child, and nothing to announce.
+                        execution.cancelQuietly();
+                    } else {
+                        execution.logInfo("Step " + execution.getStepId() + " cancelled: its group '" + plan.groupId()
+                                + "' failed, and is being compensated before it routes on.");
+                        cancelChildProcessService.rollBackChildrenOf(execution,
+                                "its group '" + plan.groupId() + "' in " + execution.getProcessId() + " failed");
+                        execution.updateStatus(StepExecutionStatus.CANCELLED);
+                    }
+                    stepExecutionRepository.save(execution);
+                }
+                continue;
+            }
+            if (plan.fallback() != null) {
+                var fallback = plan.fallback();
+                fallback.logInfo("Started: a compensation of group '" + plan.groupId() + "' failed, and this is its fallback.");
+                fallback.start(process);
+                stepExecutionRepository.save(fallback);
+                log.info("Process {}: a compensation of group '{}' failed; running its fallback {}.",
+                        processId, plan.groupId(), fallback.getStepId());
+                return true;
+            }
+            var units = plan.units();
+            var run = plan.compensation();
+            if (plan.runsAgain()) {
+                run.supersede(null);
+                stepExecutionRepository.save(run);
+                run = StepExecution.nextPassOf(run);
+            }
+            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
+            stepExecutionRepository.save(run);
+            for (int i = 0; i < units.size(); i++) {
+                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i, compensationScope(units.get(i)),
+                        units.get(i).getItemLabel()));
+            }
+            log.info("Process {}: group '{}' failed; compensating {} run(s) of step {}.",
+                    processId, plan.groupId(), units.size(), units.get(0).getStepId());
+            workflowMetrics.compensationTriggered(run.getWorkflowDefinitionId());
+            return true;
+        }
+        return changed;
     }
 
     /**
@@ -173,15 +284,14 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (!plan.toCancel().isEmpty()) {
                 for (var execution : plan.toCancel()) {
                     if (execution.getStatus().isInFlightAtAWorker()) {
-                        downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                        downstreamEventPublisher.publish(execution.cancellation(),
                                 execution.topic());
                     }
                     if (execution.isContainer()) {
                         for (var iteration : io.mateu.workflow.domain.services.StepExecutions.iterationsOf(execution, executions)) {
                             if (iteration.getStatus() == StepExecutionStatus.CREATED || iteration.getStatus().keepsTheProcessInFlight()) {
                                 if (iteration.getStatus().isInFlightAtAWorker()) {
-                                    downstreamEventPublisher.publish(new TaskCancellationRequested(iteration.getId(),
-                                            iteration.getInvocationId()), iteration.topic());
+                                    downstreamEventPublisher.publish(iteration.cancellation(), iteration.topic());
                                 }
                                 iteration.cancelQuietly();
                                 stepExecutionRepository.save(iteration);
@@ -301,7 +411,8 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /**
      * Undoes runs that completed after the compensation of their step was decided — forEach iterations,
      * or steps on a parallel branch, that the engine had cancelled and whose work won the race (see
-     * {@code UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun}). The compensation's
+     * {@code UpdateStepExecutionUseCase#isLateCompletionOfACancelledRun}) — and the runs of a step whose
+     * compensation it shares with another step, which that compensation has undone first. The compensation's
      * execution is history now: a new pass of it runs once per such run, newest first, exactly like
      * the first run did for the others. A process the rollback had already left COMPENSATED is
      * rolling back again until that pass is done, so it goes back to ERROR; the pass ends it
@@ -323,8 +434,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
             processRepository.save(process.withStatus(ProcessStatus.ERROR));
         }
-        log.info("Process {}: {} run(s) of step {} completed after they had been cancelled; compensating them too.",
-                process.getId(), units.size(), units.get(0).getStepId());
+        log.info("Process {}: {} run(s) of step {} are not undone by the runs of {} so far (they completed after"
+                        + " being cancelled, or the compensation is shared with another step); compensating them too.",
+                process.getId(), units.size(), units.get(0).getStepId(), again.getStepId());
         workflowMetrics.compensationTriggered(again.getWorkflowDefinitionId());
     }
 
@@ -417,7 +529,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /**
      * What one run of a compensation over several units sees laid over the process: for a forEach
      * iteration, its item and index and everything it reported (the reservation id to release); for a
-     * loop's pass, {@code iteration}, the 1-based number of that pass.
+     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass.
      */
     private static java.util.Map<String, String> compensationScope(StepExecution unit) {
         var scope = new java.util.LinkedHashMap<String, String>();
@@ -425,10 +537,10 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             scope.putAll(unit.scope());
             scope.putAll(unit.output());
         } else {
-            // What an ordinary run reported went to the process variables — except for a run that
-            // completed after the rollback had cancelled it, whose report was kept on the run itself
-            // (see StepExecution#completeAfterCancellation): its compensation needs it (the booking id
-            // to cancel). Empty for every other run.
+            // What an ordinary run reported went to the process variables, which describe the last pass
+            // by now; the run of a compensable step keeps its own report too (see
+            // StepExecution#keepOutputForCompensation, #completeAfterCancellation), and that is what its
+            // compensation needs (the booking id to cancel). Empty for a run that reported nothing.
             scope.putAll(unit.output());
             scope.put("iteration", String.valueOf(unit.getIteration() + 1));
         }
@@ -536,7 +648,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         for (var execution : executions) {
             if (CANCELLABLE_AT_THE_END.contains(execution.getStatus())) {
                 if (execution.getStatus().isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(execution.getId(), execution.getInvocationId()),
+                    downstreamEventPublisher.publish(execution.cancellation(),
                             execution.topic());
                 }
                 execution.updateStatus(StepExecutionStatus.CANCELLED);

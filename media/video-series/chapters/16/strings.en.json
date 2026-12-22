@@ -1,0 +1,18 @@
+{
+  "eyebrow": "EventConductor 2.52 · What's new",
+  "title": "Forms that **show the process**",
+  "sub": "`output` fields · answers that start from the process's values",
+  "process.n1": "`USER_TASK` + `formId` — a person, through a form",
+  "process.n2": "the task gets **every process variable**: guest, reason, amount",
+  "form.n1": "`output: true` — shows the variable of the **same id**, read-only",
+  "form.n2": "**never submitted**: it cannot overwrite what it shows · never `required`",
+  "form.n3": "an input field **starts from** the variable of its id",
+  "token": "signed in as a manager with a test token · trust-forwarded-token: laptop only",
+  "close.line": "Show what they decide on. **Ask only what is theirs.**",
+  "close.next": "New in 2.52",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guide · Form definitions",
+  "close.license": "Open source · MIT",
+  "thumb.title": "Forms that **show the process**",
+  "thumb.sub": "Output fields and prefilled answers · 2.52"
+}

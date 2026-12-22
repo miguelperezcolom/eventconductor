@@ -27,8 +27,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
-            <!-- en librería suele ser mejor optional que provided -->
-            <optional>true</optional>
+            <!-- A real dependency, not optional: the engine is a Spring MVC application in every mode. It
+                 serves its REST API (/workflow/api/**), webhooks, HTTP workers and the consoles, and
+                 mateu-mvc (a compile dependency) component-scans servlet filters unconditionally, so
+                 without the servlet API on the classpath an application that only added this artifact
+                 failed at startup (FileNotFoundException: jakarta/servlet/Filter.class). A host that
+                 wants no HTTP server keeps the classes and sets spring.main.web-application-type=none,
+                 which the test kit and the local runner do. -->
         </dependency>
 
         <dependency>
@@ -128,6 +133,50 @@
             <artifactId>flyway-database-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- MariaDB: the same contracts and migrations, on a real MariaDB (skipped without Docker). -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>mariadb</artifactId>
+            <version>1.21.4</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Oracle: the same contracts and migrations, on Oracle Database Free (skipped without Docker). -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-oracle-free</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- workflow.persistence=mongo: the application adds spring-boot-starter-data-mongodb itself. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-mongodb</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-mongodb</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.oracle.database.jdbc</groupId>
+            <artifactId>ojdbc11</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-oracle</artifactId>
+            <scope>test</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -172,10 +221,6 @@
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-stream</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-stream-binder-kafka-streams</artifactId>
         </dependency>
         <dependency>
             <groupId>io.mateu.workflow</groupId>

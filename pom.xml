@@ -36,6 +36,7 @@
     <module>modules/workflow-engine</module>
       <module>modules/workflow-e2e</module>
       <module>modules/workflow-test</module>
+      <module>modules/workflow-runner</module>
       <module>modules/forms-engine</module>
       <module>modules/forms-embedded-e2e</module>
       <module>modules/rule-runtime</module>
@@ -56,6 +57,10 @@
       <module>modules/worker-api</module>
       <module>modules/worker-kafka</module>
       <module>modules/worker-embedded</module>
+      <module>modules/worker-remote</module>
+      <module>modules/worker-archetype</module>
+      <module>modules/worker-grpc-api</module>
+      <module>modules/worker-grpc-server</module>
       <module>modules/worker-codegen</module>
       <module>modules/definition-analysis</module>
       <module>modules/worker-http</module>
@@ -81,7 +86,7 @@
   </modules>
 
   <properties>
-    <mateu.version>3.0.13</mateu.version>
+    <mateu.version>3.3.0</mateu.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <java.version>21</java.version>
     <!-- Per-module line-coverage floor, overridden in each module's own pom. A floor,
@@ -93,6 +98,13 @@
 
   <dependencyManagement>
     <dependencies>
+            <!-- JWS/JWT for the security context: engine-signed task assertions, signed inbound records,
+                 engine-verified bearer tokens (design/security-context.md). -->
+            <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>10.9.1</version>
+            </dependency>
       <!-- Security overrides — pull specific managed/transitive dependencies up to their
            CVE-fixed versions. Declared BEFORE the spring-boot-dependencies import so they win:
            property overrides (e.g. <tomcat.version>) do NOT apply to an *imported* BOM, only to a
@@ -111,17 +123,17 @@
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-core</artifactId>
-        <version>11.0.29</version>
+        <version>11.0.30</version>
       </dependency>
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-el</artifactId>
-        <version>11.0.29</version>
+        <version>11.0.30</version>
       </dependency>
       <dependency>
         <groupId>org.apache.tomcat.embed</groupId>
         <artifactId>tomcat-embed-websocket</artifactId>
-        <version>11.0.29</version>
+        <version>11.0.30</version>
       </dependency>
       <dependency>
         <groupId>org.postgresql</groupId>
@@ -320,6 +332,7 @@
                          not already: -->
                     <!-- Generated protobuf/gRPC stubs. Not our code; regenerated from the .proto. -->
                     <exclude>io/mateu/workflow/rules/grpc/**</exclude>
+                    <exclude>io/mateu/workflow/worker/grpc/**</exclude>
                     <!-- Vaadin/Mateu view classes: declarative page definitions whose behaviour is
                          the framework's rendering, which needs a browser runtime to exercise. The
                          query services and adapters behind them are NOT excluded. -->

@@ -22,8 +22,6 @@ import io.mateu.workflow.dtos.MessageType;
 import io.mateu.workflow.dtos.events.integration.ProcessUpdateRequested;
 import io.mateu.workflow.input.InputLimits;
 import io.mateu.workflow.security.AuthorizationContext;
-import io.mateu.workflow.security.FlowAuthorizationDeniedException;
-import io.mateu.workflow.security.FlowAuthorizationService;
 import io.mateu.workflow.time.EngineClock;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -101,6 +99,13 @@ public class ProcessUpdateService {
     public void encryption(io.mateu.workflow.crypto.VariableEncryption encryption) {
         this.encryption = encryption == null ? io.mateu.workflow.crypto.VariableEncryption.DISABLED : encryption;
     }
+
+    /**
+     * Embedded: the waits between attempts to apply an accepted update, about 90 s in all. Applying is
+     * idempotent (the use case re-reads the update's row), so a store that drops the connection or a process
+     * that stays busy for a while is waited out rather than leaving the update REQUESTED.
+     */
+    long[] retryDelaysMs = {200, 500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000};
 
     /** Where an embedded node applies updates: off the request thread, so a deadline can be honoured. */
     private final ExecutorService applier = Executors.newThreadPerTaskExecutor(
@@ -264,15 +269,27 @@ public class ProcessUpdateService {
         }
         checkIdentifiers(request.updateName(), request.idempotencyKey(), request.payload());
         InputLimits.checkIdentifier(request.businessKey(), "businessKey");
+        io.mateu.workflow.input.ReservedBusinessKeys.refuseReserved(request.businessKey());
         var initial = request.variables() == null ? List.<Variable>of() : request.variables().entrySet().stream()
                 .map(entry -> new Variable(entry.getKey(), entry.getValue())).toList();
         InputLimits.checkNamedValues(initial, Variable::name, Variable::value, "an update-with-start");
+        InputLimits.checkNames(initial, Variable::name, "A variable of an update-with-start");
         var definition = workflowDefinitionRepository.findById(request.workflowDefinitionId())
                 .orElseThrow(() -> new ProcessUpdateRejectedException(ProcessUpdateRejectedException.Reason.NO_SUCH_UPDATE,
                         "No workflow definition '" + request.workflowDefinitionId() + "'."));
         var handler = definition.update(request.updateName())
                 .orElseThrow(() -> new ProcessUpdateRejectedException(ProcessUpdateRejectedException.Reason.NO_SUCH_UPDATE,
                         "Workflow '" + definition.id() + "' declares no update '" + request.updateName() + "'."));
+        // Judged before the key is resolved: whether a process holds it is not for a caller who may not start one.
+        authorize(definition, definition.id(), request.caller(), "start '" + definition.id() + "' with an update");
+        var earlier = appliedBefore(definition, request);
+        if (earlier != null) {
+            // A retry: its first call's process may have ended since, and the policy would start another one, or
+            // apply the update again to the run that holds the key now.
+            var submitted = submit(new UpdateRequest(earlier.processId(), null, request.updateName(), request.payload(),
+                    request.idempotencyKey(), request.requestedWait(), request.caller()), inline);
+            return new StartSubmitted(submitted.update(), submitted.update().withStart(), submitted.timeToWait());
+        }
         for (int attempt = 0; ; attempt++) {
             var resolution = policy.getIfAvailable(() -> new DefaultUpdateWithStartPolicy(processRepository))
                     .resolve(definition, request.businessKey());
@@ -298,6 +315,17 @@ public class ProcessUpdateService {
                 }
             }
         }
+    }
+
+    /** The update this idempotency key already recorded on one of the business key's runs, or null. */
+    private ProcessUpdate appliedBefore(WorkflowDefinition definition, StartRequest request) {
+        if (request.idempotencyKey() == null) {
+            return null;
+        }
+        return processRepository.findAllByBusinessKey(request.businessKey()).stream()
+                .filter(run -> definition.id().equals(run.getWorkflowDefinitionId()))
+                .flatMap(run -> updateRepository.findByKey(run.getId(), request.idempotencyKey()).stream())
+                .findFirst().orElse(null);
     }
 
     /** Starts the process with its update applied; null when a concurrent start took the key first. */
@@ -417,21 +445,38 @@ public class ProcessUpdateService {
         applier.execute(() -> applyWithRetries(command));
     }
 
-    /** Embedded: a busy process lock is retried a few times; still busy, the update stays REQUESTED for a retry. */
+    /**
+     * Embedded: the caller was told the update is accepted, and nothing re-sends it, so a busy process lock or a
+     * failing store (a dropped connection, a database restarting) is tried again with growing waits. Still failing
+     * after the last one, the update stays REQUESTED, and a retry with its key re-sends it.
+     */
     private void applyWithRetries(ProcessUpdateRequested command) {
-        for (int attempt = 1; ; attempt++) {
+        for (int attempt = 0; ; attempt++) {
             try {
                 applyProcessUpdateUseCase.handle(command);
                 return;
-            } catch (io.mateu.workflow.application.out.ConcurrentProcessAccessException e) {
-                if (attempt >= 3) {
-                    log.warn("Update {} of process {} not applied: the process stayed busy. A retry with its key"
-                            + " re-sends it.", command.updateId(), command.processId());
+            } catch (RuntimeException e) {
+                boolean busy = e instanceof io.mateu.workflow.application.out.ConcurrentProcessAccessException;
+                if (attempt >= retryDelaysMs.length) {
+                    if (busy) {
+                        log.warn("Update {} of process {} not applied: the process stayed busy. A retry with its key"
+                                + " re-sends it.", command.updateId(), command.processId());
+                    } else {
+                        log.error("Update {} of process {} could not be applied. A retry with its key re-sends it.",
+                                command.updateId(), command.processId(), e);
+                    }
                     return;
                 }
-            } catch (RuntimeException e) {
-                log.error("Update {} of process {} could not be applied", command.updateId(), command.processId(), e);
-                return;
+                if (!busy) {
+                    log.warn("Update {} of process {} not applied yet ({}); trying again in {} ms", command.updateId(),
+                            command.processId(), e.toString(), retryDelaysMs[attempt]);
+                }
+                try {
+                    Thread.sleep(retryDelaysMs[attempt]);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
         }
     }
@@ -445,20 +490,22 @@ public class ProcessUpdateService {
                         : "No process with business key '" + businessKey + "'."));
     }
 
-    /** The definition's flow-authorization gate, as for reading or commanding one of its processes. */
+    /**
+     * The gate of reading or commanding one of a definition's processes: its namespace and its flow
+     * authorization ({@link io.mateu.workflow.application.services.ProcessAccess}), the requirements read from
+     * {@code snapshot} — the definition the process runs — when there is one.
+     */
     private void authorize(WorkflowDefinition snapshot, String definitionId, AuthorizationContext caller, String what) {
-        if (!flowAuthorizationEnabled || definitionId == null) {
-            return;
-        }
-        var definition = snapshot != null ? snapshot : workflowDefinitionRepository.findById(definitionId).orElse(null);
-        if (definition == null) {
-            return;
-        }
-        var decision = FlowAuthorizationService.authorize(caller, definition.requiredScopes(), definition.requiredRoles());
-        if (!decision.allowed()) {
-            throw FlowAuthorizationDeniedException.of(what, caller == null ? null : caller.subject(),
-                    decision.missingScopes(), decision.missingRoles());
-        }
+        access().authorize(definitionId, snapshot, caller, what);
+    }
+
+    /** The shared gate; a hand-built instance (tests) gets one over its own settings, with no namespaces. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.ProcessAccess access;
+
+    private io.mateu.workflow.application.services.ProcessAccess access() {
+        return access != null ? access
+                : io.mateu.workflow.application.services.ProcessAccess.of(workflowDefinitionRepository, flowAuthorizationEnabled);
     }
 
     private static void checkIdentifiers(String updateName, String idempotencyKey, String payload) {

@@ -83,6 +83,7 @@ public class CompleteMessageStepHandler {
         } else {
             process.updateVariables(command.variables());
             processRepository.save(process);
+            stepExecution.keepOutputForCompensation(command.variables());
         }
 
         stepExecution.updateStatus(StepExecutionStatus.COMPLETED);

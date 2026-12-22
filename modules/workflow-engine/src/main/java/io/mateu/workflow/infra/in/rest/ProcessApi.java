@@ -65,7 +65,10 @@ public final class ProcessApi {
             @Schema(description = "CONTINUE_AS_NEW (2.33): the run that continues this one; null otherwise.")
             String continuedAs,
             @Schema(description = "\"continued\" for a COMPLETED run a CONTINUE_AS_NEW handed over to continuedAs; null otherwise.")
-            String outcome) {
+            String outcome,
+            @Schema(description = "Who the process runs for: captured from the caller that started it, inherited by"
+                    + " sub-processes and later runs. An identity, never a token. Null when none was captured.")
+            InitiatorView initiator) {
 
         static ProcessView of(Process process) {
             return new ProcessView(process.getId(), process.getWorkflowDefinitionId(),
@@ -74,7 +77,24 @@ public final class ProcessApi {
                     format(process.getCreated()), format(process.getStarted()), format(process.getFinished()),
                     format(process.getPausedAt()), process.getParentStepExecutionId(), variablesOf(process),
                     searchAttributesOf(process), process.getContinuedFromProcessId(), process.getContinuedAsProcessId(),
-                    process.outcome());
+                    process.outcome(), InitiatorView.of(process.getInitiator()));
+        }
+    }
+
+    @Schema(name = "Initiator", description = "Who a process runs for (see the security-defaults guide).")
+    public record InitiatorView(
+            @Schema(description = "user (a caller identified at the door), system (the engine itself: a cron start) or"
+                    + " service (a machine identity the engine verified: a signed webhook, a trusted event source).")
+            String type,
+            @Schema(description = "The caller's stable id; \"system\" for the system identity.") String subject,
+            @Schema(description = "The roles the caller held when the process was created.") List<String> roles,
+            @Schema(description = "The scopes the caller held when the process was created.") List<String> scopes,
+            @Schema(description = "The caller's claims workflow.security.context.claims allows; empty by default.")
+            Map<String, String> claims) {
+
+        static InitiatorView of(io.mateu.workflow.security.Initiator initiator) {
+            return initiator == null ? null : new InitiatorView(initiator.type(), initiator.subject(),
+                    initiator.roles(), initiator.scopes(), initiator.claims());
         }
     }
 
@@ -141,7 +161,7 @@ public final class ProcessApi {
                     + " review; its process is PAUSED), AWAITING_RETRY, COMPLETED, ERROR, TIMEOUT or CANCELLED.")
             String status,
             @Schema(description = "Position in the process.") long order,
-            @Schema(description = "Worker that ran it, when one did.") String workerId,
+            @Schema(description = "Worker that holds or ran it, when one says: an HTTP worker's activation names it (2.49), and a redelivery replaces it.") String workerId,
             @Schema(description = "Attempts made so far.") int attemptCount,
             String startedAt,
             String finishedAt,
@@ -206,6 +226,15 @@ public final class ProcessApi {
         static LogEntryView of(LogMessage message) {
             return new LogEntryView(format(message.getTimestamp()), message.getStepExecutionId(),
                     message.getMessageType(), message.getMessage(), message.getWorkerId());
+        }
+    }
+
+    @Schema(name = "ResourceView", description = "A named link a task attached to the process (2.50).")
+    public record ResourceView(String id, String timestamp, String stepExecutionId, String type, String name, String url) {
+
+        static ResourceView of(io.mateu.workflow.domain.aggregates.Resource resource) {
+            return new ResourceView(resource.getId(), format(resource.getTimestamp()), resource.getStepExecutionId(),
+                    resource.getType(), resource.getName(), resource.getUrl());
         }
     }
 

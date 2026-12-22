@@ -239,10 +239,10 @@ public final class WorkerGenerator {
         var files = new ArrayList<GeneratedProjectFile>();
         var contract = spec.contract();
         if (j.hasInput) {
-            files.add(java(sources.record(j.genPkg, j.input, contract.get("input"), "Input of task " + j.ref + ".")));
+            files.add(java(sources.record(j.genPkg, j.input, contract.get("input"), "input", j.ref)));
         }
         if (j.hasOutput) {
-            files.add(java(sources.record(j.genPkg, j.output, contract.get("output"), "Output of task " + j.ref + ".")));
+            files.add(java(sources.record(j.genPkg, j.output, contract.get("output"), "output", j.ref)));
         }
         files.add(new GeneratedProjectFile(javaPath(j.genPkg, j.task), plainTaskInterface(spec, j)));
         files.add(new GeneratedProjectFile(javaPath(j.genPkg, j.binding), binding(spec, j)));

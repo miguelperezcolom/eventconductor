@@ -32,7 +32,7 @@
     <properties>
         <java.version>21</java.version>
         <eventconductor.version>1.0-SNAPSHOT</eventconductor.version>
-        <mateu.version>3.0.13</mateu.version>
+        <mateu.version>3.3.0</mateu.version>
         <spring-ai.version>2.0.2</spring-ai.version>
     </properties>
 
@@ -51,7 +51,7 @@
             <type>pom</type>
         </dependency>
         <!-- USER_TASK: the forms engine, in the same application. It serves the approval form
-             (forms/booking-approval.ecform.yaml) and the task inbox, and takes the USER_TASKs of the
+             (forms/booking-approval.form.yaml) and the task inbox, and takes the USER_TASKs of the
              embedded engine in process: no broker. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>

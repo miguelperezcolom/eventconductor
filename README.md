@@ -2,7 +2,10 @@
 
 [![Build and publish](https://github.com/miguelperezcolom/eventconductor/actions/workflows/build-and-publish.yml/badge.svg)](https://github.com/miguelperezcolom/eventconductor/actions/workflows/build-and-publish.yml)
 [![CI](https://github.com/miguelperezcolom/eventconductor/actions/workflows/ci.yml/badge.svg)](https://github.com/miguelperezcolom/eventconductor/actions/workflows/ci.yml)
+[![Tests](https://raw.githubusercontent.com/miguelperezcolom/eventconductor/test-report/tests.svg)](https://github.com/miguelperezcolom/eventconductor/tree/test-report)
+[![Coverage](https://raw.githubusercontent.com/miguelperezcolom/eventconductor/test-report/coverage.svg)](https://github.com/miguelperezcolom/eventconductor/tree/test-report)
 [![CodeQL](https://github.com/miguelperezcolom/eventconductor/actions/workflows/codeql.yml/badge.svg)](https://github.com/miguelperezcolom/eventconductor/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/miguelperezcolom/eventconductor/badge)](https://scorecard.dev/viewer/?uri=github.com/miguelperezcolom/eventconductor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Maven Central](https://img.shields.io/maven-central/v/io.mateu.workflow/workflow-engine.svg?label=Maven%20Central)](https://central.sonatype.com/artifact/io.mateu.workflow/workflow-engine)
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/4vudTCheNc)
@@ -328,9 +331,21 @@ workflow definitions and workers:
   generation. Paste it into Claude Projects, Cursor Rules, Gemini Gems, etc.
 - **[AI reference — full](doc/public/eventconductor-ai-full.md)** — the complete DSL,
   deployment modes, Kafka topics, full Java API, sagas, git-import, forms and MCP.
-- **Claude Code / Claude Agent SDK** — bundled skills under
-  [`.claude/skills/`](.claude/skills/) (`eventconductor`, `eventconductor-scaffold`,
-  `eventconductor-run`) auto-activate for EventConductor tasks.
+- **Claude Code plugin** — the `eventconductor` plugin bundles three skills that auto-activate
+  for EventConductor tasks: `eventconductor` (definitions, patterns, task handlers, testing,
+  operations), `eventconductor-scaffold` (a Spring Boot 4 project with the embedded engine,
+  tasks in their own module, a remote worker) and `eventconductor-run` (run and debug a
+  workflow locally, the app, the distributed stack). Install it in any project:
+
+  ```
+  /plugin marketplace add miguelperezcolom/eventconductor
+  /plugin install eventconductor@eventconductor
+  ```
+
+  (or in one step on Claude Code ≥ 2.1.275: `/plugin install eventconductor --marketplace miguelperezcolom/eventconductor`;
+  from a shell: `claude plugin marketplace add …` / `claude plugin install …`). The skills live in
+  [`plugins/eventconductor/skills/`](plugins/eventconductor/skills/); sessions inside this repo load
+  them through the `.claude/skills/` links. See *For AI assistants → Claude Code plugin* in the docs.
 - **[Workflow definition JSON Schema](modules/workflow-engine/src/main/resources/workflow-definition-schema.json)**
   — add it via `$schema` for editor autocomplete and validation of your definitions.
 
@@ -353,6 +368,7 @@ eventconductor/
 │   ├── worker-api/            Worker SDK: task handlers and the transport-neutral dispatcher
 │   ├── worker-kafka/          Worker transport over Kafka
 │   ├── worker-embedded/       Worker transport in the engine's JVM (embedded mode)
+│   ├── worker-remote/         Worker transport to a remote engine over HTTP (long-polling the worker API)
 │   ├── worker-codegen/        Generates worker project skeletons from task contracts
 │   ├── worker-http/           Built-in http-call task (HTTP_CALL steps)
 │   ├── worker-llm/            Built-in llm-call task (LLM_CALL steps, Spring AI)
@@ -574,8 +590,9 @@ steps:
 A step runs when its preconditions are met, so a step with none never runs by itself — unless it
 is the way in: a `START`, or a `WAIT_FOR_MESSAGE` that begins the flow. Anything else with no
 preconditions has to be reachable some other way, and a compensation step is: it is named by the
-step it undoes and started by the rollback pipeline. A step that is neither is rejected at load,
-because nothing would ever start it.
+step it undoes and started by the rollback pipeline. So is a step's on-timeout branch
+(`onTimeoutStepId`), started when that step times out. A step that is none of these is rejected at
+load, because nothing would ever start it.
 
 **JSON** (with IDE schema support via `$schema`):
 
@@ -916,7 +933,7 @@ parseability for rules.
 ```
 
 The `validate` goal binds to `process-resources` and scans `src/main/resources/{workflows,forms,rules}`
-for `*.ec`, `*.ecform`, `*.ecrule`, `*.json`, `*.yaml` and `*.yml` — the same six extensions the
+for `*.ec`, `*.ecform` (a form is best called `*.form.yaml`), `*.ecrule`, `*.json`, `*.yaml` and `*.yml` — the same six extensions the
 engine imports (a workflow is best named `*.ec.yaml` — or `*.workflow.yaml` — which are `.yaml`
 files to every tool), and the same layout it loads from the classpath. Run
 it in the build (`mvn verify`) or on demand with `mvn eventconductor:validate`; on a violation
@@ -949,6 +966,11 @@ Send a `ProcessCreationRequested` event to the `upstream` topic:
 Inject `ProcessUpstreamEventUseCase` and call it directly:
 
 ```java
+import io.mateu.workflow.dtos.Variable;   // the events' Variable
+import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
+import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+
 @Autowired ProcessUpstreamEventUseCase processUpstreamEventUseCase;
 
 processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(
@@ -1001,9 +1023,16 @@ record TaskStatusChanged(
 
 ### Embedded worker (mode: embedded)
 
-Provide a bean implementing `EmbeddedTaskExecutor`:
+Provide a bean implementing `EmbeddedTaskExecutor` (without one the application still starts, and an
+ACTION step waits in `PENDING` with a log line saying how to serve it):
 
 ```java
+import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
+import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
+import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
+import io.mateu.workflow.domain.aggregates.Variable;   // the command's Variable, not io.mateu.workflow.dtos.Variable
+
 @Bean
 public EmbeddedTaskExecutor myWorker(UpdateStepExecutionUseCase updateStepExecution) {
     return request -> {

@@ -105,7 +105,7 @@ public class ProcessEntity {
     private String testRunRequestDigest;
 
     /** Why the engine rolled this process back from outside (its parent cancelled it); null otherwise (V61). */
-    @Column(length = 255)
+    @Column(columnDefinition = "TEXT")
     private String rollbackReason;
 
     /** An inline body's child: the business key its templates read as businessKey (V62). */
@@ -114,6 +114,29 @@ public class ProcessEntity {
     /** A forEach child: the variables, comma separated, that templates read as structure (V62). */
     @Column(length = 1024)
     private String structuredVariables;
+
+    /** Who the process runs for, as JSON (an identity, never a token); null when none was captured (V68). */
+    @Column(columnDefinition = "TEXT")
+    private String initiatorJson;
+
+    /** The row before initiators were kept: none. */
+    public ProcessEntity(String id, String businessKey, String name, String variables, String status,
+                         int completionPercentage, String log, String workflowDefinitionId,
+                         int workflowDefinitionVersion, String workflowDefinitionJson,
+                         LocalDateTime created, LocalDateTime started, LocalDateTime finished,
+                         LocalDateTime pausedAt, String parentStepExecutionId, Integer version,
+                         String replyStepId, String replyJson, String replyOutcome, String replyCompensation,
+                         String replyError, LocalDateTime repliedAt, String continuedFromProcessId,
+                         String continuedAsProcessId, String releasedBusinessKey, String initiatingActor,
+                         boolean testRun, String testRunRequestDigest, String rollbackReason,
+                         String inheritedBusinessKey, String structuredVariables) {
+        this(id, businessKey, name, variables, status, completionPercentage, log, workflowDefinitionId,
+                workflowDefinitionVersion, workflowDefinitionJson, created, started, finished, pausedAt,
+                parentStepExecutionId, version, replyStepId, replyJson, replyOutcome, replyCompensation,
+                replyError, repliedAt, continuedFromProcessId, continuedAsProcessId, releasedBusinessKey,
+                initiatingActor, testRun, testRunRequestDigest, rollbackReason, inheritedBusinessKey,
+                structuredVariables, null);
+    }
 
     /** The row before inline bodies inherited the item and the business key: neither. */
     public ProcessEntity(String id, String businessKey, String name, String variables, String status,

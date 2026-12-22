@@ -1,0 +1,384 @@
+{
+ "chapter": 25,
+ "badge": "08",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "workers-writing-one",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/workers/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "Workers I: writing one",
+  "es": "Workers I: escribir uno"
+ },
+ "hook": {
+  "en": "Every ACTION ends in a worker: your code, doing the work and answering. A checkout charges the extras to the guest's card; the gateway's answer gets lost, and the retry must not charge twice.",
+  "es": "Todo ACTION acaba en un worker: tu código, que hace el trabajo y responde. En el check-out se cargan los extras a la tarjeta del huésped; la respuesta de la pasarela se pierde, y el reintento no puede cobrar dos veces."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 8: writing a worker. A task module that depends on worker-api alone; the input and output records; the TaskRegistration that binds the step's id to a TaskHandler; an exception as a passing failure (retried with a growing pause, then an incident) and TaskFailure(…, false) as a business answer (the step fails at once, retries unspent); and the task execution id as the idempotency key, the same on every try. A real run on the series app (examples/video-series, checkout-extras.ec.yaml): a lost answer retried and charged once, and a declined card.",
+  "es": "EventConductor a fondo, 8: escribir un worker. Un módulo de tareas que solo depende de worker-api; los records de entrada y salida; el TaskRegistration que une el id del paso con un TaskHandler; una excepción como fallo pasajero (se reintenta con una pausa creciente, y luego es un incidente) y TaskFailure(…, false) como respuesta de negocio (el paso falla en el acto, sin gastar reintentos); y el id de ejecución de la tarea como clave de idempotencia, el mismo en cada intento. Una ejecución real en la app de la serie (examples/video-series, checkout-extras.ec.yaml): una respuesta perdida que se reintenta y se cobra una sola vez, y una tarjeta rechazada."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "shape",
+   "en": "Input, output, registration",
+   "es": "Entrada, salida, registro"
+  },
+  {
+   "at": "handler",
+   "en": "The handler: retry or not",
+   "es": "El handler: reintentar o no"
+  },
+  {
+   "at": "run",
+   "en": "A lost answer, charged once",
+   "es": "Una respuesta perdida, un solo cobro"
+  },
+  {
+   "at": "declined",
+   "en": "A declined card",
+   "es": "Una tarjeta rechazada"
+  },
+  {
+   "at": "close",
+   "en": "Next: hosting it",
+   "es": "Lo siguiente: alojarlo"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1",
+    "size": 96
+   },
+   "narration": {
+    "en": [
+     "Every ACTION ends in a worker: a piece of your code that does the work, and answers.",
+     "Today, writing one: what it takes and gives back, how it fails, and how a retry stays safe."
+    ],
+    "es": [
+     "Todo ACTION acaba en un worker: un trozo de tu código que hace el trabajo, y responde.",
+     "Hoy, escribir uno: qué recibe y qué devuelve, cómo falla, y cómo un reintento no hace daño."
+    ]
+   }
+  },
+  {
+   "id": "module",
+   "view": "code",
+   "code": {
+    "file": "examples/remote-worker/tasks/pom.xml",
+    "from": "<dependencies>",
+    "to": "</dependencies>"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 260,
+     "w": 1180,
+     "h": 480
+    },
+    "fontSize": 24,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "<artifactId>worker-api</artifactId>"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "module.n1"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Workers live in a module of their own, and it needs one thing of ours: worker-api. No engine, and no transport."
+    ],
+    "es": [
+     "Los workers viven en un módulo propio, que solo necesita una cosa nuestra: worker-api. Ni el motor, ni un transporte."
+    ]
+   }
+  },
+  {
+   "id": "shape",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/java/com/example/series/workers/checkout/CheckoutTasks.java",
+    "from": "/\\*\\* The task's input",
+    "to": "^    }$"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 230,
+     "w": 1180,
+     "h": 560
+    },
+    "fontSize": 21,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "record Extras"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "record Charged"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "new TaskRegistration<>"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "shape.n1"
+     },
+     {
+      "at": "c1",
+      "key": "shape.n2"
+     },
+     {
+      "at": "c2",
+      "key": "shape.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "At checkout, the hotel charges the extras to the card on file. The task's input is a record: the process variables of the same names.",
+     "Its output is another record, merged into the process when the step completes.",
+     "A task registration binds them: the step's id, a version, a topic, the two types, and the handler. This little task helper only fills in the version and the topic."
+    ],
+    "es": [
+     "En el check-out, el hotel carga los extras a la tarjeta guardada. La entrada de la tarea es un record: las variables del proceso con los mismos nombres.",
+     "Su salida es otro record, que se mezcla en el proceso cuando el paso termina.",
+     "Un registro de tarea los une: el id del paso, una versión, un topic, los dos tipos y el handler. Este pequeño helper, task, solo pone la versión y el topic."
+    ]
+   }
+  },
+  {
+   "id": "handler",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/java/com/example/series/workers/checkout/CheckoutTasks.java",
+    "from": "^    @Bean",
+    "to": "^    }$"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 180,
+     "w": 1180,
+     "h": 700
+    },
+    "fontSize": 21,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "task\\(\"charge-extras\""
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "ctx.taskExecutionId\\(\\)"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "gateway.charge"
+      ]
+     },
+     {
+      "at": "c4",
+      "match": [
+       "throw new TaskFailure",
+       "^\\s+false\\);"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c1",
+      "key": "handler.n1"
+     },
+     {
+      "at": "c2",
+      "key": "handler.n2"
+     },
+     {
+      "at": "c3",
+      "key": "handler.n3"
+     },
+     {
+      "at": "c4",
+      "key": "handler.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "The handler takes the input and a context, and returns the output. Returning completes the step.",
+     "The context says which task this is. Its task execution id is the same on every try of the step, so it is the charge's idempotency key.",
+     "If the gateway does not answer, the call throws. Any exception is a passing failure: the step waits, a little longer each time, and is tried again.",
+     "When its retries run out, the step and the process are in error: an incident, for a person to look at.",
+     "A declined card is different: it is an answer, and trying again will not change it. A task failure marked not retryable fails the step at once, and spends no retries."
+    ],
+    "es": [
+     "El handler recibe la entrada y un contexto, y devuelve la salida. Devolver termina el paso.",
+     "El contexto dice qué tarea es esta. Su id de ejecución es el mismo en cada intento del paso, así que es la clave de idempotencia del cobro.",
+     "Si la pasarela no responde, la llamada lanza una excepción. Cualquier excepción es un fallo pasajero: el paso espera, un poco más cada vez, y se vuelve a intentar.",
+     "Cuando se acaban sus reintentos, el paso y el proceso quedan en error: un incidente, para que lo mire una persona.",
+     "Una tarjeta rechazada es otra cosa: es una respuesta, y reintentar no la va a cambiar. Un task failure marcado como no reintentable hace fallar el paso en el acto, sin gastar reintentos."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 130,
+     "w": 1740,
+     "h": 820
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "out-1",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "steps-1",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "charges",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 0.8,
+   "narration": {
+    "en": [
+     "Clara Novak checks out of room four twelve, with sixty-four fifty in extras.",
+     "The gateway charged her card, but its answer was lost on the way back. Half a second later the engine tried again, and the step completed.",
+     "Two requests, one key, one charge. Without the key, the retry would have charged her twice."
+    ],
+    "es": [
+     "Clara Novak deja la habitación cuatrocientos doce, con sesenta y cuatro cincuenta en extras.",
+     "La pasarela cobró su tarjeta, pero la respuesta se perdió por el camino. Medio segundo después el motor lo intentó de nuevo, y el paso terminó.",
+     "Dos peticiones, una clave, un cobro. Sin la clave, el reintento le habría cobrado dos veces."
+    ]
+   }
+  },
+  {
+   "id": "declined",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 130,
+     "w": 1740,
+     "h": 820
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "out-2",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "steps-2",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "incident",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 90,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 0.8,
+   "narration": {
+    "en": [
+     "Tom Weber's card is declined.",
+     "The charge failed at once, with no retries spent, and the process stopped there.",
+     "The engine keeps the reason as an incident. Nothing is cancelled: the front desk asks Tom for another card, and retries the step."
+    ],
+    "es": [
+     "La tarjeta de Tom Weber es rechazada.",
+     "El cobro falló en el acto, sin gastar reintentos, y el proceso se paró ahí.",
+     "El motor guarda el motivo como un incidente. No se cancela nada: recepción le pide a Tom otra tarjeta, y reintenta el paso."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Nothing in this class knows how its task arrives. The same handler can run inside the engine, behind Kafka, or as a remote worker: that is the next episode.",
+     "Workers, part one: the workers guide is linked below."
+    ],
+    "es": [
+     "Nada en esta clase sabe cómo le llega la tarea. El mismo handler puede correr dentro del motor, detrás de Kafka o como un worker remoto: eso es el próximo episodio.",
+     "Workers, primera parte: la guía de workers está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the card gateway is a local stand-in that loses the answer to every new charge on purpose, and declines cards ending in 0002",
+  "es": "la pasarela de tarjetas es un sustituto local que pierde a propósito la respuesta de cada cobro nuevo, y rechaza las tarjetas acabadas en 0002"
+ }
+}

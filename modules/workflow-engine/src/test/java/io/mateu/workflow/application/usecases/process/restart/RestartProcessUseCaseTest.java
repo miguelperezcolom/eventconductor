@@ -129,7 +129,7 @@ class RestartProcessUseCaseTest {
         restartProcessUseCase.handle(new RestartProcessCommand("p-9"));
 
         verify(downstreamEventPublisher).publish(
-                eq(new io.mateu.workflow.dtos.events.integration.TaskCancellationRequested("s2")), any());
+                org.mockito.ArgumentMatchers.argThat(event -> event instanceof io.mateu.workflow.dtos.events.integration.TaskCancellationRequested c && "s2".equals(c.taskId())), any());
         verify(downstreamEventPublisher, times(1)).publish(any(), any());
         assertThat(stillAtWorker.getDispatchCount()).isGreaterThan(dispatchBefore);
     }

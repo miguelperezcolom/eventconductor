@@ -53,4 +53,18 @@ class TaskCallersTest {
 
         assertThat(new TaskCallers(resolver, List.of()).forUser("alice").subject()).isEqualTo("alice");
     }
+
+    @Test
+    void withNamespaceIsolationTheCallerIsLimitedToTheNamespacesItsRolesAndScopesGrant() {
+        when(resolver.current()).thenReturn(new AuthorizationContext("carol", List.of("namespace:hr"),
+                List.of("namespace:billing")));
+
+        var isolated = new TaskCallers(resolver, List.of("task-admin"), true).current();
+        assertThat(isolated.namespaces()).containsExactlyInAnyOrder("billing", "hr");
+        assertThat(isolated.seesNamespace("billing")).isTrue();
+        assertThat(isolated.seesNamespace("sales")).isFalse();
+        assertThat(isolated.seesNamespace(null)).isTrue();
+
+        assertThat(new TaskCallers(resolver, List.of("task-admin")).current().namespaces()).isNull();
+    }
 }

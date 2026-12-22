@@ -28,7 +28,7 @@ import org.yaml.snakeyaml.Yaml
 
 /**
  * "Generate Worker…": from a task contract, or from the ACTION step under the caret of a workflow (which first
- * drafts `<task>.ectask.yaml` next to the workflow and sets `task:` on the step, touching nothing else). Then a
+ * drafts `<task>.task.yaml` next to the workflow and sets `task:` on the step, touching nothing else). Then a
  * target and a name, and worker-codegen's WorkerGenerator writes the project — the same output as the Maven goal
  * `generate-worker` and the console. Starter files already there (the handler, its test, the build file) are kept.
  */
@@ -71,12 +71,12 @@ internal object WorkerGeneration {
         val id = contract.get("id").asText()
         val ref = id + "@" + contract.get("version").asInt()
         val dir = workflow.parent
-        val existing = dir.findChild("$id.ectask.yaml") ?: dir.findChild("$id.ectask")
+        val existing = dir.findChild("$id.task.yaml") ?: dir.findChild("$id.ectask")
         val contractText = existing?.let { VfsUtil.loadText(it) } ?: ContractYaml.write(contract)
         val edited = ContractFromStep.withTaskReference(text, step.path("id").asText(), ref)
         WriteCommandAction.runWriteCommandAction(project, "Generate Worker", null, {
             if (existing == null) {
-                VfsUtil.saveText(dir.createChildData(this, "$id.ectask.yaml"), contractText)
+                VfsUtil.saveText(dir.createChildData(this, "$id.task.yaml"), contractText)
             }
             if (edited != null && edited != text) {
                 val document = FileDocumentManager.getInstance().getDocument(workflow)
@@ -164,7 +164,7 @@ internal object WorkerGeneration {
     }
 }
 
-/** Editor and project-view action: on a `.ectask.yaml`, or on a workflow with the caret on an ACTION step. */
+/** Editor and project-view action: on a `.task.yaml`, or on a workflow with the caret on an ACTION step. */
 class GenerateWorkerAction : AnAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
@@ -186,7 +186,7 @@ class GenerateWorkerAction : AnAction() {
             val text = editor?.document?.text ?: VfsUtil.loadText(file)
             val step = editor?.let { WorkerGeneration.stepAt(text, it.caretModel.logicalPosition.line) }
             if (step == null) {
-                Messages.showErrorDialog(project, "Put the caret on an ACTION step, or run this on a task contract (.ectask.yaml).", "Generate Worker")
+                Messages.showErrorDialog(project, "Put the caret on an ACTION step, or run this on a task contract (.task.yaml).", "Generate Worker")
                 return
             }
             WorkerGeneration.fromStep(project, file, step)

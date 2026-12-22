@@ -90,6 +90,17 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     /** What the graph fires, with {@code detail.processId}, when the operator asks to open a child run. */
     static final String OPEN_PROCESS_EVENT = "ec-open-process";
 
+    /** Namespaces: a process outside the caller's namespaces is not shown (workflow.security.namespaces.enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
+    /** Who may read the process: namespace isolation and flow authorization, as every other door. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+
     final io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
     final ProcessRepository processRepository;
     final StepExecutionRepository stepExecutionRepository;
@@ -148,6 +159,13 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Label("Continued as run")
     String continuedAs;
 
+    /**
+     * Who the process runs for — its initiator: the subject, what kind of identity it is and the roles it held
+     * when the process was created. Hidden for a process with none (created before initiators were kept).
+     */
+    @Label("Started by")
+    String startedBy;
+
     /** Raw domain status, kept for the pause/resume toolbar visibility rules (the badge shows {@link #status}). */
     @Hidden
     ProcessStatus processStatus;
@@ -185,7 +203,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * {@code updates}, the Reply tab through {@code replyOutcome}) or a header field. Each can appear
      * mid-run, so each is part of {@link #toolbar}.
      */
-    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs",
+    static final List<String> CONDITIONAL_MEMBERS = List.of("invocation", "continuedFrom", "continuedAs", "startedBy",
             "replyOutcome", "updates", "operations", "aiUsage");
 
     // Explicit tab names: since mateu 379440d83 consecutive @Tab annotations with the SAME
@@ -214,7 +232,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      */
     @Tab("Operations")
     @Label("")
-    List<Message> operations;
+    List<io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine> operations;
 
     /**
      * The updates the process received (see {@code updates} in its definition) — oldest first, with who
@@ -300,6 +318,20 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     public Object load(String id, HttpRequest httpRequest) {
         this.id = id;
         Process process = processRepository.findById(id).orElse(processRepository.findByBusinessKey(id).orElse(null));
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null && process != null) {
+            var resolver = callers == null ? null : callers.getIfAvailable();
+            var caller = resolver == null ? null : resolver.current();
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.refuseIfHidden(
+                    process.getWorkflowDefinitionId(), caller, "view process '" + process.getId() + "'"));
+            // And the definition's requiredScopes/requiredRoles, as reading it over REST or MCP: the page shows
+            // its variables, steps and log.
+            var gate = processAccess == null ? null : processAccess.getIfAvailable();
+            if (gate != null) {
+                io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorize(
+                        process.getWorkflowDefinitionId(), caller, "view process '" + process.getId() + "'"));
+            }
+        }
         this.name = process.getName();
         this.processStatus = process.getStatus();
         this.hasSensitiveVariables = !io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process).isEmpty();
@@ -319,13 +351,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .filter(msg -> !MessageType.isError(msg.getMessageType()))
                 .sorted(Comparator.comparing(LogMessage::getTimestamp).reversed())
                 .limit(10)
-                .map(msg -> new Message(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
+                .map(msg -> new Message(id, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()), msg.getMessage()))
                 .toList();
         this.operations = logs.stream()
                 .filter(io.mateu.workflow.application.usecases.process.operate.OperatorAudit::isOperatorLine)
                 .sorted(Comparator.comparing(LogMessage::getTimestamp).reversed())
                 .limit(50)
-                .map(msg -> new Message(id, msg.id(), msg.getTimestamp(), msg.getMessage()))
+                .map(msg -> io.mateu.workflow.infra.in.ui.pages.process.childcruds.OperationLine.of(
+                        id, msg.id(), msg.getTimestamp(), msg.getMessage()))
                 .toList();
         this.errors = errorRows(id, logs, stepExecutions);
         this.resources = resourceRepository.findByProcessId(id).stream()
@@ -335,6 +368,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         this.variables = io.mateu.workflow.application.services.SensitiveVariableMasking.variables(process).stream().map(variable -> new Variable(variable.name(), variable.value())).toList();
         this.continuedFrom = process.getContinuedFromProcessId();
         this.continuedAs = process.getContinuedAsProcessId();
+        this.startedBy = startedBy(process.getInitiator(), process.getInitiatingActor());
         if (this.continuedAs != null) {
             // COMPLETED, handed over: say so on the badge rather than as a plain completion.
             this.status = new Status(StatusType.SUCCESS, "Continued as new");
@@ -382,7 +416,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .filter(msg -> MessageType.isError(msg.getMessageType()))
                 .sorted(Comparator.comparing(LogMessage::getTimestamp, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
                 .limit(ERROR_ROWS)
-                .map(msg -> new Error(processId, msg.id(), msg.getTimestamp(), stepNames.get(msg.getStepExecutionId()),
+                .map(msg -> new Error(processId, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()), stepNames.get(msg.getStepExecutionId()),
                         msg.getMessage()))
                 .forEach(rows::add);
         var fromChildren = new ArrayList<Error>();
@@ -419,7 +453,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
             childSteps.forEach(se -> childStepNames.put(se.id(), rowName(se)));
             logMessageRepository.findByProcessId(child.id()).stream()
                     .filter(msg -> MessageType.isError(msg.getMessageType()))
-                    .map(msg -> new Error(rootId, msg.id(), msg.getTimestamp(),
+                    .map(msg -> new Error(rootId, msg.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(msg.getTimestamp()),
                             where + java.util.Objects.requireNonNullElse(childStepNames.get(msg.getStepExecutionId()), "child run"),
                             msg.getMessage()))
                     .forEach(into::add);
@@ -443,7 +477,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 "Total", null, null, totals.calls() + " calls", null, totals.inputTokens(), totals.outputTokens(),
                 totals.totalTokens(), costText(totals.cost())));
         usage.records().forEach(record -> rows.add(new io.mateu.workflow.infra.in.ui.pages.process.childcruds.AiUsageEntry(
-                processId, record.id(), record.recordedAt(), record.stepId(), record.stepType(), record.attempt(),
+                processId, record.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(record.recordedAt()), record.stepId(), record.stepType(), record.attempt(),
                 record.outcome(), record.model(), record.inputTokens(), record.outputTokens(), record.totalTokens(),
                 record.cost() == null ? null : record.cost().toPlainString() + " " + record.currency())));
         return rows;
@@ -476,7 +510,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                         update.error(), update.requestedBy(), update.withStart(), update.requestedAt(),
                         update.completedAt(), update.expiresAt()))
                 .map(update -> new io.mateu.workflow.infra.in.ui.pages.process.childcruds.UpdateEntry(processId,
-                        update.id(), update.requestedAt(), update.name(),
+                        update.id(), io.mateu.workflow.infra.in.ui.pages.process.childcruds.Step.format(update.requestedAt()), update.name(),
                         update.requestedBy() == null ? "anonymous" : update.requestedBy(),
                         toUpperCaseFirst(update.status().name().toLowerCase().replace('_', ' '))
                                 + (update.withStart() ? " (with start)" : ""),
@@ -646,27 +680,46 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return triggers;
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
-    @Action(confirmationRequired = true)
+    /**
+     * What a toolbar action that only requests something (cancel, pause, resume, retry, restart) answers:
+     * the process loaded again.
+     *
+     * <p>Answering nothing made mateu redraw the page from the view rebuilt out of the page's state, and
+     * the state carries values, not components: {@link #diagram} came back null and drawing the Diagram
+     * tab failed («Component.style() because "component" is null») — after the request had gone out, so
+     * the process was cancelled and the operator saw an error. Loaded, the diagram is drawn again and the
+     * toolbar matches the process; what the request changes shows up on the next refresh.
+     */
+    Object redrawn(HttpRequest httpRequest) {
+        return load(id, httpRequest);
+    }
+
+    @Toolbar(order = 10, buttonStyle = ButtonStyle.secondary, buttonColor = ButtonColor.error)
+    @Action(confirmationRequired = true,
+            confirmationMessage = "The process stops where it is and its live steps are cancelled.",
+            confirmationDenialText = "Keep running")
     //@Hidden("state.status.type == 'SUCCESS' || state.status.type == 'DANGER'")
-    public void cancelProcess() {
+    public Object cancelProcess(HttpRequest httpRequest) {
         // Requested, not performed here: this pod is whichever one served the click, and the
         // process belongs to the pod holding its partition. The view polls, so the state shows
         // up on the next refresh. Cancellation was always a notification anyway — whether a
         // worker abandons what it is doing is the worker's business.
         commandDispatcher.dispatch(new ProcessCancellationRequested(null, id));
+        return redrawn(httpRequest);
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 20, buttonStyle = ButtonStyle.secondary)
     @Action
-    public void pauseProcess() {
+    public Object pauseProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new PauseProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 30, buttonStyle = ButtonStyle.secondary)
     @Action
-    public void resumeProcess() {
+    public Object resumeProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new ResumeProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
     /**
@@ -674,14 +727,15 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * the ones that succeeded are left alone. The usual choice when the failure was the
      * environment and the environment has since recovered.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 40, buttonStyle = ButtonStyle.secondary)
     @Label("Retry from failure")
     @Action
-    public void retryProcess() {
+    public Object retryProcess(HttpRequest httpRequest) {
         // Requested, not performed here: like cancel/pause/resume, the retry runs on the pod that
         // owns the process, so an operator can re-drive a failed process from its detail view
         // without dropping to the cross-process Steps page.
         commandDispatcher.dispatch(new RetryProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
     /**
@@ -689,13 +743,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * choice when the run itself was wrong rather than its surroundings — so it asks first, since
      * re-running a step that already did its work is not always free.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 50, buttonStyle = ButtonStyle.secondary)
     @Label("Restart from the beginning")
     @Action(confirmationRequired = true,
             confirmationMessage = "Every step runs again, including the ones that already "
                     + "succeeded. Continue?")
-    public void restartProcess() {
+    public Object restartProcess(HttpRequest httpRequest) {
         commandDispatcher.dispatch(new RestartProcessRequested(id));
+        return redrawn(httpRequest);
     }
 
 
@@ -703,7 +758,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Changes the variables of the process by hand — an admin operation, recorded with the reason.
      * Opens a dialog; see {@code SetProcessVariablesUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 60, buttonStyle = ButtonStyle.secondary)
     @Label("Set variables")
     @Action
     public Object setVariables() {
@@ -716,7 +771,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Reveals one sensitive variable's value — for a caller holding a reveal role, with a reason, audited.
      * Opens a dialog; see {@code SensitiveVariableRevealService}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 70, buttonStyle = ButtonStyle.secondary)
     @Label("Reveal variable")
     @Action
     public Object revealVariable() {
@@ -729,7 +784,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Completes a step by hand, as if its worker had answered — an admin operation, recorded with the
      * reason. Opens a dialog; see {@code CompleteStepManuallyUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 80, buttonStyle = ButtonStyle.secondary)
     @Label("Complete step")
     @Action
     public Object completeStep() {
@@ -742,7 +797,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Runs the process again from one of its steps — an admin operation, recorded with the reason.
      * Opens a dialog; see {@code RetryFromStepUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 90, buttonStyle = ButtonStyle.secondary)
     @Label("Retry from step")
     @Action
     public Object retryFromStep() {
@@ -755,7 +810,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * Moves the process onto another version of its definition — an admin operation, recorded with the
      * reason. Opens a dialog with a dry-run preview and the step mapping; see {@code MigrateProcessUseCase}.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 100, buttonStyle = ButtonStyle.secondary)
     @Label("Migrate…")
     @Action
     public Object migrate() {
@@ -775,7 +830,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
      * the store rather than from the bound state, so it is the process as it is now, not as the tab
      * last painted it.
      */
-    @Toolbar(buttonStyle = ButtonStyle.secondary)
+    @Toolbar(order = 110, buttonStyle = ButtonStyle.secondary)
     @Label("Copy state")
     @Action
     public Object copyState(HttpRequest httpRequest) {
@@ -931,6 +986,24 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return new Status(statusType, toUpperCaseFirst(status.name()));
     }
 
+    /** «alice (user · roles: agent, admin)», «system», or the bare subject of a process from before initiators. */
+    static String startedBy(io.mateu.workflow.security.Initiator initiator, String initiatingActor) {
+        if (initiator == null) {
+            return initiatingActor;
+        }
+        if (initiator.isSystem()) {
+            return "system";
+        }
+        var detail = new StringBuilder(initiator.type());
+        if (!initiator.roles().isEmpty()) {
+            detail.append(" · roles: ").append(String.join(", ", initiator.roles()));
+        }
+        if (!initiator.scopes().isEmpty()) {
+            detail.append(" · scopes: ").append(String.join(", ", initiator.scopes()));
+        }
+        return initiator.subject() + " (" + detail + ")";
+    }
+
     @Override
     public boolean isHidden(String memberName, HttpRequest httpRequest) {
         if ("invocation".equals(memberName)) {
@@ -941,6 +1014,9 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         }
         if ("continuedAs".equals(memberName)) {
             return continuedAs == null;
+        }
+        if ("startedBy".equals(memberName)) {
+            return startedBy == null;
         }
         if (memberName != null && memberName.startsWith("repl")) {
             // The whole Reply tab: nothing to show until the process has answered.

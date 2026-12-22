@@ -50,10 +50,19 @@ opening a file shows the graph by default, backed by the underlying text documen
   line, click a node to select it and filter the graph to what it is connected to, wheel to zoom,
   drag the background to pan, plus fit-to-view and a minimap. A token-flow **simulation** animates
   the paths (and pauses on an AND-join to show it synchronising on all its branches).
+- **Palette** — the step types sit in themed sections (Flow, Work, People & AI, Decisions &
+  branches, Waiting & time, Integrations & messages, Composition, Concurrency), then the
+  **Relations** (Sequence, Compensation, On timeout, Loop back). Drag a step onto the canvas to add
+  it (onto a node to connect it); click a relation, then a source step and its target. A section
+  header folds it away, and the editor remembers which are folded. The **search box** on top (**/**
+  from the graph puts the caret there) filters as you type by name, type id or a related word, in
+  English or Spanish and without minding case or accents (`delay`, `approve`, `api`, `esperar`,
+  `decidir`, `aprobar`…); **Esc** clears it, and **Enter** picks the first match when it is a
+  relation.
 - **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
   and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
   value. The operations come from the connector pack the extension ships and the workspace's own
-  `*.ecconnector.yaml` files (a workspace file replaces a pack one with the same id and version). See
+  `*.connector.yaml` files (a workspace file replaces a pack one with the same id and version). See
   [Connectors](/guides/connectors/#in-the-graph-editor).
 - **Loops and multi-instance** — a `forEach` step is drawn as a stack of cards with what it runs
   over (`∥ rooms`, `⇣` when sequential), a `repeat` step carries a `↻ until …` chip, and a
@@ -87,7 +96,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Graph ↔ text** — the graph is backed by the text document, so graphical edits update the file
   and text edits refresh the graph. Use the editor title button **Show YAML/JSON side-by-side**, or
   the commands **EventConductor: Open as Text** / **Open as Graph** (Command Palette).
-- **Schema validation** — `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` are associated with the YAML
+- **Schema validation** — `.ec`, `.form.yaml` (and `.ecform`), `.rule.yaml` (`.ecrule`) and `.task.yaml` (`.ectask`) are associated with the YAML
   language, and their schemas are contributed to the Red Hat **YAML** extension (`yamlValidation`)
   for those extensions and for `*.workflow.yaml` / `*.ec.yaml`, so the text view gives validation
   and completion. Install the **YAML** extension by Red Hat (recommended automatically via the
@@ -100,9 +109,119 @@ opening a file shows the graph by default, backed by the underlying text documen
   [Trying a Step](/guides/trying-a-step/).
 - **Theme** — the graph follows VS Code's light/dark theme.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/IUhtabaMrwA" title="EventConductor deep dive · Relations: the four lines of a workflow" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 22 (1:53) · English, with English and Spanish subtitles</p>
+</div>
+
+### Run and debug a workflow locally (VS Code)
+
+A workflow runs on your machine like a Java `main`: **EventConductor: Run Workflow Locally** and **Debug Workflow
+Locally** — in the text editor's title bar, the CodeLens on the first line, the editor and explorer context menus,
+and the graph's toolbar (**Run locally** / **Debug locally**, beside the test engine's **Run workflow**). Both start
+the [workflow runner](/guides/running-a-workflow-locally/) in a process of its own, over the Debug Adapter Protocol;
+*Run* is VS Code's *Run Without Debugging* (breakpoints ignored). The file is saved first: the runner reads it from
+disk.
+
+- **Breakpoints on steps** — in the graph, click the dot left of a node's top-left corner (it shows on hover), or
+  select the node and press **F9**. A node breakpoint is a *function breakpoint* named with the step id (it is listed
+  in the Run and Debug view's *Breakpoints*, where it can be disabled or given a condition over the process variables,
+  e.g. `nights > 3`). A YAML line breakpoint inside a step's item stops at that step too, and shows on its node.
+- **Stopped** — the run stops just before the step runs (engine-internal steps — START, CHOICE, JOIN, END — right
+  after). The graph marks the step with an amber border and arrow, and colours the steps the run has been through.
+  The *Variables* view has the process variables (editable), the step, what it was sent and what it produced; the
+  call stack lists the steps that led there. Continue, Step Over (next step in this process), Step Into (into a child
+  process or a forEach iteration) and Step Out work as usual. *Step failures* in *Breakpoints* stops on a failed step.
+- **The console is the Debug Console** — the runner's trace comes out there, and when the run waits for an answer (a
+  USER_TASK, a task no worker here takes, a message) **type the answer in the Debug Console's input**: `key=value`
+  pairs, JSON, `:fail CODE`, `:wait` or `:abort`, as at the runner's console. *EventConductor: Answer the Running
+  Workflow* asks for it in an input box instead. While stopped, the Debug Console evaluates expressions over the
+  process variables (`nights * 2`, `guest.name`).
+- **`launch.json`** — the `eventconductor` debugger type: `program` (default `${file}`), `variables` (an object) or
+  `variablesFile`, `scenario` (`<file>[#name]`), `offline`, `timeout` (`PT2M` or seconds), `config` (default
+  `${workspaceFolder}/eventconductor-dev.properties`, the project's connections; skipped when missing), `args`
+  (more runner options, e.g. `["--verbose"]`), `vmArgs`, `java` and `cwd`. *Add Configuration…* offers a plain run
+  and a test-kit scenario.
+
+  ```json
+  {
+    "type": "eventconductor",
+    "request": "launch",
+    "name": "Book a room",
+    "program": "${workspaceFolder}/workflows/booking.ec.yaml",
+    "variables": { "guest": "Ann", "nights": 2 },
+    "offline": true
+  }
+  ```
+
+- **The runner jar** — downloaded once from the engine release (`eventconductor-runner-<version>.jar`, checked
+  against its published SHA-256, cached per version in the extension's storage). Settings:
+  `eventconductor.localRunner.version` (another release), `eventconductor.localRunner.jar` (a jar of your own — for
+  engine development, offline work, or a release that predates the runner) and `eventconductor.localRunner.java`
+  (Java 21 or later; default `JAVA_HOME`, then `java` on the `PATH`). The runner's own process output is in the
+  *EventConductor Runner* output channel. Running needs a trusted workspace.
+
 Install from the Marketplace (search *EventConductor*), or from the `.vsix` in the
 [GitHub releases](https://github.com/miguelperezcolom/eventconductor/releases): Extensions view →
 `…` menu → **Install from VSIX…**.
+
+## Go to, or create, the code behind an ACTION step
+
+Both plugins answer "what runs this step?" the way a Java IDE answers *Go to implementation*, and write the code
+when there is none. They read the step the way a worker does ([How a worker finds the
+handler](/reference/task-contracts/#how-a-worker-finds-the-handler)): by its `task:` reference (`greet@2` exactly,
+`greet` any version) or, without one, by the step id. What they find, strongest first:
+
+| Found | Shown as |
+|---|---|
+| a class implementing the `<Id>V<n>Task` interface generated from a `.task.yaml` | `GreetHandler · implements GreetV1Task` |
+| a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)` — a method reference goes to the method | `EnviarSaludo · TaskHandler · Tareas.java:14`, `Registro.apuntar · …` |
+| the id as a string literal in a `case` label (`switch (paso) { case "enviar" -> … }`, a Kotlin `when`) or an `equals` / `==` — a hand-written worker; a weaker match, shown muted | `Tareas.java:46 · case "enviar"` |
+
+The search covers the whole workspace / project, not only the module of the definition: a worker service in another
+module or folder is found too (in IntelliJ, open it in the same project, e.g. as another Maven module).
+
+- **In the graph** — an ACTION node carries a small `</>` badge: solid when there is code (click it, or double-click
+  the node, to open it; with several, the properties panel lists them), muted when there is none (click: create
+  one). The properties panel has an **Implementation** field with **Go to** per entry and **Create implementation…**.
+  Not in read-only views (an execution, a snapshot).
+- **In the YAML** — VS Code shows a CodeLens on the ACTION's `id:` line (**→ EnviarSaludo**, or **Create
+  implementation**); IntelliJ a gutter icon there (go to it, a list when several, or create), and Ctrl/Cmd+click on
+  the id goes to it.
+- **Create implementation…** asks how (IntelliJ: a dialog; VS Code: quick picks), the package (default: where the
+  module's handlers are, else the application's package) and the class name (`enviar` → `EnviarHandler`), and writes
+  into `src/main/java` of the module that holds the definition (the nearest `pom.xml` / `build.gradle` upward):
+  - **Task contract + handler** — *recommended to share the task between embedded and remote workers*: writes
+    `src/main/resources/tasks/<id>.task.yaml` (unless the contract exists) and a `@Component` implementing the generated
+    `<Id>V<n>Task`. The interface comes from the workflow-maven-plugin's `generate-worker-sources` goal: wired if the
+    module inherits `task-module-parent` / `task-service-parent` or declares the goal, otherwise add it (the plugins
+    say so).
+  - **TaskHandler + registration** — a `@Component` implementing `TaskHandler<Input, Output>` and, apart, a
+    `@Configuration` with the `TaskRegistration` bean under the step's id (or its `task:` id).
+
+  - **In a new worker service** — a project of its own, from the
+    [worker archetype](/guides/new-worker-service/): Spring Boot, plain Java, Micronaut or Quarkus, asking the engine
+    for this step's tasks over HTTP. It registers the step's id, version and `topic:` and writes the handler. A second
+    dialog (VS Code: input boxes) asks for the artifact id, group, package, framework, topic and EventConductor version. The project goes
+    next to the definition's module, and into the reactor `pom.xml` when there is one. If the step names no topic, the
+    plugin says which one to add.
+
+  The records come from what the step is known to exchange: its `input` / `output` mappings when it declares them,
+  else the definition's variables for the input (a guess to trim) and an empty output with a TODO.
+
+The code written depends on `worker-api` alone (`TaskHandler`, `TaskContext`, `TaskRegistration`, the generated
+interface) — never on engine classes — and the registration is never in the handler, so the same class
+[moves to a remote worker](/guides/workers/#move-a-handler-to-a-remote-worker) unchanged.
+
+## A new worker service
+
+**File → New → EventConductor Worker** in IntelliJ (also in the project view's *New* menu), or **New EventConductor
+Worker…** in VS Code (the explorer's context menu on a folder, or the command palette), generates a worker service
+in the selected folder. It asks for the artifact id, group, package, framework (Spring Boot, plain Java, Micronaut or
+Quarkus), topic and EventConductor version. The project is what `mvn archetype:generate` gives with the
+[worker archetype](/guides/new-worker-service/), which both plugins bundle: it needs no Maven and no network. The
+project is added to the reactor `pom.xml` of that folder when there is one. From an ACTION step, the same comes as
+*Create implementation… → In a new worker service*, serving that step.
 
 ## IntelliJ IDEA
 
@@ -131,17 +250,29 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   workflow.http.connections.hotel.base-url=http://localhost:8080/fake/hotel
   workflow.http.connections.hotel.read-timeout=PT5S
   ```
+- **Run / Debug locally, like a `main`** — an **EventConductor Workflow** run configuration runs one definition
+  with the [local runner](/guides/running-a-workflow-locally/) in a process of its own. Right-click an
+  `*.ec.yaml` or use the ▶ on its first line for *Run / Debug '<name>'*; the graph's **▶ Run workflow** offers
+  *Run locally (process)* and *Debug locally (process)* too. The Run console asks for USER_TASKs (type the answer
+  there), ■ stops the run, and the exit code is explained. The configuration holds start variables, a scenario,
+  offline, a timeout, runner arguments, VM options and `--config` (the project's `eventconductor-dev.properties`
+  by default), and can be shared from `.run/`. **Debug** stops at breakpoints on the definition's lines (the
+  step that line belongs to; conditions over the process variables and hit counts), or on *Step failures*;
+  each process is a thread, the steps that led here are the frames, the process variables are editable, and
+  Evaluate reads expressions such as `guest.name` or `nights * 2`. An open graph lights the current step. In the graph, the dot left of a node (or F9) toggles that step's breakpoint — the same breakpoint as the line one on its `id` — and the step a session is stopped at is marked; the toolbar has *Run locally* and *Debug locally*. The
+  runner jar is downloaded from the release (SHA-256 checked) or set in *Tools → EventConductor: Configure Local
+  Runner*.
 - **Deploy to engine** — *EventConductor: Deploy to Engine* (editor, tab and project-view menus, *Tools*)
   publishes the file as it is in the editor on the local engine or the remote one, through the engine's
   deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
   (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
   [Deploying Definitions over HTTP](/guides/deploying-definitions/).
-- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector.yaml`
+- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.connector.yaml`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included.
 - **Schema validation** — `*.ec.yaml` (and `.ec`, parsed as YAML, a JSON superset) is validated
   against the workflow-definition schema; the status bar shows the applied schema (**EventConductor**).
-  `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` have a file type of their own, **EventConductor**
+  `.ec`, `.ecform`, `.ecrule` and `.ectask` have a file type of their own, **EventConductor**
   (language YAML), under *Settings → Editor → File Types*.
 
 :::tip[An `.ec` opens as plain text, without validation]
@@ -150,7 +281,7 @@ removed from YAML — it keeps that in `filetypes.xml` as
 `<removed_mapping ext="ec" type="YAML" approved="true"/>` — it stripped the association again on
 every start, whatever the plugin version, and `.ec` lost highlighting and validation. Current
 versions register their own **EventConductor** file type, which that entry does not affect.
-On an older version, add `*.ec` (and `*.ecform.yaml`) back under *Settings → Editor → File Types →
+On an older version, add `*.ec` (and `*.form.yaml`) back under *Settings → Editor → File Types →
 YAML*.
 :::
 - **Theme** — the graph follows the IDE's light/dark theme.

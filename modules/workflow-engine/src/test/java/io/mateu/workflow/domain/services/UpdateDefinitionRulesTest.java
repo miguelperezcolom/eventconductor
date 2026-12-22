@@ -48,6 +48,27 @@ class UpdateDefinitionRulesTest {
     }
 
     @Test
+    void replanMustNameAKeyedForEach() throws Exception {
+        var keyed = JSON.readValue("""
+                {"id": "rooms", "name": "Rooms", "steps": [
+                  {"id": "start", "type": "START", "name": "Start"},
+                  {"id": "prepare", "type": "ACTION", "name": "Prepare", "topic": "work", "preconditionStepId": "start",
+                   "forEach": {"items": "rooms", "as": "room", "itemKey": "room"}},
+                  {"id": "plain", "type": "ACTION", "name": "Plain", "topic": "work", "preconditionStepId": "start",
+                   "forEach": {"items": "rooms"}},
+                  {"id": "end", "type": "END", "name": "End", "preconditionStepIds": ["prepare", "plain"]}],
+                 "updates": [{"name": "changeRooms", "set": {"rooms": "payload.rooms"}, "replan": ["prepare"]}]}""",
+                WorkflowDefinition.class);
+        keyed.checkInvariants();
+        new WorkflowDefinitionValidator().validate(keyed);
+
+        assertThatThrownBy(() -> definition("[{\"name\": \"a\", \"replan\": [\"work\"]}]").checkInvariants())
+                .hasMessageContaining("replan must name a step with a forEach that declares itemKey");
+        assertThatThrownBy(() -> definition("[{\"name\": \"a\", \"replan\": [\"nope\"]}]").checkInvariants())
+                .hasMessageContaining("replan names a step that does not exist");
+    }
+
+    @Test
     void namesMustBeWordsAndUnique() throws Exception {
         assertThatThrownBy(() -> definition("[{\"name\": \"change address\"}]").checkInvariants())
                 .hasMessageContaining("name must be a word");

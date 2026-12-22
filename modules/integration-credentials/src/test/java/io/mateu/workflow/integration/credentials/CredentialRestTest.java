@@ -92,4 +92,23 @@ class CredentialRestTest {
         mvc.perform(post("/workflow/internal/credentials/slack/access").header("X-Service-Key", "svc"))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void otherHostsAreRefusedWithoutTheSecretAndSayWhy() throws Exception {
+        service.create(new CredentialService.NewCredential("gh", "bearer", null, List.of("api.github.com"), null,
+                java.util.Map.of("token", "ghp_SECRET")), "ana");
+        var patch = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/workflow/api/credentials/gh");
+        var refused = mvc.perform(patch.header("X-Api-Key", "k").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"hosts\":[\"evil.example\"]}"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(refused).contains("has to be entered again").contains("[token]").doesNotContain("ghp_SECRET");
+        assertThat(service.access("gh").hosts()).containsExactly("api.github.com");
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/workflow/api/credentials/gh")
+                        .header("X-Api-Key", "k").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"hosts\":[\"ghe.acme.com\"],\"secrets\":{\"token\":\"ghp_TYPED\"}}"))
+                .andExpect(status().isOk());
+        assertThat(service.access("gh").token()).isEqualTo("ghp_TYPED");
+        assertThat(service.access("gh").hosts()).containsExactly("ghe.acme.com");
+    }
 }

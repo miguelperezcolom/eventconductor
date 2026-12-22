@@ -109,9 +109,13 @@ public class InMemoryProcessRepository implements ProcessRepository {
             processStatusAnnouncer.announceIfChanged(process, previous == null ? null : previous.getStatus(),
                     searchAttributeIndexer == null ? null : searchAttributeIndexer.index(process));
         }
-        refuseASecondHolder(process);
-        indexKey(process.getBusinessKey(), process.id());
-        var previous = store.put(process.id(), process);
+        Process previous;
+        // One step, as the unique index is: between a check and a write apart, two starts of one key both passed.
+        synchronized (store) {
+            refuseASecondHolder(process);
+            indexKey(process.getBusinessKey(), process.id());
+            previous = store.put(process.id(), process);
+        }
         if (previous != null && previous.getBusinessKey() != null
                 && !previous.getBusinessKey().equals(process.getBusinessKey())) {
             unindexKey(previous.getBusinessKey(), process.id());
@@ -134,15 +138,13 @@ public class InMemoryProcessRepository implements ProcessRepository {
         if (key == null || key.isBlank() || process.isBusinessKeyReleased()) {
             return;
         }
-        synchronized (store) {
-            withKey(key)
-                    .filter(other -> !other.id().equals(process.id()) && !other.isBusinessKeyReleased())
-                    .findAny()
-                    .ifPresent(other -> {
-                        throw new org.springframework.dao.DuplicateKeyException("Business key '" + key
-                                + "' is already held by process " + other.id());
-                    });
-        }
+        withKey(key)
+                .filter(other -> !other.id().equals(process.id()) && !other.isBusinessKeyReleased())
+                .findAny()
+                .ifPresent(other -> {
+                    throw new org.springframework.dao.DuplicateKeyException("Business key '" + key
+                            + "' is already held by process " + other.id());
+                });
     }
 
     @Override

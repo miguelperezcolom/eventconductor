@@ -318,4 +318,25 @@ class MigrationE2eTest extends AbstractE2eTest {
     private void send(String messageName, String key) {
         processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(new MessageReceived(messageName, key, List.of())));
     }
+
+    /** The process went on from a timeout by a route: on a version without it, that timeout is a failure again. */
+    @Test
+    void aTimeoutTheFlowRoutedOnFromDoesNotFailTheProcessOnAVersionWithoutThatRoute() {
+        worker.on("charge", TestWorker.succeed());
+        worker.on("review", TestWorker.deferForever());
+        worker.on("ship", hold("ship"));
+        createProcess("timeout-route-saga", "mig-routed");
+        awaitStep("mig-routed", "ship", StepExecutionStatus.PENDING, StepExecutionStatus.RUNNING);
+
+        scenario.deploy("timeout-route-saga.v2-no-route.json");
+        try {
+            operations.migrate(id("mig-routed"), null, Map.of(), Map.of(), "v2 has no route", BOB);
+        } catch (io.mateu.workflow.application.services.ProcessOperationsService.ProcessStateConflictException refused) {
+            assertThat(refused).hasMessageContaining("route");
+        }
+        held.get("ship").complete();
+
+        awaitStatus("mig-routed", ProcessStatus.COMPLETED);
+        assertThat(worker.invocationsOf("refund")).isZero();
+    }
 }

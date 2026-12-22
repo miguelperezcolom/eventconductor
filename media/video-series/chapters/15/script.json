@@ -1,0 +1,397 @@
+{
+ "chapter": 15,
+ "badge": "2.52",
+ "recordedOn": "2.52.0",
+ "codeRef": "main",
+ "slug": "step-groups",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/retries-timeouts-compensation/#step-groups-handle-a-failure-in-one-part-of-the-flow",
+ "code": "examples/video-series",
+ "title": {
+  "en": "Step groups: when one part of the flow fails",
+  "es": "Grupos de pasos: cuando falla una parte del flujo"
+ },
+ "hook": {
+  "en": "The hotel can't confirm the room — but the booking hasn't failed, only that part of it has. New in EventConductor 2.52: step groups, and a plan B for a compensation that fails.",
+  "es": "El hotel no puede confirmar la habitación, pero la reserva no ha fallado: solo esa parte. Novedad de EventConductor 2.52: grupos de pasos y un plan B para una compensación que falla."
+ },
+ "about": {
+  "en": "Step groups (2.52): groups: [{id, name, timeout, onError, onTimeout}] and group: on the steps. When a step of the group fails for good, or the group's own timeout elapses, the engine cancels what of the group is still running, compensates what it completed (newest first) and goes on at the group's route; the process does not fail. A compensation can name a fallback with onErrorStepId: it runs when the compensation fails for good, and the rollback goes on. In the console the group is a dashed frame that collapses into one card taking the group's state; what did not run is dimmed. Recorded on the series app (examples/video-series).",
+  "es": "Grupos de pasos (2.52): groups: [{id, name, timeout, onError, onTimeout}] y group: en los pasos. Cuando un paso del grupo falla del todo, o vence el tiempo límite del propio grupo, el motor cancela lo que del grupo sigue en marcha, compensa lo que completó (lo más reciente primero) y sigue por la ruta del grupo; el proceso no falla. Una compensación puede nombrar un plan B con onErrorStepId: se ejecuta cuando la compensación falla del todo, y la marcha atrás continúa. En la consola el grupo es un marco discontinuo que se colapsa en una sola tarjeta con el estado del grupo; lo que no se ejecutó aparece atenuado. Grabado sobre la app de la serie (examples/video-series)."
+ },
+ "standIns": {
+  "en": "the hotel and the payment provider are deterministic workers of the series app",
+  "es": "el hotel y la pasarela de pago son workers deterministas de la propia app de la serie"
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "One part of the flow fails",
+   "es": "Falla una parte del flujo"
+  },
+  {
+   "at": "group-code",
+   "en": "Declaring a group",
+   "es": "Declarar un grupo"
+  },
+  {
+   "at": "failure",
+   "en": "The hotel says no",
+   "es": "El hotel dice que no"
+  },
+  {
+   "at": "collapse",
+   "en": "Collapse and expand",
+   "es": "Colapsar y expandir"
+  },
+  {
+   "at": "fallback-code",
+   "en": "A plan B: onErrorStepId",
+   "es": "Un plan B: onErrorStepId"
+  },
+  {
+   "at": "fallback",
+   "en": "The refund bounces",
+   "es": "El reembolso rebota"
+  },
+  {
+   "at": "recap",
+   "en": "Recap",
+   "es": "Resumen"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c2",
+    "top": 190,
+    "visual": "flow",
+    "size": 104
+   },
+   "narration": {
+    "en": [
+     "Reserving a stay is three steps: hold the room, take the deposit, and get the hotel's confirmation.",
+     "If the hotel says no, the booking has not failed. Only that part of it has.",
+     {
+      "text": "This video: step groups, new in EventConductor 2.52.",
+      "say": "This video: step groups, new in Event Conductor two point fifty-two."
+     }
+    ],
+    "es": [
+     "Reservar una estancia son tres pasos: retener la habitación, cobrar el depósito y conseguir la confirmación del hotel.",
+     "Si el hotel dice que no, la reserva no ha fallado. Solo ha fallado esa parte.",
+     {
+      "text": "En este vídeo: los grupos de pasos, novedad de EventConductor 2.52.",
+      "say": "En este vídeo: los grupos de pasos, novedad de Event Conductor dos punto cincuenta y dos."
+     }
+    ]
+   }
+  },
+  {
+   "id": "group-code",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/reserve-stay.ec.yaml",
+    "from": "^id: reserve-stay",
+    "to": "^  - id: reserved"
+   },
+   "spec": {
+    "geom": {
+     "x": 70,
+     "y": 60,
+     "w": 1250,
+     "h": 960
+    },
+    "fontSize": 22,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "^groups:",
+       "id: reserve$",
+       "name: Reserve the stay",
+       "onError: offer-alternatives"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "group: reserve"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "compensable: true",
+       "compensationStepId"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "timeout: PT10M",
+       "onTimeout: ask-front-desk"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "code.n1"
+     },
+     {
+      "at": "c1",
+      "key": "code.n2"
+     },
+     {
+      "at": "c2",
+      "key": "code.n3"
+     },
+     {
+      "at": "c3",
+      "key": "code.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "A group is declared at the top of the definition: an id, a name, and where the flow goes on when the group fails.",
+     "Each step joins it with one line: group, reserve.",
+     "The steps keep their own compensations: release the room, refund the deposit.",
+     "And the group can have its own time limit, ten minutes from its first step, with a route of its own."
+    ],
+    "es": [
+     "Un grupo se declara al principio de la definición: un id, un nombre y por dónde sigue el flujo cuando el grupo falla.",
+     "Cada paso se une a él con una línea: group, reserve.",
+     "Los pasos conservan sus propias compensaciones: liberar la habitación y devolver el depósito.",
+     "Y el grupo puede tener su propio tiempo límite, diez minutos desde su primer paso, con una ruta propia."
+    ]
+   }
+  },
+  {
+   "id": "failure",
+   "view": "live",
+   "spec": {
+    "terms": [
+     {
+      "items": [
+       {
+        "id": "stay-1",
+        "at": 0.2,
+        "prompt": "$"
+       }
+      ],
+      "opts": {
+       "cps": 150
+      },
+      "from": 0,
+      "to": "c1-0.3",
+      "x": 140,
+      "y": 560,
+      "w": 1640,
+      "h": 300
+     }
+    ],
+    "pills": [
+     {
+      "key": "standin.hotel",
+      "from": "c1",
+      "to": "c2",
+      "right": 130,
+      "y": 980,
+      "cls": "amber"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Bea asks for the sea-view room. The hotel has just sold its last one.",
+     "Confirm with the hotel fails for good.",
+     "The engine undoes what the group did, newest first: the deposit is refunded, then the room is released.",
+     "Then the flow goes on at the group's route. Bea is offered other rooms, and she decides.",
+     "The process completes. What did not run is dimmed: the happy ending, and the front desk."
+    ],
+    "es": [
+     "Bea pide la habitación con vistas al mar. El hotel acaba de vender la última.",
+     "Confirmar con el hotel falla del todo.",
+     "El motor deshace lo que hizo el grupo, lo más reciente primero: se devuelve el depósito y luego se libera la habitación.",
+     "Después el flujo sigue por la ruta del grupo. A Bea se le ofrecen otras habitaciones, y ella decide.",
+     "El proceso termina. Lo que no se ejecutó aparece atenuado: el final feliz y la recepción."
+    ]
+   }
+  },
+  {
+   "id": "collapse",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "A group can be collapsed into a single card, with its toggle or a double click.",
+     "The card takes the group's state, here failed, and its route leads to the alternatives.",
+     "A double click opens it again."
+    ],
+    "es": [
+     "Un grupo se puede colapsar en una sola tarjeta, con su botón o con un doble clic.",
+     "La tarjeta toma el estado del grupo, aquí fallido, y su ruta lleva a las alternativas.",
+     "Un doble clic lo vuelve a abrir."
+    ]
+   },
+   "extra": 1.5
+  },
+  {
+   "id": "fallback-code",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/reserve-stay.ec.yaml",
+    "from": "^  # --- Compensations",
+    "to": "name: Ask accounts to refund by hand"
+   },
+   "spec": {
+    "geom": {
+     "x": 70,
+     "y": 120,
+     "w": 1250,
+     "h": 700
+    },
+    "fontSize": 24,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "id: refund-deposit",
+       "name: Refund the deposit"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "onErrorStepId: refund-by-hand"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "id: refund-by-hand",
+       "name: Ask accounts to refund by hand"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c1",
+      "key": "fallback.n1"
+     },
+     {
+      "at": "c3",
+      "key": "fallback.n2"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Sometimes undoing fails too. A refund bounces, because the card was closed.",
+     "New in 2.52, a compensation can name a fallback: on error step id.",
+     "Here, accounts are asked to refund the deposit by hand.",
+     "Without one, the rollback stops there, compensation failed. With it, the rollback goes on, and a whole-process rollback ends compensated."
+    ],
+    "es": [
+     "A veces deshacer también falla. Un reembolso rebota, porque la tarjeta se cerró.",
+     "Novedad de la 2.52: una compensación puede nombrar un plan B, on error step id.",
+     "Aquí, se pide a contabilidad que devuelva el depósito a mano.",
+     "Sin él, la marcha atrás se para ahí: compensación fallida. Con él, la marcha atrás sigue, y una marcha atrás de todo el proceso termina compensada."
+    ]
+   }
+  },
+  {
+   "id": "fallback",
+   "view": "live",
+   "spec": {
+    "terms": [
+     {
+      "items": [
+       {
+        "id": "stay-2",
+        "at": 0.2,
+        "prompt": "$"
+       }
+      ],
+      "opts": {
+       "cps": 150
+      },
+      "from": 0,
+      "to": "c1-0.3",
+      "x": 140,
+      "y": 560,
+      "w": 1640,
+      "h": 300
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "Carl wants the same room, but his card was closed.",
+     "The refund fails, so the fallback runs: accounts will refund him by hand. The room is still released,",
+     "and Carl, like Bea, is offered other rooms."
+    ],
+    "es": [
+     "Carl quiere la misma habitación, pero su tarjeta estaba cerrada.",
+     "El reembolso falla, así que se ejecuta el plan B: contabilidad se lo devolverá a mano. La habitación se libera igualmente,",
+     "y a Carl, como a Bea, se le ofrecen otras habitaciones."
+    ]
+   }
+  },
+  {
+   "id": "recap",
+   "view": "cards",
+   "spec": {
+    "head": "recap.head",
+    "items": "recap.items",
+    "cols": 2,
+    "cardH": 330
+   },
+   "narration": {
+    "en": [
+     "Step groups: a part of the flow that fails, is undone, and routes on as one.",
+     "With a time limit of its own, when it needs one.",
+     "A plan B for a compensation that fails.",
+     "And the graph shows it all, open or collapsed."
+    ],
+    "es": [
+     "Grupos de pasos: una parte del flujo que falla, se deshace y sigue su ruta como una sola.",
+     "Con un tiempo límite propio, cuando lo necesita.",
+     "Un plan B para una compensación que falla.",
+     "Y el grafo lo muestra todo, abierto o colapsado."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.app",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "When one part fails, the rest goes on."
+    ],
+    "es": [
+     "Cuando falla una parte, el resto sigue."
+    ]
+   }
+  }
+ ]
+}

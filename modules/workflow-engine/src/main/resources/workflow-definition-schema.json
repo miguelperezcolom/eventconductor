@@ -46,6 +46,11 @@
       ],
       "description": "Optional free-text description of the workflow."
     },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+      "description": "The namespace its processes and their human tasks belong to: what they are listed and filtered by and, with workflow.security.namespaces.enabled, who sees them (role or scope namespace:<name>, or namespace:* for all). Absent means none: global, everyone sees it."
+    },
     "tags": {
       "type": [
         "array",
@@ -168,7 +173,7 @@
         "boolean",
         "null"
       ],
-      "description": "Whether to cap the number of concurrent process instances.",
+      "description": "Whether to cap the number of concurrent process instances. Declared and stored, but NOT ENFORCED yet: the engine starts every process. To limit starts use startPolicy (singleton, throttle).",
       "default": false
     },
     "maxConcurrentExecutions": {
@@ -176,7 +181,7 @@
         "integer",
         "null"
       ],
-      "description": "Maximum allowed concurrent instances. Only relevant when limitConcurrentExecutions is true.",
+      "description": "Maximum allowed concurrent instances. Only relevant when limitConcurrentExecutions is true. Not enforced yet.",
       "minimum": 0,
       "default": 0
     },
@@ -185,7 +190,7 @@
         "boolean",
         "null"
       ],
-      "description": "When the concurrency limit is reached, enqueue new requests instead of rejecting them.",
+      "description": "When the concurrency limit is reached, enqueue new requests instead of rejecting them. Not enforced yet.",
       "default": false
     },
     "processLock": {
@@ -210,6 +215,13 @@
           "type": "string",
           "description": "A JEXL expression over the process variables giving the key to serialize by — e.g. bookingId to serialize by reservation.",
           "minLength": 1
+        },
+        "holdOnError": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, a process that fails and waits for an operator (ERROR with no rollback to run) keeps this lock, and any LOCK it holds, until it is retried to an end, completed by hand or cancelled; its lease does not run out meanwhile, so the next process for the key waits for the failure to be settled. Absent or false: an ERROR process releases its locks at once."
         }
       }
     },
@@ -370,6 +382,17 @@
             ],
             "description": "A WAIT_FOR_MESSAGE step the update resumes, so the flow moves on; it must be waiting (otherwise 409)."
           },
+          "replan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Steps with a keyed forEach (forEach.itemKey) whose items are read again once `set` is written, while the step runs: iterations of items no longer in the list are cancelled, new items get an iteration, unchanged keys keep theirs with the item refreshed. A step that has not started yet reads its items when it starts anyway; one that has finished is left alone."
+          },
           "reply": {
             "type": [
               "string",
@@ -518,6 +541,16 @@
         "$ref": "#/$defs/Step"
       }
     },
+    "groups": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Step groups: steps that fail, are compensated and route on as one. A step joins one with `group: <id>`. When a step of the group fails for good (ERROR after its retries, or a TIMEOUT it does not route itself) or the group's own `timeout` elapses since its first step started, the engine cancels what of the group is still running or waiting, compensates — newest first — the group's steps that completed and declare a compensation, and routes the flow to `onError` (or `onTimeout` for the group's own timeout; `onError` when absent). The failure is handled there: the process does not fail and is not rolled back as a whole. A group with no route for what happened fails the process as its step would have.",
+      "items": {
+        "$ref": "#/$defs/StepGroup"
+      }
+    },
     "layout": {
       "type": [
         "object",
@@ -573,6 +606,39 @@
               "boolean"
             ]
           }
+        },
+        "misfire": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "fireOnce",
+            "fireAll",
+            "skip",
+            null
+          ],
+          "description": "What to do with occurrences no node started on time (the engine was down, restarting or moving to another pod): fireOnce (default) starts the latest of them once, fireAll starts each (at most 100 per scan), skip starts none. An occurrence is missed when a scan sees it later than misfireGrace."
+        },
+        "misfireGrace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "How late an occurrence may still start as on time, an ISO-8601 duration (PT1M, PT15M). Absent: one minute."
+        },
+        "overlap": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "allow",
+            "skip",
+            null
+          ],
+          "description": "allow (default): every occurrence starts a process. skip: an occurrence is skipped while the process this schedule started last has not finished (PENDING, RUNNING, PAUSED, or ERROR waiting for an operator)."
         }
       }
     },
@@ -1193,7 +1259,7 @@
               "description": "Process variable → JEXL over {status, headers, body} (body parsed when JSON)."
             },
             "auth": {
-              "description": "A named auth profile (workflow.http.auth.<name>); {credential: NAME} — a credential from the credential store (integration-credentials), applied only to the hosts it is bound to (accepts: [bearer, ...] limits the types it may be — a connector sets it); or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references.",
+              "description": "A named auth profile (workflow.http.auth.<name>); {credential: NAME} — a credential from the credential store (integration-credentials), applied only to the hosts it is bound to (accepts: [bearer, ...] limits the types it may be — a connector sets it); or an inline block {type: basic|bearer|api-key|oauth2-client-credentials|on-behalf-of|none, ...} whose credential fields (token, password, value, clientSecret) must be ${secret:NAME} references. on-behalf-of {audience, scope} sends a token for the process's user (token exchange by the worker), through a connection or to allowed-hosts only; HTTP_NO_INITIATOR when the process runs for no user.",
               "type": [
                 "string",
                 "object",
@@ -1211,33 +1277,59 @@
               "description": "Failures the step's retries apply to: 5xx, 4xx, io or specific codes. Default [5xx, io] — a 4xx is not retried."
             },
             "errorWhen": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "description": "A JEXL over {status, headers, body} that fails a response the status accepted — an API that answers 200 with ok: false. Final; the failure's code is HTTP_ERROR."
             },
             "errors": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "Named errors, checked in order on every response before the status: the first whose when holds fails the step with its name as the error code. Retried only with retryable: true.",
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["when"],
+                "required": [
+                  "when"
+                ],
                 "properties": {
-                  "when": {"type": "string", "description": "JEXL over {status, headers, body}."},
-                  "retryable": {"type": ["boolean", "null"], "default": false}
+                  "when": {
+                    "type": "string",
+                    "description": "JEXL over {status, headers, body}."
+                  },
+                  "retryable": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "default": false
+                  }
                 }
               }
             },
             "operation": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "pattern": "^[a-z0-9][a-z0-9_.-]*(@[1-9][0-9]*)?/[A-Za-z0-9][A-Za-z0-9_.-]*$",
               "description": "A connector operation, <connector>[@<version>]/<operation> (integration-connectors): expanded on import into the request (method, url or path, query, headers, body, output, errors) and pinned to a version. Leave method, url, path, query, headers and body out — the operation defines them; connection, auth, input, output, retryOn, successStatus, errorWhen and errors stay yours."
             },
             "operationTitle": {
-              "type": ["string", "null"],
+              "type": [
+                "string",
+                "null"
+              ],
               "description": "Set on import by the connector expansion (\"<connector> · <operation>\"), for the graph. Not written by hand."
             },
             "input": {
-              "type": ["object", "null"],
+              "type": [
+                "object",
+                "null"
+              ],
               "description": "Named values (templates over the process). With a connector operation, its inputs. When present, the request's own templates are rendered over these inputs only; an input that renders to null leaves its body member, query parameter or header out."
             }
           }
@@ -1449,6 +1541,14 @@
           ],
           "description": "WAIT_FOR_MESSAGE / SEND_MESSAGE only: JEXL expression evaluated against process variables that yields the correlation key — the key an incoming message must carry (WAIT_FOR_MESSAGE), or the key stamped on the outgoing message (SEND_MESSAGE). Use 'businessKey' to correlate by business key. Required for both types."
         },
+        "buffer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "WAIT_FOR_MESSAGE only: keep a message that arrives BEFORE this step waits for it, for this long (ISO-8601 duration, e.g. PT24H). A message that matches no waiting step is stored by message name and correlation key when a deployed step waiting for that name declares a buffer; the step takes the newest one kept for its key when it starts waiting (or its key moves). Absent: such a message is ignored, as before."
+        },
         "messageVariables": {
           "type": [
             "array",
@@ -1488,6 +1588,9 @@
           "minimum": 0,
           "default": 0
         },
+        "retryPolicy": {
+          "$ref": "#/$defs/RetryPolicy"
+        },
         "compensable": {
           "type": [
             "boolean",
@@ -1517,6 +1620,20 @@
             "null"
           ],
           "description": "ID of the step to run when THIS step times out (its timeout elapses with the step unfinished, after retries are exhausted). Instead of failing the process, flow routes to this step — the step's own on-timeout branch, a native alternative to racing the step against a parallel TIMER. The timed-out step ends TIMEOUT and is not counted as a process failure while it carries this. Unlike compensationStepId, which undoes steps that already succeeded, this routes forward (a timed-out step never succeeded, so there is nothing to compensate)."
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step group (top-level `groups`) this step belongs to. The steps of a group fail, are compensated and route on as one (see `groups`)."
+        },
+        "onErrorStepId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Compensation steps only: ID of the step to run when THIS compensation fails for good (its retries exhausted) — a person releasing by hand what it could not, a notification. Once that step completes the rollback goes on with the next compensation instead of stopping; if it fails too, the rollback stops as it does without one. The fallback needs no preconditions: being named here is what makes it reachable."
         },
         "maxSuccessfulExecutions": {
           "type": [
@@ -1718,6 +1835,14 @@
                 "null"
               ],
               "description": "JEXL over the process variables with `as`/`indexAs` laid over them, evaluated once per iteration when it is created, naming it in the console and the API (\"'Hab. ' + room.number\" → Hab. 101 instead of item 2); cut to 80 characters. Absent, giving nothing, or failing to evaluate: no label (logged, never a failed iteration)."
+            },
+            "itemKey": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "JEXL over the process variables with `as`/`indexAs` laid over them giving what identifies an item (\"d.seq\", \"stayDate\"): two items with the same key are the same item. Lets an update's `replan` re-read `items` while the step runs and change only what changed: iterations of items no longer there are cancelled, new items get an iteration, the others keep theirs with the item refreshed (an `until` or `deadline` over it re-rendered; a PROCESS iteration's child gets the new item)."
             }
           }
         },
@@ -2018,7 +2143,7 @@
               "description": "same: the definition snapshot this run runs; latest: the definition as the engine has it now."
             },
             "variables": {
-              "description": "Absent: every variable. A list of names: those. A map: name → template over the process (${month + 1}).",
+              "description": "Absent: every variable. A list of names: those. A map: name → template over the process (${month * 1 + 1}).",
               "oneOf": [
                 {
                   "type": "array",
@@ -2450,6 +2575,9 @@
               "retries": {
                 "const": 0,
                 "description": "AGENT failures are final; durable recovery/redelivery preserves the invocation. Explicit process restart creates a new invocation."
+              },
+              "retryPolicy": {
+                "type": "null"
               }
             }
           }
@@ -2575,6 +2703,105 @@
             null
           ],
           "description": "While the last start of the key is still running: skip the new one (REST answers 200 with the running process), or replace — cancel the running one and start the new one."
+        }
+      }
+    },
+    "StepGroup": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier the steps name in their `group`. Unique within the definition."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Human-readable name, shown on the diagram."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the group does."
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "description": "The group's own time limit, counted from the start of its first step. An ISO 8601 duration (e.g. PT10M) or an integer in milliseconds. 0 or null means none. Reaching it times out what of the group is running (no retry) and routes to `onTimeout`, or `onError` when it has none.",
+          "default": 0
+        },
+        "onError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step the flow goes on at once the group failed and was compensated. Outside the group."
+        },
+        "onTimeout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ID of the step the flow goes on at once the group's own timeout elapsed and the group was compensated. Outside the group. Defaults to `onError`."
+        },
+        "retryPolicy": {
+          "$ref": "#/$defs/RetryPolicy",
+          "description": "The retry policy of the group's steps that declare none (nor retries) of their own."
+        }
+      }
+    },
+    "RetryPolicy": {
+      "title": "RetryPolicy",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "How a failed step is tried again. Every field is optional; what it leaves out comes from the step's retries, then its group's retryPolicy, then workflow.retry.backoff-*. The wait before retry n is min(max, backoff × multiplier^(n-1)), with the engine's jitter.",
+      "properties": {
+        "retries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "Attempts after the first; overrides the step's retries."
+        },
+        "backoff": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "The wait before the first retry, an ISO-8601 duration (PT5S). Default: workflow.retry.backoff-base-ms (1 s)."
+        },
+        "multiplier": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "How much longer each wait is than the one before; 1 for a fixed wait. Default: workflow.retry.backoff-multiplier (2)."
+        },
+        "max": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^P",
+          "description": "The longest wait, an ISO-8601 duration (PT10M). Default: workflow.retry.backoff-max-ms (60 s)."
         }
       }
     }

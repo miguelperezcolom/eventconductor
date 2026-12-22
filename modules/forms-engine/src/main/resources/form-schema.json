@@ -43,8 +43,9 @@
   "$defs": {
     "Field": {
       "title": "Field",
+      "description": "One entry of the form, in the order it is shown: an input field (the default) or, when element is set, a display element (a header, paragraph, markdown, quote, notice, divider, image or web component) that is shown, never submitted and never becomes a process variable.",
       "type": "object",
-      "required": ["id", "label", "dataType"],
+      "required": ["id"],
       "additionalProperties": false,
       "properties": {
         "id": {
@@ -53,13 +54,14 @@
           "minLength": 1
         },
         "label": {
-          "type": "string",
-          "description": "Label shown to the user.",
+          "type": ["string", "null"],
+          "description": "Label shown to the user. Required for an input field; for an image, its alt text.",
           "minLength": 1
         },
         "dataType": {
           "type": "string",
-          "description": "Data type of the field value.",
+          "description": "Data type of the field value. Required for an input field; not used by a display element.",
+          "type": ["string", "null"],
           "enum": [
             "integer",
             "string",
@@ -77,7 +79,8 @@
             "range",
             "action",
             "actionGroup",
-            "dateRange"
+            "dateRange",
+            null
           ]
         },
         "stereotype": {
@@ -120,6 +123,62 @@
         "description": {
           "type": ["string", "null"],
           "description": "Optional hint or help text shown below the field."
+        },
+        "output": {
+          "type": ["boolean", "null"],
+          "description": "Shown, not asked: the field displays the process variable of the same id, read-only, and is never submitted, so it cannot overwrite that variable. An output field cannot be required.",
+          "default": false
+        },
+        "element": {
+          "type": ["string", "null"],
+          "description": "Makes this entry a display element instead of an input field. Shown, never asked: it is never submitted, never becomes a process variable and cannot be required or an output — except a component with answer: true, which answers like an input field. Absent means an input field.",
+          "enum": ["header", "paragraph", "markdown", "quote", "notice", "divider", "image", "component", "badge", "card", null]
+        },
+        "text": {
+          "type": ["string", "null"],
+          "description": "What a header, paragraph, markdown, quote or notice shows. ${name} is replaced by the task's process variable of that name (empty when there is none), always as text: a variable never becomes markup."
+        },
+        "level": {
+          "type": ["integer", "null"],
+          "description": "A header's level, 1 (largest) to 4.",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 2
+        },
+        "theme": {
+          "type": ["string", "null"],
+          "description": "A notice's or a badge's tone.",
+          "enum": ["info", "success", "warning", "error", null],
+          "default": "info"
+        },
+        "tag": {
+          "type": ["string", "null"],
+          "description": "A component's custom element name. It must contain a hyphen, and the operator registers where its script comes from (workflow.forms.web-components.<tag>=<module url>): a definition never names a script.",
+          "pattern": "^[a-z][a-z0-9._]*-[a-z0-9._-]*$"
+        },
+        "attributes": {
+          "type": ["object", "null"],
+          "description": "A component's attributes, values interpolated like text (${name} becomes the process variable, as text). Event handlers (on...), style, and the attributes that load or run code (import, src, href, srcdoc, formaction...) are refused.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "not": { "pattern": "^(on.*|import|src|srcset|href|srcdoc|formaction|action|style|is|slot)$" }
+          },
+          "additionalProperties": { "type": "string" }
+        },
+        "src": {
+          "type": ["string", "null"],
+          "description": "An image's url: relative to this server (/images/map.png) or http(s). The label is its alt text. ${name} is replaced by the process variable, URL-encoded; a url with a variable in it must come out relative to this server or https, or a notice is shown instead of the image.",
+          "pattern": "^(/(?!/)|https?://)[^\\s\"'<>]*$"
+        },
+        "row": {
+          "type": ["string", "null"],
+          "description": "Entries with the same row, one after another, are shown side by side (wrapping on a narrow screen). Absent: the entry takes a line of its own.",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "answer": {
+          "type": ["boolean", "null"],
+          "description": "For a component only: the custom element answers like an input field. Its value is submitted under the entry's id and checked like any field's (dataType, default string; required; options). The element receives the current value in its value attribute and reports a new one with a value-changed event whose detail.value is the value.",
+          "default": false
         },
         "options": {
           "type": ["array", "null"],
@@ -190,6 +249,77 @@
         }
       },
       "allOf": [
+        {
+          "$comment": "An input field needs a label and a data type; a display element needs neither.",
+          "if": { "properties": { "element": { "type": "null" } } },
+          "then": {
+            "required": ["label", "dataType"],
+            "properties": { "label": { "type": "string", "minLength": 1 }, "dataType": { "type": "string" } }
+          }
+        },
+        {
+          "$comment": "A display element is shown, never asked: never required, never an output, no choices. A component that answers is the exception (next rule).",
+          "if": {
+            "required": ["element"],
+            "properties": { "element": { "type": "string" } },
+            "not": { "required": ["answer"], "properties": { "answer": { "const": true } } }
+          },
+          "then": {
+            "properties": {
+              "required": { "not": { "const": true } },
+              "output": { "not": { "const": true } },
+              "options": { "type": ["array", "null"], "maxItems": 0 },
+              "optionsSource": { "type": "null" }
+            }
+          }
+        },
+        {
+          "$comment": "A header, paragraph, markdown, quote or notice needs its text.",
+          "if": { "required": ["element"], "properties": { "element": { "enum": ["header", "paragraph", "markdown", "quote", "notice"] } } },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "$comment": "An image needs its src.",
+          "if": { "required": ["element"], "properties": { "element": { "const": "image" } } },
+          "then": { "required": ["src"], "properties": { "src": { "type": "string" } } }
+        },
+        {
+          "$comment": "A component needs its tag.",
+          "if": { "required": ["element"], "properties": { "element": { "const": "component" } } },
+          "then": { "required": ["tag"], "properties": { "tag": { "type": "string" } } }
+        },
+        {
+          "$comment": "Only a component answers. Its id becomes the submitted name and is bound in the page (${state.<id>}), so it is a plain identifier; it is never an output; its data type is one a custom element can report as text.",
+          "if": { "required": ["answer"], "properties": { "answer": { "const": true } } },
+          "then": {
+            "required": ["element"],
+            "properties": {
+              "element": { "const": "component" },
+              "id": { "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+              "output": { "not": { "const": true } },
+              "dataType": { "enum": ["string", "integer", "number", "bool", "date", "time", "dateTime", null] }
+            }
+          }
+        },
+        {
+          "$comment": "A badge needs its text; a card its title (label).",
+          "if": { "required": ["element"], "properties": { "element": { "const": "badge" } } },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "if": { "required": ["element"], "properties": { "element": { "const": "card" } } },
+          "then": { "required": ["label"], "properties": { "label": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "$comment": "An output field is shown, never submitted, so it cannot be required.",
+          "if": {
+            "required": ["output"],
+            "properties": { "output": { "const": true } }
+          },
+          "then": {
+            "properties": { "required": { "not": { "const": true } } }
+          }
+        },
         {
           "$comment": "A field declares its choices or where to fetch them, not both. Written against a non-empty options array rather than as a plain not/required, because a serialized field always carries options — as [] when it has none.",
           "if": {

@@ -23,6 +23,7 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
 
     /** Its own mapper because {@code JsonSerializer} reads lists and pojos, not maps of records. */
     private static final ObjectMapper LAYOUT_MAPPER = new ObjectMapper();
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WorkflowDefinitionDBRepository.class);
 
     final WorkflowDefinitionEntityRepository workflowDefinitionEntityRepository;
     final WorkflowDefinitionValidator workflowDefinitionValidator;
@@ -36,6 +37,14 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
     // admin UI's view models hold it as a field that Mateu serializes — a proxy serializes into a
     // self-referencing cycle and every process detail page fails.
     private org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.support.TransactionTemplate> transactions;
+
+    // Optional, like the trigger stores: only read for a row stored before V67 (see requiredGrants).
+    private WorkflowDefinitionVersionEntityRepository versionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setVersionRepository(WorkflowDefinitionVersionEntityRepository versionRepository) {
+        this.versionRepository = versionRepository;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setTransactions(org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.support.TransactionTemplate> transactions) {
@@ -89,7 +98,39 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 .withSensitiveVariables(sensitiveVariablesFromJson(entity.getSensitiveVariablesJson()))
                 .withUpdates(updatesFromJson(entity.getUpdatesJson()))
                 .withStartPolicy(startPolicyFromJson(entity.getStartPolicyJson()))
-                .withBusinessKeyPolicy(entity.getBusinessKeyPolicy());
+                .withBusinessKeyPolicy(entity.getBusinessKeyPolicy())
+                .withGroups(groupsFromJson(entity.getGroupsJson()))
+                .withNamespace(entity.getNamespace())
+                .withRequirements(requiredGrants(entity, true), requiredGrants(entity, false));
+    }
+
+    /**
+     * The definition's required scopes (or roles). Before V67 the row had no column for them and every save
+     * dropped them, so a definition restricted with {@code requiredScopes}/{@code requiredRoles} was open to
+     * anyone on JPA. A row written since keeps them; a row from before (both columns null) takes them from its
+     * latest recorded version, whose snapshot always carried them — so upgrading restores the restriction
+     * without waiting for the definition to be imported or saved again.
+     */
+    private List<String> requiredGrants(WorkflowDefinitionEntity entity, boolean scopes) {
+        var json = scopes ? entity.getRequiredScopesJson() : entity.getRequiredRolesJson();
+        if (json == null && entity.getRequiredScopesJson() == null && entity.getRequiredRolesJson() == null) {
+            json = versionSnapshotGrants(entity.getId(), scopes ? "requiredScopes" : "requiredRoles");
+        }
+        var grants = tagsFromJson(json);
+        return grants == null ? List.of() : grants;
+    }
+
+    private String versionSnapshotGrants(String definitionId, String field) {
+        if (versionRepository == null || definitionId == null) return null;
+        try {
+            var latest = versionRepository.findTopByDefinitionIdOrderByVersionDesc(definitionId);
+            if (latest.isEmpty() || latest.get().getSnapshotJson() == null) return null;
+            var node = LAYOUT_MAPPER.readTree(latest.get().getSnapshotJson()).get(field);
+            return node == null || node.isNull() ? null : LAYOUT_MAPPER.writeValueAsString(node);
+        } catch (Exception e) {
+            log.warn("Could not read the {} of workflow definition '{}' from its latest version", field, definitionId, e);
+            return null;
+        }
     }
 
     /** The stored sensitive variables, or null when the definition declares none (read leniently, like the tags). */
@@ -217,6 +258,19 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
         }
     }
 
+    /** The stored step groups, or null when there are none (read leniently, like the updates). */
+    static List<io.mateu.workflow.domain.aggregates.StepGroup> groupsFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return LAYOUT_MAPPER.readValue(json,
+                    new TypeReference<List<io.mateu.workflow.domain.aggregates.StepGroup>>() {});
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static String updatesToJson(List<io.mateu.workflow.domain.aggregates.UpdateDefinition> updates) {
         if (updates == null) {
             return null;
@@ -278,7 +332,7 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 workflowDefinition.name(),
                 version,
                 workflowDefinition.description(),
-                toJson(workflowDefinition.steps().stream().map(step -> step.withWorkflowDefinitionId(workflowDefinition.id())).toList()),
+                toJson(workflowDefinition.withStepsStamped().steps()),
                 workflowDefinition.limitConcurrentExecutions(),
                 workflowDefinition.maxConcurrentExecutions(),
                 workflowDefinition.enqueueOnLimit(),
@@ -299,7 +353,11 @@ public class WorkflowDefinitionDBRepository implements WorkflowDefinitionReposit
                 workflowDefinition.sensitiveVariables() == null ? null : toJson(workflowDefinition.sensitiveVariables()),
                 updatesToJson(workflowDefinition.updates()),
                 workflowDefinition.startPolicy() == null ? null : toJson(workflowDefinition.startPolicy()),
-                workflowDefinition.businessKeyPolicy()
+                workflowDefinition.businessKeyPolicy(),
+                workflowDefinition.groups() == null ? null : toJson(workflowDefinition.groups()),
+                workflowDefinition.namespace(),
+                toJson(workflowDefinition.requiredScopes() == null ? List.of() : workflowDefinition.requiredScopes()),
+                toJson(workflowDefinition.requiredRoles() == null ? List.of() : workflowDefinition.requiredRoles())
         ));
         triggerCleanup().definitionSaved(workflowDefinition);
         return workflowDefinition.id();

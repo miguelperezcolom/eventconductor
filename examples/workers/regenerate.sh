@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Regenerates every example worker from contract/reservar-habitacion.ectask.yaml with the Maven goal — the
+# Regenerates every example worker from contract/reservar-habitacion.task.yaml with the Maven goal — the
 # same generator the IDEs and the console use. Generated files are rewritten; the starter files (handlers,
 # tests, build files) hold the examples' own code and are kept. Run from anywhere, after `mvn install` of
 # the EventConductor repository (the goal and worker-api come from the local repository).
@@ -9,7 +9,7 @@ GOAL="io.mateu.workflow:workflow-maven-plugin:1.0-SNAPSHOT:generate-worker"
 gen() {
   target=$1; dir=$2; shift 2
   mvn -q -B "$GOAL" \
-    -Deventconductor.worker.contract=contract/reservar-habitacion.ectask.yaml \
+    -Deventconductor.worker.contract=contract/reservar-habitacion.task.yaml \
     -Deventconductor.worker.workflow=contract/book-a-room.ec.yaml \
     -Deventconductor.worker.target="$target" \
     -Deventconductor.worker.outputDirectory="$dir" \

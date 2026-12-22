@@ -98,12 +98,19 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
                 entity.getCreatedAt(),
                 entity.getEscalationLevel(),
                 entity.getEscalatedAt(),
-                entity.getRestricted()
+                entity.getRestricted(),
+                entity.getNamespace(),
+                entity.getAttempt()
                 );
     }
 
     @Override
     public String save(FormExecution execution) {
+        formExecutionEntityRepository.save(entity(execution));
+        return execution.id();
+    }
+
+    private FormExecutionEntity entity(FormExecution execution) {
         var entity = new FormExecutionEntity(
                 execution.id(),
                 execution.formId(),
@@ -126,8 +133,9 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         entity.setEscalationLevel(execution.escalationLevel());
         entity.setEscalatedAt(execution.escalatedAt());
         entity.setRestricted(execution.restricted());
-        formExecutionEntityRepository.save(entity);
-        return execution.id();
+        entity.setNamespace(execution.namespace());
+        entity.setAttempt(execution.attempt());
+        return entity;
     }
 
     @Override
@@ -145,6 +153,20 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
         return formExecutionEntityRepository.findByStepExecutionId(stepExecutionId).stream()
                 .map(this::map)
                 .toList();
+    }
+
+    /**
+     * In one transaction, on the row locked ({@code FormExecutionEntityRepository#updateLocked}): the task a
+     * transition decides on is the task it writes over.
+     */
+    @Override
+    public Optional<FormExecution> update(String taskId, java.util.function.UnaryOperator<FormExecution> change) {
+        var written = new FormExecution[1];
+        formExecutionEntityRepository.updateLocked(taskId, stored -> {
+            written[0] = change.apply(map(stored));
+            return written[0] == null ? null : entity(written[0]);
+        });
+        return Optional.ofNullable(written[0]);
     }
 
     @Override
@@ -169,6 +191,14 @@ public class FormExecutionDBRepository implements FormExecutionRepository {
             predicates.add(root.get("status").in(query.statuses().stream().map(Enum::name).toList()));
             if (permittedFormIds != null) {
                 predicates.add(root.get("formId").in(permittedFormIds));
+            }
+            if (caller.namespaces() != null) {
+                predicates.add(caller.namespaces().isEmpty() ? cb.isNull(root.get("namespace"))
+                        : cb.or(cb.isNull(root.get("namespace")), root.get("namespace").in(caller.namespaces())));
+            }
+            if (query.namespace() != null) {
+                predicates.add(TaskQuery.NO_NAMESPACE.equals(query.namespace()) ? cb.isNull(root.get("namespace"))
+                        : cb.equal(root.get("namespace"), query.namespace()));
             }
             var visible = visible(root, criteria, cb, caller);
             if (visible != null) {

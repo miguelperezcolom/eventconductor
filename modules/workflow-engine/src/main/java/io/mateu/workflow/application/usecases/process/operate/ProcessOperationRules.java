@@ -114,6 +114,11 @@ public class ProcessOperationRules {
         if (StepExecutionStatus.COMPLETED.equals(target.getStatus())) {
             return "the step is already COMPLETED";
         }
+        if (alreadyHandled(target)) {
+            // Completing it would open its normal path beside the route the flow is already on.
+            return "the flow already went on from this failure, down the route that handles it"
+                    + " (the step's onTimeout, or its group's onError/onTimeout)";
+        }
         if (target.isIteration()) {
             var container = steps.stream().filter(se -> se.getId().equals(target.getParentExecutionId()))
                     .findFirst().orElse(null);
@@ -286,14 +291,88 @@ public class ProcessOperationRules {
                 .orElse(null);
     }
 
-    /** A failed process whose saga rollback has a compensation still to run or in flight. */
+    /**
+     * A failed process whose saga is rolling back: a compensation is still to run or in flight, or its own
+     * are done and the process is about to end COMPENSATED or COMPENSATION_FAILED (it waits for a child it
+     * cut short to finish rolling back, or for the event that records the end).
+     */
     public boolean rollbackUnderway(Process process, List<StepExecution> steps) {
         if (!ProcessStatus.ERROR.equals(process.getStatus())) {
             return false;
         }
-        var outcome = compensationService.decide(process, steps).outcome();
-        return outcome == CompensationService.Outcome.RUN || outcome == CompensationService.Outcome.RUN_AGAIN
-                || outcome == CompensationService.Outcome.WAITING;
+        return compensationService.decide(process, steps).outcome() != CompensationService.Outcome.NONE;
+    }
+
+    // ── Retry, restart, retry a step ─────────────────────────────────────────────────────────────
+
+    /** The rollback is read off the persisted steps, as the rollback itself reads it: no state of its own. */
+    private static final CompensationService ROLLBACK = new CompensationService();
+
+    /**
+     * Whether a failed process is rolling back, read off its steps alone — {@link #rollbackUnderway} for a
+     * caller that holds no instance of the rules.
+     */
+    public static boolean rollingBack(Process process, List<StepExecution> steps) {
+        return ProcessStatus.ERROR.equals(process.getStatus()) && ROLLBACK.rollsBack(process, steps);
+    }
+
+    /**
+     * Why a stopped process is not revived — by a retry, a restart, or the retry of one of its steps. Null
+     * when it may be.
+     *
+     * <ul>
+     *   <li>Its <b>saga rolls back, or rolled back</b>. A failed process with a completed compensable step is
+     *       undone by the engine, and what a re-run would build on is being — or has been — undone: reviving
+     *       it would end the process COMPLETED with its work reversed. That holds while the compensations run
+     *       (ERROR), and for a process that was cancelled after its rollback had run (CANCELLED, as engines
+     *       before 2.54 left a cancelled COMPENSATED process).</li>
+     *   <li>A <b>later run took over its business key</b> ({@code businessKeyPolicy}): reviving this one would
+     *       leave two live runs of one key.</li>
+     * </ul>
+     */
+    public static String whyNotRevive(Process process, List<StepExecution> steps) {
+        if (process.isBusinessKeyReleased()) {
+            return "a later run took over its business key; that run is the one to operate on";
+        }
+        if (ROLLBACK.rollsBack(process, steps)) {
+            return ProcessStatus.ERROR.equals(process.getStatus())
+                    ? "its saga rollback is under way: the compensations are undoing what a re-run would build on,"
+                    + " and it ends COMPENSATED or COMPENSATION_FAILED"
+                    : "its saga rollback already ran: what a re-run would build on has been undone";
+        }
+        return null;
+    }
+
+    /**
+     * Why one failed (ERROR or TIMEOUT) step execution is not run again on its own. Null when it may be.
+     * Everything that holds the process ({@link #whyNotRevive}), and a failure the flow has <b>already
+     * handled</b>: a timeout the step routes to its {@code onTimeoutStepId}, or a failure the step's group
+     * recovers from and routes on ({@code onError}/{@code onTimeout}). The flow went down that route; running
+     * the step again would also run the path the failure closed, and the process would reach both ends.
+     */
+    public static String whyNotRetryStep(Process process, StepExecution target, List<StepExecution> steps) {
+        var held = whyNotRevive(process, steps);
+        if (held != null) {
+            return held;
+        }
+        return alreadyHandled(target) ? "the flow already went on from this failure, down the route that handles it"
+                + " (the step's onTimeout, or its group's onError/onTimeout)"
+                : null;
+    }
+
+    /** Whether the flow has a route for this failure, and took it: the failure does not hold the process. */
+    public static boolean alreadyHandled(StepExecution failed) {
+        return alreadyHandled(failed, stepOf(failed));
+    }
+
+    /** The same, were {@code step} the definition of the step that failed. */
+    static boolean alreadyHandled(StepExecution failed, Step step) {
+        if (!StepExecutionStatus.ERROR.equals(failed.getStatus()) && !StepExecutionStatus.TIMEOUT.equals(failed.getStatus())) {
+            return false;
+        }
+        return step != null && !failed.isCleanupCompensation()
+                && (!io.mateu.workflow.domain.services.StepGroups.isFinalFailure(failed, step)
+                || io.mateu.workflow.domain.services.StepGroups.handledByGroup(failed, step));
     }
 
     /** A final failure that holds the flow: ERROR, or a TIMEOUT that does not route anywhere. */

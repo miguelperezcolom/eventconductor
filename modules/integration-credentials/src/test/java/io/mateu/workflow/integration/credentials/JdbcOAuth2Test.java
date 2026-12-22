@@ -23,16 +23,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 class JdbcOAuth2Test {
 
     FakeOAuth2Provider provider;
-    JdbcDataSource dataSource;
+    javax.sql.DataSource dataSource;
     MutableClock clock = new MutableClock();
 
     @BeforeEach
     void setUp() throws Exception {
         provider = new FakeOAuth2Provider();
-        dataSource = new JdbcDataSource();
-        dataSource.setURL("jdbc:h2:mem:oauth2-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000");
+        dataSource = newDatabase();
         new ManagedSchemaInitializer(new ManagedSchema("credentials", CredentialsAutoConfiguration.LOCATION,
                 CredentialsAutoConfiguration.HISTORY_TABLE), dataSource).afterPropertiesSet();
+    }
+
+    /** An empty database; H2 here, a real one in the subclasses. */
+    javax.sql.DataSource newDatabase() {
+        var h2 = new JdbcDataSource();
+        h2.setURL("jdbc:h2:mem:oauth2-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000");
+        return h2;
     }
 
     @AfterEach
@@ -124,5 +130,14 @@ class JdbcOAuth2Test {
                 List.of("a.com"), "s", "https://x/cb", null, "ana", now, now.plusSeconds(600)));
         assertThat(repository.takeAuthorization("h1")).isPresent();
         assertThat(repository.takeAuthorization("h1")).isEmpty();
+
+        // The flows of an app whose token endpoint changes are forgotten, and nobody else's.
+        for (var app : List.of("app", "other")) {
+            repository.insertAuthorization(new OAuth2Repository.PendingAuthorization("h-" + app, "c", app, "create", null,
+                    List.of("a.com"), "s", "https://x/cb", null, "ana", now, now.plusSeconds(600)));
+        }
+        repository.discardAuthorizations("app");
+        assertThat(repository.takeAuthorization("h-app")).isEmpty();
+        assertThat(repository.takeAuthorization("h-other")).isPresent();
     }
 }

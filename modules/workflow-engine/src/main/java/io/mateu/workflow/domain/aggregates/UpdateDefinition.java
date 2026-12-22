@@ -30,6 +30,9 @@ import java.util.Map;
  * @param set           variables written, name → JEXL expression; a value that is not text is stored as JSON
  * @param completes     optional: a {@code WAIT_FOR_MESSAGE} step the update resumes, so the flow moves on
  *                      (it must be waiting, as if listed in {@code acceptedWhile})
+ * @param replan        optional: steps with a keyed {@code forEach} ({@code itemKey}) whose items are read again
+ *                      once {@code set} is written, while the step runs — iterations of items no longer there are
+ *                      cancelled, new items get an iteration, the others keep theirs with the item refreshed
  * @param reply         optional JEXL expression whose value (as JSON) is the update's result
  * @param replyTemplate optional JSON template (as a REPLY's {@code replyTemplate}) for the result; one of
  *                      the two at most — neither answers {@code {}}
@@ -42,12 +45,12 @@ import java.util.Map;
  *                      LLM_CALL's {@code llm.allowSensitiveVariables}). {@code set} may always read them.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@JsonPropertyOrder({"name", "description", "accepts", "acceptedWhile", "validate", "set", "completes", "reply",
-        "replyTemplate", "sensitive", "allowSensitiveVariables"})
+@JsonPropertyOrder({"name", "description", "accepts", "acceptedWhile", "validate", "set", "completes", "replan",
+        "reply", "replyTemplate", "sensitive", "allowSensitiveVariables"})
 public record UpdateDefinition(String name, String description, Map<String, Object> accepts,
                                List<String> acceptedWhile, List<Validation> validate, Map<String, String> set,
                                String completes, String reply, Object replyTemplate, List<String> sensitive,
-                               Boolean allowSensitiveVariables) {
+                               Boolean allowSensitiveVariables, List<String> replan) {
 
     public UpdateDefinition {
         name = name == null ? null : name.trim();
@@ -60,13 +63,23 @@ public record UpdateDefinition(String name, String description, Map<String, Obje
         completes = blank(completes) ? null : completes.trim();
         reply = blank(reply) ? null : reply;
         sensitive = sensitive == null || sensitive.isEmpty() ? null : List.copyOf(sensitive);
+        replan = replan == null || replan.isEmpty() ? null : List.copyOf(replan);
+    }
+
+    /** The shape before {@code replan}: the update re-plans no forEach. */
+    public UpdateDefinition(String name, String description, Map<String, Object> accepts, List<String> acceptedWhile,
+                            List<Validation> validate, Map<String, String> set, String completes, String reply,
+                            Object replyTemplate, List<String> sensitive, Boolean allowSensitiveVariables) {
+        this(name, description, accepts, acceptedWhile, validate, set, completes, reply, replyTemplate, sensitive,
+                allowSensitiveVariables, null);
     }
 
     /** The shape before {@code allowSensitiveVariables}: the update does not opt in. */
     public UpdateDefinition(String name, String description, Map<String, Object> accepts, List<String> acceptedWhile,
                             List<Validation> validate, Map<String, String> set, String completes, String reply,
                             Object replyTemplate, List<String> sensitive) {
-        this(name, description, accepts, acceptedWhile, validate, set, completes, reply, replyTemplate, sensitive, null);
+        this(name, description, accepts, acceptedWhile, validate, set, completes, reply, replyTemplate, sensitive,
+                (Boolean) null);
     }
 
     /** Whether the update's guards and reply may read sensitive variables. */

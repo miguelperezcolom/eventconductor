@@ -68,4 +68,32 @@ class UpdateStepExecutionSinkTest {
             assertThat(command.invocationId()).isEqualTo("inv-1");
         });
     }
+
+    @Test
+    void mid_task_reports_reach_the_log_the_resources_and_the_process() {
+        var logs = mock(io.mateu.workflow.application.usecases.stepexecution.update.RegisterLogMessageUseCase.class);
+        var resources = mock(io.mateu.workflow.application.usecases.stepexecution.update.RegisterTaskResourceUseCase.class);
+        var full = new UpdateStepExecutionSink(useCase, logs, resources);
+
+        full.logged(task, io.mateu.workflow.dtos.MessageType.Warning, "slow upstream");
+        full.resourceCreated(task, "Invoice", "https://example.com/i.pdf");
+        full.variablesUpdated(task, List.of(new io.mateu.workflow.dtos.Variable("progress", "50")));
+
+        verify(logs).handle(new io.mateu.workflow.application.usecases.stepexecution.update.RegisterLogMessageCommand(
+                "tx-1", io.mateu.workflow.dtos.MessageType.Warning, "slow upstream"));
+        verify(resources).handle(org.mockito.ArgumentMatchers.eq("tx-1"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq("link"), org.mockito.ArgumentMatchers.eq("Invoice"),
+                org.mockito.ArgumentMatchers.eq("https://example.com/i.pdf"));
+        var command = capture();
+        assertThat(command.status()).isEqualTo(StepExecutionStatus.RUNNING);
+        assertThat(command.variables()).containsExactly(new Variable("progress", "50"));
+    }
+
+    @Test
+    void without_the_log_and_resource_use_cases_those_reports_are_dropped() {
+        sink.logged(task, io.mateu.workflow.dtos.MessageType.Info, "x");
+        sink.resourceCreated(task, "n", "https://example.com");
+
+        org.mockito.Mockito.verifyNoInteractions(useCase);
+    }
 }

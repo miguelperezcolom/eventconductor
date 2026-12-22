@@ -65,6 +65,9 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.workflowDefinitionId(), "workflowDefinitionId");
                 InputLimits.checkIdentifier(e.businessKey(), "businessKey");
                 InputLimits.checkIdentifier(e.parentStepExecutionId(), "parentStepExecutionId");
+                // The key of a PROCESS step's child, from anyone but that step, would be taken for the child.
+                io.mateu.workflow.input.ReservedBusinessKeys.refuseReservedUnlessChildOf(e.businessKey(),
+                        e.parentStepExecutionId());
                 InputLimits.checkVariables(e.variables(), "a process creation");
             }
             case MessageReceived e -> {
@@ -93,6 +96,8 @@ public final class UpstreamInputGuard {
                 InputLimits.checkIdentifier(e.resourceName(), "resourceName");
                 // The url column is TEXT, so this is about memory rather than about the column.
                 InputLimits.checkText(e.resourceUrl(), "a task resource url");
+                // A resource is a link the console renders: a name and an absolute http(s) URL, nothing else (2.50).
+                io.mateu.workflow.input.TaskReportLimits.checkResource(e.resourceName(), e.resourceUrl());
             }
             case TaskCancellationRequested e -> InputLimits.checkIdentifier(e.taskId(), "taskId");
             case RetryProcessRequested e -> InputLimits.checkIdentifier(e.processId(), "processId");

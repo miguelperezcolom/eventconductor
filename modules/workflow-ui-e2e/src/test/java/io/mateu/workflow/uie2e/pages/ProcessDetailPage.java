@@ -182,6 +182,109 @@ public class ProcessDetailPage {
     }
 
     /**
+     * The guard chips drawn over the name an event or a gateway writes under itself, as
+     * "edge ↔ step" entries: a chip there hides which step its way leaves from. Same viewport
+     * coordinates and tolerance as {@link #guardChipsCoveringNodes()}.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> guardChipsCoveringNames() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const hits = [];
+                    if (!el.shadowRoot) return hits;
+                    const captions = [...el.shadowRoot.querySelectorAll('.node[data-node] .node-caption')];
+                    el.shadowRoot.querySelectorAll('.guard .guard-chip:not(.guard-full) rect')
+                        .forEach(chipRect => {
+                            const chip = chipRect.getBoundingClientRect();
+                            const guard = chipRect.closest('.guard');
+                            captions.forEach(caption => {
+                                const box = caption.getBoundingClientRect();
+                                const overlap = chip.left < box.right - 2 && chip.right > box.left + 2
+                                    && chip.top < box.bottom - 2 && chip.bottom > box.top + 2;
+                                if (overlap) {
+                                    hits.push(guard.getAttribute('data-edge') + ' ↔ '
+                                        + caption.closest('.node').getAttribute('data-node'));
+                                }
+                            });
+                        });
+                    return hits;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /**
+     * What the diagram draws between steps, as "kind:edgeKey" entries — {@code edge}, {@code timeout-edge},
+     * {@code comp-edge}, {@code loop-edge} for the lines, {@code guard} for the chips on them.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> drawnEdges() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const out = [];
+                    if (!el.shadowRoot) return out;
+                    el.shadowRoot.querySelectorAll('path.edge[data-edge], path.timeout-edge[data-edge], path.comp-edge[data-edge], path.loop-edge[data-edge]')
+                        .forEach(p => out.push(p.getAttribute('class').split(' ')[0] + ':' + p.getAttribute('data-edge')));
+                    el.shadowRoot.querySelectorAll('.guard[data-edge]')
+                        .forEach(g => out.push('guard:' + g.getAttribute('data-edge')));
+                    return out;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /**
+     * Every task-card title that runs into its card's top-right corner — the type glyph, or the code badge
+     * left of it — as "node ↔ corner" entries. Same boxes-in-viewport reasoning as the guard chips.
+     */
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> titlesRunningIntoTheCorner() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const hits = [];
+                    if (!el.shadowRoot) return hits;
+                    el.shadowRoot.querySelectorAll('.node[data-node]').forEach(node => {
+                        const title = node.querySelector(':scope > .node-inner > .node-title');
+                        if (!title) return;
+                        const box = title.getBoundingClientRect();
+                        node.querySelectorAll(':scope > .node-inner > .node-symbol, :scope > .impl-badge').forEach(corner => {
+                            const c = corner.getBoundingClientRect();
+                            const overlap = box.left < c.right && box.right > c.left
+                                && box.top < c.bottom && box.bottom > c.top;
+                            if (overlap) hits.push(node.getAttribute('data-node') + ' ↔ ' + corner.getAttribute('class'));
+                        });
+                    });
+                    return hits;
+                }""");
+        return new java.util.ArrayList<>((java.util.List<String>) (java.util.List<?>) raw);
+    }
+
+    /** Everything written on a step's card: its title, its subtitle and its chips. */
+    public String cardText(String stepId) {
+        return String.valueOf(page.locator("eventconductor-workflow-graph").first().evaluate("""
+                (el, id) => {
+                    const node = el.shadowRoot && el.shadowRoot.querySelector(`.node[data-node="${id}"]`);
+                    return node ? node.textContent.replace(/\\s+/g, ' ').trim() : '';
+                }""", stepId));
+    }
+
+    /** The title each task card shows, by step id. */
+    @SuppressWarnings("unchecked")
+    public java.util.Map<String, String> cardTitles() {
+        var raw = page.locator("eventconductor-workflow-graph").first().evaluate("""
+                el => {
+                    const out = {};
+                    if (!el.shadowRoot) return out;
+                    el.shadowRoot.querySelectorAll('.node[data-node]').forEach(node => {
+                        const title = node.querySelector(':scope > .node-inner > .node-title');
+                        if (title) out[node.getAttribute('data-node')] = title.textContent.trim();
+                    });
+                    return out;
+                }""");
+        var titles = new java.util.LinkedHashMap<String, String>();
+        ((java.util.Map<String, Object>) raw).forEach((k, v) -> titles.put(k, String.valueOf(v)));
+        return titles;
+    }
+
+    /**
      * What the diagram draws for loops and multi-instance, as "kind:stepId[:text]" entries — the
      * stacked cards of a forEach, the chips under a forEach or a repeat, the back-edge of a loopBack
      * and its chip, and the iterations/runs badge a running process shows.
@@ -333,10 +436,13 @@ public class ProcessDetailPage {
         return this;
     }
 
-    /** Confirms the dialog that {@code @Action(confirmationRequired = true)} puts up. */
-    public ProcessDetailPage confirm() {
-        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions()
-                .setName(java.util.regex.Pattern.compile("(Confirm|OK|Yes|Accept)"))).first().click();
+    /**
+     * Confirms the dialog that {@code @Action(confirmationRequired = true)} puts up. Its button carries
+     * the action's own name, as the toolbar's does, so it is looked for inside the dialog.
+     */
+    public ProcessDetailPage confirm(String label) {
+        page.getByRole(AriaRole.ALERTDIALOG).getByRole(AriaRole.BUTTON,
+                new com.microsoft.playwright.Locator.GetByRoleOptions().setName(label)).click();
         return this;
     }
 

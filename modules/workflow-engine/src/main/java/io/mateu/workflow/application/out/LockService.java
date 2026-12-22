@@ -74,11 +74,41 @@ public interface LockService {
     List<Grant> releaseAll(String processId);
 
     /**
+     * The locks {@code processId} holds stop having a lease: no reaper takes them away, only the process lets
+     * them go. For a process that failed and keeps its locks until an operator settles it
+     * ({@code processLock.holdOnError}). Idempotent.
+     */
+    void pin(String processId);
+
+    /** The pinned locks of {@code processId} get a fresh lease again: the process runs again. Idempotent. */
+    void unpin(String processId);
+
+    /**
      * Force-release every held lock whose lease has expired, admitting the next waiter for each and
      * returning the grants to wake. The crash backstop: a lock is normally released by its UNLOCK
      * step or when its process reaches a terminal state, but a pod that dies mid-hold reaches
      * neither, so the lease bounds how long its key can stay wedged. The lease is generous by
      * design — long enough that a merely-slow holder is never evicted.
      */
-    List<Grant> expireLeases(java.time.LocalDateTime now);
+    default List<Grant> expireLeases(java.time.LocalDateTime now) {
+        var grants = new java.util.ArrayList<Grant>();
+        expireLeases(now, grants::add);
+        return grants;
+    }
+
+    /**
+     * {@link #expireLeases(java.time.LocalDateTime)}, waking each new holder as its lock is handed over. A
+     * store with transactions does both in one: a waiter whose hand-over is stored but that was never woken
+     * is out of the queue, so nothing would admit it again. A lock whose waiter could not be woken because of
+     * the environment (the database going away) stays expired, for the next pass; the others go on.
+     */
+    void expireLeases(java.time.LocalDateTime now, java.util.function.Consumer<Grant> wake);
+
+    /**
+     * The new holder of {@code grant} has been woken. For a store with no transaction around the hand-over and
+     * the wake: it remembers a grant as unwoken until told, and {@link #expireLeases} wakes the ones a fault
+     * left so. Waking is idempotent, so one woken and not told of is only woken again.
+     */
+    default void woken(Grant grant) {
+    }
 }

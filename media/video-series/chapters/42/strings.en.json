@@ -1,0 +1,72 @@
+{
+  "eyebrow": "EventConductor · security 2",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "Reporting **a vulnerability**",
+  "sub": "in private · assessed · fixed · disclosed",
+  "close.line": "Tell us privately. **We fix it, then we tell everyone.**",
+  "close.next": "Next · Verifying a release",
+  "close.guide": "SECURITY.md · Report a vulnerability",
+  "thumb.title": "**Report it privately**",
+  "thumb.sub": "and how advisories work",
+  "flow.head": "From report to advisory",
+  "flow.items": [
+    [
+      "1 · Private report",
+      "you",
+      "only the maintainers and you can see it",
+      "c0"
+    ],
+    [
+      "2 · Fixed in private",
+      "us",
+      "with a regression test · nothing public yet",
+      "c1"
+    ],
+    [
+      "3 · Released",
+      "us",
+      "the fix ships · commit messages **reveal no exploit**",
+      "c2"
+    ],
+    [
+      "4 · Advisory",
+      "public",
+      "what is affected · the fixed version · **no recipe**",
+      "c3"
+    ],
+    [
+      "5 · CVE",
+      "requested",
+      "so scanners and Dependabot can tell you",
+      "c3"
+    ],
+    [
+      "Credit",
+      "yours",
+      "in the advisory, unless you prefer not",
+      "c4"
+    ]
+  ],
+  "you.head": "As a user",
+  "you.items": [
+    [
+      "Stay on the latest",
+      "supported",
+      "fixes go to the **latest release**",
+      "c0"
+    ],
+    [
+      "Watch advisories",
+      "GitHub",
+      "the repository's **Security** tab · Dependabot",
+      "c1"
+    ],
+    [
+      "Report",
+      "privately",
+      "Security → **Report a vulnerability**",
+      "c2"
+    ]
+  ]
+}

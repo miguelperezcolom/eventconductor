@@ -30,6 +30,11 @@ public final class TaskVisibility {
     }
 
     public static boolean canSee(FormExecution task, TaskCaller caller) {
+        if (!caller.seesNamespace(task.namespace())) {
+            // Outside the caller's namespaces — workflow.security.namespaces.enabled — the task does not exist for
+            // them, task admin or not: an admin of one namespace is not one of the others.
+            return false;
+        }
         if (caller.admin() || holds(task, caller)) {
             return true;
         }
@@ -41,15 +46,16 @@ public final class TaskVisibility {
     }
 
     public static boolean canComplete(FormExecution task, TaskCaller caller) {
-        return task.isOpen() && holds(task, caller);
+        return task.isOpen() && caller.seesNamespace(task.namespace()) && holds(task, caller);
     }
 
     public static boolean canRelease(FormExecution task, TaskCaller caller) {
-        return task.isOpen() && task.isAssigned() && (holds(task, caller) || caller.admin());
+        return task.isOpen() && task.isAssigned() && caller.seesNamespace(task.namespace())
+                && (holds(task, caller) || caller.admin());
     }
 
     public static boolean canReassign(FormExecution task, TaskCaller caller) {
-        return task.isOpen() && caller.admin();
+        return task.isOpen() && caller.admin() && caller.seesNamespace(task.namespace());
     }
 
     /** Whether the task is offered to the caller: by name, or through one of their groups. */

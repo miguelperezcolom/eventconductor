@@ -7,6 +7,11 @@ A client can start a process over HTTP, **wait** for a bounded time, and receive
 
 The process stays **fully durable**. Every transition is persisted exactly as for an asynchronously started process; the caller is only *watching* for the reply. If the caller hangs up, times out, or the pod holding its connection dies, nothing about the process changes — and a retry with the same idempotency key finds the same process and its reply.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/KhqBHysoJR0" title="EventConductor deep dive · REPLY: answer whoever is waiting" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 16 (2:14) · English, with English and Spanish subtitles</p>
+</div>
+
 ## 1. Say where the process answers: the `REPLY` step
 
 ```json
@@ -105,7 +110,7 @@ GET /workflow/api/definitions/{id}/invocations?idempotencyKey=…         (when 
 
 **Idempotency.** `(definition, Idempotency-Key)` identifies an invocation. A retry with the same key never starts a second process: it joins the running one, or gets the reply already given. The same key with a different body (business key or variables) is refused 422. Invocations are remembered for `workflow.sync.retention` (24 h); after that the key is free again, and the reply is still on the process.
 
-Since 2.27.0 the engine's REST API (`/workflow/api/**`) refuses anonymous requests: send an `X-Api-Key` matching `workflow.message-api.api-key`, or authenticate through the application's Spring Security; only `workflow.message-api.allow-anonymous=true` opens it — see [HTTP security](/reference/configuration/#http-security). A definition's `requiredScopes` / `requiredRoles` apply to the caller (403).
+Since 2.27.0 the engine's REST API (`/workflow/api/**`) refuses anonymous requests: send an `X-Api-Key` matching `workflow.message-api.api-key`, or authenticate through the application's Spring Security; only `workflow.message-api.allow-anonymous=true` opens it — see [HTTP security](/reference/configuration/#http-security). A definition's `requiredScopes` / `requiredRoles` and, with [namespace isolation](/guides/namespaces/), its namespace apply to the caller (403) — when invoking, and when reading an invocation back by id or by `Idempotency-Key`, since it carries the reply.
 
 ## 4. Watch it: a progress stream (SSE)
 

@@ -1,0 +1,288 @@
+{
+ "chapter": 29,
+ "badge": "12",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "transform-step",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "guides/transforming-data/",
+ "code": "examples/video-series",
+ "title": {
+  "en": "TRANSFORM: shape data without a worker",
+  "es": "TRANSFORM: dar forma a los datos sin worker"
+ },
+ "hook": {
+  "en": "The day before a guest arrives, the hotel sends a welcome: their first name, the room, the arrival time in the hotel's own time zone, the perks of their tier. All of it is data the process already has; it only needs shaping.",
+  "es": "El día antes de que llegue un huésped, el hotel le manda una bienvenida: su nombre, la habitación, la hora de llegada en la zona horaria del hotel, las ventajas de su nivel. Todo son datos que el proceso ya tiene; solo hay que darles forma."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 12: the TRANSFORM step. In the VS Code graph editor's palette (Work) and its panel, set and unset rows; in the YAML, each variable as a template (JEXL in ${…}) with the function library (split, formatDate, sum with a lambda), lambdas only as a library argument, and unset for what no later step reads. All or nothing: a value that fails or renders to null fails the step and writes nothing, and the log says which entry. How it differs from a step's input/output mappings and from a worker. Real runs on the series app (examples/video-series, welcome-message.ec.yaml).",
+  "es": "EventConductor a fondo, 12: el paso TRANSFORM. En la paleta del editor del grafo de VS Code (Work) y su panel, las filas de set y unset; en el YAML, cada variable como una plantilla (JEXL en ${…}) con la biblioteca de funciones (split, formatDate, sum con una lambda), lambdas solo como argumento de la biblioteca, y unset para lo que ningún paso posterior lee. Todo o nada: un valor que falla o da null hace fallar el paso y no escribe nada, y el log dice qué entrada. En qué se diferencia de las correspondencias input/output de un paso y de un worker. Ejecuciones reales en la app de la serie (examples/video-series, welcome-message.ec.yaml)."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Set, functions, unset",
+   "es": "Set, funciones, unset"
+  },
+  {
+   "at": "alba",
+   "en": "A welcome, written",
+   "es": "Una bienvenida, escrita"
+  },
+  {
+   "at": "tom",
+   "en": "All or nothing",
+   "es": "Todo o nada"
+  },
+  {
+   "at": "close",
+   "en": "TRANSFORM, mappings or a worker",
+   "es": "TRANSFORM, mappings o un worker"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "The day before a guest arrives, the hotel sends a welcome. Everything in it is data the process already has.",
+     "Shaping it needs no worker: that is a TRANSFORM."
+    ],
+    "es": [
+     "El día antes de que llegue un huésped, el hotel le manda una bienvenida. Todo lo que lleva son datos que el proceso ya tiene.",
+     "Darles forma no necesita ningún worker: eso es un TRANSFORM."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, it is in the palette's Work section, beside ACTION and RULE.",
+     "It runs inside the engine, the moment it is reached: no topic, no dispatch, nothing to deploy.",
+     "Its panel lists what it writes, one row per variable, and what it removes."
+    ],
+    "es": [
+     "En el editor del grafo, está en la sección Work de la paleta, junto a ACTION y RULE.",
+     "Corre dentro del motor, en cuanto se llega a él: sin topic, sin envío, nada que desplegar.",
+     "Su panel lista lo que escribe, una fila por variable, y lo que quita."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/welcome-message.ec.yaml",
+    "from": "- id: write-welcome$",
+    "to": "unset: \\[extras\\]"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1240,
+     "h": 960
+    },
+    "fontSize": 18,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: TRANSFORM",
+       "set:"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "split\\(guest, ' '\\)\\[0\\]",
+       "formatDate\\(arrival"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "sum\\(extras, e -> e\\.price \\* e\\.nights\\)"
+      ]
+     },
+     {
+      "at": "c3",
+      "match": [
+       "unset: \\[extras\\]"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     },
+     {
+      "at": "c3",
+      "key": "yaml.n4"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, set maps each variable to a template: JEXL inside dollar braces, the same as every other template in a definition.",
+     "The function library comes with it: the first name split off the guest's, the arrival formatted in Madrid time, a list of perks by tier.",
+     "A lambda is allowed only as an argument of a library function, like this sum over the extras. So no expression can loop.",
+     "And unset removes what no later step reads: here, the raw list of extras."
+    ],
+    "es": [
+     "En el fichero, set asigna a cada variable una plantilla: JEXL entre llaves con dólar, igual que cualquier otra plantilla de una definición.",
+     "Con ella viene la biblioteca de funciones: el nombre de pila separado del nombre completo, la llegada formateada en hora de Madrid, una lista de ventajas según el nivel.",
+     "Una lambda solo se admite como argumento de una función de la biblioteca, como esta suma de los extras. Así ninguna expresión puede entrar en bucle.",
+     "Y unset quita lo que ningún paso posterior lee: aquí, la lista en bruto de los extras."
+    ]
+   }
+  },
+  {
+   "id": "alba",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "alba-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "alba-vars",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Alba Ruiz, a gold guest, arrives tomorrow at half past two, UTC.",
+     "Her welcome is written: half past three in Madrid, three perks, ninety euros of extras, and the raw list is gone. Then one worker sends it."
+    ],
+    "es": [
+     "Alba Ruiz, huésped gold, llega mañana a las dos y media, hora UTC.",
+     "Su bienvenida está escrita: las tres y media en Madrid, tres ventajas, noventa euros de extras, y la lista en bruto ya no está. Después, un worker la envía."
+    ]
+   }
+  },
+  {
+   "id": "tom",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "tom-start",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "tom-log",
+      "at": "c1",
+      "prompt": "$"
+     },
+     {
+      "id": "tom-fix",
+      "at": "c2",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Tom Weber has no room yet. The TRANSFORM fails, and the welcome is never sent.",
+     "It is all or nothing: every value is rendered before any is written, and a value that renders to null fails the step. The log names the entry.",
+     "Nothing was written, so once the front desk assigns a room, the run is simply retried, and Tom gets his welcome."
+    ],
+    "es": [
+     "Tom Weber aún no tiene habitación. El TRANSFORM falla, y la bienvenida no se envía.",
+     "Es todo o nada: todos los valores se calculan antes de escribir ninguno, y un valor que da null hace fallar el paso. El log dice qué entrada.",
+     "No se escribió nada, así que cuando recepción le asigna una habitación, basta con reintentar, y Tom recibe su bienvenida."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "An input or output mapping shapes what one step's worker sees and gives back. A TRANSFORM writes variables for every step after it.",
+     "When the step needs the outside world, or code that deserves its own tests, write an ACTION. The transforming data guide is linked below."
+    ],
+    "es": [
+     "Un mapping de input u output da forma a lo que ve y devuelve el worker de un paso. Un TRANSFORM escribe variables para todos los pasos que vienen después.",
+     "Cuando el paso necesita el mundo exterior, o código que merece sus propias pruebas, escribe un ACTION. La guía de transformar datos está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the welcome is sent by a local stand-in worker",
+  "es": "la bienvenida la envía un worker sustituto local"
+ }
+}

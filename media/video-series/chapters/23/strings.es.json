@@ -1,0 +1,19 @@
+{
+  "eyebrow": "EventConductor a fondo · 6",
+  "title": "USER_TASK: **decide una persona**",
+  "sub": "paleta · People & AI · asignación · escalado · Complete step",
+  "yaml.n1": "`formId` — el formulario es **un fichero aparte** (capítulo 16)",
+  "yaml.n2": "**para quién** es, calculado al crear la tarea · `priority` desde una plantilla",
+  "yaml.n3": "nadie actúa → **reasignar** a los responsables de guardia",
+  "yaml.n4": "`escalateTo` — la tarea se cierra, el proceso **sigue allí** · guarda `false`: solo llega el escalado",
+  "yaml.n5": "`timeout` — sigue siendo **el límite duro**",
+  "token.mia": "mia, responsable de recepción, con un token de prueba · trust-forwarded-token: solo en el portátil",
+  "token.dan": "dan, responsable de guardia, con un token de prueba · solo en el portátil",
+  "close.line": "Alguien que la conteste, un plazo, **y una salida cuando nadie lo hace.**",
+  "close.next": "Próximos: Incidencias, Workers",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guía · Tareas humanas: asignación y escalado",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**USER_TASK**",
+  "thumb.sub": "Decide una persona: asignación, escalado, Complete step"
+}

@@ -40,6 +40,13 @@ public final class InboundEvents {
         var extensions = new LinkedHashMap<String, String>();
         if (event.processId() != null) extensions.put("processid", event.processId());
         if (event.stepId() != null) extensions.put("stepid", event.stepId());
+        // The same authcontext (and, when this engine signs, the same ecauth) the Kafka sender writes.
+        var attributes = io.mateu.workflow.events.CloudEventMessages.attributes(event);
+        for (var name : java.util.List.of(io.mateu.workflow.security.signing.EventAuthContext.TYPE,
+                io.mateu.workflow.security.signing.EventAuthContext.ID,
+                io.mateu.workflow.security.signing.EventAuthContext.SIGNATURE)) {
+            if (attributes.get(name) != null) extensions.put(name, attributes.get(name));
+        }
         return new InboundEvent(event.destination(), event.eventId(), "eventconductor/" + event.workflowDefinitionId(),
                 event.eventType(), event.businessKey(), event.time(), event.key(), "application/json", event.data(),
                 extensions);
@@ -74,7 +81,7 @@ public final class InboundEvents {
         if (first == '{' || first == '[' || first == '"' || Character.isDigit(first) || first == '-'
                 || trimmed.equals("true") || trimmed.equals("false") || trimmed.equals("null")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return io.mateu.workflow.json.WholeJson.read(trimmed);
             } catch (Exception notJson) {
                 return data;
             }

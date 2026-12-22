@@ -113,4 +113,69 @@ class EventFailuresTest {
 
         assertThat(EventFailures.isRetryable(a)).isFalse();
     }
+
+    @Test
+    void aBatchThatWentOnPastADeadlockIsRetriedNotParked() {
+        // MariaDB: the deadlock rolled the transaction back, the batch went on, and its last statement failed on a
+        // unique key the rolled-back ones would have released. Translated by that last error, it looks defective.
+        var duplicate = new java.sql.BatchUpdateException("Duplicate entry 'k' for key 'process_entity_business_key_key'",
+                "23000", 1062, new int[0]);
+        duplicate.setNextException(new java.sql.SQLTransactionRollbackException(
+                "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213));
+        var translated = new org.springframework.dao.DataIntegrityViolationException("could not execute batch",
+                new RuntimeException("constraint", duplicate));
+        assertThat(EventFailures.isRetryable(translated)).isTrue();
+    }
+
+    @Test
+    void aDeadlockIsRetriedOnEveryDatabase() {
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("deadlock detected", "40P01"))).isTrue();
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("Lock wait timeout exceeded", "HY000", 1205))).isTrue();
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("ORA-00060: deadlock detected", "61000", 60))).isTrue();
+    }
+
+    @Test
+    void aPlainDuplicateKeyIsStillParked() {
+        var duplicate = new java.sql.BatchUpdateException("Duplicate entry", "23000", 1062, new int[0]);
+        assertThat(EventFailures.isRetryable(new org.springframework.dao.DataIntegrityViolationException("dup", duplicate)))
+                .isFalse();
+    }
+
+    @Test
+    void aRollbackOnAConnectionThePoolAlreadyEvictedIsRetried() {
+        // What a killed database produced: Hikari's closed-connection stand-in throws "Connection is closed" with no
+        // SQLState, under Hibernate's "Unable to rollback against JDBC Connection", under Spring's JpaSystemException.
+        var closed = new java.sql.SQLException("Connection is closed");
+        var failure = new org.springframework.orm.jpa.JpaSystemException(
+                new RuntimeException("Unable to rollback against JDBC Connection", closed));
+        assertThat(EventFailures.isRetryable(failure)).isTrue();
+        // Only that exact stand-in: another stateless SQLException is not taken for an outage.
+        assertThat(EventFailures.isRetryable(new java.sql.SQLException("Column 'x' not found"))).isFalse();
+    }
+
+    @Test
+    void aBrokerThatWouldNotTakeAnEventIsRetriedNotParked() {
+        // Found by the chaos campaign's soak: a cancel published TaskCancellationRequested downstream while
+        // the brokers were away, the binding could not be created, and the command was dead-lettered.
+        var noBinding = new org.springframework.messaging.MessageDeliveryException(
+                "Dispatcher has no subscribers for channel 'application.downstream'.");
+        assertThat(EventFailures.isRetryable(new RuntimeException("handler failed", noBinding))).isTrue();
+        assertThat(EventFailures.isRetryable(
+                new io.mateu.workflow.application.out.BrokerUnavailableException("refused"))).isTrue();
+        assertThat(EventFailures.isRetryable(new RuntimeException(
+                new org.apache.kafka.common.errors.TimeoutException("Timed out waiting for a node assignment")))).isTrue();
+    }
+
+    @Test
+    void aBrokerFailureDoesNotUnparkADefectiveEvent() {
+        var poison = new UnknownStepExecutionException("se-1");
+        poison.initCause(new io.mateu.workflow.application.out.BrokerUnavailableException("refused"));
+        assertThat(EventFailures.isRetryable(poison)).isFalse();
+    }
+
+    @Test
+    void aMessageThatCannotBeConvertedIsStillParked() {
+        assertThat(EventFailures.isRetryable(
+                new org.springframework.messaging.converter.MessageConversionException("unreadable payload"))).isFalse();
+    }
 }

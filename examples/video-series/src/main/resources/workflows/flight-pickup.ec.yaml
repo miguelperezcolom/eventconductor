@@ -1,0 +1,44 @@
+# Deep dive 11 — WAIT_FOR_MESSAGE. A driver picks the guest up at the airport, but only once the flight has landed:
+# the process waits for the airline's flight-landed message, correlated by the flight number (every guest on that
+# flight is resumed by one message), and takes the gate from it. No landing two hours after the scheduled time (a
+# deadline from the process's data): the front desk calls the guest. The pickup is never cancelled automatically.
+id: flight-pickup
+name: Airport pickup
+steps:
+  - id: start
+    type: START
+    name: Pickup booked
+
+  - id: wait-landing
+    type: WAIT_FOR_MESSAGE
+    name: Wait for the landing
+    preconditionStepId: start
+    messageName: flight-landed
+    correlationExpression: flight             # the flight number: what the airline's message names
+    deadline:
+      date: "${scheduledLanding}"
+      offset: PT2H                            # two hours after the scheduled landing
+    onTimeoutStepId: call-guest               # still nothing: a person calls, nothing is cancelled
+
+  - id: send-driver
+    type: ACTION
+    name: Send the driver
+    preconditionStepId: wait-landing          # the message's gate is a process variable now
+
+  - id: call-guest
+    type: ACTION
+    name: Call the guest
+    preconditions:
+      - stepId: wait-landing
+        expression: "false"                   # reached only through onTimeoutStepId
+
+  - id: outcome
+    type: JOIN
+    name: Outcome
+    joinType: XOR
+    preconditionStepIds: [send-driver, call-guest]
+
+  - id: done
+    type: END
+    name: Done
+    preconditionStepId: outcome

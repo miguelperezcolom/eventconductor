@@ -25,6 +25,17 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   a new step on an unarranged graph, writes no coordinates. The first drag records every step's
   position (half an arrangement would let the unrecorded steps land on top of the recorded ones);
   after that, moving a node changes only that node's `x`/`y` lines. **Re-layout** removes the block.
+- **Go to / create the code behind an ACTION**: a `</>` badge on each ACTION node and an **Implementation**
+  field in its properties (Go to, Create implementation…), and a CodeLens on its `id:` line. The workspace's
+  Java and Kotlin sources (every folder and module) are searched for a class implementing the generated
+  `<Id>V<n>Task`, a `TaskHandler` given to `new TaskRegistration<>("<id>", …)`, and — weaker — `case "<id>"` /
+  `"<id>".equals(…)`. Create writes a task contract + handler, or a `TaskHandler` + a separate registration,
+  into the definition's module (`src/implementations.ts`, `src/implementationsHost.ts`).
+- **New worker service**: *New EventConductor Worker…* (explorer context menu on a folder, or the command palette)
+  generates a worker on Spring Boot, plain Java, Micronaut or Quarkus from the bundled `worker-archetype` templates
+  (copied by `npm run sync-assets`, rendered by `src/workerArchetype.ts` exactly as `mvn archetype:generate` does;
+  `test/workerArchetype.test.cjs` compares them). On an ACTION step, *Create implementation → In a new worker
+  service* generates one that serves that step (`src/newWorker.ts`).
 - **Run Workflow** is in the explorer context menu of every workflow file (`*.ec.yaml`, `.ec`,
   `*.workflow.yaml`, and their `.yml` twins) in a trusted workspace.
 - **Deploy to Engine** (graph editor title bar, explorer menu, command palette) publishes the workflow as it
@@ -32,7 +43,7 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   Engine**, after a confirmation, through its deployment API (`PUT /workflow/api/definitions/{id}`, which needs
   `workflow.deployment.enabled`). It shows the version deployed, or each validation problem.
 - **Schema validation**: workflow files (`.ec`, `*.workflow.yaml`, `*.ec.yaml`) are validated
-  against the workflow-definition JSON schema, and `.ecform.yaml` / `.ecrule` / `.ectask.yaml` against
+  against the workflow-definition JSON schema, and `.form.yaml` / `.ecrule` / `.task.yaml` against
   theirs, through *YAML* by Red Hat (installed with this extension): the schemas are contributed
   with `yamlValidation`, so no `yaml.schemas` setting is needed.
 

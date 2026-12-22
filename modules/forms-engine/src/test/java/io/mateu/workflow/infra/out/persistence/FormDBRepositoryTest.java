@@ -53,6 +53,14 @@ class FormDBRepositoryTest {
         assertThat(found.fields()).extracting(Field::id).containsExactly("name");
     }
 
+    @Test
+    void roundTripsHowItLooks() {
+        var layout = "{\"type\":\"field\",\"id\":\"name\"}";
+        repository.save(new Form("f1", "Contact", "d", List.of(field("name", "Name")), List.of(), List.of(), layout));
+
+        assertThat(repository.findById("f1").orElseThrow().layout()).isEqualTo(layout);
+    }
+
     @Autowired
     FormEntityRepository formEntityRepository;
 
@@ -229,5 +237,59 @@ class FormDBRepositoryTest {
         fieldEntityRepository.save(stored);
 
         assertThat(repository.findById("f1").orElseThrow().fields().get(0).optionsSource()).isNull();
+    }
+
+    @Test
+    void roundTripsWhetherAFieldIsAnOutput() {
+        var guest = new Field("guestName", "Guest", FieldDataType.string, FieldStereotype.regular,
+                false, null, List.of(), null, true);
+
+        repository.save(form("f1", "Refund", guest, field("approved", "Approved")));
+
+        var fields = repository.findById("f1").orElseThrow().fields();
+        assertThat(fields.get(0).output()).isTrue();
+        assertThat(fields.get(1).output()).isFalse();
+    }
+
+    @Test
+    void roundTripsDisplayElementsInPlaceAmongTheFields() {
+        var header = new Field("intro", null, null, null, false, null, List.of(), null, false,
+                "header", "Booking ${bookingId}", 3, null, null, null, null);
+        var rating = new Field("stars", null, null, null, false, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", java.util.Map.of("value", "${score}"), null);
+        var notice = new Field("warn", null, null, null, false, null, List.of(), null, false,
+                "notice", "Check the deposit", null, "warning", null, null, null);
+        repository.save(new Form("fd", "Display", "d", List.of(header, field("comment", "Comment"), rating, notice)));
+
+        var fields = repository.findById("fd").orElseThrow().fields();
+        assertThat(fields).extracting(Field::id).containsExactly("intro", "comment", "stars", "warn");
+        assertThat(fields.get(0).element()).isEqualTo("header");
+        assertThat(fields.get(0).text()).isEqualTo("Booking ${bookingId}");
+        assertThat(fields.get(0).level()).isEqualTo(3);
+        assertThat(fields.get(0).dataType()).isNull();
+        assertThat(fields.get(1).display()).isFalse();
+        assertThat(fields.get(1).stereotype()).isEqualTo(FieldStereotype.regular);
+        assertThat(fields.get(2).tag()).isEqualTo("star-rating");
+        assertThat(fields.get(2).attributes()).containsEntry("value", "${score}");
+        assertThat(fields.get(3).theme()).isEqualTo("warning");
+    }
+
+    @Test
+    void roundTripsRowsAndAComponentThatAnswers() {
+        var rating = new Field("rating", "Rate your stay", FieldDataType.integer, null, true, null, List.of(), null, false,
+                "component", null, null, null, "star-rating", java.util.Map.of("max", "5"), null, "feedback", true);
+        var badge = new Field("vip", null, null, null, false, null, List.of(), null, false,
+                "badge", "VIP", null, "success", null, null, null);
+        repository.save(new Form("fr", "Rows", "d", List.of(field("comment", "Comment").withRow("feedback"), rating, badge)));
+
+        var fields = repository.findById("fr").orElseThrow().fields();
+        assertThat(fields.get(0).row()).isEqualTo("feedback");
+        assertThat(fields.get(1).row()).isEqualTo("feedback");
+        assertThat(fields.get(1).answers()).isTrue();
+        assertThat(fields.get(1).dataType()).isEqualTo(FieldDataType.integer);
+        assertThat(fields.get(1).required()).isTrue();
+        assertThat(fields.get(2).row()).isNull();
+        assertThat(fields.get(2).answer()).isFalse();
+        assertThat(fields.get(2).element()).isEqualTo("badge");
     }
 }

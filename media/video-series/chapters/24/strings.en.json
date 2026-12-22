@@ -1,0 +1,12 @@
+{
+  "eyebrow": "EventConductor deep dive · 7",
+  "title": "Incidents: **when a run needs you**",
+  "sub": "group · drill down · fix one · retry all · alert",
+  "close.line": "Find them grouped. **Fix one, or all, with a reason.**",
+  "close.next": "Next deep dives · WORKERS",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guides · Operating running processes · Incidents",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**Incidents**",
+  "thumb.sub": "Grouped, explained, retried as a batch"
+}

@@ -6,7 +6,7 @@
     <description><![CDATA[
         Edit EventConductor workflow definitions (<code>*.ec.yaml</code> recommended;
         <code>.ec</code> and <code>*.workflow.yaml</code> too) as an interactive graph and form
-        definitions (<code>.ecform</code>) as a visual editor, or as YAML/JSON with schema validation.
+        definitions (<code>*.form.yaml</code>, or <code>.ecform</code>) as a visual editor, or as YAML/JSON with schema validation.
         The graph and form editors are the same components used inside the EventConductor app,
         embedded via JCEF, backed by the text document so both views stay in sync.
     ]]></description>
@@ -22,6 +22,14 @@
          visible anyway; when JCEF is missing or disabled, Jcef.isAvailable() makes the providers
          step aside and the file opens in the plain YAML editor. -->
     <depends optional="true" config-file="eventconductor-jcef.xml">com.intellij.modules.jcef</depends>
+    <!-- Java PSI for "go to / create the implementation of an ACTION step" (inheritors of the generated task
+         interfaces, TaskRegistration handlers). Without Java the text reading still finds them. -->
+    <depends optional="true" config-file="eventconductor-java.xml">com.intellij.java</depends>
+
+    <extensionPoints>
+        <!-- A language's PSI reading of the code behind an ACTION step (see ProjectImplementations). -->
+        <extensionPoint name="implementationFinder" interface="com.eventconductor.intellij.implementation.ImplementationFinder" dynamic="true"/>
+    </extensionPoints>
 
     <extensions defaultExtensionNs="com.intellij">
         <notificationGroup id="EventConductor" displayType="BALLOON"/>
@@ -33,12 +41,12 @@
              filetypes.xml used to strip .ec from YAML on every start, whatever this plugin declared
              — see EcFileType. (.ecform, not .form: .form is reserved by IntelliJ's built-in Swing
              GUI Designer, which would suppress our editor.)
-             *.workflow.yaml / *.ec.yaml (and .yml) need no entry: they are YAML files already, and
+             *.workflow.yaml / *.ec.yaml / *.form.yaml (and .yml) need no entry: they are YAML files already, and
              the workflow schema provider and graph editor recognise them by name. -->
         <fileType name="EventConductor" implementationClass="com.eventconductor.intellij.EcFileType"
                   fieldName="INSTANCE" extensions="ec;ecform;ecrule;ectask"/>
         <!-- Split editors: text (YAML/JSON) on one side, the interactive JCEF view on the other.
-             Workflow files (.ec, *.workflow.yaml, *.ec.yaml, ...) get the graph; .ecform gets the
+             Workflow files (.ec, *.workflow.yaml, *.ec.yaml, ...) get the graph; *.form.yaml and .ecform get the
              visual form editor. Each provider's accept() is scoped to its own file names. -->
         <fileEditorProvider implementation="com.eventconductor.intellij.EcFileEditorProvider"/>
         <fileEditorProvider implementation="com.eventconductor.intellij.FormFileEditorProvider"/>
@@ -47,6 +55,20 @@
              YAML to the IDE, JSON ones too). -->
         <codeInsight.lineMarkerProvider language="yaml"
                                         implementationClass="com.eventconductor.intellij.TryStepLineMarkerProvider"/>
+        <!-- Run / Debug a workflow locally, like a main: the local runner (eventconductor-runner-<version>.jar) runs one
+             definition in a process of its own, its console answers USER_TASKs, and Debug speaks DAP to it
+             (modules/workflow-runner/DEBUG-PROTOCOL.md). -->
+        <!-- The code behind each ACTION step: a gutter icon on its id line (go to it, or create it), and Ctrl/Cmd+click
+             on the id. -->
+        <codeInsight.lineMarkerProvider language="yaml"
+                                        implementationClass="com.eventconductor.intellij.implementation.ImplementationLineMarkerProvider"/>
+        <gotoDeclarationHandler implementation="com.eventconductor.intellij.implementation.ImplementationGotoDeclarationHandler"/>
+        <configurationType implementation="com.eventconductor.intellij.WorkflowConfigurationType"/>
+        <runConfigurationProducer implementation="com.eventconductor.intellij.WorkflowRunConfigurationProducer"/>
+        <runLineMarkerContributor language="yaml" implementationClass="com.eventconductor.intellij.WorkflowRunLineMarkerContributor"/>
+        <programRunner implementation="com.eventconductor.intellij.debug.WorkflowDebugRunner"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowLineBreakpointType"/>
+        <xdebugger.breakpointType implementation="com.eventconductor.intellij.debug.WorkflowFailureBreakpointType"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
@@ -92,6 +114,22 @@
                     text="Add Task Dependency"
                     description="Add a dependency on this task's generated &lt;group&gt;-tasks module to the nearest pom.xml."/>
         </group>
+        <!-- A new worker service from the worker archetype (bundled): Spring Boot, plain Java, Micronaut or Quarkus. -->
+        <action id="eventconductor.newWorker"
+                class="com.eventconductor.intellij.worker.NewWorkerAction"
+                text="EventConductor Worker"
+                description="Create a worker service that asks an EventConductor engine for tasks over HTTP: Spring Boot, plain Java, Micronaut or Quarkus.">
+            <add-to-group group-id="NewGroup" anchor="last"/>
+        </action>
+        <!-- The .ui.yaml next to a form: how it looks, drawn in Mateu's visual editor. -->
+        <action id="eventconductor.drawForm"
+                class="com.eventconductor.intellij.DrawFormAction"
+                text="EventConductor: Draw with Mateu"
+                description="Create the .ui.yaml that arranges this form, if it has none, and open it.">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+        </action>
         <!-- Run a whole workflow on the test engine: opens the graph's execution dock (input variables, live
              monitor, Stop execution), the same as the graph's own "Run workflow" button. -->
         <action id="eventconductor.runWorkflow"
@@ -131,6 +169,12 @@
                 class="com.eventconductor.intellij.ConfigureLocalEngineAction"
                 text="EventConductor: Configure Local Engine"
                 description="Choose the engine version the local engine downloads, or a jar of your own.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="eventconductor.configureLocalRunner"
+                class="com.eventconductor.intellij.ConfigureLocalRunnerAction"
+                text="EventConductor: Configure Local Runner"
+                description="Choose the version the local runner (Run / Debug a workflow as a process) downloads, or a jar of your own.">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <!-- Where "Try a step" sends its requests: a development engine with workflow.try.enabled. -->

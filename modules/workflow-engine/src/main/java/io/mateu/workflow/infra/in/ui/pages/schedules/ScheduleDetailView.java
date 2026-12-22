@@ -91,7 +91,7 @@ public class ScheduleDetailView implements VisibilitySupplier {
     Element details;
 
     public ScheduleDetailView load(String scheduleId) {
-        return fill(scheduleService.get(scheduleId));
+        return fill(scheduleService.get(scheduleId, callerContext()));
     }
 
     ScheduleDetailView fill(ScheduleView view) {
@@ -131,27 +131,27 @@ public class ScheduleDetailView implements VisibilitySupplier {
                         + "<p>" + ScheduleFormats.escape(promotion) + "</p>"
                         + "<pre style=\"user-select: all; padding: 0.75em; border-radius: 4px; overflow-x: auto;"
                         + " background: var(--lumo-contrast-5pct, #f4f5f7);\">"
-                        + ScheduleFormats.escape(scheduleService.exportYaml(id)) + "</pre>")
+                        + ScheduleFormats.escape(scheduleService.exportYaml(id, callerContext())) + "</pre>")
                 .style("width: 100%;")
                 .build();
         return this;
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     @Label("Pause")
     public UICommand pause(HttpRequest httpRequest) {
-        scheduleService.pause(id, caller());
+        scheduleService.pause(id, caller(), callerContext());
         return navigateToSchedule(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     @Label("Resume")
     public UICommand resume(HttpRequest httpRequest) {
-        scheduleService.resume(id);
+        scheduleService.resume(id, callerContext());
         return navigateToSchedule(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 30)
     @Label("Run now")
     @Action(confirmationRequired = true, confirmationTitle = "Run now",
             confirmationMessage = "Start the workflow once, now, with this schedule's variables?",
@@ -165,13 +165,13 @@ public class ScheduleDetailView implements VisibilitySupplier {
                 .build();
     }
 
-    @Toolbar
+    @Toolbar(order = 40)
     @Label("Delete")
     @Action(confirmationRequired = true, confirmationTitle = "Delete schedule",
             confirmationMessage = "Delete this schedule? It stops starting its workflow.",
             confirmationText = "Delete", confirmationDenialText = "Cancel")
     public UICommand deleteSchedule(HttpRequest httpRequest) {
-        scheduleService.delete(id);
+        scheduleService.delete(id, callerContext());
         return navigateToList(httpRequest);
     }
 

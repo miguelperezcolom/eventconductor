@@ -26,9 +26,10 @@ import java.time.Instant;
  *
  * <p>Matches are completed by {@link CompleteMessageStepHandler} under the process lock, which
  * re-evaluates the correlation from the live process before acting: this query is the filter,
- * that check is the decision. A message that matches no waiting step is ignored (logged, not
- * buffered): upstream delivery is at-least-once, so the sender simply retries once the process
- * is waiting.
+ * that check is the decision. A message that matches no waiting step is ignored (logged) — unless a
+ * deployed WAIT_FOR_MESSAGE on its name declares a {@code buffer}: then it is kept (see
+ * {@link io.mateu.workflow.application.services.MessageBuffer}) and the first such step to start
+ * waiting for its name and key takes it ({@link #deliverBuffered}).
  *
  * <p>A message made from a domain event (a {@code WAIT_FOR_MESSAGE}'s {@code onEvent}) carries the
  * event's origin. Its receipt — what makes a redelivery of the event a duplicate — is written here,
@@ -57,6 +58,7 @@ public class CorrelateMessageUseCase {
         // disabled/not-ready and says "maybe"), so this only ever saves the query below.
         if (!waitingMessageFilter.mightBeWaitingFor(command.messageName(), command.correlationKey())) {
             messageRoutingMetrics.correlationQuerySkipped();
+            bufferIfDeclared(command);
             return;
         }
         // The query whose S×M cost message routing exists to reduce; counted per shard so the
@@ -75,13 +77,19 @@ public class CorrelateMessageUseCase {
                     command.origin().id(), command.origin().source(), command.messageName(), command.correlationKey());
             return;
         }
-        var matched = stepExecutionRepository.findWaitingForMessage(
-                command.messageName(), command.correlationKey());
+        var waiting = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
+        var matched = receivableBy(command.sender(), waiting, command);
         if (matched.isEmpty()) {
-            log.warn("Message '{}' with correlation key '{}' matched no waiting step — ignored (messages are not buffered)",
-                    command.messageName(), command.correlationKey());
+            if (waiting == null || waiting.isEmpty()) {
+                bufferIfDeclared(command);
+            }
             return;
         }
+        deliver(command, matched, receiver, receiptKey);
+    }
+
+    private void deliver(CorrelateMessageCommand command, java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> matched,
+                         String receiver, String receiptKey) {
         var takenBy = new java.util.concurrent.atomic.AtomicReference<String>();
         matched.forEach(se -> workflowTracing.continuing(
                 processTrace.contextFor(se.getProcessId()),
@@ -95,11 +103,139 @@ public class CorrelateMessageUseCase {
                     }
                 }));
         if (receiptKey != null && takenBy.get() != null) {
-            var origin = command.origin();
-            eventReceiptRepository.save(new EventReceipt(receiptKey, receiver, EventReceipt.Kind.WAIT,
-                    origin.destination(), origin.type(), origin.source(), origin.id(), EventReceipt.Outcome.DELIVERED,
-                    takenBy.get(), null, null, command.messageName(), command.correlationKey(), null, null, EngineClock.instant()));
+            saveReceipt(command, receiver, receiptKey, takenBy.get());
         }
+    }
+
+    private void saveReceipt(CorrelateMessageCommand command, String receiver, String receiptKey, String workflowId) {
+        var origin = command.origin();
+        eventReceiptRepository.save(new EventReceipt(receiptKey, receiver, EventReceipt.Kind.WAIT,
+                origin.destination(), origin.type(), origin.source(), origin.id(), EventReceipt.Outcome.DELIVERED,
+                workflowId, null, null, command.messageName(), command.correlationKey(), null, null, EngineClock.instant()));
+    }
+
+    /** Message buffering (a WAIT_FOR_MESSAGE {@code buffer}); absent in hand-built instances (tests): nothing is kept. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.MessageBuffer messageBuffer;
+
+    /**
+     * A message that found no step waiting: kept when a deployed step waiting for its name declares a buffer,
+     * ignored otherwise. Once kept, the waiting steps are looked up again — a step that started waiting between
+     * the first lookup and the save would have looked into the buffer before the message was in it, so it is
+     * handed the message here. Whichever of the two sides takes it first, the take is atomic: it completes one wait.
+     */
+    private void bufferIfDeclared(CorrelateMessageCommand command) {
+        var ttl = messageBuffer == null ? null : messageBuffer.ttlFor(command.messageName());
+        if (ttl == null || command.correlationKey() == null || command.correlationKey().isBlank()) {
+            log.warn("Message '{}' with correlation key '{}' matched no waiting step — ignored (no step waiting for"
+                    + " it declares a buffer)", command.messageName(), command.correlationKey());
+            return;
+        }
+        messageBuffer.keep(command, ttl);
+        log.info("Message '{}' with correlation key '{}' matched no waiting step — kept for {} for a step that"
+                + " declares a buffer", command.messageName(), command.correlationKey(), ttl);
+        var waitingNow = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
+        if (waitingNow != null) {
+            waitingNow.forEach(se -> deliverBuffered(se.id()));
+        }
+    }
+
+    /**
+     * Hands a step that just started waiting (or whose correlation key moved) the newest message kept for it, if
+     * it declares a buffer and one arrived within it. True when it took one. Called for every subscription a
+     * step announces; a step without a buffer, or a message name nothing buffers, costs no lookup.
+     */
+    public boolean deliverBuffered(String stepExecutionId) {
+        if (messageBuffer == null) {
+            return false;
+        }
+        var found = stepExecutionRepository.findById(stepExecutionId);
+        if (found.isEmpty()) {
+            return false;
+        }
+        var stepExecution = found.get();
+        var name = stepExecution.getAwaitingMessageName();
+        var key = stepExecution.getAwaitingCorrelationKey();
+        if (!io.mateu.workflow.domain.aggregates.StepExecutionStatus.PENDING.equals(stepExecution.getStatus())
+                || name == null || key == null || messageBuffer.ttlFor(name) == null) {
+            return false;
+        }
+        var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(stepExecution.getStepJson(),
+                io.mateu.workflow.domain.aggregates.Step.class);
+        var ttl = step == null ? null : step.bufferTtl();
+        if (ttl == null) {
+            return false;
+        }
+        // A kept message that turns out to be a redelivery of an event a step already took is dropped, and the
+        // next one is looked at; bounded, so a buffer full of duplicates cannot keep this loop going.
+        for (int attempt = 0; attempt < 16; attempt++) {
+            var taken = messageBuffer.take(name, key, ttl);
+            if (taken.isEmpty()) {
+                return false;
+            }
+            var message = taken.get().message();
+            var receiver = "wait:" + name + "/" + key;
+            var receiptKey = message.origin() == null ? null : InboundEvents.receiptKey(receiver, asEvent(message.origin()));
+            if (receiptKey != null && eventReceiptRepository.exists(receiptKey)) {
+                log.info("Buffered event {} from {} was already taken by a step waiting for message '{}' with key"
+                        + " '{}': dropped", message.origin().id(), message.origin().source(), name, key);
+                continue;
+            }
+            if (receivableBy(message.sender(), java.util.List.of(stepExecution), message).isEmpty()) {
+                messageBuffer.putBack(taken.get());
+                return false;
+            }
+            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            workflowTracing.continuing(processTrace.contextFor(stepExecution.getProcessId()),
+                    "eventconductor.correlate-buffered-message",
+                    java.util.Map.of("eventconductor.process.id", String.valueOf(stepExecution.getProcessId()),
+                            "eventconductor.message.name", String.valueOf(name)),
+                    () -> completed.set(completeMessageStepHandler.handle(new CompleteMessageStepCommand(
+                            stepExecution.id(), name, key, message.variables()))));
+            if (!completed.get()) {
+                // The step moved on (cancelled, timed out, another message won) between the read and the lock:
+                // the message stays for the next wait.
+                messageBuffer.putBack(taken.get());
+                return false;
+            }
+            log.info("Message '{}' with correlation key '{}', kept since {}, taken by step {} of process {}", name, key,
+                    taken.get().stored().receivedAt(), stepExecution.getStepId(), stepExecution.getProcessId());
+            if (receiptKey != null) {
+                saveReceipt(message, receiver, receiptKey, String.valueOf(stepExecution.getWorkflowDefinitionId()));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.NamespaceAccess namespaceAccess;
+
+    /**
+     * The waiting steps this message may complete: all of them for a message nobody is judged for (the engine's
+     * own, one produced to the topic), and for a message a door stamped with its sender only those of processes
+     * in a namespace the sender is granted. A correlation key is not a grant: knowing another namespace's
+     * business key must not be enough to move its process on. The others are left waiting, as if the message
+     * had matched nothing.
+     */
+    private java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> receivableBy(
+            io.mateu.workflow.security.AuthorizationContext sender,
+            java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> waiting, CorrelateMessageCommand command) {
+        if (sender == null || namespaceAccess == null || !namespaceAccess.policy().enabled()) {
+            return waiting;
+        }
+        // By value: a sender is somebody at a door, never the engine, whatever its subject reads after a hop.
+        var judged = new io.mateu.workflow.security.AuthorizationContext(sender.subject(), sender.scopes(), sender.roles());
+        return waiting.stream().filter(se -> {
+            var allowed = namespaceAccess.mayAccess(se.getWorkflowDefinitionId(), judged);
+            if (!allowed) {
+                log.warn("Message '{}' with correlation key '{}' not delivered to process {}: its sender '{}' is not"
+                                + " granted namespace '{}'", command.messageName(), command.correlationKey(),
+                        se.getProcessId(), judged.subject(), namespaceAccess.namespaceOf(se.getWorkflowDefinitionId()));
+            }
+            return allowed;
+        }).toList();
     }
 
     private static InboundEvent asEvent(MessageReceived.EventOrigin origin) {

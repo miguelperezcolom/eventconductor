@@ -1,0 +1,9 @@
+id: payroll-replaceable
+name: Payroll run a new run replaces (restricted)
+version: 1
+businessKeyPolicy: terminateRunning
+requiredScopes: [payroll:start]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pay-work, type: ACTION, name: Pay, topic: pay, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: pay-work }

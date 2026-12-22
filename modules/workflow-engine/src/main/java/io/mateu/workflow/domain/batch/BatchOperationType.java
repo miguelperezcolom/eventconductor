@@ -12,11 +12,11 @@ package io.mateu.workflow.domain.batch;
  * filter, the walk, the counters, the throttle and the resumption are the same for every type.
  */
 public enum BatchOperationType {
-    /** Cancel each process (not a COMPLETED one). */
+    /** Cancel each process (not a COMPLETED, COMPENSATED or COMPENSATION_FAILED one). */
     CANCEL,
-    /** Pick each stopped (ERROR or CANCELLED) process up where it stopped. */
+    /** Pick each stopped (ERROR or CANCELLED) process up where it stopped; not one whose saga is rolling back or rolled back. */
     RETRY,
-    /** Run each stopped (ERROR or CANCELLED) process again from the beginning. */
+    /** Run each stopped (ERROR or CANCELLED) process again from the beginning; not one whose saga is rolling back or rolled back. */
     RESTART,
     /** Pause each PENDING or RUNNING process. */
     PAUSE,

@@ -1,11 +1,14 @@
 package io.mateu.workflow.domain.services;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import io.mateu.workflow.domain.aggregates.ForEach;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.Variable;
+import io.mateu.workflow.json.WholeJson;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -30,6 +33,8 @@ public final class MultiInstance {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
+    private static final ObjectReader LIST = JSON.readerFor(new TypeReference<List<Object>>() {
+    }).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     /** Thrown when {@code items} cannot be turned into a list; the container fails with the message. */
     public static final class ItemsException extends RuntimeException {
@@ -67,8 +72,8 @@ public final class MultiInstance {
         }
         if (value instanceof String text && text.trim().startsWith("[")) {
             try {
-                return JSON.readValue(text, new TypeReference<List<Object>>() {
-                });
+                // The whole string, not just how it starts: "[1,2] and more" is not a list of two.
+                return LIST.readValue(text);
             } catch (Exception e) {
                 throw new ItemsException("forEach items '" + forEach.items() + "' gave a string that is not a JSON array.");
             }
@@ -103,7 +108,10 @@ public final class MultiInstance {
         }
     }
 
-    /** A variable value read as structure when it is a JSON object or array, as itself otherwise. */
+    /**
+     * A variable value read as structure when it is a JSON object or array, as itself otherwise. "Is" means
+     * all of it: text that merely starts with one ({@code [4711] Login fails}, {@code [ ] buy milk}) is text.
+     */
     public static Object structured(String value) {
         if (value == null) {
             return null;
@@ -111,7 +119,7 @@ public final class MultiInstance {
         var trimmed = value.trim();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return WholeJson.read(trimmed);
             } catch (Exception e) {
                 return value;
             }
@@ -193,6 +201,33 @@ public final class MultiInstance {
         text = text.strip();
         return text.length() <= ForEach.MAX_LABEL_LENGTH ? text
                 : text.substring(0, ForEach.MAX_LABEL_LENGTH - 1) + "…";
+    }
+
+    /**
+     * What identifies one item ({@code forEach.itemKey}): evaluated over the process variables with the item's scope
+     * laid over them, as text. Null when the forEach declares no key.
+     *
+     * @throws ItemsException when the key cannot be evaluated or gives nothing — a re-plan cannot tell items apart
+     */
+    public static String key(ForEach forEach, Process process, Map<String, String> scope) {
+        if (!forEach.keyed()) {
+            return null;
+        }
+        var context = new HashMap<String, Object>();
+        process.getVariables().forEach(variable -> context.put(variable.name(), structured(variable.value())));
+        context.put("businessKey", process.templateBusinessKey());
+        context.putAll(typed(scope));
+        Object value;
+        try {
+            value = evaluate(forEach.itemKey(), context).value();
+        } catch (RuntimeException e) {
+            throw new ItemsException("forEach itemKey '" + forEach.itemKey() + "' could not be evaluated: " + e.getMessage());
+        }
+        var text = value == null ? null : value instanceof String string ? string : asVariableValue(value);
+        if (text == null || text.isBlank()) {
+            throw new ItemsException("forEach itemKey '" + forEach.itemKey() + "' gave nothing for item " + scope);
+        }
+        return text;
     }
 
     /**

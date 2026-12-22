@@ -29,6 +29,13 @@ public class StepExecutions extends FilteredAutoCrud<StepExecutionFilters, StepE
     final StepExecutionsCrudAdapter stepExecutionsCrudAdapter;
     final RetryStepExecutionUseCase retryStepExecutionUseCase;
 
+    /** Who may operate on a process (namespace isolation, flow authorization); absent in hand-built instances. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+
     @Override
     public Class filtersClass() {
         return StepExecutionFilters.class;
@@ -53,6 +60,15 @@ public class StepExecutions extends FilteredAutoCrud<StepExecutionFilters, StepE
     public void retry(List<StepExecutionRow> selectedRows) {
         // Requested, not performed here. The process id comes along so the event reaches the
         // pod that owns it — a step id alone does not say which partition that is.
+        // And only for the steps of processes the caller may operate on, as the process page and the API do.
+        var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+        var access = processAccess == null ? null : processAccess.getIfAvailable();
+        var store = processes == null ? null : processes.getIfAvailable();
+        if (access != null && access.enforcing() && store != null) {
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> selectedRows.forEach(row ->
+                    store.findById(row.processId()).ifPresent(process -> access.authorize(
+                            process.getWorkflowDefinitionId(), caller, "retry a step of process '" + row.processId() + "'"))));
+        }
         selectedRows.forEach(row -> upstreamEventPublisher.publish(
                 new RetryStepExecutionRequested(row.id(), row.processId())));
     }

@@ -1,0 +1,14 @@
+# Distributed cells only: PUBLISH_EVENT to a Kafka destination.
+id: c-publish
+name: Chaos - publish an event
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: confirm, type: ACTION, name: Confirm, retries: 2, preconditionStepId: start, timeout: 300000 }
+  - id: announce
+    type: PUBLISH_EVENT
+    name: Booking confirmed
+    retries: 5
+    preconditionStepId: confirm
+    event: { destination: bookings, type: com.acme.booking.confirmed, key: "${process.businessKey}", payload: { bookingId: "${process.businessKey}" } }
+  - { id: end, type: END, name: End, preconditionStepId: announce }

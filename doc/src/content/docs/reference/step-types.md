@@ -28,6 +28,10 @@ declares one, holds:
 }
 ```
 
+A step needs **all** of its links, with two exceptions that take the **first** one satisfied: a
+[`JOIN`](#join) declared `XOR`, and an [`END`](#end) — an `END` with several incoming links is
+reached by the first branch that gets there and cancels the others, it does not wait for them.
+
 The condition belongs to the link, so it says when *arriving by that route* counts. A link whose
 condition is false is **not satisfied**, and by default a step that waits for all of its links
 waits — it is not skipped and the process does not finish around it. Conditions are re-evaluated
@@ -78,7 +82,9 @@ what a step-level expression has always done — a step it holds back is **skipp
 can finish around it (see
 [Conditional skipping](/guides/retries-timeouts-compensation/#conditional-skipping)). Both
 spellings still work and a definition may use either or both; prefer the link, which can say
-something different of each route and, with `onFalse`, say what a false condition means. A step
+something different of each route and, with `onFalse`, say what a false condition means. On a link
+that has a condition of its own the two are ANDed and the link's `onFalse` decides what the pair
+means when false: `DISCARD` skips the step, and a link written without one still waits. A step
 with no links at all — an entry point — has nothing to fold into, and there the expression stays
 its own gate.
 
@@ -92,8 +98,9 @@ Because eligibility is driven only by preconditions, **a step with no preconditi
 run** — having nothing to wait for is not permission to start. The exceptions are the ways into
 a flow, [`START`](#start) and a [`WAIT_FOR_MESSAGE`](#wait_for_message) that begins one, and
 steps something else starts: a step named as another's `compensationStepId` is run by the
-rollback pipeline and needs no precondition of its own. A step with no preconditions that is
-none of those is rejected at load, because nothing would ever start it.
+rollback pipeline, and one named as another's `onTimeoutStepId` (or a `USER_TASK`'s `escalateTo`)
+runs when that step times out — neither needs a precondition of its own. A step with no
+preconditions that is none of those is rejected at load, because nothing would ever start it.
 
 **Migrating an existing definition**: add one `START` step and point your old first steps at
 it —
@@ -114,6 +121,11 @@ when the process is created, which makes all its successors eligible. A `START` 
 one is rejected at load); for several branches that run concurrently from creation, give the START
 several successors or follow it with a `FORK`.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/2BchkfsrWaA" title="EventConductor deep dive · START and END: one way in, the right way out" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 4 (2:12) · English, with English and Spanish subtitles</p>
+</div>
+
 ```json
 {
   "id": "start",
@@ -129,6 +141,11 @@ several successors or follow it with a `FORK`.
 Dispatches a task to a worker microservice (or embedded bean). The workflow pauses until the worker reports completion.
 The worker receives every process variable and everything it returns is written back — unless the step maps them with
 [`input` / `output`](/guides/step-inputs-and-outputs/).
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/3pDUzpZ4FXw" title="EventConductor deep dive · ACTION: the step that hands work to a worker" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 2 (1:28) · English, with English and Spanish subtitles</p>
+</div>
 
 ```json
 {
@@ -189,6 +206,11 @@ that shard's workers at the same name.
 
 Pauses the workflow until a human submits a form. Creates a `FormExecution` instance in the forms engine.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/ja8zPV4ClNM" title="EventConductor deep dive · USER_TASK: a person decides" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 6 (2:47) · English, with English and Spanish subtitles</p>
+</div>
+
 ```json
 {
   "id": "manager-approval",
@@ -239,6 +261,11 @@ See [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-
 
 Durably pauses the workflow until a moment in time. No worker is involved: the step stays `PENDING` and the timer scheduler completes it once the due moment passes. The wait survives restarts — the due moment is recomputed from persisted state (the step definition, its start time and the variable snapshot), so a process can safely wait for days.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/vXOIBCqW-9Y" title="EventConductor deep dive · TIMER: wait for the moment" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 10 (2:22) · English, with English and Spanish subtitles</p>
+</div>
+
 Wait for a duration, counted from the moment the step starts:
 
 ```json
@@ -282,6 +309,11 @@ Wait for a moment computed from the process's data — three days before check-i
 
 Durably pauses the workflow until a matching external message arrives — the equivalent of a BPMN message catch event or a Temporal signal. No worker is involved: the step stays `PENDING` and the engine completes it when a `MessageReceived` event with the same `messageName` and a matching correlation key is published on the upstream surface (Kafka topic, embedded publisher, a [`SEND_MESSAGE` step](#send_message) in another process, the `sendMessage` MCP tool, or the REST endpoint below).
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/43b1ktNTIF8" title="EventConductor deep dive · WAIT_FOR_MESSAGE: wait for the world" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 11 (2:18) · English, with English and Spanish subtitles</p>
+</div>
+
 Correlate by business key:
 
 ```json
@@ -314,9 +346,33 @@ A message matches a waiting step when the message name is equal and the message'
 
 Delivery semantics:
 
-- **Not buffered.** A message that matches no waiting step is ignored (and logged). Upstream delivery is at-least-once, so the sender retries — or sends again once the process reaches the waiting step.
+- **Not buffered, unless the step asks for it.** A message that matches no waiting step is ignored (and logged). Upstream delivery is at-least-once, so the sender retries — or sends again once the process reaches the waiting step. A step with a `buffer` keeps such a message for itself; see [Messages that arrive early](#messages-that-arrive-early).
 - **Idempotent.** A duplicate delivery of an already-correlated message is ignored: the step only completes once.
 - **Broadcast.** If several processes are waiting on the same `messageName` and correlation key, all of them are resumed.
+
+### Messages that arrive early
+
+A payment can be captured while the booking process is still checking the booking; a room can be cleaned while check-in is still deciding whether to queue the guest. Without help, that message finds no step waiting and is lost. Give the wait a `buffer` — an ISO-8601 duration — and the engine keeps it:
+
+```yaml
+- id: wait-deposit
+  type: WAIT_FOR_MESSAGE
+  name: Wait for the deposit
+  messageName: deposit-paid
+  correlationExpression: bookingId
+  buffer: PT24H
+  preconditionStepId: check-booking
+```
+
+- A message that matches no waiting step is **kept** when some deployed definition has a `WAIT_FOR_MESSAGE` on its name with a `buffer` — stored by message name and correlation key, with its variables (sensitive ones encrypted, as in a process), for the longest `buffer` declared for that name. Messages of other names are ignored as before.
+- When a step with a `buffer` **starts waiting** — or its correlation key **moves** because the variable it reads changed — it takes the **newest** message kept for its name and key that arrived within its own `buffer`. The message completes the step exactly as if it had arrived while the step was waiting (its variables merge into the process), and it is gone: a kept message completes **one** wait, not every wait that arms later.
+- A message nobody takes is forgotten when its time is up (`workflow.messages.buffer.purge-interval`, a minute by default, removes the expired ones).
+- A message made from a domain event (`onEvent`) keeps its origin: its receipt is written when a step takes it, and a redelivery of an event a step already took is not taken again.
+- Under namespace isolation a kept message is taken only by a step in a namespace its sender is granted.
+- `GET /workflow/api/messages/buffered?messageName=&limit=` lists what is kept (name, key, received, expires — never the variables). It is refused under namespace isolation, since a kept message belongs to no process yet.
+- With sharding, a message broadcast to every shard is kept by each shard that has no step waiting for it; each shard's copy can be taken by a step of that shard. Route messages by business key ([sharding](/guides/sharding/)) when one copy matters.
+
+Only a `WAIT_FOR_MESSAGE` may declare a `buffer`: a step with `awaitReply` arms its wait in the same transaction that sends the request, so its reply never arrives early.
 
 **Fed by a domain event.** With an `onEvent` block, a CloudEvent arriving on a destination becomes the step's message — no one has to call the message API:
 
@@ -410,6 +466,11 @@ The `ruleId` references a rule definition (expression rule or decision table) st
 
 ## PROCESS
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/1zAy-O_B9zk" title="EventConductor deep dive · PROCESS: a process inside a process" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 17 (1:54) · English, with English and Spanish subtitles</p>
+</div>
+
 Starts a **child workflow** as a sub-process. No worker is involved: when the step starts, the
 engine creates a process of `childWorkflowDefinitionId` carrying **all** the parent's process
 variables, and the parent step waits `PENDING` until the child reaches a terminal status.
@@ -441,10 +502,18 @@ Semantics:
 - The child process is created with the deterministic business key
   **`parent:<stepExecutionId>`**, which makes creation **idempotent** — a redelivered creation
   event is deduplicated by business key, so at-least-once delivery never spawns a second child.
+  The `parent:` keys are the engine's: a start from outside under one — REST, MCP, the console, a
+  synchronous invocation, an update-with-start, an event trigger's rendered key — is refused, since
+  whoever held the key would be taken for the child.
 - When the child process reaches `COMPLETED`, the parent step completes and only the child
   variables named in `outputVariables` are copied into the parent process.
 - When the child ends `ERROR` or `CANCELLED`, the parent step transitions to `ERROR` and the
-  normal retry/compensation pipeline engages.
+  normal retry/compensation pipeline engages. A child that failed with something to compensate has
+  not ended while its saga rolls back: the parent step is told when the rollback ends
+  (`COMPENSATED` or `COMPENSATION_FAILED`), so a retry never starts the next child beside one that
+  is still undoing its work.
+- A child that cannot be started — its workflow definition is `DISABLED` or `ARCHIVED`, or (for a
+  step injected at run time) does not exist — fails the step at once, without retries.
 - `timeout` bounds the wait: a parent step whose child has not finished within `timeout` goes
   through the usual `TIMEOUT` → retry/`ERROR` pipeline.
 - **Retries run the child again.** With `retries` set, a step whose child ended `ERROR` or
@@ -452,7 +521,11 @@ Semantics:
   `parent:<stepExecutionId>#2`, then `#3`, and so on. The failed child keeps its own key, status
   and history. The same goes for an operator retry of the step, or a restart of the parent process.
   A retry after a `timeout` is different: the child is still running, so the retried step
-  **re-attaches** to it and does not start a second one.
+  **re-attaches** to it and does not start a second one — and if the child completes while the step
+  is waiting out its retry backoff, that completes the step.
+- **Only the latest child answers for the step.** Once the step has started another child, an
+  earlier one is history: it cannot be retried or restarted (`409`), and nothing it reports later
+  reaches the parent.
 
 Cancellation propagates from parent to child: when the parent `PROCESS` step ends `CANCELLED`,
 `ERROR` or `TIMEOUT` (retries exhausted), a still-running child process is stopped too — and
@@ -542,6 +615,11 @@ works unchanged inside an inline body:
 Fans a flow out into parallel branches. No worker is involved: the step completes instantly
 when it starts, which makes **all** its successors eligible at once — every step whose
 precondition is the FORK starts concurrently.
+
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/w5-oMawH_9U" title="EventConductor deep dive · FORK and JOIN: at the same time" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 5 (1:44) · English, with English and Spanish subtitles</p>
+</div>
 
 `FORK` is readability sugar: the fan-out actually comes from several steps declaring the same
 precondition (which works with any step type as the predecessor). Use a `FORK` node when you
@@ -651,6 +729,11 @@ eligible successor, a `CHOICE` takes exactly **one** — the first whose guard h
 involved; like `FORK` and `JOIN` it completes instantly when it starts, and the decision is made
 from the guards on its outgoing links.
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/1El8zBo29HI" title="EventConductor deep dive · CHOICE: one way out" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 3 (1:29) · English, with English and Spanish subtitles</p>
+</div>
+
 The branches are evaluated **from the longest guard expression to the shortest** — most specific
 first, down to the most general — and the **first** one that holds is taken; the rest are
 discarded. A successor whose link carries **no guard** is the default (`else`): being the shortest,
@@ -734,6 +817,8 @@ Marks the workflow as complete. The process transitions to `COMPLETED`.
 
 An `END` step is recommended, but not enforced: the engine also completes a process **implicitly** when no runnable steps remain — no step is active, and every remaining step is blocked by a precondition that does not hold. On completion (explicit or implicit), any step still waiting is transitioned to `CANCELLED`. Declaring an explicit `END` makes the intended terminal point visible and lets you end the process early while other steps are still eligible.
 
+An `END` is not a join. With several incoming links (`preconditionStepIds`, `preconditions`) it takes the **first** one satisfied, as an `XOR` [`JOIN`](#join) does, and what the other branches still had waiting or in flight is cancelled. To end only once every branch has finished, merge them in an `AND` `JOIN` and put the `END` after it.
+
 A step the `END` cancelled while its work was under way may still complete — the worker had already
 booked. That work is always compensated when its step declares a compensation (see
 [Branches the flow abandons](/guides/retries-timeouts-compensation/#branches-the-flow-abandons)).
@@ -801,6 +886,11 @@ The worker injects with `WorkerReply.inject(...)` / `injectAndComplete(...)` (me
 
 ## LOCK
 
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/_VVlBSlAqD0" title="EventConductor deep dive · LOCK and UNLOCK: one at a time" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 20 (2:09) · English, with English and Spanish subtitles</p>
+</div>
+
 Acquire a named per-key lock, serializing every process — or every critical section — that targets the same key: for example, all the processes touching one reservation. No worker is involved. The step completes the moment the process holds the lock; if another process holds it, this one parks the step in `WAITING_ON_LOCK` and is admitted **FIFO**, in arrival order, when the lock frees.
 
 ```json
@@ -821,10 +911,34 @@ Acquire a named per-key lock, serializing every process — or every critical se
 Semantics:
 
 - **Reentrant.** A process taking a lock it already holds gets it again at once.
-- **Released** by a matching [`UNLOCK`](#unlock) step, or — whatever happened in between — when the process reaches a terminal state (`COMPLETED`, `ERROR`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED`), so a process that fails, or is cancelled, inside its critical section does not wedge the key. A failed process that has compensations to run keeps its locks until the rollback ends (`COMPENSATED` or `COMPENSATION_FAILED`): what the lock protects is still being undone, so the next process on the key only starts once it is. A process that ends while queued for a lock leaves the queue. A lease (`workflow.lock.lease-ms`) is the backstop for a pod that dies while holding one; see [Serialization locks](/reference/configuration/#serialization-locks-workflowlock).
+- **Released** by a matching [`UNLOCK`](#unlock) step, or — whatever happened in between — when the process reaches a terminal state (`COMPLETED`, `ERROR`, `CANCELLED`, `COMPENSATED` or `COMPENSATION_FAILED`), so a process that fails, or is cancelled, inside its critical section does not wedge the key. A failed process that has compensations to run keeps its locks until the rollback ends (`COMPENSATED` or `COMPENSATION_FAILED`): what the lock protects is still being undone, so the next process on the key only starts once it is. With `processLock.holdOnError` (below), a failed process with no rollback to run keeps them too, until an operator settles it. A process that ends while queued for a lock leaves the queue. A lease (`workflow.lock.lease-ms`) is the backstop for a pod that dies while holding one; see [Serialization locks](/reference/configuration/#serialization-locks-workflowlock).
 - **Always waits.** A `LOCK` step never refuses; to refuse a synchronous caller when the key is busy, use a process-level lock with `onLockBusy: FAIL` (below).
 
 **Process-level lock.** To serialize *whole instances* of a definition rather than a section of them, declare `processLock` on the definition instead of steps: `"processLock": { "name": "booking", "key": "bookingId" }` (`key` required, `name` defaulting to the definition id). An instance that cannot take it makes no progress at all until it is admitted, and holds it until it ends. See [Synchronous Invocation — Locks](/guides/synchronous-invocation/#6-locks) for `onLockBusy`.
+
+**Hold the lock while a failure waits for a person.** By default a process that fails (`ERROR`) lets its locks go,
+and the next process for the key runs — on whatever the failed one left half done. With `holdOnError: true` it keeps
+them, and the next one waits until an operator settles the failure:
+
+```yaml
+id: folio-posting
+name: Post charges to a folio
+processLock: { name: folio, key: folioId, holdOnError: true }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: post, type: ACTION, name: Post the charges, topic: folio-posting, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: post }
+```
+
+| The operator… | The locks |
+|---|---|
+| retries the process (or the step, or from a step), or completes the failed step by hand | stay with it; it runs again under them and releases them when it ends |
+| cancels it | are released, and the next process for the key is admitted |
+| leaves it | stay held: the lease does not run out while the process waits in `ERROR` |
+
+It covers every lock the process holds — the process lock and any `LOCK` it has not released. A process with a
+rollback to run keeps its locks until the rollback ends, with or without it. A process the
+[retention](/guides/operating-running-processes/) purges while in `ERROR` releases them.
 
 ---
 
@@ -890,8 +1004,9 @@ Computes process variables from the process's state, with no worker: the step co
 
 Semantics:
 
-- **All or nothing.** Every value is rendered before any is written. A value that fails or renders to `null` fails the step (`ERROR`) and writes nothing.
+- **All or nothing.** Every value is rendered before any is written. A value that fails or renders to `null` fails the step (`ERROR`) and writes nothing. It is not retried automatically: fix the data and retry the step.
 - Lists and maps are stored as JSON text, numbers and booleans as their text — as a worker's output would be.
+- A variable whose text is a JSON object or array is read as that structure, as a step's `input` mapping reads it: `${booking.guest}` reads a field off a booking.
 - Names are identifiers, not `__*`, `process`, `step`, `now` or `businessKey`; not both set and unset. No `forEach` (map over the list inside `set`). Checked on import and by the Maven plugin.
 
 ---
@@ -1053,7 +1168,7 @@ run of the same definition with the same business key and the variables it carri
 
 ```json
 { "id": "next-month", "type": "CONTINUE_AS_NEW", "name": "Next month", "preconditionStepId": "bill",
-  "continueAsNew": { "version": "latest", "variables": { "customerId": "${customerId}", "month": "${month + 1}" } } }
+  "continueAsNew": { "version": "latest", "variables": { "customerId": "${customerId}", "month": "${month * 1 + 1}" } } }
 ```
 
 **Optional:** `continueAsNew.version` — `same` (default: the snapshot this run runs) or `latest`;
@@ -1085,6 +1200,8 @@ parent step waiting until the last run of the chain ends.
 | `compensable` | boolean | `false` | Trigger compensation step on failure |
 | `compensationStepId` | string | — | Step to run as compensation. **Required when `compensable: true`** (enforced by the JSON schema) |
 | `onTimeoutStepId` | string | — | Step to route to when this step times out (after `retries` are exhausted) instead of failing the process — the step's own on-timeout branch. See [On-timeout routing](/guides/retries-timeouts-compensation/#on-timeout-routing) |
+| `group` | string | — | The step group (top-level `groups`) this step belongs to: the group's steps fail, are compensated and route on as one. See [Step groups](/guides/retries-timeouts-compensation/#step-groups-handle-a-failure-in-one-part-of-the-flow) |
+| `onErrorStepId` | string | — | Compensation steps only: the step to run if this compensation fails for good (no preconditions of its own); once it completes the rollback goes on. See [When a compensation fails](/guides/retries-timeouts-compensation/#when-a-compensation-fails-onerrorstepid) |
 | `deadline` | moment | — | ACTION, USER_TASK, RULE, WAIT_FOR_MESSAGE, PROCESS, HTTP_CALL, LLM_CALL, and a PUBLISH_EVENT with `awaitReply`: a moment (`{date, offset, at, zone}` from the process's data) by which the step must have finished. Reaching it is a timeout that retries do not extend; with `timeout` too, the earlier wins; it follows the variables. See [Scheduling and Deadlines](/guides/scheduling-and-deadlines/) |
 | `awaitReply` | object | — | HTTP_CALL and PUBLISH_EVENT only: `{messageName, correlationExpression, onEvent?}` — the reply the step waits for after sending its request, armed in the same transaction that sends it. See [PUBLISH_EVENT](#publish_event) and [HTTP_CALL](#http_call) |
 | `onEvent` | object | — | WAIT_FOR_MESSAGE only: `{destination, type, correlationKey?, filter?, variables?}` — a domain event that becomes the step's message. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |

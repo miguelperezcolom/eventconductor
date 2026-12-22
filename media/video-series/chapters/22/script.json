@@ -1,0 +1,289 @@
+{
+ "chapter": 22,
+ "badge": "05",
+ "recordedOn": "main (2.53)",
+ "codeRef": "main",
+ "slug": "fork-and-join",
+ "app": "examples/video-series",
+ "port": 8096,
+ "prompt": "~/video-series $",
+ "docs": "reference/step-types/#fork",
+ "code": "examples/video-series",
+ "title": {
+  "en": "FORK and JOIN: at the same time",
+  "es": "FORK y JOIN: a la vez"
+ },
+ "hook": {
+  "en": "A room has to be ready for tomorrow's arrival: cleaned, the minibar stocked, a welcome pack on the bed. Three jobs, none waiting for the others, and the room is ready only when all three are done.",
+  "es": "Una habitación tiene que estar lista para la llegada de mañana: limpia, con el minibar repuesto y un detalle de bienvenida. Tres trabajos que no se esperan entre sí, y la habitación está lista solo cuando están los tres."
+ },
+ "about": {
+  "en": "EventConductor deep dives, 5: FORK and JOIN. In the VS Code graph editor's palette (Decisions & branches), the JOIN's join type (AND waits for all, XOR goes on at the first), the YAML they write, and a real run on the series app (examples/video-series, room-for-arrival.ec.yaml): two branches done, one waiting for housekeeping's message, the AND join waiting until the last one completes.",
+  "es": "EventConductor a fondo, 5: FORK y JOIN."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "palette",
+   "en": "In the palette",
+   "es": "En la paleta"
+  },
+  {
+   "at": "yaml",
+   "en": "Fan out, join",
+   "es": "Repartir, juntar"
+  },
+  {
+   "at": "run",
+   "en": "A room for Alba",
+   "es": "Una habitación para Alba"
+  },
+  {
+   "at": "close",
+   "en": "Rules of thumb",
+   "es": "Reglas"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "A room has to be ready for tomorrow's arrival: cleaned, the minibar stocked, a welcome pack on the bed. None of the three waits for the others.",
+     "That is a FORK, to start them together, and a JOIN, to wait for all of them."
+    ],
+    "es": [
+     "Una habitación tiene que estar lista para la llegada de mañana: limpia, con el minibar repuesto y un detalle de bienvenida. Ninguno de los tres espera a los demás.",
+     "Eso es un FORK, para empezarlos a la vez, y un JOIN, para esperarlos a todos."
+    ]
+   }
+  },
+  {
+   "id": "palette",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the graph editor, both are in the palette's Decisions and branches section, beside CHOICE.",
+     "Here the FORK starts the three jobs, and the JOIN collects them before the room is ready.",
+     "The JOIN has one setting of its own, its join type: AND waits for all of its branches, XOR goes on at the first one."
+    ],
+    "es": [
+     "En el editor del grafo, los dos están en la sección Decisions and branches de la paleta, junto a CHOICE.",
+     "Aquí el FORK arranca los tres trabajos, y el JOIN los recoge antes de que la habitación esté lista.",
+     "El JOIN tiene un ajuste propio, su tipo: AND espera a todas sus ramas, XOR sigue con la primera."
+    ]
+   }
+  },
+  {
+   "id": "yaml",
+   "view": "code",
+   "code": {
+    "file": "examples/video-series/src/main/resources/workflows/room-for-arrival.ec.yaml",
+    "from": "- id: get-ready$",
+    "to": "preconditionStepIds:"
+   },
+   "spec": {
+    "geom": {
+     "x": 60,
+     "y": 60,
+     "w": 1180,
+     "h": 960
+    },
+    "fontSize": 21,
+    "emphasis": [
+     {
+      "at": "c0",
+      "match": [
+       "type: FORK"
+      ]
+     },
+     {
+      "at": "c1",
+      "match": [
+       "preconditionStepId: get-ready"
+      ]
+     },
+     {
+      "at": "c2",
+      "match": [
+       "joinType: AND",
+       "preconditionStepIds:"
+      ]
+     }
+    ],
+    "notes": [
+     {
+      "at": "c0",
+      "key": "yaml.n1"
+     },
+     {
+      "at": "c1",
+      "key": "yaml.n2"
+     },
+     {
+      "at": "c2",
+      "key": "yaml.n3"
+     }
+    ]
+   },
+   "narration": {
+    "en": [
+     "In the file, the FORK is a step like any other. No worker runs: it completes the moment it is reached.",
+     "Every step that names it as its precondition starts at once. The fan-out really comes from that shared precondition; the FORK makes it visible in the definition and the graph.",
+     "The JOIN lists the steps it waits for. With AND, it fires only when all of them have completed."
+    ],
+    "es": [
+     "En el fichero, el FORK es un paso como cualquier otro. No corre ningún worker: termina en cuanto se llega a él.",
+     "Cada paso que lo nombra como precondición empieza a la vez. El reparto sale en realidad de esa precondición compartida; el FORK lo hace visible en la definición y en el grafo.",
+     "El JOIN enumera los pasos a los que espera. Con AND, solo se dispara cuando han terminado todos."
+    ]
+   }
+  },
+  {
+   "id": "run",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "arrival",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "steps1",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Alba Ruiz arrives tomorrow, in room two fourteen.",
+     "The minibar and the welcome pack are done already. The cleaning waits for housekeeping, so the join waits too."
+    ],
+    "es": [
+     "Alba Ruiz llega mañana, a la habitación doscientos catorce.",
+     "El minibar y el detalle de bienvenida ya están. La limpieza espera a housekeeping, así que el JOIN también espera."
+    ]
+   }
+  },
+  {
+   "id": "waiting",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "In the console: two branches done, one still waiting, and nothing after the join has started."
+    ],
+    "es": [
+     "En la consola: dos ramas hechas, una todavía esperando, y nada después del JOIN ha empezado."
+    ]
+   }
+  },
+  {
+   "id": "clean",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "examples/video-series",
+    "items": [
+     {
+      "id": "message",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "steps2",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 120,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Housekeeping reports the room clean, with a message that names the room.",
+     "The last branch completes, the join fires, and the room is ready."
+    ],
+    "es": [
+     "Housekeeping avisa de que la habitación está limpia, con un mensaje que nombra la habitación.",
+     "La última rama termina, el JOIN se dispara, y la habitación está lista."
+    ]
+   }
+  },
+  {
+   "id": "done",
+   "view": "live",
+   "spec": {},
+   "narration": {
+    "en": [
+     "Every branch ran, and the join went on only after the last one."
+    ],
+    "es": [
+     "Todas las ramas se ejecutaron, y el JOIN siguió solo después de la última."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "One trap: an AND join that waits on a guarded step that never runs never fires, and the steps after it are cancelled. The Maven plugin warns when a join waits on a guarded step.",
+     "FORK and JOIN: the step types reference is linked below."
+    ],
+    "es": [
+     "Una trampa: un JOIN AND que espera a un paso con guarda que nunca corre no se dispara nunca, y los pasos que van detrás se cancelan. El plugin de Maven avisa cuando un JOIN espera a un paso con guarda.",
+     "FORK y JOIN: la referencia de tipos de paso está enlazada abajo."
+    ]
+   }
+  }
+ ],
+ "standIns": {
+  "en": "the minibar and welcome-pack workers are local stand-ins",
+  "es": "los workers del minibar y del detalle de bienvenida son sustitutos locales"
+ }
+}

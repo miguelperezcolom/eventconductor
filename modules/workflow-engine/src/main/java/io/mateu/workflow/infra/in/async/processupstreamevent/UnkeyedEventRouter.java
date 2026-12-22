@@ -66,7 +66,8 @@ public class UnkeyedEventRouter {
                 event.taskExecutionId(), processId);
         upstreamEventPublisher.publish(new TaskStatusChanged(
                 event.taskExecutionId(), event.status(), event.variables(), processId,
-                event.nonRetryable(), event.attempt(), event.invocationId(), event.reviewResolved(), event.stateSequence()));
+                event.nonRetryable(), event.attempt(), event.invocationId(), event.reviewResolved(), event.stateSequence(),
+                event.workerId(), event.actor()));
         return true;
     }
 
@@ -89,7 +90,7 @@ public class UnkeyedEventRouter {
         log.debug("Re-routing unkeyed steps-injected for step {} to the owner of process {}",
                 event.taskExecutionId(), processId);
         upstreamEventPublisher.publish(new io.mateu.workflow.dtos.events.integration.StepsInjected(
-                event.taskExecutionId(), processId, event.stepsJson()));
+                event.taskExecutionId(), processId, event.stepsJson(), event.attempt()));
         return true;
     }
 }

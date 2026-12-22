@@ -11,7 +11,6 @@ import io.mateu.uidl.annotations.Colspan;
 import io.mateu.uidl.annotations.GeneratedValue;
 import io.mateu.uidl.annotations.HiddenInCreate;
 import io.mateu.uidl.annotations.KPI;
-import io.mateu.uidl.annotations.MasterDetail;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -42,8 +41,9 @@ public class Process extends AggregateRoot implements Identifiable {
     private String workflowDefinitionJson;
     @ReadOnly
     private String businessKey;
+    // Not edited through this class: the console shows a process through SimpleProcessViewModel, and
+    // the aggregate is @ReadOnly, so the @MasterDetail that stood here opened no form anywhere.
     @Colspan(2)
-    @MasterDetail(minHeightWhenDetailVisible = "16rem;")
     private List<Variable> variables;
     @KPI
     private ProcessStatus status;
@@ -153,6 +153,31 @@ public class Process extends AggregateRoot implements Identifiable {
      */
     @Hidden
     private String structuredVariables;
+
+    /**
+     * Who this process runs for (see {@link io.mateu.workflow.security.Initiator}): captured from the caller
+     * when it was created, inherited by its sub-processes and later runs, never changed. Null for a process
+     * created before initiators were kept, or by a caller nobody identified. {@link #initiatingActor} is its
+     * subject.
+     */
+    @Hidden
+    private io.mateu.workflow.security.Initiator initiator;
+
+    /** Source compatibility for processes created before initiators were kept. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest, String rollbackReason,
+                   String inheritedBusinessKey, String structuredVariables) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, rollbackReason,
+                inheritedBusinessKey, structuredVariables, null);
+    }
 
     /** Source compatibility for processes created before inline bodies inherited the item and the key. */
     public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
@@ -275,6 +300,7 @@ public class Process extends AggregateRoot implements Identifiable {
             String businessKey,
             List<Variable> variables,
             String parentStepExecutionId) {
+        variables = withoutReserved(variables);
         var process = Process.builder()
                 .id(processId)
                 .name(workflowDefinition.name())
@@ -304,13 +330,40 @@ public class Process extends AggregateRoot implements Identifiable {
         }
 
         public String searchableText() {
-        return name + " " + businessKey;
+        // Never the word "null": a process without a name or a key has nothing there to find.
+        return (name == null ? "" : name) + " " + (businessKey == null ? "" : businessKey);
         }
 
+    /**
+     * The variables as a process takes them from outside: without the names reserved for the engine
+     * ({@link io.mateu.workflow.dtos.ReservedVariables}). What a caller starts a process with, what a
+     * parent hands its child, a worker's result, a message, an operator's correction — none of them may
+     * write {@code __task}, {@code __escalations} or a group's clock. The engine's own bookkeeping does not
+     * come this way: the orchestrator sets it with {@code withVariables}.
+     */
+    public static List<Variable> withoutReserved(List<Variable> variables) {
+        if (variables == null) {
+            return List.of();
+        }
+        if (variables.stream().noneMatch(Process::reserved)) {
+            return variables;
+        }
+        return variables.stream().filter(variable -> !reserved(variable)).toList();
+    }
+
+    private static boolean reserved(Variable variable) {
+        return variable != null && io.mateu.workflow.dtos.ReservedVariables.isReserved(variable.name());
+    }
+
+    /**
+     * Writes variables given from outside the engine — a worker's result, a message, an update, an
+     * operator's correction. Names reserved for the engine are not written ({@link #withoutReserved}).
+     */
     public void updateVariables(List<Variable> variables) {
         if (variables == null) {
             return;
         }
+        variables = withoutReserved(variables);
         if (this.variables == null) {
             this.variables = new java.util.ArrayList<>();
         } else if (!(this.variables instanceof java.util.ArrayList)) {
@@ -333,7 +386,8 @@ public class Process extends AggregateRoot implements Identifiable {
         if (!(this.variables instanceof java.util.ArrayList)) {
             this.variables = new java.util.ArrayList<>(this.variables);
         }
-        this.variables.removeIf(variable -> names.contains(variable.name()));
+        // The engine's own (a group's clock) are not an operator's to delete either.
+        this.variables.removeIf(variable -> names.contains(variable.name()) && !reserved(variable));
     }
 
     /** {@code continued} for a run a CONTINUE_AS_NEW ended (the next run carries on), else null. */

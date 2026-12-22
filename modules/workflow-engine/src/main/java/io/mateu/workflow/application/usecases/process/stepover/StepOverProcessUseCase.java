@@ -77,6 +77,18 @@ public class StepOverProcessUseCase {
     long maxReplyBytes;
 
     public void handle(StepOverProcessCommand command) {
+        handle(command, java.util.Set.of());
+    }
+
+    /**
+     * Steps the process over, first releasing these of its steps from their retry backoff. A step this pass
+     * starts is written once, already started: its release is never stored on its own, where a fault before
+     * the dispatch would leave a CREATED step nothing looks for. JPA has a transaction for that, MongoDB
+     * does not. Until that write the step is stored AWAITING_RETRY and due, so the next deadline scan finds it.
+     *
+     * @param dueRetries ids of the step executions whose backoff has elapsed
+     */
+    public void handle(StepOverProcessCommand command, java.util.Set<String> dueRetries) {
         // Serialize per process: two concurrent step-overs (e.g. two parallel steps
         // completing at once, or two pods handling events for the same process) would
         // both see the next step as CREATED and dispatch it twice.
@@ -102,7 +114,8 @@ public class StepOverProcessUseCase {
                             // A pass that materialised executions (forEach iterations, a loop's next
                             // pass) saved them CREATED; the next pass, now that they are stored, starts
                             // them. Bounded: each follow-up only starts what the one before created.
-                            for (int passes = 0; passes < MAX_FOLLOW_UP_PASSES && doHandle(command); passes++) {
+                            for (int passes = 0; passes < MAX_FOLLOW_UP_PASSES
+                                    && doHandle(command, passes == 0 ? dueRetries : java.util.Set.of()); passes++) {
                                 log.debug("Step-over of process {} runs a follow-up pass", command.processId());
                             }
                         }));
@@ -111,14 +124,27 @@ public class StepOverProcessUseCase {
     private static final int MAX_FOLLOW_UP_PASSES = 8;
 
     /** @return whether another pass should run right away (see {@code TransitionResult.followUp}) */
-    private boolean doHandle(StepOverProcessCommand command) {
+    private boolean doHandle(StepOverProcessCommand command, java.util.Set<String> dueRetries) {
         // Steps first, process second, and the order is load-bearing. This query auto-flushes
         // whatever writes are pending on JPA — including a version bump on this very process, left
         // by a caller that saved it just before (ResumeProcessUseCase does exactly that). Mapping
         // the process first would capture the version that flush is about to supersede, and the
         // save below would then fail optimistic locking and roll the whole handler back.
         var stepExecutions = stepExecutionRepository.findByProcessId(command.processId());
+        try {
+            return stepOver(command, dueRetries, stepExecutions);
+        } catch (RuntimeException e) {
+            // This pass moves the steps in place: a store that hands out the same instance again must not
+            // take a step it never wrote for one that was dispatched.
+            stepExecutionRepository.forget(stepExecutions.stream().map(StepExecution::getId).toList());
+            throw e;
+        }
+    }
+
+    private boolean stepOver(StepOverProcessCommand command, java.util.Set<String> dueRetries,
+                             List<StepExecution> stepExecutions) {
         var process = processRepository.findById(command.processId()).orElseThrow();
+        var released = releaseRetries(process, stepExecutions, dueRetries);
         workflowTracing.tagCurrentSpan("eventconductor.workflow.id", process.getWorkflowDefinitionId());
         workflowTracing.tagCurrentSpan("eventconductor.process.businessKey", process.getBusinessKey());
 
@@ -127,6 +153,7 @@ public class StepOverProcessUseCase {
         // makes no progress at all until it is admitted. Reentrant, so once this instance holds the
         // lock every later step-over sails through; the terminal-state releaseAll below frees it.
         if (!holdsProcessLockOrParks(process)) {
+            released.forEach(stepExecutionRepository::save);
             return false;
         }
 
@@ -204,10 +231,15 @@ public class StepOverProcessUseCase {
                 var before = statusBefore.get(stepExecution.getId());
                 if (StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus())
                         && before != null && before.isInFlightAtAWorker()) {
-                    downstreamEventPublisher.publish(new TaskCancellationRequested(stepExecution.getId(), stepExecution.getInvocationId()),
+                    downstreamEventPublisher.publish(stepExecution.cancellation(),
                             stepExecution.topic());
                 }
             });
+            // A released retry the transition left alone: its flow is blocked, or releaseRetries started it.
+            var savedIds = outcome.getStepsToSave().stream().map(StepExecution::getId)
+                    .collect(java.util.stream.Collectors.toSet());
+            released.stream().filter(stepExecution -> !savedIds.contains(stepExecution.getId()))
+                    .forEach(stepExecutionRepository::save);
             // END-transition and implicit-completion cancellations (and start-time errors) flow
             // through here — a PROCESS step ending CANCELLED/ERROR must take its still-running child
             // down with it. Once every step of the pass is saved: whether the child is rolled back
@@ -236,7 +268,14 @@ public class StepOverProcessUseCase {
         // rollback ends (COMPENSATED or COMPENSATION_FAILED, which this same check then releases).
         if (endsHoldingNothing(result.getUpdatedProcess().getStatus())
                 && !rollingBack(result.getUpdatedProcess(), stepExecutions)) {
-            releaseLocksOf(process.getId());
+            if (result.getUpdatedProcess().getStatus() == ProcessStatus.ERROR && holdsLocksOnError(process)) {
+                // processLock.holdOnError: the failure waits for an operator with its locks held — the next
+                // process for the key must not run on what this one left half done. Retried or completed by
+                // hand it runs again under them; cancelled, it releases them (CancelProcessUseCase).
+                lockService.pin(process.getId());
+            } else {
+                releaseLocksOf(process.getId());
+            }
         }
 
         if (result.isProcessErrored()) {
@@ -260,6 +299,44 @@ public class StepOverProcessUseCase {
             recordProcessTraceService.processReachedTerminalStatus(result.getUpdatedProcess());
         }
         return result.isFollowUp();
+    }
+
+    /** Releases, in memory, the steps whose backoff has elapsed; the caller saves them. */
+    private static List<StepExecution> releaseRetries(Process process, List<StepExecution> stepExecutions,
+                                                      java.util.Set<String> dueRetries) {
+        var released = stepExecutions.stream()
+                .filter(stepExecution -> dueRetries.contains(stepExecution.getId())
+                        && StepExecutionStatus.AWAITING_RETRY.equals(stepExecution.getStatus()))
+                .toList();
+        released.forEach(stepExecution -> {
+            stepExecution.releaseForRetry();
+            if (startedByTheEngine(stepExecution)) {
+                // A compensation or a group's fallback has no way in of its own: the rollback started
+                // it, and while the process is failed the step-over starts nothing. Leaving it to the
+                // step-over left it CREATED forever, its saga never finished. Start it again here, the
+                // way the rollback started it the first time.
+                stepExecution.start(process);
+            }
+        });
+        return released;
+    }
+
+    /**
+     * Whether only the engine starts this step: no link leads to it and it is not an entry point
+     * (a compensation, a group's fallback). A forEach iteration is driven by its container, as ever.
+     */
+    private static boolean startedByTheEngine(StepExecution stepExecution) {
+        if (stepExecution.isIteration()) {
+            return false;
+        }
+        Step step;
+        try {
+            step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return step != null && step.resolvedPreconditions().isEmpty()
+                && !StepType.START.equals(step.type()) && !StepType.WAIT_FOR_MESSAGE.equals(step.type());
     }
 
     /** The next run a CONTINUE_AS_NEW asks for: its id, the variables it carries, the definition it starts from. */
@@ -582,6 +659,7 @@ public class StepOverProcessUseCase {
             // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs.
             self.getObject().handle(new StepOverProcessCommand(grant.processId()));
         }
+        lockService.woken(grant);
     }
 
     /**
@@ -619,7 +697,26 @@ public class StepOverProcessUseCase {
                     processLock.key(), process.getId());
             return true;
         }
-        return lockService.acquire(name, key, process.getId(), null) == LockService.Outcome.ACQUIRED;
+        var acquired = lockService.acquire(name, key, process.getId(), null) == LockService.Outcome.ACQUIRED;
+        if (acquired && processLock.holdsOnError()) {
+            // Running again after a failure that kept its locks (retried, completed by hand): they get a lease.
+            lockService.unpin(process.getId());
+        }
+        return acquired;
+    }
+
+    /** Whether the process's definition keeps its locks while it waits in ERROR for an operator. */
+    private static boolean holdsLocksOnError(Process process) {
+        var json = process.getWorkflowDefinitionJson();
+        if (json == null || json.isBlank()) {
+            return false;
+        }
+        try {
+            var processLock = pojoFromJson(json, WorkflowDefinition.class).processLock();
+            return processLock != null && processLock.holdsOnError();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
 }

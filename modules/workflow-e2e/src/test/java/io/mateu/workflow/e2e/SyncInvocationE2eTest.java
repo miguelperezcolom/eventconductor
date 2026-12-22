@@ -150,4 +150,26 @@ class SyncInvocationE2eTest extends AbstractE2eTest {
                 "{\"businessKey\": \"sync-json-1\", \"variables\": {\"bookingId\": 42}}");
         assertThat(body(result).path("reply").path("bookingId").asText()).isEqualTo("42");
     }
+
+    /** The answer to a retry was given long ago: that the definition takes no new instances now does not change it. */
+    @Test
+    void aRetryGetsItsReplyAlsoAfterTheDefinitionWasDisabled() throws Exception {
+        worker.on("book", TestWorker.succeed(var("confirmation", "C-9")));
+        var request = "{\"businessKey\": \"sync-disabled-1\", \"variables\": {\"bookingId\": \"B-9\"}}";
+        var first = body(http.invoke("sync-reply-end", "k-disabled-1", null, request));
+        var definition = definitions.findById("sync-reply-end").orElseThrow();
+        definitions.save(definition.withDisabled(true));
+        try {
+            var retried = http.invoke("sync-reply-end", "k-disabled-1", null, request);
+            assertThat(retried.getResponse().getStatus()).isEqualTo(200);
+            assertThat(body(retried).path("invocationId").asText()).isEqualTo(first.path("invocationId").asText());
+            assertThat(body(retried).path("reply")).isEqualTo(first.path("reply"));
+            assertThat(http.invoke("sync-reply-end", "k-disabled-2", null, request).getResponse().getStatus())
+                    .as("a new one is still refused").isEqualTo(409);
+        } finally {
+            definitions.save(definition);
+        }
+    }
+
+    @Autowired io.mateu.workflow.application.out.WorkflowDefinitionRepository definitions;
 }

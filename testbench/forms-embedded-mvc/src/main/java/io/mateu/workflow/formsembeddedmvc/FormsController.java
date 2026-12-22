@@ -31,7 +31,10 @@ public class FormsController {
     @ResponseStatus(HttpStatus.CREATED)
     public Form createForm(@RequestBody CreateFormRequest request) {
         String id = UUID.randomUUID().toString();
-        Form form = new Form(id, request.name(), request.description(), List.of());
+        // A form asks at least one thing: the store refuses one with no fields.
+        Form form = new Form(id, request.name(), request.description(), List.of(
+                new io.mateu.workflow.domain.Field("message", "Message", io.mateu.uidl.data.FieldDataType.string,
+                        io.mateu.uidl.data.FieldStereotype.textarea, false, "How can we help?")));
         formRepository.save(form);
         return formRepository.findById(id).orElseThrow();
     }

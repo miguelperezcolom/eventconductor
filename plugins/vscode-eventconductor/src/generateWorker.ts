@@ -5,7 +5,7 @@ import { actionSteps, contractFromStep, contractYaml, generateWorkerCommand, WOR
 
 /**
  * "Generate worker…": a CodeLens over every ACTION step of a workflow open as text, and the command on a
- * `.ectask.yaml`. From a step it writes `<task>.ectask.yaml` next to the workflow and sets `task:` on the step;
+ * `.task.yaml`. From a step it writes `<task>.task.yaml` next to the workflow and sets `task:` on the step;
  * then, for the picked target, it runs worker-codegen through the Maven goal `generate-worker` in a terminal
  * (`eventconductor.workerGenerator.pluginVersion`), so VS Code writes exactly what IntelliJ and the console write.
  */
@@ -25,11 +25,11 @@ export function registerGenerateWorker(context: vscode.ExtensionContext, activeU
     vscode.commands.registerCommand("eventconductor.generateWorker", async (uri?: vscode.Uri, stepId?: string) => {
       try {
         const target = uri ?? activeUri();
-        if (!target) throw new Error("Open a workflow or a task contract (.ectask.yaml) first.");
+        if (!target) throw new Error("Open a workflow or a task contract (.task.yaml) first.");
         let contractPath = target.fsPath;
         let workflowPath: string | undefined;
         if (!isKind(target.path, "task")) {
-          if (!isWorkflowFile(target.path)) throw new Error("Run this on a workflow's ACTION step or on a task contract (.ectask.yaml).");
+          if (!isWorkflowFile(target.path)) throw new Error("Run this on a workflow's ACTION step or on a task contract (.task.yaml).");
           const document = await vscode.workspace.openTextDocument(target);
           const steps = actionSteps(document.getText());
           let step = steps.find(s => s.id === stepId);
@@ -40,7 +40,7 @@ export function registerGenerateWorker(context: vscode.ExtensionContext, activeU
           }
           const contract = contractFromStep(step.step);
           const ref = `${contract.id}@${contract.version}`;
-          contractPath = path.join(path.dirname(target.fsPath), `${contract.id}.ectask.yaml`);
+          contractPath = path.join(path.dirname(target.fsPath), `${contract.id}.task.yaml`);
           const contractUri = vscode.Uri.file(contractPath);
           const exists = await vscode.workspace.fs.stat(contractUri).then(() => true, () => false);
           if (!exists) await vscode.workspace.fs.writeFile(contractUri, Buffer.from(contractYaml(contract), "utf8"));
@@ -59,7 +59,7 @@ export function registerGenerateWorker(context: vscode.ExtensionContext, activeU
         const picked = await vscode.window.showQuickPick(WORKER_TARGETS.map(t => ({ label: t.label, description: t.id, target: t })),
           { title: "Generate the worker in" });
         if (!picked) return;
-        const base = path.basename(contractPath).replace(/\.ectask(\.ya?ml)?$/i, "");
+        const base = path.basename(contractPath).replace(/\.(ectask|task\.ya?ml)$/i, "");
         const folder = await vscode.window.showInputBox({ title: "Project folder", value: `${base}-${picked.target.id}` });
         if (!folder) return;
         const root = vscode.workspace.getWorkspaceFolder(target)?.uri.fsPath ?? path.dirname(contractPath);

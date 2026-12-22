@@ -1,0 +1,10 @@
+{
+  "name": "eventconductor",
+  "version": "2.55.0",
+  "description": "Build, test, run and debug EventConductor workflows (Java/Spring workflow & saga engine): scaffold a Spring Boot 4 app with the embedded engine, write *.ec.yaml definitions, typed TaskHandler/TaskRegistration workers (embedded, Kafka or remote over HTTP with worker-remote), test them with the workflow-test kit, run and debug them locally with the workflow runner.",
+  "author": { "name": "Miguel Pérez Colom", "url": "https://github.com/miguelperezcolom" },
+  "homepage": "https://github.com/miguelperezcolom/eventconductor",
+  "repository": "https://github.com/miguelperezcolom/eventconductor",
+  "license": "MIT",
+  "keywords": ["eventconductor", "workflow", "saga", "orchestration", "spring-boot", "java", "bpm"]
+}

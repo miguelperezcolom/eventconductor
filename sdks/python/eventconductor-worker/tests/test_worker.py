@@ -4,6 +4,7 @@ import time
 import pytest
 
 from eventconductor_worker import TaskError, Worker
+from eventconductor_worker.worker import Task
 
 
 def make_worker(engine, **kwargs):
@@ -120,6 +121,88 @@ def test_long_tasks_keep_their_lease_with_heartbeats(engine):
     assert other_seen == []
 
 
+def serve_one(engine, handler, settle=1.5, **kwargs):
+    """Runs ``handler`` for one task of a short lease and returns the deliveries it saw, past several leases."""
+    worker = make_worker(engine, lease_ms=300, max_reply_attempts=2, **kwargs)
+    deliveries = []
+
+    def counted(task):
+        deliveries.append(task.delivery)
+        return handler(task)
+
+    worker.handle("payments", counted)
+    engine.add("t1", "payments", {"amount": "10"})
+    worker.start()
+    try:
+        engine.wait_for(lambda e: "t1" not in e.tasks)
+        time.sleep(settle)
+    finally:
+        worker.stop()
+    return deliveries
+
+
+@pytest.mark.parametrize("output, said", [
+    ({"when": __import__("datetime").datetime(2026, 1, 1)}, "output variable 'when' cannot be written as JSON"),
+    ({"total": __import__("decimal").Decimal("1.5")}, "output variable 'total' cannot be written as JSON"),
+    ("ch-1", "a handler returns a mapping of output variables (or None), not str"),
+    ([("chargeId", "ch-1")], "not list"),
+    ({1: "one"}, "output variable names are strings, not int"),
+])
+def test_an_output_that_cannot_be_sent_fails_the_task_instead_of_running_it_again(engine, output, said):
+    """It used to be given up on as network trouble: the lease expired and the handler ran again, for ever."""
+    deliveries = serve_one(engine, lambda task: output)
+
+    assert deliveries == [1]
+    assert engine.completed == []
+    assert len(engine.failed) == 1
+    failure = engine.failed[0]
+    assert (failure["code"], failure["retryable"], failure["attempt"]) == ("INVALID_OUTPUT", False, 1)
+    assert said in failure["message"]
+
+
+def test_a_handler_may_return_nothing_or_any_json_values(engine):
+    serve_one(engine, lambda task: None, settle=0)
+    assert engine.completed[0]["variables"] == {}
+
+    serve_one(engine, lambda task: {"n": 3, "tags": ["a"], "meta": {"k": None}, "ok": True}, settle=0)
+    assert engine.completed[1]["variables"] == {"n": 3, "tags": ["a"], "meta": {"k": None}, "ok": True}
+
+
+def test_a_completion_the_engine_refuses_for_its_content_is_not_sent_again(engine):
+    """The engine answers 422 and fails the task itself: the worker's own failure finds it gone."""
+    engine.max_value_length = 1_000
+
+    deliveries = serve_one(engine, lambda task: {"blob": "x" * 2_000})
+
+    assert deliveries == [1]
+    assert len(engine.refused) == 1
+    assert engine.completed == [] and engine.failed == []
+
+
+def test_a_completion_an_older_engine_refuses_fails_the_task(engine):
+    """An engine that only refuses (400) leaves the task queued: the worker fails it, finally, with the refusal."""
+    engine.max_value_length = 1_000
+    engine.fails_refused_tasks = False
+
+    deliveries = serve_one(engine, lambda task: {"blob": "x" * 2_000})
+
+    assert deliveries == [1]
+    assert len(engine.failed) == 1
+    failure = engine.failed[0]
+    assert (failure["code"], failure["retryable"]) == ("WORKER_REPLY_REJECTED", False)
+    assert "a worker reply carries a variable over the limit" in failure["message"]
+
+
+def test_a_failure_message_too_long_for_the_engine_is_cut(engine):
+    def charge(task):
+        raise RuntimeError("x" * 2_000_000)
+
+    serve_one(engine, charge, settle=0)
+
+    message = engine.failed[0]["message"]
+    assert len(message) < 1_048_576 and message.endswith("... [truncated]")
+
+
 def test_a_reply_the_engine_cannot_take_is_retried(engine):
     worker = make_worker(engine)
     worker.handle("payments", lambda task: {"ok": "yes"})
@@ -210,6 +293,29 @@ def test_stop_waits_for_running_tasks(engine):
     assert not worker.running
 
 
+def test_stop_ends_the_long_poll_on_the_engine(engine):
+    engine.max_wait_ms = 20_000
+    worker = make_worker(engine, wait_ms=20_000)
+    worker.handle("payments", lambda task: {})
+    worker.start()
+    engine.wait_for(lambda e: e.activations)
+    time.sleep(0.1)
+    started = time.monotonic()
+    worker.stop(grace=5)
+    assert engine.deactivated == ["py-test"]
+    assert time.monotonic() - started < 2, "not the 20 s wait"
+
+
+def test_a_task_that_arrives_after_shutdown_is_given_back(engine):
+    worker = make_worker(engine)
+    worker.handle("payments", lambda task: {})
+    engine.add("t1", "payments")
+    from eventconductor_worker.worker import Task
+    task = Task.from_json({"id": "t1", "topic": "payments", "attempt": 1, "leaseToken": "tok"}, worker.client)
+    worker._dispatch(task)  # never started: no executor, as after stop
+    assert engine.released == [{"id": "t1", "leaseToken": "tok"}]
+
+
 def test_a_dynamic_handler_injects_then_completes(engine):
     worker = make_worker(engine)
 
@@ -245,3 +351,22 @@ def test_misconfiguration_is_reported_early(engine):
         make_worker(engine).start()
     with pytest.raises(ValueError):
         make_worker(engine).handle("", lambda task: None)
+
+
+def test_a_task_carries_who_its_process_runs_for():
+    with_one = Task.from_json({"id": "t1", "initiator": {"type": "user", "subject": "ana", "roles": ["agent"]}})
+    without = Task.from_json({"id": "t2"})
+
+    assert with_one.initiator["subject"] == "ana"
+    assert with_one.initiator["roles"] == ["agent"]
+    assert without.initiator is None
+
+
+def test_a_task_carries_the_engines_assertion_and_none_when_it_sent_none():
+    signed = Task.from_json({"id": "t1", "assertion": "eyJ.a.b"})
+    unsigned = Task.from_json({"id": "t2"})
+
+    assert signed.assertion == "eyJ.a.b"
+    assert unsigned.assertion is None
+    assert Task.from_json({"id": "t3", "initiatorToken": "eyJ.c.d"}).initiator_token == "eyJ.c.d"
+    assert unsigned.initiator_token is None

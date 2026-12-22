@@ -1,0 +1,72 @@
+{
+  "eyebrow": "EventConductor · seguridad 2",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Código abierto · MIT",
+  "title": "Informar de **una vulnerabilidad**",
+  "sub": "en privado · evaluada · arreglada · publicada",
+  "close.line": "Cuéntanoslo en privado. **Lo arreglamos, y luego lo contamos.**",
+  "close.next": "Siguiente · Verificar una release",
+  "close.guide": "SECURITY.md · Informar de una vulnerabilidad",
+  "thumb.title": "**Infórmalo en privado**",
+  "thumb.sub": "y cómo funcionan los avisos",
+  "flow.head": "Del informe al aviso",
+  "flow.items": [
+    [
+      "1 · Informe privado",
+      "tú",
+      "solo lo veis los mantenedores y tú",
+      "c0"
+    ],
+    [
+      "2 · Arreglo en privado",
+      "nosotros",
+      "con un test de regresión · nada público todavía",
+      "c1"
+    ],
+    [
+      "3 · Release",
+      "nosotros",
+      "sale el arreglo · los commits **no revelan cómo explotarlo**",
+      "c2"
+    ],
+    [
+      "4 · Aviso",
+      "público",
+      "qué está afectado · la versión arreglada · **sin receta**",
+      "c3"
+    ],
+    [
+      "5 · CVE",
+      "solicitado",
+      "para que los escáneres y Dependabot te avisen",
+      "c3"
+    ],
+    [
+      "Mérito",
+      "tuyo",
+      "en el aviso, salvo que prefieras que no",
+      "c4"
+    ]
+  ],
+  "you.head": "Como usuario",
+  "you.items": [
+    [
+      "Mantente en la última",
+      "soportada",
+      "los arreglos van a la **última release**",
+      "c0"
+    ],
+    [
+      "Sigue los avisos",
+      "GitHub",
+      "la pestaña **Security** del repositorio · Dependabot",
+      "c1"
+    ],
+    [
+      "Informa",
+      "en privado",
+      "Security → **Report a vulnerability**",
+      "c2"
+    ]
+  ]
+}

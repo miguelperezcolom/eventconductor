@@ -1,0 +1,34 @@
+# Chapter 16 — What's new in 2.52: a form that shows the manager what they decide on (output fields)
+# and starts from the process's own values (prefilled answers). The manager decides in the forms
+# console (Forms → Tasks), as in chapter 7.
+id: refund-approval
+name: Refund approval
+steps:
+  - id: start
+    type: START
+    name: Refund requested
+
+  - id: review
+    type: USER_TASK
+    name: Manager review
+    preconditionStepId: start
+    formId: refund-approval               # forms/refund-approval.ecform
+    assignment:
+      candidateGroups: [front-desk-managers]
+
+  - id: decision
+    type: CHOICE
+    name: Approved?
+    preconditionStepId: review
+
+  - id: rejected
+    type: END
+    name: Refund rejected
+    preconditionStepId: decision          # unguarded: the CHOICE's default branch
+
+  - id: approved
+    type: END
+    name: Refund approved
+    preconditions:
+      - stepId: decision
+        expression: "approved == 'true'"

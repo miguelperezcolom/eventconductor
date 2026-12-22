@@ -78,6 +78,20 @@ public class InboundEventService {
     private final ObjectProvider<MeterRegistry> meterRegistry;
     private final ProcessRepository processes;
 
+    /** Who an event is from, when it can be believed (a provider, so hand-built instances work without it). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.out.EventIdentities> eventIdentities;
+
+    private io.mateu.workflow.security.Initiator identityOf(InboundEvent event) {
+        var identities = eventIdentities == null ? null : eventIdentities.getIfAvailable();
+        try {
+            return identities == null ? null : identities.identityOf(event);
+        } catch (RuntimeException e) {
+            log.warn("Could not establish who event {} is from: {}", event.id(), e.getMessage());
+            return null;
+        }
+    }
+
     /** Flow control of trigger starts (startPolicy); a provider, so hand-built instances (tests) work without it. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     ObjectProvider<io.mateu.workflow.application.flowcontrol.FlowControlService> flowControl;
@@ -141,6 +155,24 @@ public class InboundEventService {
      * @throws IllegalArgumentException when it has no destination, id or source
      */
     public Result receive(InboundEvent event) {
+        return receive(event, null, false);
+    }
+
+    /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    NamespaceAccess namespaceAccess;
+
+    /**
+     * Receives one event somebody injected at a door (the REST API, the MCP tool) instead of the broker. With
+     * namespace isolation on it is that caller's event, not the engine's: it reaches the triggers and the
+     * waiting steps of the workflows in a namespace the caller is granted (and of those with none) and no
+     * other — an unidentified caller (an api-key) only the latter. With isolation off, {@link #receive(InboundEvent)}.
+     */
+    public Result receive(InboundEvent event, AuthorizationContext caller) {
+        return receive(event, caller, namespaceAccess != null && namespaceAccess.policy().enabled());
+    }
+
+    private Result receive(InboundEvent event, AuthorizationContext caller, boolean judged) {
         Objects.requireNonNull(event, "event");
         if (blank(event.destination()) || blank(event.id()) || blank(event.source())) {
             throw new IllegalArgumentException("A domain event needs a destination, an id and a source"
@@ -148,18 +180,30 @@ public class InboundEventService {
         }
         var context = InboundEvents.context(event);
         var definitions = workflowDefinitionRepository.findAll();
+        if (judged) {
+            // By value: a caller at a door is never the engine, whatever its subject reads.
+            var who = caller == null ? null
+                    : new AuthorizationContext(caller.subject(), caller.scopes(), caller.roles());
+            definitions = definitions.stream()
+                    .filter(definition -> namespaceAccess.policy().canSee(who, definition.namespace())).toList();
+        }
+        var sender = judged ? namespaceAccess.senderOf(caller) : null;
+        var heard = definitions.stream().map(WorkflowDefinition::id).collect(java.util.stream.Collectors.toSet());
         var acted = new ArrayList<EventReceipt>();
         var duplicates = new ArrayList<String>();
         var paused = pauses.findAll().keySet();
         var catalog = EventTriggerCatalog.of(definitions, fileTriggers == null ? List.of() : fileTriggers.findAll());
         for (var entry : catalog) {
+            if (judged && (entry.definition() == null || !heard.contains(entry.definition().id()))) {
+                continue;
+            }
             if (entry.fires() && matches(entry.trigger().destination(), entry.trigger().type(), event)) {
                 start(entry.definition(), entry.trigger(), event, context, paused, acted, duplicates);
             }
         }
         // A step waiting inside a PROCESS step's inline body hears events as any other does.
         deliver(io.mateu.workflow.domain.services.EmbeddedProcessDefinitions.withEmbedded(definitions),
-                event, context, acted, duplicates);
+                event, context, acted, duplicates, sender);
         acted.forEach(receipt -> count(event, receipt.outcome().name()));
         duplicates.forEach(receiver -> count(event, "DUPLICATE"));
         if (acted.isEmpty() && duplicates.isEmpty()) {
@@ -241,6 +285,19 @@ public class InboundEventService {
             acted.add(receipt);
             return;
         }
+        if (io.mateu.workflow.input.ReservedBusinessKeys.isReserved(businessKey)) {
+            // The event wrote the key, through the template: it cannot name itself the child of a PROCESS step.
+            var detail = "business key '" + businessKey + "' starts with '"
+                    + io.mateu.workflow.input.ReservedBusinessKeys.CHILD_PREFIX + "', which the engine keeps for the"
+                    + " child processes of PROCESS steps: nothing started";
+            log.warn("Trigger '{}' of workflow '{}' did not start a process for event {}: {}", trigger.id(),
+                    definition.id(), event.id(), detail);
+            var receipt = receipt(receiver + "#error", receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.ERROR,
+                    definition.id(), trigger.id(), businessKey, null, null, detail);
+            receipts.save(receipt);
+            acted.add(receipt);
+            return;
+        }
         var taken = takenByAnotherWorkflow(businessKey, definition.id());
         if (taken != null) {
             // The creation would be ignored (a business key is unique across workflows): say so instead of
@@ -266,8 +323,9 @@ public class InboundEventService {
                 event.id(), event.type(), event.destination(), definition.id(), trigger.id(), businessKey);
         // The engine acting for itself, as for cron: SYSTEM, so flow-authorization requirements do not
         // stop a workflow from starting on the events it declares.
+        // On behalf of whoever the event's verified authcontext names, when it names someone.
         ingressRouter.route(new ProcessCreationRequested(definition.id(), businessKey, toVariables(variables),
-                null, AuthorizationContext.SYSTEM));
+                null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
         var receipt = receipt(receiver, receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.STARTED,
                 definition.id(), trigger.id(), businessKey, null, null, null);
         receipts.save(receipt);
@@ -304,7 +362,7 @@ public class InboundEventService {
                 trigger.id(), policy, false);
         var decision = flow.admit(start, s -> {
             ingressRouter.route(new ProcessCreationRequested(s.workflowId(), s.businessKey(), toVariables(s.variables()),
-                    null, AuthorizationContext.SYSTEM));
+                    null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
             return new io.mateu.workflow.application.flowcontrol.FlowControlService.Started(null, s.businessKey());
         }, io.mateu.workflow.application.flowcontrol.FlowControlService.Mode.DEFAULT);
         var outcome = EventReceipt.Outcome.valueOf(decision.outcome().name());
@@ -339,7 +397,7 @@ public class InboundEventService {
     }
 
     private void deliver(List<WorkflowDefinition> definitions, InboundEvent event, Map<String, Object> context,
-                         List<EventReceipt> acted, List<String> duplicates) {
+                         List<EventReceipt> acted, List<String> duplicates, AuthorizationContext sender) {
         var deliveries = new LinkedHashMap<String, Delivery>();
         for (var definition : definitions) {
             for (var definedStep : definition.steps()) {
@@ -390,7 +448,9 @@ public class InboundEventService {
                     event.type(), event.destination(), delivery.messageName(), delivery.correlationKey());
             messageDispatcher.dispatch(new MessageReceived(delivery.messageName(), delivery.correlationKey(),
                     toVariables(delivery.variables()),
-                    new MessageReceived.EventOrigin(event.destination(), event.type(), event.source(), event.id())));
+                    new MessageReceived.EventOrigin(event.destination(), event.type(), event.source(), event.id()))
+                    // Another workflow may wait for the same message: correlation judges each for the sender.
+                    .withSender(sender));
             // Not saved here: whether a step was waiting is only known where the message is correlated
             // (asynchronously, maybe on another shard), and a receipt for a message nobody took would
             // refuse the redelivery that is the remedy for an event arriving before its step waits.

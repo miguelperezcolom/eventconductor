@@ -1,0 +1,272 @@
+{
+ "chapter": 43,
+ "badge": "26",
+ "recordedOn": "2.55",
+ "codeRef": "main",
+ "app": null,
+ "port": null,
+ "prompt": "~/eventconductor $",
+ "code": "SECURITY.md",
+ "slug": "verifying-a-release",
+ "docs": "guides/verifying-releases/",
+ "standIns": {
+  "en": "every terminal line is a real command run against the published 2.55.0 release and its real output",
+  "es": "cada línea del terminal es un comando real ejecutado contra la release 2.55.0 publicada y su salida real"
+ },
+ "title": {
+  "en": "Verifying a release: signatures, SBOMs, provenance",
+  "es": "Verificar una release: firmas, SBOM, procedencia"
+ },
+ "hook": {
+  "en": "Before you run an image or a jar, check that it is the one our release workflow built. It takes three commands.",
+  "es": "Antes de ejecutar una imagen o un jar, comprueba que es la que construyó nuestro flujo de release. Son tres comandos."
+ },
+ "about": {
+  "en": "EventConductor security, 3: verifying a release, for real, on 2.55.0. What each release carries (GPG signatures on Maven Central, cosign keyless signatures on every image, SLSA build provenance for images and jars, CycloneDX SBOMs on the GitHub Release); cosign verify on the orchestrator image and pinning its digest; gh attestation verify on the local runner jar; a Trivy scan of the image's SBOM without pulling it; and the checksum the IDE plugins check.",
+  "es": "Seguridad en EventConductor, 3: verificar una release, de verdad, sobre la 2.55.0. Qué lleva cada release (firmas GPG en Maven Central, firmas keyless de cosign en cada imagen, procedencia SLSA de imágenes y jars, SBOM CycloneDX en la GitHub Release); cosign verify sobre la imagen del orquestador y fijar su digest; gh attestation verify sobre el jar del runner local; un análisis de Trivy del SBOM de la imagen sin descargarla; y el checksum que comprueban los plugins del IDE."
+ },
+ "youtubeChapters": [
+  {
+   "at": "title",
+   "en": "Start",
+   "es": "Inicio"
+  },
+  {
+   "at": "carries",
+   "en": "What a release carries",
+   "es": "Qué lleva una release"
+  },
+  {
+   "at": "cosign",
+   "en": "An image's signature",
+   "es": "La firma de una imagen"
+  },
+  {
+   "at": "provenance",
+   "en": "A jar's provenance",
+   "es": "La procedencia de un jar"
+  },
+  {
+   "at": "sbom",
+   "en": "The SBOM",
+   "es": "El SBOM"
+  },
+  {
+   "at": "sum",
+   "en": "The checksum",
+   "es": "El checksum"
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "view": "title",
+   "spec": {
+    "eyebrow": "eyebrow",
+    "title": "title",
+    "sub": "sub",
+    "subAt": "c1"
+   },
+   "narration": {
+    "en": [
+     "Before you run an image or a jar in production, you may want to know one thing: is it really the one we built?",
+     "You can check. Every release since two fifty-three carries the proof."
+    ],
+    "es": [
+     "Antes de ejecutar una imagen o un jar en producción, quizá quieras saber una cosa: ¿es de verdad la que construimos nosotros?",
+     "Lo puedes comprobar. Cada release desde la dos cincuenta y tres lleva la prueba."
+    ]
+   }
+  },
+  {
+   "id": "carries",
+   "view": "cards",
+   "spec": {
+    "head": "carries.head",
+    "items": "carries.items",
+    "cols": 2,
+    "cardH": 250,
+    "nameSize": 40
+   },
+   "narration": {
+    "en": [
+     "The jars on Maven Central are signed with the project's GPG key. Central refuses anything unsigned.",
+     "Every Docker image is signed with cosign, keyless: the signature is bound to the release workflow's identity, so there is no key that could leak.",
+     "Images and jars have SLSA build provenance: which workflow, commit and tag built them.",
+     "And the GitHub Release carries CycloneDX SBOMs: everything that is inside."
+    ],
+    "es": [
+     "Los jars de Maven Central van firmados con la clave GPG del proyecto. Central rechaza lo que no está firmado.",
+     "Cada imagen de Docker está firmada con cosign, sin clave: la firma está ligada a la identidad del flujo de release, así que no hay ninguna clave que se pueda filtrar.",
+     "Imágenes y jars tienen procedencia SLSA: qué flujo, qué commit y qué tag los construyó.",
+     "Y la GitHub Release lleva los SBOM en CycloneDX: todo lo que hay dentro."
+    ]
+   }
+  },
+  {
+   "id": "cosign",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "verify — 2.55.0",
+    "items": [
+     {
+      "id": "cosign",
+      "at": 0.3,
+      "prompt": "$"
+     },
+     {
+      "id": "digest",
+      "at": "c1",
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.1
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The orchestrator image. cosign checks that the release workflow, running on the tag, signed it, and that the signature is in the public transparency log.",
+     "And it names the digest it verified. Pin that digest in your deployment: a tag can move, a digest cannot."
+    ],
+    "es": [
+     "La imagen del orquestador. cosign comprueba que la firmó el flujo de release, ejecutándose sobre el tag, y que la firma está en el registro público de transparencia.",
+     "Y nombra el digest que ha verificado. Fija ese digest en tu despliegue: un tag se puede mover, un digest no."
+    ]
+   }
+  },
+  {
+   "id": "provenance",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "verify — 2.55.0",
+    "items": [
+     {
+      "id": "provenance",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "Now a jar: the local runner, from the release. The GitHub CLI checks its provenance, and we require that the release workflow built it.",
+     "The answer: this repository, this tag, this workflow."
+    ],
+    "es": [
+     "Ahora un jar: el runner local, de la release. La CLI de GitHub comprueba su procedencia, y exigimos que lo construyera el flujo de release.",
+     "La respuesta: este repositorio, este tag, este flujo."
+    ]
+   }
+  },
+  {
+   "id": "sbom",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "verify — 2.55.0",
+    "items": [
+     {
+      "id": "sbom",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.06
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "The SBOM says what is inside the image. Feed it to a scanner, here Trivy, without pulling the image at all.",
+     "Today, for this release: no high or critical findings. Keep the SBOM, and the scanner tells you when that changes."
+    ],
+    "es": [
+     "El SBOM dice qué hay dentro de la imagen. Pásaselo a un escáner, aquí Trivy, sin descargar la imagen siquiera.",
+     "Hoy, para esta release: ningún hallazgo alto ni crítico. Guarda el SBOM, y el escáner te avisará cuando eso cambie."
+    ]
+   }
+  },
+  {
+   "id": "sum",
+   "view": "terminal",
+   "spec": {
+    "geom": {
+     "x": 90,
+     "y": 110,
+     "w": 1740,
+     "h": 860
+    },
+    "title": "verify — 2.55.0",
+    "items": [
+     {
+      "id": "sum",
+      "at": 0.3,
+      "prompt": "$"
+     }
+    ],
+    "opts": {
+     "cps": 140,
+     "lineGap": 0.08
+    }
+   },
+   "extra": 1,
+   "narration": {
+    "en": [
+     "And the checksum next to the jar is what the IDE plugins check before they start it."
+    ],
+    "es": [
+     "Y el checksum que va junto al jar es lo que comprueban los plugins del IDE antes de arrancarlo."
+    ]
+   }
+  },
+  {
+   "id": "close",
+   "view": "close",
+   "spec": {
+    "line": "close.line",
+    "next": "close.next",
+    "links": [
+     "close.docs",
+     "close.guide",
+     "close.license"
+    ]
+   },
+   "extra": 1.5,
+   "narration": {
+    "en": [
+     "Don't trust the download: verify it. Every command is in the guide linked below. Next: what the engine refuses until you say otherwise."
+    ],
+    "es": [
+     "No te fíes de la descarga: verifícala. Todos los comandos están en la guía enlazada abajo. En el siguiente: lo que el motor rechaza hasta que tú digas lo contrario."
+    ]
+   }
+  }
+ ]
+}

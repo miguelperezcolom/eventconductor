@@ -45,6 +45,34 @@ class UpstreamInputGuardTest {
                 .hasMessageContaining("payload");
     }
 
+    /**
+     * A PROCESS step takes whoever holds {@code parent:<its execution>} for its child. The engine's own
+     * request for that child names the step; anything else asking for such a key is refused.
+     */
+    @Test
+    void aProcessCreationUnderAPROCESSStepsChildKeyIsRefusedUnlessItIsThatStepsOwn() {
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of())))
+                .isInstanceOf(InputRejectedException.class)
+                .hasMessageContaining("parent:");
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of(), "se-2")))
+                .isInstanceOf(InputRejectedException.class);
+        assertThatCode(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "parent:se-1", List.of(), "se-1")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void aNulCharacterInAKeyOrAValueIsRefused() {
+        assertThatThrownBy(() -> UpstreamInputGuard.check(
+                new ProcessCreationRequested("wd-1", "or\u0000der", List.of())))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("businessKey");
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new TaskStatusChanged(
+                "te-1", TaskStatus.COMPLETED, List.of(new Variable("out", "a\u0000b")), "p-1")))
+                .isInstanceOf(InputRejectedException.class).hasMessageContaining("NUL");
+    }
+
     @Test
     void aMessageWithAnOversizedCorrelationKeyIsRefused() {
         assertThatThrownBy(() -> UpstreamInputGuard.check(
@@ -139,5 +167,18 @@ class UpstreamInputGuardTest {
         var refusal = new InputRejectedException("too big");
 
         assertThat(EventFailures.isRetryable(refusal)).isFalse();
+    }
+
+    /** A resource is a link the console renders (2.50): a name and an absolute http(s) URL. */
+    @Test
+    void aTaskResourceMustBeANamedHttpLink() {
+        assertThatCode(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                "te-1", "r-1", "link", "Receipt", "https://pay.example.com/r/1"))).doesNotThrowAnyException();
+        for (var url : List.of("javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "/relative", "")) {
+            assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                    "te-1", "r-1", "link", "x", url))).as(url).isInstanceOf(InputRejectedException.class);
+        }
+        assertThatThrownBy(() -> UpstreamInputGuard.check(new io.mateu.workflow.dtos.events.integration.TaskResourceCreated(
+                "te-1", "r-1", "link", null, "https://e.com"))).isInstanceOf(InputRejectedException.class);
     }
 }

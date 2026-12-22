@@ -1,7 +1,10 @@
 package com.eventconductor.intellij
 
 import com.intellij.openapi.fileTypes.LanguageFileType
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.search.FilenameIndex
+import com.intellij.psi.search.GlobalSearchScope
 import org.jetbrains.yaml.YAMLFileType
 import org.jetbrains.yaml.YAMLLanguage
 import javax.swing.Icon
@@ -57,23 +60,37 @@ object EcFiles {
         return WORKFLOW_SUFFIXES.any { name.endsWith(it) && name.length > it.length }
     }
 
-    /** `charge.ectask.yaml` / `.yml`, or the older bare `charge.ectask` (the engine's `EcFileKinds`). */
-    fun isTask(file: VirtualFile): Boolean = isKind(file.name, "ectask")
+    /** `charge.task.yaml` / `.yml`, or the older `charge.ectask` (the engine's `EcFileKinds`). */
+    fun isTask(file: VirtualFile): Boolean = isKind(file.name, "task")
 
-    /** `checkout.ecform.yaml` / `.yml`, or the older bare `checkout.ecform`. */
-    fun isForm(file: VirtualFile): Boolean = isKind(file.name, "ecform")
+    /** `pricing.rule.yaml` / `.yml`, or the older `pricing.ecrule`. */
+    fun isRule(file: VirtualFile): Boolean = isKind(file.name, "rule")
 
-    /** `pricing.ecrule.yaml` / `.yml`, or the older bare `pricing.ecrule`. */
-    fun isRule(file: VirtualFile): Boolean = isKind(file.name, "ecrule")
+    /** `slack.connector.yaml` / `.yml`, or the older `slack.ecconnector`. */
+    fun isConnectorName(fileName: String): Boolean = isKind(fileName, "connector")
 
-    /** `slack.ecconnector.yaml` / `.yml`, or the older bare `slack.ecconnector`. */
-    fun isConnectorName(fileName: String): Boolean = isKind(fileName, "ecconnector")
-
-    fun isKind(fileName: String, marker: String): Boolean {
+    /** `<base>.<kind>.yaml` / `.yml`, or the older `<base>.ec<kind>`. */
+    fun isKind(fileName: String, kind: String): Boolean {
         val name = fileName.lowercase()
-        return listOf(".$marker", ".$marker.yaml", ".$marker.yml").any { name.endsWith(it) && name.length > it.length }
+        return listOf(".$kind.yaml", ".$kind.yml", ".ec$kind").any { name.endsWith(it) && name.length > it.length }
     }
 
-    /** The name new files of a kind get: `<base>.ectask.yaml`. */
-    fun preferredName(base: String, marker: String): String = "$base.$marker.yaml"
+    /** The project's files of a kind, under any of its names. */
+    fun ofKind(project: Project, kind: String): List<VirtualFile> {
+        val scope = GlobalSearchScope.projectScope(project)
+        return listOf("yaml", "yml", "ec$kind").flatMap { FilenameIndex.getAllFilesByExt(project, it, scope) }
+            .filter { isKind(it.name, kind) }
+    }
+
+    /** The name new files of a kind get: `<base>.task.yaml`. */
+    fun preferredName(base: String, kind: String): String = "$base.$kind.yaml"
+
+    /** A form's file names; `.ecform` is what it was called before. The engine's `FormDrawing` has the same. */
+    val FORM_SUFFIXES = listOf(".form.yaml", ".form.yml", ".ecform")
+
+    fun isForm(file: VirtualFile): Boolean = formBase(file.name) != null
+
+    /** `approval.form.yaml` → `approval`, or null when it is no form. */
+    fun formBase(name: String): String? =
+        FORM_SUFFIXES.firstOrNull { name.lowercase().endsWith(it) }?.let { name.dropLast(it.length) }
 }

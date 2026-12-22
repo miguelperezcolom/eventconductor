@@ -1,6 +1,7 @@
 package io.mateu.workflow.application.usecases.process.parentnotify;
 
 import io.mateu.core.infra.JsonSerializer;
+import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
 import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.when;
 class NotifyParentStepServiceTest {
 
     @Mock StepExecutionRepository stepExecutionRepository;
+    @Mock ProcessRepository processRepository;
     @Mock ObjectProvider<UpdateStepExecutionUseCase> updateStepExecutionUseCaseProvider;
     @Mock UpdateStepExecutionUseCase updateStepExecutionUseCase;
 
@@ -42,6 +44,7 @@ class NotifyParentStepServiceTest {
     @BeforeEach
     void wireProvider() {
         lenient().when(updateStepExecutionUseCaseProvider.getObject()).thenReturn(updateStepExecutionUseCase);
+        lenient().when(processRepository.findByBusinessKey(any())).thenReturn(Optional.empty());
     }
 
     private Step processStep(List<String> outputVariables) {
@@ -158,5 +161,82 @@ class NotifyParentStepServiceTest {
         service.processReachedTerminalStatus(child(ProcessStatus.RUNNING, List.of()));
 
         verify(updateStepExecutionUseCase, never()).handle(any());
+    }
+
+    @Test
+    void childCompletingWhileTheParentStepWaitsOutItsBackoffCompletesTheStep() {
+        // The step timed out with retries left: the retry would re-attach to this very child.
+        when(stepExecutionRepository.findById("pse-1"))
+                .thenReturn(Optional.of(parentStepExecution(StepExecutionStatus.AWAITING_RETRY, List.of("result"))));
+
+        service.processReachedTerminalStatus(child(ProcessStatus.COMPLETED, List.of(new Variable("result", "42"))));
+
+        ArgumentCaptor<UpdateStepExecutionCommand> captor = ArgumentCaptor.forClass(UpdateStepExecutionCommand.class);
+        verify(updateStepExecutionUseCase).handle(captor.capture());
+        assertThat(captor.getValue().status()).isEqualTo(StepExecutionStatus.COMPLETED);
+        assertThat(captor.getValue().variables()).containsExactly(new Variable("result", "42"));
+    }
+
+    @Test
+    void childFailingWhileTheParentStepWaitsOutItsBackoffIsLeftToTheRetry() {
+        when(stepExecutionRepository.findById("pse-1"))
+                .thenReturn(Optional.of(parentStepExecution(StepExecutionStatus.AWAITING_RETRY, List.of())));
+
+        service.processReachedTerminalStatus(child(ProcessStatus.CANCELLED, List.of()));
+
+        verify(updateStepExecutionUseCase, never()).handle(any());
+    }
+
+    @Test
+    void childInErrorWhoseSagaIsStillRollingBackHasNotEndedForItsParent() {
+        when(stepExecutionRepository.findById("pse-1"))
+                .thenReturn(Optional.of(parentStepExecution(StepExecutionStatus.PENDING, List.of())));
+        var child = child(ProcessStatus.ERROR, List.of());
+        when(stepExecutionRepository.findByProcess(child)).thenReturn(List.of(
+                childStep("hold", StepExecutionStatus.COMPLETED, true, "release", 1),
+                childStep("work", StepExecutionStatus.ERROR, false, null, 2),
+                childStep("release", StepExecutionStatus.CREATED, false, null, 3)));
+
+        service.processReachedTerminalStatus(child);
+
+        verify(updateStepExecutionUseCase, never()).handle(any());
+    }
+
+    @Test
+    void childThatRolledBackFailsTheParentStep() {
+        when(stepExecutionRepository.findById("pse-1"))
+                .thenReturn(Optional.of(parentStepExecution(StepExecutionStatus.PENDING, List.of())));
+
+        service.processReachedTerminalStatus(child(ProcessStatus.COMPENSATED, List.of()));
+
+        ArgumentCaptor<UpdateStepExecutionCommand> captor = ArgumentCaptor.forClass(UpdateStepExecutionCommand.class);
+        verify(updateStepExecutionUseCase).handle(captor.capture());
+        assertThat(captor.getValue().status()).isEqualTo(StepExecutionStatus.ERROR);
+    }
+
+    @Test
+    void childTheStepHasSinceReplacedDoesNotAnswerForIt() {
+        // The step ran its child again (#2): the first child, revived by an operator, completes late.
+        when(stepExecutionRepository.findById("pse-1"))
+                .thenReturn(Optional.of(parentStepExecution(StepExecutionStatus.PENDING, List.of("result"))));
+        var first = child(ProcessStatus.COMPLETED, List.of(new Variable("result", "stale")));
+        var second = Process.builder().id("p-child-2").businessKey("parent:pse-1#2")
+                .parentStepExecutionId("pse-1").status(ProcessStatus.RUNNING).variables(List.of()).build();
+        when(processRepository.findByBusinessKey("parent:pse-1")).thenReturn(Optional.of(first));
+        when(processRepository.findByBusinessKey("parent:pse-1#2")).thenReturn(Optional.of(second));
+
+        service.processReachedTerminalStatus(first);
+
+        verify(updateStepExecutionUseCase, never()).handle(any());
+    }
+
+    private StepExecution childStep(String id, StepExecutionStatus status, boolean compensable,
+                                    String compensationStepId, int order) {
+        var step = new Step(id, "wd-child", StepType.ACTION, id, null, null, null, null, false,
+                "topic", null, null, null, null, 0, null, null, null, null, 0, 0, compensable, compensationStepId,
+                0, null);
+        return StepExecution.builder().id("cse-" + id).processId("p-child").workflowDefinitionId("wd-child")
+                .stepId(id).stepJson(JsonSerializer.toJson(step)).status(status).order(order)
+                .variables(List.of()).build();
     }
 }

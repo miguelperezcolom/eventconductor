@@ -4,6 +4,7 @@ import io.mateu.workflow.application.out.FormExecutionRepository;
 import io.mateu.workflow.application.services.HumanTaskEvents;
 import io.mateu.workflow.application.services.TaskInboxOrder;
 import io.mateu.workflow.application.usecases.createtask.CreateTaskUseCase;
+import io.mateu.workflow.domain.FormExecution;
 import io.mateu.workflow.domain.FormExecutionStatus;
 import io.mateu.workflow.dtos.events.integration.HumanTaskChanged;
 import io.mateu.workflow.dtos.humantasks.HumanTaskEscalationRequested;
@@ -29,27 +30,35 @@ public class EscalateTaskUseCase {
     final HumanTaskEvents humanTaskEvents;
 
     public void handle(HumanTaskEscalationRequested escalation) {
-        for (var task : formExecutionRepository.findByStepExecutionId(escalation.taskExecutionId())) {
-            if (task.escalations() >= escalation.level()) {
-                log.debug("Task {} is already at escalation {}; ignoring escalation {}", task.id(),
-                        task.escalations(), escalation.level());
+        var to = escalation.reassignTo();
+        for (var found : formExecutionRepository.findByStepExecutionId(escalation.taskExecutionId())) {
+            // Decided on the task as it is stored when the escalation is written, not as it was found: one
+            // completed in between stays completed, with its answers.
+            var written = formExecutionRepository.update(found.id(), task -> {
+                if (task.escalations() >= escalation.level()) {
+                    return null;
+                }
+                var escalated = task.withEscalationLevel(escalation.level()).withEscalatedAt(TaskInboxOrder.nowUtc());
+                return to != null && task.isOpen() ? reassigned(escalated, to) : escalated;
+            });
+            if (written.isEmpty()) {
+                log.debug("Task {} is already at escalation {} or gone; ignoring escalation {}", found.id(),
+                        found.escalations(), escalation.level());
                 continue;
             }
-            var escalated = task.withEscalationLevel(escalation.level()).withEscalatedAt(TaskInboxOrder.nowUtc());
-            var to = escalation.reassignTo();
-            var reassigned = to != null && task.isOpen();
-            if (reassigned) {
-                escalated = escalated.withUserId(to.assignee())
-                        .withStatus(to.assignee() == null ? FormExecutionStatus.PENDING : FormExecutionStatus.ASSIGNED)
-                        .withCandidateUsers(to.candidateUsers())
-                        .withCandidateGroups(CreateTaskUseCase.groups(to.candidateGroups()))
-                        .withRestricted(to.restricted() || task.isRestricted());
-            }
-            formExecutionRepository.save(escalated);
+            var escalated = written.get();
             humanTaskEvents.changed(escalated, HumanTaskChanged.ESCALATED);
-            if (reassigned && escalated.isAssigned()) {
+            if (to != null && escalated.isOpen() && escalated.isAssigned()) {
                 humanTaskEvents.changed(escalated, HumanTaskChanged.ASSIGNED);
             }
         }
+    }
+
+    private static FormExecution reassigned(FormExecution task, io.mateu.workflow.dtos.humantasks.HumanTaskAssignment to) {
+        return task.withUserId(to.assignee())
+                .withStatus(to.assignee() == null ? FormExecutionStatus.PENDING : FormExecutionStatus.ASSIGNED)
+                .withCandidateUsers(to.candidateUsers())
+                .withCandidateGroups(CreateTaskUseCase.groups(to.candidateGroups()))
+                .withRestricted(to.restricted() || task.isRestricted());
     }
 }

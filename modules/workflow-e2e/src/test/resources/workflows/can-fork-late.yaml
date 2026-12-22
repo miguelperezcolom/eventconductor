@@ -1,0 +1,19 @@
+# A branch is still booking when the process continues as new.
+id: can-fork-late
+name: Continues as new beside a running branch
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: book, type: ACTION, name: Book, topic: work, retries: 0, preconditionStepId: start,
+      compensable: true, compensationStepId: unbook }
+  - { id: decide, type: CHOICE, name: Again, preconditionStepId: start }
+  - id: again
+    type: CONTINUE_AS_NEW
+    name: Next run
+    preconditions: [ { stepId: decide, expression: "run == '1'" } ]
+    continueAsNew: { variables: { run: "2" } }
+  - id: done
+    type: END
+    name: Done
+    preconditions: [ { stepId: decide } ]
+  - { id: unbook, type: ACTION, name: Unbook, topic: work, retries: 0 }

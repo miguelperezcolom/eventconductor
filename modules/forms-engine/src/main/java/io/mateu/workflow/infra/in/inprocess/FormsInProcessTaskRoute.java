@@ -8,6 +8,7 @@ import io.mateu.workflow.application.usecases.createtask.CreateTaskUseCase;
 import io.mateu.workflow.application.usecases.escalatetask.EscalateTaskUseCase;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.domain.Variable;
+import io.mateu.workflow.dtos.ReservedVariables;
 import io.mateu.workflow.dtos.events.integration.TaskCancellationRequested;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.dtos.humantasks.HumanTaskEscalationRequested;
@@ -54,19 +55,17 @@ public class FormsInProcessTaskRoute implements InProcessTaskRoute {
     public boolean take(DomainEvent event, String topic) {
         if (event instanceof TaskExecutionRequested task && COMPLETE_FORM.equals(task.taskId())) {
             var variables = task.variables() == null ? List.<io.mateu.workflow.dtos.Variable>of() : task.variables();
-            var formId = variables.stream()
-                    .filter(variable -> "formId".equals(variable.name()))
-                    .map(io.mateu.workflow.dtos.Variable::value)
-                    .filter(value -> value != null && !value.isBlank())
-                    .findFirst().orElse(null);
-            if (formId == null) {
+            // The engine's formId — the last of that name, never a process variable called the same.
+            var formId = ReservedVariables.engineValue(variables, ReservedVariables.FORM_ID);
+            if (formId == null || formId.isBlank()) {
                 // A USER_TASK without a form: nothing to show, the application answers it.
                 return false;
             }
             log.info("Creating the {} task of step {} of process {}", formId, task.stepId(), task.processId());
             createTaskUseCase.handle(new CreateTaskCommand(task.taskExecutionId(), task.processId(),
                     task.workflowDefinitionId(), task.stepId(), formId,
-                    variables.stream().map(variable -> new Variable(variable.name(), variable.value())).toList()));
+                    variables.stream().map(variable -> new Variable(variable.name(), variable.value())).toList(),
+                    task.namespace(), task.attempt()));
             return true;
         }
         if (event instanceof HumanTaskEscalationRequested escalation) {

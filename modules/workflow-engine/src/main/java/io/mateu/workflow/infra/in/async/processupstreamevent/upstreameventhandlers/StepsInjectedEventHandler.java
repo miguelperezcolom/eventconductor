@@ -28,6 +28,6 @@ public class StepsInjectedEventHandler implements DomainEventHandler<StepsInject
         if (unkeyedEventRouter.rerouted(e)) {
             return;
         }
-        injectStepsUseCase.handle(new InjectStepsCommand(e.taskExecutionId(), e.stepsJson()));
+        injectStepsUseCase.handle(new InjectStepsCommand(e.taskExecutionId(), e.stepsJson(), e.processId(), e.attempt()));
     }
 }

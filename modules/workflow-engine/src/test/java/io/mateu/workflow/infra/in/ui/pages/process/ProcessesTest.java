@@ -20,7 +20,7 @@ class ProcessesTest {
     private final CommandDispatcher commandDispatcher = mock(CommandDispatcher.class);
 
     private Processes page() {
-        return new Processes(null, commandDispatcher, null, null, null, null);
+        return new Processes(null, commandDispatcher, null, null, null, null, null);
     }
 
     private ProcessRow row(String id) {
@@ -68,12 +68,12 @@ class ProcessesTest {
     @Test
     void theAllMatchingButtonsCreateABatchFromTheFilterOnScreen() {
         var batches = mock(io.mateu.workflow.application.services.BatchOperationService.class);
-        var adapter = new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, null, null, null, null, null);
+        var adapter = new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, null, null, null, null, null, null);
         io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("ana", List.of(), List.of());
         var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         beans.addBean("batches", batches);
         var page = new Processes(adapter, commandDispatcher, null, null, caller,
-                beans.getBeanProvider(io.mateu.workflow.application.services.BatchOperationService.class));
+                beans.getBeanProvider(io.mateu.workflow.application.services.BatchOperationService.class), null);
         var state = new java.util.HashMap<String, Object>();
         state.put("workflowDefinitionId", "orders");
         state.put("status", "ERROR,CANCELLED");
@@ -105,5 +105,121 @@ class ProcessesTest {
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenThrow(new IllegalArgumentException("A batch operation needs a filter"));
         assertThat(page.retryAllMatching(request).text()).contains("needs a filter");
+    }
+
+    private Processes withProcesses(io.mateu.workflow.application.out.ProcessRepository repository) {
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("processes", repository);
+        return new Processes(null, commandDispatcher, null, null, null, null,
+                beans.getBeanProvider(io.mateu.workflow.application.out.ProcessRepository.class));
+    }
+
+    /** A creation the engine dropped because the key is taken says so, instead of landing on «not found». */
+    @Test
+    void aBusinessKeyAnotherProcessHoldsIsReportedAndNotNavigatedTo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        var holder = mock(io.mateu.workflow.domain.aggregates.Process.class);
+        org.mockito.Mockito.when(holder.getId()).thenReturn("p-old");
+        org.mockito.Mockito.when(holder.getStatus()).thenReturn(io.mateu.workflow.domain.aggregates.ProcessStatus.CANCELLED);
+        org.mockito.Mockito.when(repository.findById("p-new")).thenReturn(java.util.Optional.empty());
+        org.mockito.Mockito.when(repository.findByBusinessKey("ewfew")).thenReturn(java.util.Optional.of(holder));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> withProcesses(repository).requireCreated("p-new", "ewfew"))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("business key 'ewfew'")
+                .hasMessageContaining("p-old")
+                .hasMessageContaining("CANCELLED");
+    }
+
+    @Test
+    void aCreatedProcessIsNavigatedTo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(repository.findById("p-new"))
+                .thenReturn(java.util.Optional.of(mock(io.mateu.workflow.domain.aggregates.Process.class)));
+
+        withProcesses(repository).requireCreated("p-new", "ewfew");
+    }
+
+    @Test
+    void aProcessNotCreatedForAnotherReasonIsReportedToo() {
+        var repository = mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(repository.findById("p-new")).thenReturn(java.util.Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> withProcesses(repository).requireCreated("p-new", null))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("did not create");
+    }
+
+    /**
+     * A definition the caller may not start (its requiredRoles, another namespace) is refused by the use case. The
+     * console says so — "Not allowed", naming the grant — instead of "Something went wrong" with a reference id.
+     */
+    @Test
+    void startingAProcessTheCallerMayNotStartIsShownAsNotAllowed() {
+        var useCase = mock(io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase.class);
+        var refusal = io.mateu.workflow.security.FlowAuthorizationDeniedException.of("start workflow 'payroll'", "hana",
+                List.of("payroll-admin"), List.of());
+        org.mockito.Mockito.doThrow(refusal).when(useCase).handle(org.mockito.ArgumentMatchers.any());
+        io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("hana", List.of(), List.of());
+        var page = new Processes(null, commandDispatcher, null, useCase, caller, null, null);
+        var form = new CreateProcessForm();
+        form.workflowDefinitionId = "payroll";
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        org.mockito.Mockito.when(request.getComponentState(CreateProcessForm.class)).thenReturn(form);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> page.create(request))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("payroll-admin")
+                .satisfies(e -> assertThat(((io.mateu.uidl.UserFacingException) e).title()).isEqualTo("Not allowed"));
+    }
+
+    /**
+     * New in a namespace the caller is not granted: refused before anything is created, as the REST door refuses
+     * it — before, the console created the process and then could not show it.
+     */
+    @Test
+    void startingAProcessInANamespaceTheCallerIsNotGrantedCreatesNothing() {
+        var useCase = mock(io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase.class);
+        io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("carl", List.of(), List.of("namespace:other"));
+        var page = new Processes(null, commandDispatcher, null, useCase, caller, null, null);
+        var namespaces = mock(io.mateu.workflow.application.services.NamespaceAccess.class);
+        org.mockito.Mockito.doThrow(io.mateu.workflow.security.FlowAuthorizationDeniedException.of("start workflow 'payroll'", "carl",
+                        List.of(), List.of("namespace:payroll")))
+                .when(namespaces).refuseIfHidden(org.mockito.ArgumentMatchers.eq("payroll"), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("namespaces", namespaces);
+        page.namespaceAccess = beans.getBeanProvider(io.mateu.workflow.application.services.NamespaceAccess.class);
+        var form = new CreateProcessForm();
+        form.workflowDefinitionId = "payroll";
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        org.mockito.Mockito.when(request.getComponentState(CreateProcessForm.class)).thenReturn(form);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> page.create(request))
+                .isInstanceOf(io.mateu.uidl.UserFacingException.class)
+                .hasMessageContaining("namespace:payroll");
+        org.mockito.Mockito.verifyNoInteractions(useCase);
+    }
+
+    /** "Retry/Cancel all matching" refused for the caller: an error message, like a filter the service rejects. */
+    @Test
+    void aBatchTheCallerMayNotCreateIsAnErrorMessage() {
+        var batches = mock(io.mateu.workflow.application.services.BatchOperationService.class);
+        var adapter = new io.mateu.workflow.infra.in.ui.adapters.SimpleProcessCrudAdapter(null, null, null, null, null, null, null);
+        io.mateu.workflow.security.CallerResolver caller = () -> new io.mateu.workflow.security.AuthorizationContext("hana", List.of(), List.of());
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("batches", batches);
+        var page = new Processes(adapter, commandDispatcher, null, null, caller,
+                beans.getBeanProvider(io.mateu.workflow.application.services.BatchOperationService.class), null);
+        var request = mock(io.mateu.uidl.interfaces.HttpRequest.class);
+        org.mockito.Mockito.when(request.runActionRq()).thenReturn(io.mateu.dtos.RunActionRqDto.builder()
+                .componentState(new java.util.HashMap<>(java.util.Map.of("workflowDefinitionId", "orders"))).build());
+        org.mockito.Mockito.when(batches.create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(io.mateu.workflow.security.FlowAuthorizationDeniedException.of("create a batch operation", "hana",
+                        List.of("workflow-admin"), List.of()));
+
+        var message = page.cancelAllMatching(request);
+        assertThat(message.variant()).isEqualTo(io.mateu.uidl.data.NotificationVariant.error);
+        assertThat(message.text()).contains("workflow-admin");
     }
 }

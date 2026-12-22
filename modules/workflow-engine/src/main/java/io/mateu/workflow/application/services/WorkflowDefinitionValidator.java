@@ -122,8 +122,7 @@ public class WorkflowDefinitionValidator {
 
     /**
      * Every AGENT step names an agent the catalogue publishes, with capabilities it allows — checked wherever a
-     * definition is stored (the JPA repository through {@link #validate}, the classpath repository of memory
-     * mode as it loads and saves). No catalogue configured and an AGENT step: refused.
+     * definition is stored, as part of {@link #validate}. No catalogue configured and an AGENT step: refused.
      */
     public static void requirePublishedAgents(WorkflowDefinition definition,
                                               io.mateu.workflow.application.out.WorkflowAgentCatalogue agentCatalogue) {
@@ -152,9 +151,26 @@ public class WorkflowDefinitionValidator {
     }
 
     public void validate(WorkflowDefinition definition) {
+        validate(definition, encryption, agentCatalogue);
+    }
+
+    /**
+     * {@link #validate(WorkflowDefinition)} against the given encryption and agent catalogue — for a store built
+     * without Spring's validator (the classpath repository of memory and Mongo mode, which resolves both
+     * itself), so every store refuses exactly what the JPA one refuses.
+     */
+    public void validate(WorkflowDefinition definition, io.mateu.workflow.crypto.VariableEncryption encryption,
+                         io.mateu.workflow.application.out.WorkflowAgentCatalogue agentCatalogue) {
         definition.checkInvariants();
         requireKeysFor(definition, encryption);
         requirePublishedAgents(definition, agentCatalogue);
+        // Declared, stored and shown, but nothing applies it: say so rather than let a cap be assumed.
+        if (definition.limitConcurrentExecutions()) {
+            log.warn("Workflow definition '{}' sets limitConcurrentExecutions (maxConcurrentExecutions {}, enqueueOnLimit"
+                            + " {}), which the engine does not enforce yet: every start runs. Use startPolicy"
+                            + " (singleton, throttle) to limit starts.",
+                    definition.id(), definition.maxConcurrentExecutions(), definition.enqueueOnLimit());
+        }
         // Non-fatal guidance toward the FORK/JOIN gateway model (compensation-aware).
         definition.topologyWarnings().forEach(w ->
                 log.warn("Workflow definition '{}': {}", definition.name(), w));

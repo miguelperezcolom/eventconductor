@@ -1,0 +1,163 @@
+syntax = "proto3";
+
+package eventconductor.workers.v1;
+
+option java_package = "io.mateu.workflow.worker.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "WorkerProto";
+
+// gRPC workers (EventConductor 2.50): one bidirectional stream per worker, on the engine's gRPC port
+// (workflow.workers.grpc.port, default 9095). Credentials travel in the call metadata as `x-api-key`: one
+// of workflow.workers.http.api-keys, or the engine's workflow.message-api.api-key.
+//
+// The model is the HTTP worker queue's (POST /workflow/api/workers/...): the engine pushes tasks it has
+// already LEASED to this stream, exactly as /activate would return them, never more than Hello.max_tasks
+// leased-and-unanswered at once. Only a Complete or Fail removes a task; a dropped stream is a lease
+// expiry (the task is redelivered, delivery + 1, same attempt). At least once: key side effects by the
+// task id.
+service WorkerStream {
+  rpc Connect(stream WorkerMessage) returns (stream EngineMessage);
+}
+
+// --- worker -> engine ----------------------------------------------------------------------------
+
+message WorkerMessage {
+  // Chosen by the worker (unique per stream, non-zero); echoed by the Ack, Error or Cancelled that answers
+  // this message, so a client can wait for the answer of each call. 0: the worker does not correlate.
+  uint64 request_id = 1;
+  oneof kind {
+    Hello hello = 2;
+    Complete complete = 3;
+    Fail fail = 4;
+    Heartbeat heartbeat = 5;
+    Log log = 6;
+    Resource resource = 7;
+    Variables variables = 8;
+  }
+}
+
+// The first message of a stream; answered with Ack{kind: "hello"}. Tasks start flowing after it.
+message Hello {
+  string worker_id = 1;          // how the engine names this worker on leases and in the console
+  repeated string topics = 2;    // the step topics it serves
+  int32 max_tasks = 3;           // at most this many tasks leased and unanswered (capped by workflow.workers.http.max-tasks)
+  int64 lease_ms = 4;            // lease of every task pushed (0: workflow.workers.http.default-lease; capped by max-lease)
+}
+
+// The task is done. variables_json: a JSON object, name -> value (a string as is, anything else stored as
+// its JSON text), as /complete's variables.
+message Complete {
+  string task_id = 1;            // Task.id
+  optional int32 attempt = 2;    // Task.attempt, echoed
+  string variables_json = 3;
+  string lease_token = 4;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
+}
+
+// The task failed: "code: message" is logged on the process; retryable=false fails the step at once.
+message Fail {
+  string task_id = 1;
+  optional int32 attempt = 2;
+  string code = 3;
+  string message = 4;
+  bool retryable = 5;
+  string lease_token = 6;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
+}
+
+// Extends the lease to now + extend_ms (0: the default lease). Answered with Ack{kind: "heartbeat",
+// deadline}, Cancelled (stop, report nothing) or Error{LEASE_LOST | NOT_FOUND}.
+message Heartbeat {
+  string task_id = 1;
+  string lease_token = 2;        // Task.lease_token
+  int64 extend_ms = 3;
+}
+
+// A line for the process log while the task runs.
+message Log {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;       // read as INFO
+    INFO = 1;
+    WARNING = 2;
+    ERROR = 3;
+  }
+  string task_id = 1;
+  optional int32 attempt = 2;
+  Level level = 3;
+  string message = 4;
+  string lease_token = 5;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
+}
+
+// Something the task produced, by link (a document, a report).
+message Resource {
+  string task_id = 1;
+  optional int32 attempt = 2;
+  string name = 3;
+  string url = 4;
+  string lease_token = 5;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
+}
+
+// Variables the task updates before it ends; variables_json as in Complete.
+message Variables {
+  string task_id = 1;
+  optional int32 attempt = 2;
+  string variables_json = 3;
+  string lease_token = 4;        // Task.lease_token, echoed (2.55); empty: this stream has to hold the task
+}
+
+// --- engine -> worker ----------------------------------------------------------------------------
+
+message EngineMessage {
+  oneof kind {
+    Task task = 1;
+    Ack ack = 2;
+    Error error = 3;
+    Cancelled cancelled = 4;
+  }
+}
+
+// A task leased to this stream: the fields of one /activate task.
+message Task {
+  string id = 1;                     // the step execution id: stable across redeliveries and retries
+  string process_id = 2;
+  string workflow_definition_id = 3;
+  string step_id = 4;
+  string task_id = 5;
+  string topic = 6;
+  string variables_json = 7;         // JSON object of the process variables, name -> string value
+  optional int32 attempt = 8;        // echo it on Complete/Fail/Log/Resource/Variables
+  int32 delivery = 9;                // above 1: a redelivery
+  string lease_token = 10;           // echo it on Heartbeat, Complete, Fail, Log, Resource and Variables
+  string deadline = 11;              // when the lease expires, ISO-8601 instant (UTC)
+  string initiator_json = 12;        // who the process runs for (type, subject, roles, scopes, claims) as JSON; empty: none
+  string assertion = 13;             // the engine's signature over the task (compact JWS, verifiable with /workflow/.well-known/jwks.json); empty: none
+  string initiator_token = 14;       // the engine's signed statement of who the process runs for, to exchange for a token (RFC 8693); empty: none
+}
+
+// The message with request_id was taken. kind: hello, complete, fail, heartbeat, log, resource, variables.
+message Ack {
+  string task_id = 1;
+  string kind = 2;
+  uint64 request_id = 3;
+  string deadline = 4;               // heartbeat: the new lease expiry
+}
+
+// The message with request_id was refused. code, as the HTTP API's reason:
+//   NOT_FOUND      the task is gone (answered already, cancelled and dropped, never queued) - drop it
+//   STALE_ATTEMPT  the reply is for an attempt the engine has replaced - drop it
+//   LEASE_LOST     the lease expired and the task went to another worker, or was never yours - drop it
+//   CANCELLED      the engine cancelled the task - drop it
+//   INVALID        the message is malformed
+//   UNAVAILABLE    the engine could not take it right now - send it again
+//   INTERNAL       unexpected failure on the engine (see its log)
+message Error {
+  string task_id = 1;
+  string code = 2;
+  string message = 3;
+  uint64 request_id = 4;
+  string kind = 5;
+}
+
+// The engine cancelled the task (learned on a heartbeat, whose request_id it echoes): stop, report nothing.
+message Cancelled {
+  string task_id = 1;
+  uint64 request_id = 2;
+}

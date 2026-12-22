@@ -47,6 +47,14 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
     List<StepExecution> findPendingOrRunning();
 
     /**
+     * Drops whatever instances of these executions the store would hand out again: their caller changed them
+     * and failed before writing them. Nothing to do for a store that reads a new instance every time, nor for
+     * the memory store, whose instances are the data.
+     */
+    default void forget(java.util.Collection<String> ids) {
+    }
+
+    /**
      * The live (PENDING or RUNNING) step executions of a single process. Callers that already
      * know the process must use this instead of filtering {@link #findPendingOrRunning()} in
      * memory: that scan grows with the number of live steps across the whole system, and the
@@ -108,7 +116,7 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
      * that — but a number that can be alerted on is the difference between a stuck process and a
      * silently stuck process.
      *
-     * @return zero from implementations that cannot answer cheaply; the caller only reports it
+     * @return zero from implementations that cannot answer cheaply (memory); the caller only reports it
      */
     default long countStalled(LocalDateTime startedBefore) {
         return 0;
@@ -197,11 +205,22 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
     }
 
     default StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size) {
+        return searchSummaries(searchText, onlyErrors, page, size, null);
+    }
+
+    /**
+     * The same, among the steps of processes of {@code definitionIds} only (null: of any) — what a caller who may
+     * read only some is shown, counted and searched.
+     */
+    default StepExecutionSummaryPage searchSummaries(String searchText, boolean onlyErrors, int page, int size,
+                                                     java.util.Set<String> definitionIds) {
         var needle = searchText == null ? "" : searchText.toLowerCase();
         var matching = findAll().stream()
                 .filter(stepExecution -> !onlyErrors
                         || StepExecutionStatus.ERROR.equals(stepExecution.getStatus())
                         || StepExecutionStatus.TIMEOUT.equals(stepExecution.getStatus()))
+                .filter(stepExecution -> definitionIds == null
+                        || definitionIds.contains(stepExecution.getWorkflowDefinitionId()))
                 .filter(stepExecution -> needle.isEmpty()
                         || searchableText(stepExecution).toLowerCase().contains(needle))
                 .sorted(Comparator.comparing(StepExecution::getStartedAt,

@@ -67,6 +67,21 @@ class CompensationServiceTest {
     }
 
     @Test
+    void aCompensationSeveralStepsNameRunsOncePerStepItUndoes() {
+        // flight and hotel both name `cancel`: a single run of it would be taken as having undone both.
+        var decision = service.decide(List.of(
+                exec("flight", StepExecutionStatus.COMPLETED, true, "cancel", 1, t0.plusSeconds(1)),
+                exec("hotel", StepExecutionStatus.COMPLETED, true, "cancel", 2, t0.plusSeconds(2)),
+                exec("pay", StepExecutionStatus.ERROR, false, null, 3, t0.plusSeconds(3)),
+                comp("cancel", StepExecutionStatus.CREATED)));
+
+        assertThat(decision.outcome()).isEqualTo(Outcome.RUN);
+        assertThat(decision.shared()).isTrue();
+        assertThat(decision.isMultiUnit()).isTrue();
+        assertThat(decision.units()).extracting(StepExecution::getStepId).containsExactly("hotel");
+    }
+
+    @Test
     void anUnroutedTimeoutStillRollsBack() {
         var decision = service.decide(List.of(
                 exec("charge", StepExecutionStatus.COMPLETED, true, "refund", 1, t0.plusSeconds(1)),

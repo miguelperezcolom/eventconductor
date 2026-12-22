@@ -22,7 +22,7 @@ class CloudFlareVerifierServiceTest {
     @Test
     void works() throws IOException {
         System.out.println("Hola!");
-        Path path = Paths.get("./tmp/riu/");
+        Path path = Paths.get("./tmp/site/");
         System.out.println("maskedUrl = " + path.toAbsolutePath());
         service.verify("xxx", "v" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmm")));
     }

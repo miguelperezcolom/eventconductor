@@ -43,10 +43,15 @@ import java.util.Map;
  *
  * <pre>
  *   POST /workflow/api/workers/activate              {workerId, topics[], maxTasks, leaseMs, waitMs}
+ *   POST /workflow/api/workers/deactivate            {workerId}                → {ended}  stopping (2.51)
+ *   POST /workflow/api/workers/tasks/{id}/release    {leaseToken}              give a task back (2.51)
  *   POST /workflow/api/workers/tasks/{id}/complete   {attempt, variables{}}
  *   POST /workflow/api/workers/tasks/{id}/fail       {attempt, code, message, retryable}
  *   POST /workflow/api/workers/tasks/{id}/heartbeat  {leaseToken, extendMs}   → {cancelled, deadline}
  *   POST /workflow/api/workers/tasks/{id}/inject     {attempt, steps[]}        (DYNAMIC steps)
+ *   POST /workflow/api/workers/tasks/{id}/log        {attempt, level, message}  while running (2.50)
+ *   POST /workflow/api/workers/tasks/{id}/resources  {attempt, name, url}       while running (2.50)
+ *   POST /workflow/api/workers/tasks/{id}/variables  {attempt, variables{}}     while running (2.50)
  * </pre>
  *
  * <p>Credentials: an {@code X-Api-Key} listed in {@code workflow.workers.http.api-keys} (a worker
@@ -56,7 +61,7 @@ import java.util.Map;
  *
  * <p>Statuses: 404 the task is gone (answered, cancelled and dropped, or never queued); 409 the
  * reply is for a replaced dispatch ({@code STALE_ATTEMPT}), the lease was re-taken
- * ({@code LEASE_LOST}) or the task was cancelled ({@code CANCELLED}) — a worker drops the task on
+ * or never the caller's ({@code LEASE_LOST}) or the task was cancelled ({@code CANCELLED}) — a worker drops the task on
  * either; 429 too many activations waiting (retry after a second); 503 the engine did not take the
  * reply (retry it).
  */
@@ -88,16 +93,35 @@ public class WorkerApiController {
     public record ActivateRequest(String workerId, List<String> topics, Integer maxTasks, Long leaseMs, Long waitMs) {
     }
 
-    public record CompleteRequest(Integer attempt, Map<String, Object> variables) {
+    public record CompleteRequest(String leaseToken, Integer attempt, Map<String, Object> variables) {
     }
 
-    public record FailRequest(Integer attempt, String code, String message, Boolean retryable) {
+    public record FailRequest(String leaseToken, Integer attempt, String code, String message, Boolean retryable) {
     }
 
     public record HeartbeatRequest(String leaseToken, Long extendMs) {
     }
 
-    public record InjectRequest(Integer attempt, Object steps) {
+    public record DeactivateRequest(String workerId) {
+    }
+
+    public record DeactivateResponse(int ended) {
+    }
+
+    public record ReleaseRequest(String leaseToken) {
+    }
+
+    public record InjectRequest(String leaseToken, Integer attempt, Object steps) {
+    }
+
+    /** {@code level}: {@code Info} (the default), {@code Warning} or {@code Error}, case-insensitive. */
+    public record LogRequest(String leaseToken, Integer attempt, String level, String message) {
+    }
+
+    public record ResourceRequest(String leaseToken, Integer attempt, String name, String url) {
+    }
+
+    public record VariablesRequest(String leaseToken, Integer attempt, Map<String, Object> variables) {
     }
 
     /**
@@ -106,7 +130,40 @@ public class WorkerApiController {
      */
     public record ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
                                 String topic, Map<String, String> variables, Integer attempt, int delivery,
-                                String leaseToken, String deadline) {
+                                String leaseToken, String deadline,
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                io.mateu.workflow.security.Initiator initiator,
+                                @io.swagger.v3.oas.annotations.media.Schema(description = "The engine's signature over this task (a compact JWS, verifiable with /workflow/.well-known/jwks.json); absent when task assertions are off")
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String assertion,
+                                @io.swagger.v3.oas.annotations.media.Schema(description = "The engine's signed statement of who the process runs for, to exchange for a token on their behalf (RFC 8693); only for a user initiator, with workflow.security.initiator-tokens.enabled")
+                                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                                String initiatorToken) {
+
+        /** The shape before initiator tokens: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline, io.mateu.workflow.security.Initiator initiator,
+                             String assertion) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, initiator, assertion, null);
+        }
+
+        /** The shape before task assertions: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline, io.mateu.workflow.security.Initiator initiator) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, initiator, null, null);
+        }
+
+        /** The shape before initiators: none. */
+        public ActivatedTask(String id, String processId, String workflowDefinitionId, String stepId, String taskId,
+                             String topic, Map<String, String> variables, Integer attempt, int delivery,
+                             String leaseToken, String deadline) {
+            this(id, processId, workflowDefinitionId, stepId, taskId, topic, variables, attempt, delivery, leaseToken,
+                    deadline, null);
+        }
     }
 
     public record Activation(List<ActivatedTask> tasks) {
@@ -167,15 +224,15 @@ public class WorkerApiController {
             @ApiResponse(responseCode = "204", description = "Taken."),
             @ApiResponse(responseCode = "400", description = "Malformed request (for example a missing attempt).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
-            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "503", description = "The engine could not take the reply; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
     @PostMapping("/tasks/{id}/complete")
     public ResponseEntity<Void> complete(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                          @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
                                          @RequestBody(required = false) CompleteRequest request) {
         authorize(apiKey);
-        var body = request == null ? new CompleteRequest(null, null) : request;
-        service.complete(id, body.attempt(), body.variables());
+        var body = request == null ? new CompleteRequest(null, null, null) : request;
+        service.complete(id, body.leaseToken(), body.attempt(), body.variables());
         return ResponseEntity.noContent().build();
     }
 
@@ -185,15 +242,47 @@ public class WorkerApiController {
             @ApiResponse(responseCode = "204", description = "Taken."),
             @ApiResponse(responseCode = "400", description = "Malformed request (for example a missing attempt).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
-            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "503", description = "The engine could not take the reply; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
     @PostMapping("/tasks/{id}/fail")
     public ResponseEntity<Void> fail(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                                      @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
                                      @RequestBody(required = false) FailRequest request) {
         authorize(apiKey);
-        var body = request == null ? new FailRequest(null, null, null, null) : request;
-        service.fail(id, body.attempt(), body.code(), body.message(), body.retryable() == null || body.retryable());
+        var body = request == null ? new FailRequest(null, null, null, null, null) : request;
+        service.fail(id, body.leaseToken(), body.attempt(), body.code(), body.message(), body.retryable() == null || body.retryable());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "deactivateWorker", summary = "A worker is stopping",
+            description = "Ends the worker's waiting activations now, empty, so no task is leased to a request it no longer reads. Call it before closing the long-poll.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "How many activations ended."),
+            @ApiResponse(responseCode = "400", description = "No workerId.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/deactivate")
+    public DeactivateResponse deactivate(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                         @RequestBody(required = false) DeactivateRequest request) {
+        authorize(apiKey);
+        if (request == null || request.workerId() == null || request.workerId().isBlank()) {
+            throw invalid("workerId is required.");
+        }
+        return new DeactivateResponse(waiters.deactivate(request.workerId()));
+    }
+
+    @Operation(operationId = "releaseTask", summary = "Give a task back",
+            description = "A worker that will not run a task it was handed (it is stopping) gives it back: the next worker gets it now instead of when the lease expires. A lease token that is no longer the task's changes nothing.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Given back, or not ours any more."),
+            @ApiResponse(responseCode = "400", description = "No leaseToken.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/release")
+    public ResponseEntity<Void> release(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                        @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                        @RequestBody(required = false) ReleaseRequest request) {
+        authorize(apiKey);
+        if (request == null || request.leaseToken() == null || request.leaseToken().isBlank()) {
+            throw invalid("leaseToken is required.");
+        }
+        waiters.giveBack(id, request.leaseToken());
         return ResponseEntity.noContent().build();
     }
 
@@ -220,7 +309,7 @@ public class WorkerApiController {
             @ApiResponse(responseCode = "204", description = "Taken."),
             @ApiResponse(responseCode = "400", description = "Malformed request (for example a missing attempt).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
-            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "503", description = "The engine could not take the reply; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
     @PostMapping("/tasks/{id}/inject")
     public ResponseEntity<Void> inject(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
@@ -236,14 +325,83 @@ public class WorkerApiController {
         } catch (Exception e) {
             throw invalid("steps could not be read: " + e.getMessage());
         }
-        service.inject(id, request.attempt(), stepsJson);
+        service.inject(id, request.leaseToken(), request.attempt(), stepsJson);
         return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "logTask", summary = "Write a log line on a running task",
+            description = "Adds a line to the step's log (the process's Messages tab, or Errors for level Error) while the task runs. level: Info (default), Warning or Error. An Error line does not fail the task: use /fail for that. Long lines are cut; a task attempt may write a bounded number of lines.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no message, an unknown level, a missing attempt) or the task reached its limit of log lines.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/log")
+    public ResponseEntity<Void> log(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                    @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                    @RequestBody(required = false) LogRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new LogRequest(null, null, null, null) : request;
+        service.log(id, body.leaseToken(), body.attempt(), levelOf(body.level()), body.message());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "addTaskResource", summary = "Attach a resource to a running task's process",
+            description = "Adds a named link (an absolute http or https URL) to the process's resources — its Resources tab and GET /workflow/api/processes/{id}/resources. A task attempt may attach a bounded number.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no name, a url that is not absolute http(s), a missing attempt) or the task reached its limit of resources.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/resources")
+    public ResponseEntity<Void> resource(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                         @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                         @RequestBody(required = false) ResourceRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new ResourceRequest(null, null, null, null) : request;
+        service.resource(id, body.leaseToken(), body.attempt(), body.name(), body.url());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(operationId = "updateTaskVariables", summary = "Merge variables into a running task's process",
+            description = "Merges the variables into the process now, while the task runs, as a completion would (strings as they are, anything else as its JSON text). Not applied for a step with an output mapping (the engine logs a warning). The completion still reports the task's outputs.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Taken."),
+            @ApiResponse(responseCode = "400", description = "Malformed request (no variables, too many or too large, a missing attempt) or the task reached its limit of updates.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "404", description = "No such task waiting for a reply: answered already, cancelled and dropped, or never served over HTTP.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken is not the task's current one), or CANCELLED: drop the task.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "503", description = "The engine could not take it; retry it (Retry-After).", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))})
+    @PostMapping("/tasks/{id}/variables")
+    public ResponseEntity<Void> variables(@io.swagger.v3.oas.annotations.Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
+                                          @io.swagger.v3.oas.annotations.Parameter(description = "The task id (the step execution id) from the activation.") @PathVariable("id") String id,
+                                          @RequestBody(required = false) VariablesRequest request) {
+        authorize(apiKey);
+        var body = request == null ? new VariablesRequest(null, null, null) : request;
+        service.variables(id, body.leaseToken(), body.attempt(), body.variables());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** A log level as the API takes it: Info (default), Warning (or Warn) or Error, case-insensitive. */
+    static io.mateu.workflow.dtos.MessageType levelOf(String level) {
+        if (level == null || level.isBlank()) {
+            return io.mateu.workflow.dtos.MessageType.Info;
+        }
+        return switch (level.strip().toLowerCase(java.util.Locale.ROOT)) {
+            case "info" -> io.mateu.workflow.dtos.MessageType.Info;
+            case "warning", "warn" -> io.mateu.workflow.dtos.MessageType.Warning;
+            case "error" -> io.mateu.workflow.dtos.MessageType.Error;
+            default -> throw invalid("level must be Info, Warning or Error, not '"
+                    + (level.length() > 32 ? level.substring(0, 32) + "…" : level) + "'.");
+        };
     }
 
     @ExceptionHandler(HttpTaskException.class)
     ResponseEntity<ProblemDetail> onRefused(HttpTaskException e) {
         var status = switch (e.reason()) {
             case INVALID -> HttpStatus.BAD_REQUEST;
+            case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
             case STALE_ATTEMPT, LEASE_LOST, CANCELLED -> HttpStatus.CONFLICT;
             case OVERLOADED -> HttpStatus.TOO_MANY_REQUESTS;
@@ -260,11 +418,14 @@ public class WorkerApiController {
 
     /** A worker credential, or whatever the rest of the engine API accepts — never anonymous unless allowed. */
     private void authorize(String apiKey) {
-        if (properties.workerCredential(apiKey) != null) {
-            return;
-        }
-        EngineApiAccess.verify(apiProperties, apiKey);
+        WorkerDoor.authorize(properties, apiProperties, apiKey, callerResolver, namespaceAccess);
     }
+
+    /** Who is calling, and namespace isolation: absent in hand-built instances (tests), where nobody is judged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callerResolver;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
     private Duration leaseOf(Long millis, Duration fallback) {
         var asked = millis == null || millis <= 0 ? fallback : Duration.ofMillis(millis);
@@ -277,7 +438,7 @@ public class WorkerApiController {
         task.variables().forEach(variable -> variables.put(variable.name(), variable.value()));
         return new ActivatedTask(task.id(), task.processId(), task.workflowDefinitionId(), task.stepId(), task.taskId(),
                 task.topic(), variables, task.attempt(), task.deliveries(), task.leaseToken(),
-                instant(task.leaseUntil()));
+                instant(task.leaseUntil()), task.initiator(), task.assertion(), task.initiatorToken());
     }
 
     /** The service's clock is UTC: a lease expiry as an ISO-8601 instant. */

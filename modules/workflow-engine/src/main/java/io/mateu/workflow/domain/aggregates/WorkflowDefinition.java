@@ -203,7 +203,22 @@ public record WorkflowDefinition(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String businessKeyPolicy
+        String businessKeyPolicy,
+        /**
+         * The groups its steps may belong to ({@code group} on a step): steps that fail, are compensated and
+         * route on as one, with an optional timeout of their own (see {@link StepGroup}). Null — the default —
+         * means none. Part of the version.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        List<StepGroup> groups,
+        /**
+         * The namespace its processes and their tasks belong to: what they are listed and filtered by and, with
+         * {@code workflow.security.namespaces.enabled}, who sees them (role or scope {@code namespace:<name>}).
+         * Null — the default — means none: global, everyone sees it. Part of the version.
+         */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String namespace
 ) implements Identifiable, SearchableText, LookupOptionsSupplier, VisibilitySupplier {
 
     /**
@@ -237,6 +252,69 @@ public record WorkflowDefinition(
                 : sensitiveVariables.stream().map(v -> v == null ? null : v.trim()).toList();
         // Null kept apart from empty, as the layout: only null is omitted on export.
         updates = updates == null ? null : List.copyOf(updates);
+        groups = groups == null ? null : List.copyOf(groups);
+        namespace = io.mateu.workflow.security.NamespacePolicy.normalise(namespace);
+    }
+
+    /** The canonical shape before namespaces: the definition has none. */
+    public WorkflowDefinition(String id, String name, int version, String description,
+                              boolean limitConcurrentExecutions, int maxConcurrentExecutions,
+                              boolean enqueueOnLimit, String cronExpression, int defaultMaxStepExecutions,
+                              List<Step> steps, boolean paused, WorkflowStatus declaredStatus,
+                              WorkflowStatus runtimeStatus, List<String> requiredScopes,
+                              List<String> requiredRoles, int maxSteps, Map<String, NodePosition> layout,
+                              ProcessLock processLock, SyncInvocation syncInvocation, List<CronSchedule> schedules,
+                              List<EventTrigger> triggers, List<String> tags, ProcessRetention retention,
+                              Map<String, Object> searchAttributes, List<String> sensitiveVariables,
+                              List<UpdateDefinition> updates, StartPolicy startPolicy, String businessKeyPolicy,
+                              List<StepGroup> groups) {
+        this(id, name, version, description, limitConcurrentExecutions, maxConcurrentExecutions,
+                enqueueOnLimit, cronExpression, defaultMaxStepExecutions, steps, paused, declaredStatus,
+                runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation,
+                schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy,
+                businessKeyPolicy, groups, null);
+    }
+
+    /**
+     * The canonical shape before step groups, so every caller of the full constructor keeps compiling and
+     * the definition declares none.
+     */
+    public WorkflowDefinition(String id, String name, int version, String description,
+                              boolean limitConcurrentExecutions, int maxConcurrentExecutions,
+                              boolean enqueueOnLimit, String cronExpression, int defaultMaxStepExecutions,
+                              List<Step> steps, boolean paused, WorkflowStatus declaredStatus,
+                              WorkflowStatus runtimeStatus, List<String> requiredScopes,
+                              List<String> requiredRoles, int maxSteps, Map<String, NodePosition> layout,
+                              ProcessLock processLock, SyncInvocation syncInvocation, List<CronSchedule> schedules,
+                              List<EventTrigger> triggers, List<String> tags, ProcessRetention retention,
+                              Map<String, Object> searchAttributes, List<String> sensitiveVariables,
+                              List<UpdateDefinition> updates, StartPolicy startPolicy, String businessKeyPolicy) {
+        this(id, name, version, description, limitConcurrentExecutions, maxConcurrentExecutions,
+                enqueueOnLimit, cronExpression, defaultMaxStepExecutions, steps, paused, declaredStatus,
+                runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation,
+                schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy,
+                businessKeyPolicy, null);
+    }
+
+    /** The group {@code id}, or null when this definition declares none by that id. */
+    public StepGroup group(String id) {
+        if (id == null || groups == null) {
+            return null;
+        }
+        return groups.stream().filter(g -> g != null && id.equals(g.id())).findFirst().orElse(null);
+    }
+
+    /**
+     * {@code step} as a running process carries it: a step in a group gets the group's definition copied on
+     * (see {@link Step#groupSpec()}), so its execution knows the group's timeout and routes without the
+     * definition at hand. Every other step is returned as it is.
+     */
+    public Step runtimeStep(Step step) {
+        if (step == null) {
+            return null;
+        }
+        var runtime = namespace == null ? step : step.withNamespace(namespace);
+        return runtime.inGroup() ? runtime.withGroupSpec(group(runtime.group())) : runtime;
     }
 
     /**
@@ -492,21 +570,21 @@ public record WorkflowDefinition(
     public WorkflowDefinition withPaused(boolean newPaused) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, newPaused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, newPaused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy with a different runtime status — what an operator decided. */
     public WorkflowDefinition withRuntimeStatus(WorkflowStatus newStatus) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, paused, declaredStatus, newStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, paused, declaredStatus, newStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy with a different declared status — what the definition file says. */
     public WorkflowDefinition withDeclaredStatus(WorkflowStatus newStatus) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, paused, newStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, paused, newStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Kept for callers written against the boolean API. */
@@ -523,21 +601,31 @@ public record WorkflowDefinition(
     public WorkflowDefinition withRuntimeStateOf(WorkflowDefinition existing) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, existing.paused(), declaredStatus, existing.runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, existing.paused(), declaredStatus, existing.runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy carrying a different step list, every other field unchanged. */
     public WorkflowDefinition withSteps(List<Step> newSteps) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                newSteps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                newSteps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
+    }
+
+    /**
+     * Returns a copy whose steps each name this definition ({@code workflowDefinitionId}) — how every store
+     * keeps them. A dispatched task takes its definition, and so its default topic, from its step: a step
+     * stored without it reaches the worker as a task of no workflow.
+     */
+    public WorkflowDefinition withStepsStamped() {
+        return steps == null ? this
+                : withSteps(steps.stream().map(step -> step == null ? null : step.withWorkflowDefinitionId(id)).toList());
     }
 
     /** Returns a copy carrying the given per-process step cap ({@code maxSteps}). */
     public WorkflowDefinition withMaxSteps(int newMaxSteps) {
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, newMaxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, newMaxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -551,7 +639,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                newLayout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                newLayout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -565,7 +653,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, newProcessLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, newProcessLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -576,7 +664,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, newSyncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, newSyncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -587,7 +675,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, syncInvocation, newSchedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, syncInvocation, newSchedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -598,7 +686,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, syncInvocation, schedules, newTriggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, syncInvocation, schedules, newTriggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy carrying different tags — chained wherever a definition is rebuilt, like {@link #withTriggers}. */
@@ -606,7 +694,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, syncInvocation, schedules, triggers, newTags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, syncInvocation, schedules, triggers, newTags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -617,7 +705,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, syncInvocation, schedules, triggers, tags, newRetention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, syncInvocation, schedules, triggers, tags, newRetention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -628,7 +716,7 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
-                layout, processLock, syncInvocation, schedules, triggers, tags, retention, newSearchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                layout, processLock, syncInvocation, schedules, triggers, tags, retention, newSearchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -640,7 +728,7 @@ public record WorkflowDefinition(
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
                 layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
-                newSensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                newSensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /**
@@ -652,7 +740,7 @@ public record WorkflowDefinition(
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
                 layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
-                sensitiveVariables, newUpdates, startPolicy, businessKeyPolicy);
+                sensitiveVariables, newUpdates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** The update declared under {@code updateName}, if any. */
@@ -678,7 +766,13 @@ public record WorkflowDefinition(
                 .filter(step -> step != null && Boolean.TRUE.equals(step.sensitiveOutputs()))
                 .map(step -> io.mateu.workflow.analysis.SensitiveVariableRules.stepOutputNames(step.outputVariables(), step.output()))
                 .toList();
-        return io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(sensitiveVariables, stepOutputs);
+        var forEaches = steps == null ? List.<String[]>of() : steps.stream()
+                .filter(step -> step != null && step.forEach() != null && step.forEach().items() != null)
+                .map(step -> new String[] {step.forEach().items(), step.forEach().as()})
+                .toList();
+        // …and the item variable of each forEach over one of them: the list's elements, one per iteration.
+        return io.mateu.workflow.analysis.SensitiveVariableRules.withForEachItems(
+                io.mateu.workflow.analysis.SensitiveVariableRules.effectivePatterns(sensitiveVariables, stepOutputs), forEaches);
     }
 
     /** Whether this definition declares any sensitive variable. */
@@ -692,7 +786,7 @@ public record WorkflowDefinition(
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
                 layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
-                sensitiveVariables, updates, newStartPolicy, businessKeyPolicy);
+                sensitiveVariables, updates, newStartPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy carrying a different business-key policy — chained wherever a definition is rebuilt. */
@@ -701,10 +795,36 @@ public record WorkflowDefinition(
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
                 layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
-                sensitiveVariables, updates, startPolicy, newBusinessKeyPolicy);
+                sensitiveVariables, updates, startPolicy, newBusinessKeyPolicy, groups, namespace);
     }
 
-    /** The business-key policy in force: the declared one, or {@code unique}. */
+    /** Returns a copy carrying different step groups — chained wherever a definition is rebuilt. */
+    public WorkflowDefinition withGroups(List<StepGroup> newGroups) {
+        return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
+                maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
+                steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
+                layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
+                sensitiveVariables, updates, startPolicy, businessKeyPolicy, newGroups, namespace);
+    }
+
+    /** The same definition with these {@code requiredScopes}/{@code requiredRoles} (null for none). */
+    public WorkflowDefinition withRequirements(List<String> newRequiredScopes, List<String> newRequiredRoles) {
+        return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
+                maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
+                steps, paused, declaredStatus, runtimeStatus, newRequiredScopes, newRequiredRoles, maxSteps,
+                layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
+                sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
+    }
+
+    public WorkflowDefinition withNamespace(String newNamespace) {
+        return new WorkflowDefinition(id, name, version, description, limitConcurrentExecutions,
+                maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
+                steps, paused, declaredStatus, runtimeStatus, requiredScopes, requiredRoles, maxSteps,
+                layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes,
+                sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, newNamespace);
+    }
+
+        /** The business-key policy in force: the declared one, or {@code unique}. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     public BusinessKeyPolicy keyPolicy() {
         return BusinessKeyPolicy.of(businessKeyPolicy);
@@ -754,14 +874,14 @@ public record WorkflowDefinition(
         return new WorkflowDefinition(newId, name, version, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
                 steps == null ? null : steps.stream().map(step -> step.withWorkflowDefinitionId(newId)).toList(),
-                paused, declaredStatus(), runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                paused, declaredStatus(), runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     /** Returns a copy carrying the given (engine-assigned) version number. */
     public WorkflowDefinition withVersion(int newVersion) {
         return new WorkflowDefinition(id, name, newVersion, description, limitConcurrentExecutions,
                 maxConcurrentExecutions, enqueueOnLimit, cronExpression, defaultMaxStepExecutions,
-                steps, paused, declaredStatus(), runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy);
+                steps, paused, declaredStatus(), runtimeStatus(), requiredScopes, requiredRoles, maxSteps, layout, processLock, syncInvocation, schedules, triggers, tags, retention, searchAttributes, sensitiveVariables, updates, startPolicy, businessKeyPolicy, groups, namespace);
     }
 
     // ── Detail-view lifecycle buttons (conditional on state via VisibilitySupplier) ──
@@ -781,13 +901,13 @@ public record WorkflowDefinition(
         };
     }
 
-    @Toolbar
+    @Toolbar(order = 10)
     public UICommand disable(HttpRequest httpRequest) {
         MateuBeanProvider.getBean(DisableWorkflowDefinitionUseCase.class).handle(id);
         return navigateToDefinition(id, httpRequest);
     }
 
-    @Toolbar
+    @Toolbar(order = 20)
     public UICommand enable(HttpRequest httpRequest) {
         MateuBeanProvider.getBean(EnableWorkflowDefinitionUseCase.class).handle(id);
         return navigateToDefinition(id, httpRequest);
@@ -815,7 +935,22 @@ public record WorkflowDefinition(
 
     @Override
     public String searchableText() {
-        return name + " " + description + (tags == null || tags.isEmpty() ? "" : " " + String.join(" ", tags));
+        return name + " " + description + (tags == null || tags.isEmpty() ? "" : " " + String.join(" ", tags))
+                + (namespace == null ? "" : " " + namespace);
+    }
+
+    /** A group's retry policy, the default of its steps, follows the rules of a step's. */
+    private void checkGroupRetryPolicies() {
+        if (groups == null) return;
+        var problems = new java.util.ArrayList<String>();
+        for (var group : groups) {
+            if (group != null && group.retryPolicy() != null) {
+                problems.addAll(group.retryPolicy().violations("Group '" + group.id() + "'"));
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new IllegalStateException(String.join("; ", problems) + ".");
+        }
     }
 
     /**
@@ -830,6 +965,8 @@ public record WorkflowDefinition(
             var schedule = schedules.get(i);
             violations.addAll(io.mateu.workflow.analysis.ScheduleRules.violations(
                     schedule.id(), schedule.cron(), schedule.zone(), "schedules[" + i + "]"));
+            violations.addAll(io.mateu.workflow.analysis.ScheduleRules.policyViolations(
+                    schedule.misfire(), schedule.misfireGrace(), schedule.overlap(), "schedules[" + i + "]"));
         }
         violations.addAll(io.mateu.workflow.analysis.ScheduleRules.duplicateIdViolations(
                 schedules.stream().map(CronSchedule::id).toList(), "schedules"));
@@ -1162,6 +1299,7 @@ public record WorkflowDefinition(
      */
     public void checkInvariants() {
         checkRemovedStepTypes();
+        checkGroupRetryPolicies();
         checkFlowControl();
         checkSchedules();
         checkTriggers();
@@ -1174,7 +1312,7 @@ public record WorkflowDefinition(
         if (steps == null) return;
         // Reachability below is judged against these: a compensation is declared on the step it
         // undoes and started by the rollback pipeline, so it needs no way in of its own.
-        var compensationTargets = compensationTargets();
+        var engineStarted = engineStartedSteps();
         // At most one START: a flow has a single entry point (or enters via WAIT_FOR_MESSAGE).
         // Multiple END steps are fine — a flow may finish through several distinct outcomes.
         long startCount = steps.stream().filter(s -> StepType.START.equals(s.type())).count();
@@ -1202,11 +1340,12 @@ public record WorkflowDefinition(
                         "START step '" + step.id() + "' cannot have preconditions.");
             }
             if (!StepType.START.equals(step.type()) && !StepType.WAIT_FOR_MESSAGE.equals(step.type())
-                    && step.preconditionIds().isEmpty() && !compensationTargets.contains(step.id())) {
+                    && step.preconditionIds().isEmpty() && !engineStarted.contains(step.id())) {
                 throw new IllegalStateException(
                         "Step '" + step.id() + "' has no preconditions and is not a START, a"
-                                + " WAIT_FOR_MESSAGE or another step's compensation — nothing"
-                                + " would ever start it.");
+                                + " WAIT_FOR_MESSAGE, another step's compensation, a compensation's fallback,"
+                                + " a step group's route or another step's on-timeout branch — nothing would"
+                                + " ever start it.");
             }
             if (StepType.PROCESS.equals(step.type())) {
                 boolean named = step.childWorkflowDefinitionId() != null && !step.childWorkflowDefinitionId().isBlank();
@@ -1266,6 +1405,17 @@ public record WorkflowDefinition(
                 if (step.correlationExpression() == null || step.correlationExpression().isBlank()) {
                     throw new IllegalStateException(
                             "Message step '" + step.id() + "' must define a correlationExpression.");
+                }
+            }
+            if (step.buffer() != null) {
+                if (!StepType.WAIT_FOR_MESSAGE.equals(step.type())) {
+                    throw new IllegalStateException("Step '" + step.id() + "' declares a buffer, which only a"
+                            + " WAIT_FOR_MESSAGE has (an awaitReply is armed before its request is sent, so its reply"
+                            + " never arrives early).");
+                }
+                if (step.bufferTtl() == null) {
+                    throw new IllegalStateException("Step '" + step.id() + "' buffer '" + step.buffer()
+                            + "' is not a positive ISO-8601 duration (PT24H, P2D).");
                 }
             }
             if (step.onEvent() != null) {
@@ -1343,9 +1493,16 @@ public record WorkflowDefinition(
                     throw new IllegalStateException(String.join("; ", problems) + ".");
                 }
             }
+            if (step.retryPolicy() != null) {
+                var problems = step.retryPolicy().violations("Step '" + step.id() + "'");
+                if (!problems.isEmpty()) {
+                    throw new IllegalStateException(String.join("; ", problems) + ".");
+                }
+            }
             if (StepType.AGENT.equals(step.type())) {
-                if (step.retries() != 0) throw new IllegalStateException("AGENT step '" + step.id()
-                        + "' must use retries: 0; restart the process explicitly to create a new invocation");
+                if (step.retries() != 0 || step.retryPolicy() != null) throw new IllegalStateException("AGENT step '"
+                        + step.id() + "' must use retries: 0 and no retryPolicy; restart the process explicitly to"
+                        + " create a new invocation");
                 var call = step.agent();
                 if (call == null || call.ref() == null || call.ref().isBlank()
                         || call.outputVariable() == null || call.outputVariable().isBlank()) {
@@ -1429,6 +1586,20 @@ public record WorkflowDefinition(
         var loopExpressionProblems = loopExpressionProblems();
         if (!loopExpressionProblems.isEmpty()) {
             throw new IllegalStateException(String.join(" ", loopExpressionProblems));
+        }
+        // Step groups and compensation fallbacks (shared with the Maven plugin).
+        var groupProblems = groupProblems();
+        if (!groupProblems.isEmpty()) {
+            throw new IllegalStateException(String.join(" ", groupProblems));
+        }
+        // On-timeout branches and compensation targets (shared with the Maven plugin).
+        var routeProblems = routeProblems();
+        if (!routeProblems.isEmpty()) {
+            throw new IllegalStateException(String.join(" ", routeProblems));
+        }
+        if (namespace != null && !io.mateu.workflow.security.NamespacePolicy.isValidName(namespace)) {
+            throw new IllegalStateException("Namespace '" + namespace + "' is not a valid name: lower case letters,"
+                    + " digits, '.', '_' and '-', starting with a letter or a digit, at most 63 characters.");
         }
         // At most one REPLY per run, and a sync-invocable definition must be able to reply at all.
         // Checked after the cycle check: the analysis assumes the graph is acyclic.
@@ -1555,6 +1726,45 @@ public record WorkflowDefinition(
         return io.mateu.workflow.analysis.ReplyPathAnalyzer.analyze(nodes, isSyncInvocable());
     }
 
+    /** The on-timeout branch and compensation target rules — shared, as code, with the Maven plugin (RouteRules). */
+    private List<String> routeProblems() {
+        return io.mateu.workflow.analysis.RouteRules.check(steps.stream()
+                .filter(step -> step.id() != null)
+                .map(step -> new io.mateu.workflow.analysis.RouteRules.Node(step.id(),
+                        step.type() == null ? null : step.type().name(), step.preconditionIds(),
+                        step.onTimeoutStepId(),
+                        step.escalation() == null ? List.of() : step.escalation().stream()
+                                .filter(level -> level != null && level.escalateTo() != null)
+                                .map(Escalation::escalateTo).toList(),
+                        step.compensationStepId()))
+                .toList());
+    }
+
+    /** The step-group and compensation-fallback rules — shared, as code, with the Maven plugin (GroupRules). */
+    private List<String> groupProblems() {
+        var nodes = steps.stream()
+                .filter(step -> step.id() != null)
+                .map(step -> new io.mateu.workflow.analysis.GroupRules.Node(step.id(),
+                        step.type() == null ? null : step.type().name(), step.group(), step.preconditionIds(),
+                        step.compensationStepId(), step.onErrorStepId(),
+                        step.loopBack() == null ? null : step.loopBack().to()))
+                .toList();
+        var declared = groups == null ? List.<io.mateu.workflow.analysis.GroupRules.Group>of() : groups.stream()
+                .map(g -> g == null ? null : new io.mateu.workflow.analysis.GroupRules.Group(g.id(), g.onError(), g.onTimeout()))
+                .toList();
+        var problems = new java.util.ArrayList<>(io.mateu.workflow.analysis.GroupRules.check(declared, nodes));
+        // A group is a part of this flow: the steps of an inline PROCESS body cannot name one.
+        for (var step : steps) {
+            for (var inner : step.steps() == null ? List.<Step>of() : step.steps()) {
+                if (inner != null && inner.inGroup()) {
+                    problems.add("Step '" + inner.id() + "' of the inline body of '" + step.id()
+                            + "' names group '" + inner.group() + "': groups are for the top-level steps.");
+                }
+            }
+        }
+        return problems;
+    }
+
     /**
      * The loop and multi-instance rules — shared, as code, with the Maven plugin's build-time
      * validation (definition-analysis {@code LoopRules}).
@@ -1606,12 +1816,45 @@ public record WorkflowDefinition(
         return targets;
     }
 
-    /** Each step with an on-timeout branch, to that branch's step id. */
-    private java.util.Map<String, String> timeoutRoutes() {
-        var routes = new java.util.HashMap<String, String>();
+    /**
+     * The steps the engine itself starts, besides compensations: a step group's onError/onTimeout routes
+     * (started once the group is recovered), a compensation's fallback ({@code onErrorStepId}) and a step's
+     * on-timeout branch ({@code onTimeoutStepId}, a USER_TASK's {@code escalateTo}), which runs when the step
+     * times out whatever its own preconditions say. Like a compensation, they need no precondition of their
+     * own — and one that had to be given a link with a permanently false guard, only to pass this check, still
+     * works as it did.
+     */
+    private java.util.Set<String> engineStartedSteps() {
+        var started = compensationTargets();
+        if (groups != null) {
+            for (var group : groups) {
+                if (group != null) started.addAll(group.routes());
+            }
+        }
         for (var step : steps) {
-            if (step.id() != null && step.onTimeoutStepId() != null && !step.onTimeoutStepId().isBlank()) {
-                routes.put(step.id(), step.onTimeoutStepId());
+            if (step.onErrorStepId() != null && !step.onErrorStepId().isBlank()) started.add(step.onErrorStepId());
+        }
+        timeoutRoutes().values().forEach(started::addAll);
+        return started;
+    }
+
+    /**
+     * Each step with an on-timeout branch, to that branch's step ids: its {@code onTimeoutStepId}, and a
+     * USER_TASK's {@code escalateTo}, which routes the step there exactly the same way.
+     */
+    private java.util.Map<String, java.util.Set<String>> timeoutRoutes() {
+        var routes = new java.util.HashMap<String, java.util.Set<String>>();
+        for (var step : steps) {
+            if (step.id() == null) continue;
+            if (step.onTimeoutStepId() != null && !step.onTimeoutStepId().isBlank()) {
+                routes.computeIfAbsent(step.id(), k -> new java.util.HashSet<>()).add(step.onTimeoutStepId());
+            }
+            if (step.escalation() != null) {
+                for (var level : step.escalation()) {
+                    if (level != null && level.escalateTo() != null && !level.escalateTo().isBlank()) {
+                        routes.computeIfAbsent(step.id(), k -> new java.util.HashSet<>()).add(level.escalateTo());
+                    }
+                }
             }
         }
         return routes;
@@ -1621,7 +1864,7 @@ public record WorkflowDefinition(
      * Non-fatal style guidance toward the FORK/JOIN gateway model: a normal step should have a
      * single incoming and a single outgoing flow, using FORK to split and JOIN to merge. These are
      * WARNINGS, not errors — edges into a compensation step, and the edge from a step to its own
-     * {@code onTimeoutStepId} branch, are excluded from the counts (a
+     * {@code onTimeoutStepId} (or {@code escalateTo}) branch, are excluded from the counts (a
      * compensation needs no incoming edge at all now, but definitions written before that anchored
      * it to some step with a permanently false guard, and that anchor was never real flow) — and
      * conditional splits (several guarded successors) stay allowed. Returns one message per node
@@ -1638,7 +1881,7 @@ public record WorkflowDefinition(
         for (var step : steps) {
             for (var pre : step.preconditionIds()) {
                 if (compensationTargets.contains(step.id())) continue; // anchor edge — not real flow
-                if (step.id() != null && step.id().equals(timeoutRoutes.get(pre))) continue; // timeout route
+                if (step.id() != null && timeoutRoutes.getOrDefault(pre, java.util.Set.of()).contains(step.id())) continue; // timeout route
                 realOut.merge(pre, 1, Integer::sum);
             }
         }

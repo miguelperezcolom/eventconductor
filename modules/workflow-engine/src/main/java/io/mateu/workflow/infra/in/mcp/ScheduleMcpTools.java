@@ -58,12 +58,19 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
     }
 
     public record WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
-                                            String description, java.util.List<String> tags, Object retention) {
+                                            String description, java.util.List<String> tags, Object retention,
+                                            String namespace) {
+
+        /** The shape before namespaces: none. */
+        public WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
+                                         String description, java.util.List<String> tags, Object retention) {
+            this(id, name, status, acceptsNewInstances, description, tags, retention, null);
+        }
 
         /** The shape before retention was listed: no retention declared. */
         public WorkflowDefinitionSummary(String id, String name, String status, boolean acceptsNewInstances,
                                          String description, java.util.List<String> tags) {
-            this(id, name, status, acceptsNewInstances, description, tags, null);
+            this(id, name, status, acceptsNewInstances, description, tags, null, null);
         }
     }
 
@@ -75,13 +82,13 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             @ToolParam(required = false, description = "Only the schedules of this workflow definition id; empty for all")
             String workflowId) {
         log.info("Listing schedules, workflow={}", workflowId);
-        return scheduleService.list(workflowId, null);
+        return scheduleService.list(workflowId, null, callerContext());
     }
 
     @Tool(description = "Get one schedule by id: workflow, cron (and in words), zone, variables, source, editable,"
             + " paused (when and by whom), state and its next five starts.")
     public ScheduleView getSchedule(String scheduleId) {
-        return scheduleService.get(scheduleId);
+        return scheduleService.get(scheduleId, callerContext());
     }
 
     @Tool(description = "Create a schedule (source UI/API) that starts a workflow at every occurrence of a cron."
@@ -109,7 +116,7 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " cron.yaml: remove it from its file instead.")
     public String deleteSchedule(String scheduleId) {
         log.info("Deleting schedule {}", scheduleId);
-        scheduleService.delete(scheduleId);
+        scheduleService.delete(scheduleId, callerContext());
         return "Schedule " + scheduleId + " deleted";
     }
 
@@ -117,14 +124,14 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " The pause is kept by id, so it survives re-imports of the file that declares it.")
     public ScheduleView pauseSchedule(String scheduleId) {
         log.info("Pausing schedule {}", scheduleId);
-        return scheduleService.pause(scheduleId, CALLER);
+        return scheduleService.pause(scheduleId, CALLER, callerContext());
     }
 
     @Tool(description = "Resume a paused schedule. Occurrences missed while paused are not replayed: it fires again"
             + " from its next occurrence.")
     public ScheduleView resumeSchedule(String scheduleId) {
         log.info("Resuming schedule {}", scheduleId);
-        return scheduleService.resume(scheduleId);
+        return scheduleService.resume(scheduleId, callerContext());
     }
 
     @Tool(description = "Start the schedule's workflow once, now, with the schedule's variables — even if the schedule"
@@ -138,20 +145,31 @@ public class ScheduleMcpTools implements McpTools, McpSystemContext {
             + " cron.yaml next to the workflow definitions. Once that file is imported, the file owns the schedule: it"
             + " replaces the UI/API one with the same id (keeping its pause), and removing it from the file deletes it.")
     public String exportScheduleYaml(String scheduleId) {
-        return scheduleService.exportYaml(scheduleId);
+        return scheduleService.exportYaml(scheduleId, callerContext());
     }
 
-    @Tool(description = "List the workflow definitions (id, name, status, whether it accepts new instances,"
-            + " description, tags, and the retention it declares for its finished processes — a duration such as"
+    /** Namespaces: only the definitions the caller sees (workflow.security.namespaces.enabled). Optional. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
+    @Tool(description = "List the workflow definitions the caller may see (id, name, status, whether it accepts new instances,"
+            + " description, tags, namespace, and the retention it declares for its finished processes — a duration such as"
             + " P30D, one per terminal status, or null when the engine defaults decide) — the workflows a schedule"
             + " can start.")
     public List<WorkflowDefinitionSummary> listWorkflowDefinitions() {
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        var caller = resolver == null ? null : resolver.current();
         return workflowDefinitionRepository.findAll().stream()
                 .filter(d -> d.id() != null)
+                .filter(d -> access == null || access.lists(d, caller, null))
                 .sorted(Comparator.comparing(d -> d.id()))
                 .map(d -> new WorkflowDefinitionSummary(d.id(), d.name(), d.status().name(),
                         d.status().accceptsNewInstances(), d.description(), d.tagsOrEmpty(),
-                        d.retention() == null ? null : d.retention().toJson()))
+                        d.retention() == null ? null : d.retention().toJson(), d.namespace()))
                 .toList();
     }
 }

@@ -1,0 +1,26 @@
+# Deep dive 2 — ACTION, the step that hands work to a worker. The key encoder at the front desk is busy for the
+# first two tries (a passing failure: retried, with a growing pause); the third works, and the key goes to the
+# guest's phone.
+id: room-key
+name: Issue a room key
+steps:
+  - id: start
+    type: START
+    name: Guest checked in
+
+  - id: encode-key
+    type: ACTION
+    name: Encode the room key
+    preconditionStepId: start
+    retries: 3                     # a failure is retried up to three times before the step fails
+
+  - id: send-key
+    type: ACTION
+    name: Send the key to the guest's phone
+    preconditionStepId: encode-key
+    retries: 3
+
+  - id: key-issued
+    type: END
+    name: Key issued
+    preconditionStepId: send-key

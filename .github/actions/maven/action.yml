@@ -1,0 +1,39 @@
+# What every job that runs Maven does after setup-java, so that it hardly asks Maven Central for anything:
+#
+#  - restores ~/.m2/repository as warm-maven-cache.yml left it on main. RESTORE ONLY: GitHub lets a pull request's entry
+#    be read by that pull request alone, and with setup-java's `cache: maven` those filled the 10 GB quota and evicted
+#    the shared ones. It also kept whatever the first job to finish had downloaded, a third of what the others need. A
+#    pull request that changes a pom.xml starts from main's latest entry and downloads the difference;
+#  - downloads that difference from Google's mirror first (settings.xml);
+#  - waits and retries when a server answers 429. Maven 3.10 renamed those options and ignores the old names, without a
+#    word; the runners have 3.10 and the release pins 3.9, so both are given.
+#
+# CONTRIBUTING.md, "What CI downloads from Maven", explains it to people. MAVEN_ARGS is read by `mvn` since 3.9. The key must stay the one warm-maven-cache.yml saves under.
+name: Maven downloads
+description: Shared local repository, a mirror before Maven Central, and retries
+outputs:
+  key:
+    description: The cache key of this checkout's pom.xml files
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    description: Whether main already has an entry for exactly these pom.xml files
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        KEY: maven-repo-v1-${{ hashFiles('**/pom.xml') }}
+      run: |
+        echo "key=$KEY" >> "$GITHUB_OUTPUT"
+        echo "MAVEN_ARGS=-gs $GITHUB_WORKSPACE/.github/actions/maven/settings.xml" \
+          -Daether.{connector,transport}.http.retryHandler.{count=8,interval=5000,intervalMax=60000} >> "$GITHUB_ENV"
+    # a self-hosted runner keeps a repository of its own between runs (self-hosted-setup)
+    - id: restore
+      if: runner.environment != 'self-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: maven-repo-v1-

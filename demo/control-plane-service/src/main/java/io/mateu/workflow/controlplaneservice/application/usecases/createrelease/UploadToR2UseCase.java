@@ -59,7 +59,7 @@ public class UploadToR2UseCase {
                 command.taskExecutionId(),
                 TaskStatus.COMPLETED,
                 List.of(),
-                command.processId()));
+                command.processId(), false, command.attempt()));
     }
 
 }

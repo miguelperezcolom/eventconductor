@@ -6,6 +6,15 @@ import java.sql.SQLException;
 public interface DbLockDialect {
     /** Returns true if the lock was acquired, false if already held by another session. */
     boolean tryLock(Connection con, long lockId) throws SQLException;
+
+    /**
+     * Checks at startup that the locks can be taken at all with this connection's privileges, and throws an
+     * {@link IllegalStateException} that says what is missing otherwise. Without it, a missing privilege showed only
+     * as every scheduler and the outbox relay failing on each pass: an engine that accepts processes and never runs
+     * one. Nothing to check by default.
+     */
+    default void verify(Connection con) throws SQLException {
+    }
     void unlock(Connection con, long lockId) throws SQLException;
 
     /**
@@ -18,6 +27,18 @@ public interface DbLockDialect {
      * other pods with nothing to claim — the very thing this replaced.
      */
     String claimPendingOutboxSql();
+
+    /**
+     * True where the claims ({@link #claimPendingOutboxSql()}, {@link #claimHttpTasksSql}) carry no limit
+     * parameter and the caller bounds them by fetching: Oracle rejects a row limit together with
+     * {@code FOR UPDATE} (ORA-02014), and a limit applied in a subquery picks rows before the lock skips
+     * any — two pods would pick the same first rows and one would come back empty. With {@code SKIP LOCKED}
+     * Oracle locks a row as it is fetched, so fetching at most the limit ({@code setMaxRows} and a fetch
+     * size of the limit) locks exactly the rows claimed.
+     */
+    default boolean claimLimitsByFetch() {
+        return false;
+    }
 
     /**
      * Selects the ids of at most {@code ?} outbox rows that were sent before {@code ?}, oldest

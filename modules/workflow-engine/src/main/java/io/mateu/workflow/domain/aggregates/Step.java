@@ -412,8 +412,223 @@ public record Step(
          */
         @Hidden
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        java.util.Map<String, String> output
+        java.util.Map<String, String> output,
+        /**
+         * The id of the group (the definition's {@code groups}) this step belongs to: the steps of a group
+         * fail, are compensated and route on as one (see {@link StepGroup}). Null — the default — for none.
+         * Left out of the JSON when absent.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String group,
+        /**
+         * A compensation step only: the step to run when THIS compensation fails for good (its retries
+         * exhausted) — a person releasing by hand what the compensation could not, a notification. Once that
+         * step completes the rollback goes on with the next compensation instead of stopping; if it fails
+         * too, the rollback stops as it does for a compensation without one. Null — the default — for none.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String onErrorStepId,
+        /**
+         * Engine-filled, never written in a file: the definition of {@link #group}, copied onto the step when
+         * its execution is created, so the running process carries the group's timeout and routes with it.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        StepGroup groupSpec,
+        /**
+         * Engine-filled, never written in a file: the namespace of the definition, copied onto the step when its
+         * execution is created, so the tasks it sends (a USER_TASK's to the forms engine) carry it.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String namespace,
+        /**
+         * WAIT_FOR_MESSAGE only: how long a message that arrives <em>before</em> this step waits for it is kept
+         * for it — an ISO-8601 duration ({@code PT24H}). A message nobody is waiting for is stored by message
+         * name and correlation key when some deployed step waiting for that name declares a buffer (for the
+         * longest one declared); when this step starts waiting, or its correlation key moves, it takes the
+         * newest one kept for it that arrived within its own buffer. Null — the default — keeps the old
+         * contract: a message that matches no waiting step is ignored. Left out of the JSON when absent.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String buffer,
+        /**
+         * How this step is tried again when it fails: {@code {retries, backoff, multiplier, max}}, each optional
+         * (see {@link RetryPolicy}). What it leaves out comes from {@link #retries}, then the group's policy, then
+         * the engine's backoff settings. Null — the default — keeps {@code retries} and the engine's backoff.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        RetryPolicy retryPolicy
 ) implements Identifiable {
+
+    /** The shape before per-step retry policies: the step has none. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output, String group, String onErrorStepId, StepGroup groupSpec,
+                String namespace, String buffer) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, group, onErrorStepId, groupSpec, namespace, buffer, null);
+    }
+
+    /**
+     * The retry policy in force for this step: its own {@code retryPolicy}, its {@code retries} when it has no
+     * count of its own, then its group's policy. Never null (an empty policy means: no retries, the engine's
+     * backoff). An AGENT step is never retried.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public RetryPolicy effectiveRetryPolicy() {
+        if (StepType.AGENT.equals(type)) {
+            return new RetryPolicy(0, null, null, null);
+        }
+        var own = retryPolicy == null ? new RetryPolicy(null, null, null, null) : retryPolicy;
+        if (own.retries() == null && retries > 0) {
+            own = new RetryPolicy(retries, own.backoff(), own.multiplier(), own.max());
+        }
+        var policy = own.over(groupSpec == null ? null : groupSpec.retryPolicy());
+        return policy.retries() == null ? new RetryPolicy(0, policy.backoff(), policy.multiplier(), policy.max())
+                : policy;
+    }
+
+    /** How many times this step is tried again after a failure ({@link #effectiveRetryPolicy()}). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public int maxRetries() {
+        return effectiveRetryPolicy().retries();
+    }
+
+    /** The shape before message buffers: the step keeps none. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output, String group, String onErrorStepId, StepGroup groupSpec,
+                String namespace) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, group, onErrorStepId, groupSpec, namespace, null, null);
+    }
+
+    /**
+     * How long a message that arrives before this step waits for it is kept for it ({@link #buffer}), or null
+     * when the step keeps none (or the value is not a positive ISO-8601 duration — refused at import).
+     */
+    public java.time.Duration bufferTtl() {
+        if (buffer == null || buffer.isBlank()) {
+            return null;
+        }
+        try {
+            var ttl = java.time.Duration.parse(buffer.trim());
+            return ttl.isNegative() || ttl.isZero() ? null : ttl;
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /** The shape this record had before groups and compensation fallbacks, so every caller of the full constructor keeps compiling. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, null, null, null, null, null);
+    }
+
+    /** The shape before namespaces: the step carries none. */
+    public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
+                String preconditionStepId, List<String> preconditionStepIds, List<Precondition> preconditions,
+                String preconditionExpression, boolean parallel, String topic, String formId, String ruleId,
+                String childWorkflowDefinitionId, List<String> outputVariables, long duration,
+                String untilVariable, String messageName, String correlationExpression,
+                List<String> messageVariables, long timeout, int retries, boolean compensable,
+                String compensationStepId, String onTimeoutStepId, int maxSuccessfulExecutions,
+                JoinType joinType, List<String> requiredScopes, List<String> requiredRoles,
+                String lockName, String lockKey, String task, List<String> replyVariables,
+                String replyExpression, Object replyTemplate, PublishEvent event, HttpCall http,
+                Moment until, Moment deadline, LlmCall llm, EventWait onEvent, AwaitReply awaitReply,
+                ForEach forEach, Repeat repeat, LoopBack loopBack, TaskAssignment assignment,
+                List<Escalation> escalation, Boolean sensitiveOutputs, Integer priority, ContinueAsNew continueAsNew,
+                AgentCall agent, Boolean compensateLosers, Boolean compensateAbandoned, List<Step> steps,
+                Boolean compensate, Object set, List<String> unset, java.util.Map<String, Object> input,
+                java.util.Map<String, String> output, String group, String onErrorStepId, StepGroup groupSpec) {
+        this(id, workflowDefinitionId, type, name, description, preconditionStepId, preconditionStepIds,
+                preconditions, preconditionExpression, parallel, topic, formId, ruleId,
+                childWorkflowDefinitionId, outputVariables, duration, untilVariable, messageName,
+                correlationExpression, messageVariables, timeout, retries, compensable, compensationStepId,
+                onTimeoutStepId, maxSuccessfulExecutions, joinType, requiredScopes, requiredRoles,
+                lockName, lockKey, task, replyVariables, replyExpression, replyTemplate, event, http, until, deadline,
+                llm, onEvent, awaitReply, forEach, repeat, loopBack, assignment, escalation, sensitiveOutputs,
+                priority, continueAsNew, agent, compensateLosers, compensateAbandoned, steps, compensate, set, unset,
+                input, output, group, onErrorStepId, groupSpec, null, null);
+    }
+
+    /** Whether this step belongs to a group. */
+    public boolean inGroup() {
+        return group != null && !group.isBlank();
+    }
+
+    /** Whether this compensation has a step to run when it fails. */
+    public boolean hasCompensationFallback() {
+        return onErrorStepId != null && !onErrorStepId.isBlank();
+    }
 
     /** The shape this record had before {@code input}/{@code output}, so every caller of the full constructor keeps compiling. */
     public Step(String id, String workflowDefinitionId, StepType type, String name, String description,
@@ -975,11 +1190,13 @@ public record Step(
         return links.stream()
                 .map(link -> new Precondition(link.stepId(),
                         andGuards(preconditionExpression, link.expression()),
-                        // A link that had a guard of its own keeps that guard's meaning: it was
-                        // written as something to wait for, and waiting is the conservative
-                        // outcome when the two are combined. A link that had none takes the
-                        // step-level meaning, which has always been "not this way, carry on".
-                        link.hasGuard() ? GuardMode.WAIT : GuardMode.DISCARD))
+                        // A link that had a guard of its own keeps that guard's meaning: written
+                        // without a mode it is something to wait for, and waiting is the
+                        // conservative outcome when the two are combined; written onFalse: DISCARD
+                        // it is a route not taken, as the step-level guard is, so the two together
+                        // still discard. A link that had none takes the step-level meaning, which
+                        // has always been "not this way, carry on".
+                        link.hasGuard() ? link.onFalse() : GuardMode.DISCARD))
                 .toList();
     }
 

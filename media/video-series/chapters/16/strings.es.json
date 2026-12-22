@@ -1,0 +1,18 @@
+{
+  "eyebrow": "EventConductor 2.52 · Novedades",
+  "title": "Formularios que **muestran el proceso**",
+  "sub": "campos `output` · respuestas que parten de los valores del proceso",
+  "process.n1": "`USER_TASK` + `formId` — una persona, con un formulario",
+  "process.n2": "la tarea recibe **todas las variables del proceso**: huésped, motivo, importe",
+  "form.n1": "`output: true` — muestra la variable con el **mismo id**, de solo lectura",
+  "form.n2": "**nunca se envía**: no puede sobrescribir lo que muestra · nunca `required`",
+  "form.n3": "un campo de entrada **parte de** la variable de su id",
+  "token": "entra como responsable con un token de prueba · trust-forwarded-token: solo en el portátil",
+  "close.line": "Muestra sobre qué deciden. **Pregunta solo lo suyo.**",
+  "close.next": "Novedad de la 2.52",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guía · Form definitions",
+  "close.license": "Open source · MIT",
+  "thumb.title": "Formularios que **muestran el proceso**",
+  "thumb.sub": "Campos de salida y respuestas precargadas · 2.52"
+}

@@ -364,6 +364,49 @@ class ProcessUpdateServiceTest {
     }
 
     @Test
+    void anAcceptedUpdateOutlivesADatabaseThatDropsTheConnection() throws Exception {
+        // Chaos nightly, embedded MariaDB and Mongo: the store dropped the connection as the update was applied, and
+        // the update the caller had been told was accepted (202) stayed REQUESTED for good.
+        process(ProcessStatus.RUNNING);
+        stepsAre();
+        service.retryDelaysMs = new long[]{10, 10, 10, 10};
+        var failures = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(invocation -> {
+            if (failures.getAndIncrement() < 2) {
+                throw new org.springframework.transaction.CannotCreateTransactionException("Socket error");
+            }
+            ((Runnable) invocation.getArgument(1)).run();
+            return true;
+        }).when(lock).runExclusively(anyString(), any());
+
+        var submitted = service.submit(new ProcessUpdateService.UpdateRequest("p", null, "rename", "{\"name\": \"Ana\"}",
+                null, null, null));
+        var outcome = service.await(submitted.update(), Duration.ofSeconds(5)).get(10, TimeUnit.SECONDS);
+
+        assertThat(outcome.status()).isEqualTo(ProcessUpdate.Status.COMPLETED);
+        assertThat(failures.get()).isEqualTo(3);
+    }
+
+    @Test
+    void anUpdateThatKeepsFailingIsGivenUpAfterTheLastAttempt() throws Exception {
+        process(ProcessStatus.RUNNING);
+        stepsAre();
+        service.retryDelaysMs = new long[]{10, 10};
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(invocation -> {
+            attempts.incrementAndGet();
+            throw new org.springframework.transaction.CannotCreateTransactionException("Socket error");
+        }).when(lock).runExclusively(anyString(), any());
+
+        var submitted = service.submit(new ProcessUpdateService.UpdateRequest("p", null, "rename", "{\"name\": \"Ana\"}",
+                null, null, null));
+        var outcome = service.await(submitted.update(), Duration.ofMillis(400)).get(10, TimeUnit.SECONDS);
+
+        assertThat(outcome.status()).isEqualTo(ProcessUpdate.Status.REQUESTED);
+        assertThat(attempts.get()).isEqualTo(3);
+    }
+
+    @Test
     void aProcessThatStaysBusyLeavesTheUpdateRequested() throws Exception {
         process(ProcessStatus.RUNNING);
         stepsAre();

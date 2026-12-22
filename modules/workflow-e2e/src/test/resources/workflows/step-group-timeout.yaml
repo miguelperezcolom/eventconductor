@@ -1,0 +1,19 @@
+# A step group with a timeout of its own: if the supplier has not answered a second after the group started,
+# the hold is released and the flow goes on at escalate (onTimeout); a failure goes to offer-alternatives.
+id: step-group-timeout
+name: Reserve within a second
+version: 1
+groups:
+  - { id: reserve, name: Reserve, timeout: PT1S, onError: offer-alternatives, onTimeout: escalate }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: hold-room, type: ACTION, name: Hold the room, topic: work, retries: 0, preconditionStepId: start,
+      group: reserve, compensable: true, compensationStepId: release-room }
+  - { id: ask-supplier, type: ACTION, name: Ask the supplier, topic: work, retries: 2, preconditionStepId: hold-room,
+      group: reserve }
+  - { id: done, type: END, name: Reserved, preconditionStepId: ask-supplier }
+  - { id: escalate, type: ACTION, name: Escalate to the front desk, topic: work, retries: 0 }
+  - { id: escalated, type: END, name: Escalated, preconditionStepId: escalate }
+  - { id: offer-alternatives, type: ACTION, name: Offer alternatives, topic: work, retries: 0 }
+  - { id: alternatives-offered, type: END, name: Alternatives offered, preconditionStepId: offer-alternatives }
+  - { id: release-room, type: ACTION, name: Release the room, topic: work, retries: 0 }

@@ -7,8 +7,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -60,30 +58,68 @@ public class DispatchRateLimiter {
         return false;
     }
 
+    /** How a waiting task leaves: claimed and dispatched as one unit of work. */
+    @FunctionalInterface
+    public interface HeldBackDispatch {
+
+        /**
+         * Claims the task with {@code claim} and, if the claim is this caller's, dispatches it — both in one
+         * transaction where there is one, so a dispatch that does not commit leaves the task waiting.
+         *
+         * @return whether the task was dispatched; false when another pod had claimed it
+         */
+        boolean dispatch(String stepExecutionId, java.util.function.BooleanSupplier claim);
+    }
+
+    /** {@link #dispatchDue} claiming each task right before {@code dispatch}, with no transaction around the two. */
+    public int releaseDue(Consumer<String> dispatch) {
+        return dispatchDue((stepExecutionId, claim) -> {
+            if (!claim.getAsBoolean()) {
+                return false;
+            }
+            dispatch.accept(stepExecutionId);
+            return true;
+        });
+    }
+
     /**
-     * Dispatches deferred tasks while permits last, through {@code dispatch}.
+     * Dispatches deferred tasks while permits last, through {@code dispatch}, in the store's fair order.
+     *
+     * <p>The claim is the dispatch's to make ({@link HeldBackDispatch}): made here, before the dispatch and
+     * outside its transaction, a pod that died between the two left a task that was neither waiting nor
+     * dispatched — its step PENDING for ever, with no deadline to rescue it. A permit is taken before the waiting
+     * tasks are even read, so a topic whose window is full costs one statement per pass, not a read of its queue.
      *
      * @return how many were dispatched
      */
-    public int releaseDue(Consumer<String> dispatch) {
+    public int dispatchDue(HeldBackDispatch dispatch) {
         int released = 0;
         for (var topic : store.deferredTopics()) {
             var limit = properties.limitOf(topic).orElse(null);
-            var candidates = fairOrder(store.deferred(topic, Math.max(50, limit == null ? 500 : limit.getPermits() * 4)));
-            for (var task : candidates) {
-                if (limit != null && !store.tryAcquire(topic, limit.getPermits(), limit.getPeriod(), EngineClock.now())) {
+            // A topic that lost its limit needs no permit: its waiting tasks simply leave.
+            var permit = limit == null || store.tryAcquire(topic, limit.getPermits(), limit.getPeriod(), EngineClock.now());
+            if (!permit) {
+                continue;
+            }
+            for (var task : store.deferred(topic, Math.max(50, limit == null ? 500 : limit.getPermits() * 4))) {
+                if (!permit && !store.tryAcquire(topic, limit.getPermits(), limit.getPeriod(), EngineClock.now())) {
                     break;
                 }
-                if (!store.claim(task.stepExecutionId())) {
-                    continue;   // another pod dispatched it; the permit is lost, which only slows this window
-                }
+                permit = true;
+                boolean dispatched;
                 try {
-                    dispatch.accept(task.stepExecutionId());
-                } catch (RuntimeException e) {
-                    // Not dispatched: back in line (its place by deferredAt), for the next pass.
+                    dispatched = dispatch.dispatch(task.stepExecutionId(), () -> store.claim(task.stepExecutionId()));
+                } catch (Throwable e) {
+                    // Not dispatched — an Error included: back in line (its place by deferredAt) for the next
+                    // pass. With a transaction the claim was rolled back and this finds the task still there.
                     store.defer(task);
                     throw e;
                 }
+                if (!dispatched) {
+                    continue;   // another pod dispatched it; the permit goes to the next task
+                }
+                store.dispatched(task.stepExecutionId());
+                permit = limit == null;
                 metrics.rateLimited(topic, "released");
                 released++;
             }
@@ -104,32 +140,8 @@ public class DispatchRateLimiter {
         return Optional.ofNullable(next);
     }
 
-    /**
-     * Priority first; within a priority, round-robin across processes (each process's oldest first), so
-     * every process waiting at that priority gets a task out before any gets a second one.
-     */
+    /** {@link RateLimitStore#fairOrder}: the order waiting tasks are dispatched in. */
     static List<RateLimitStore.Deferred> fairOrder(List<RateLimitStore.Deferred> tasks) {
-        var byPriority = new java.util.TreeMap<Integer, LinkedHashMap<String, java.util.ArrayDeque<RateLimitStore.Deferred>>>(
-                java.util.Comparator.reverseOrder());
-        tasks.stream()
-                .sorted(java.util.Comparator.comparing(RateLimitStore.Deferred::deferredAt)
-                        .thenComparing(RateLimitStore.Deferred::stepExecutionId))
-                .forEach(task -> byPriority.computeIfAbsent(task.priority(), p -> new LinkedHashMap<>())
-                        .computeIfAbsent(task.processId(), p -> new java.util.ArrayDeque<>()).add(task));
-        var ordered = new ArrayList<RateLimitStore.Deferred>(tasks.size());
-        for (var processes : byPriority.values()) {
-            boolean any = true;
-            while (any) {
-                any = false;
-                for (var queue : processes.values()) {
-                    var next = queue.poll();
-                    if (next != null) {
-                        ordered.add(next);
-                        any = true;
-                    }
-                }
-            }
-        }
-        return ordered;
+        return RateLimitStore.fairOrder(tasks);
     }
 }

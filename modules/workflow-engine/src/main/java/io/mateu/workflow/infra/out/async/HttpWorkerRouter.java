@@ -45,7 +45,7 @@ public class HttpWorkerRouter {
             return true;
         }
         if (event instanceof TaskCancellationRequested cancellation) {
-            return inbox.cancelled(cancellation.taskId()) || routing.namesTopic(topic);
+            return inbox.cancelled(cancellation.taskId(), cancellation.attempt()) || routing.namesTopic(topic);
         }
         return false;
     }

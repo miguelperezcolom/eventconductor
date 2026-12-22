@@ -26,13 +26,12 @@ import java.util.stream.Stream;
 @Slf4j
 public class ConnectorLoader {
 
-    /** {@code slack.ecconnector.yaml} (and {@code .yml}) is what new files are written as; the bare {@code .ecconnector} still loads. */
+    /** {@code slack.connector.yaml} (and {@code .yml}) is what new files are written as; the bare {@code .ecconnector} still loads. */
     public static final List<String> CLASSPATH_PATTERNS = List.of(
-            "classpath*:connectors/**/*.ecconnector.yaml", "classpath*:connectors/**/*.ecconnector.yml",
+            "classpath*:connectors/**/*.connector.yaml", "classpath*:connectors/**/*.connector.yml",
             "classpath*:connectors/**/*.ecconnector");
-    public static final String SUFFIX = ".ecconnector";
 
-    /** Whether a file name is a connector's: {@code .ecconnector.yaml}, {@code .ecconnector.yml} or {@code .ecconnector}. */
+    /** Whether a file name is a connector's: {@code .connector.yaml}, {@code .connector.yml} or {@code .ecconnector}. */
     public static boolean isConnectorFile(String name) {
         return io.mateu.workflow.analysis.EcFileKinds.declares(name, io.mateu.workflow.analysis.EcFileKinds.Kind.CONNECTOR);
     }

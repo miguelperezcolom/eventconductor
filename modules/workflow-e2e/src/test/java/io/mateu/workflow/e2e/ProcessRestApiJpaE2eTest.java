@@ -62,4 +62,74 @@ class ProcessRestApiJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(http.get("/no-such-process").getStatus()).isEqualTo(404);
         assertThat(ProcessesHttp.json(http.get("?q=rest-jpa&size=10")).path("totalElements").asLong()).isEqualTo(2);
     }
+
+    /**
+     * "A retried request never starts a second process" has to hold for requests that arrive together too.
+     * Each finds the key free and creates; the store's unique key lets one commit, and the others used to
+     * surface that as a 500. They are answered like the retries they amount to: 200, with the one process.
+     */
+    @Test
+    void startsThatArriveTogetherWithOneBusinessKeyAreOneProcessAndNoErrors() throws Exception {
+        var http = new ProcessesHttp(processOperationsService);
+        worker.on("wait", TestWorker.deferForever());
+
+        var answers = together(12, i -> {
+            var answer = http.start("{\"definitionId\": \"cancel\", \"businessKey\": \"rest-jpa-race\", \"variables\": {\"n\": " + i + "}}");
+            return answer.getStatus() + " " + ProcessesHttp.json(answer).path("id").asText();
+        });
+
+        var id = process("rest-jpa-race").getId();
+        assertThat(answers).filteredOn(answer -> answer.equals("201 " + id)).hasSize(1);
+        assertThat(answers).filteredOn(answer -> answer.equals("200 " + id)).hasSize(11);
+        assertThat(processRepository.findAllByBusinessKey("rest-jpa-race")).hasSize(1);
+    }
+
+    /** And when the key went to a process of another definition, the losers are told so (409), as a later request is. */
+    @Test
+    void startsThatArriveTogetherForTwoDefinitionsWithOneKeyAreOneProcessAndConflicts() throws Exception {
+        var http = new ProcessesHttp(processOperationsService);
+        worker.on("wait", TestWorker.deferForever());
+        worker.on("flaky", TestWorker.deferForever());
+
+        var answers = together(12, i -> {
+            var definition = i % 2 == 0 ? "cancel" : "retry";
+            return http.start("{\"definitionId\": \"" + definition + "\", \"businessKey\": \"rest-jpa-race-2\"}").getStatus()
+                    + " " + definition;
+        });
+
+        var winner = process("rest-jpa-race-2").getWorkflowDefinitionId();
+        var loser = winner.equals("cancel") ? "retry" : "cancel";
+        assertThat(answers).filteredOn(answer -> answer.equals("201 " + winner)).hasSize(1);
+        assertThat(answers).filteredOn(answer -> answer.equals("200 " + winner)).hasSize(5);
+        assertThat(answers).filteredOn(answer -> answer.equals("409 " + loser)).hasSize(6);
+        assertThat(processRepository.findAllByBusinessKey("rest-jpa-race-2")).hasSize(1);
+    }
+
+    private interface Request {
+        String send(int i) throws Exception;
+    }
+
+    /** Runs {@code count} requests released at the same instant, each on a thread of its own. */
+    private static java.util.List<String> together(int count, Request request) throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(count);
+        try {
+            var gate = new java.util.concurrent.CountDownLatch(1);
+            var pending = new java.util.ArrayList<java.util.concurrent.Future<String>>();
+            for (int i = 0; i < count; i++) {
+                int n = i;
+                pending.add(pool.submit(() -> {
+                    gate.await();
+                    return request.send(n);
+                }));
+            }
+            gate.countDown();
+            var answers = new java.util.ArrayList<String>();
+            for (var answer : pending) {
+                answers.add(answer.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return answers;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

@@ -22,6 +22,8 @@ public class WorkflowDefinitionEntity {
 
     int version;
 
+    /** Free text, as long as the author wrote it (V66: it was varchar(255) and a longer one failed the import). */
+    @Column(columnDefinition = "TEXT")
     String description;
 
     @Column(columnDefinition = "TEXT")
@@ -143,5 +145,25 @@ public class WorkflowDefinitionEntity {
     /** The definition's {@code businessKeyPolicy} as the file writes it, or null for the default (V56). */
     @Column(length = 40)
     String businessKeyPolicy;
+
+    /** The definition's step {@code groups} as a JSON array, or null when it declares none (V64). Part of the version. */
+    @Column(columnDefinition = "TEXT")
+    String groupsJson;
+
+    /** The definition's {@code namespace}, or null for none (V65). Part of the version. */
+    @Column(length = 63)
+    String namespace;
+
+    /**
+     * The definition's {@code requiredScopes} / {@code requiredRoles} as JSON arrays (V67): who may start its
+     * processes when {@code workflow.security.flow-authorization.enabled}. Always written ({@code []} when
+     * open); null only on a row stored before V67, which never kept them — see
+     * {@code WorkflowDefinitionDBRepository#map}.
+     */
+    @Column(columnDefinition = "TEXT")
+    String requiredScopesJson;
+
+    @Column(columnDefinition = "TEXT")
+    String requiredRolesJson;
 
 }

@@ -36,8 +36,26 @@ public record CreateProcessCommand(
          */
         io.mateu.workflow.domain.aggregates.WorkflowDefinition definition,
         boolean testRun,
-        String testRunRequestDigest
+        String testRunRequestDigest,
+        /** Only with the engine as the caller: who it runs for (a verified event authcontext). */
+        io.mateu.workflow.security.Initiator onBehalfOf
 ) {
+
+    public CreateProcessCommand(String processId, String workflowDefinitionId, String businessKey,
+                                List<Variable> variables, String parentStepExecutionId,
+                                AuthorizationContext caller, TraceContext traceContext,
+                                String continuedFromProcessId,
+                                io.mateu.workflow.domain.aggregates.WorkflowDefinition definition,
+                                boolean testRun, String testRunRequestDigest) {
+        this(processId, workflowDefinitionId, businessKey, variables, parentStepExecutionId, caller, traceContext,
+                continuedFromProcessId, definition, testRun, testRunRequestDigest, null);
+    }
+
+    /** This command, started by the engine on behalf of {@code initiator}. */
+    public CreateProcessCommand withOnBehalfOf(io.mateu.workflow.security.Initiator initiator) {
+        return new CreateProcessCommand(processId, workflowDefinitionId, businessKey, variables, parentStepExecutionId,
+                caller, traceContext, continuedFromProcessId, definition, testRun, testRunRequestDigest, initiator);
+    }
 
     public CreateProcessCommand(String processId, String workflowDefinitionId, String businessKey,
                                 List<Variable> variables, String parentStepExecutionId,

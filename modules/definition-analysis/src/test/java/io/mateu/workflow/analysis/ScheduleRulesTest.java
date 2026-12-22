@@ -77,4 +77,14 @@ class ScheduleRulesTest {
                 .containsExactly("cron.yaml: schedule id 'a' is declared more than once");
         assertThat(ScheduleRules.duplicateIdViolations(java.util.List.of("a", "b"), null)).isEmpty();
     }
+
+    @Test
+    void catchUpAndOverlapTakeKnownValuesAndAPositiveGrace() {
+        assertThat(ScheduleRules.policyViolations(null, null, null, "s")).isEmpty();
+        assertThat(ScheduleRules.policyViolations("fireOnce", "PT15M", "skip", "s")).isEmpty();
+        assertThat(ScheduleRules.policyViolations("later", "-PT1M", "queue", "s")).containsExactly(
+                "s: misfire 'later' is not one of fireOnce, fireAll, skip",
+                "s: misfireGrace '-PT1M' is not a positive ISO-8601 duration (PT1M, PT15M, PT1H)",
+                "s: overlap 'queue' is not one of allow, skip");
+    }
 }

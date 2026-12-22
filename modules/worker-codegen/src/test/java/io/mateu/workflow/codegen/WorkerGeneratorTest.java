@@ -47,7 +47,7 @@ class WorkerGeneratorTest {
         var files = generate(target);
 
         assertThat(files.keySet()).anyMatch(p -> p.endsWith("README.md"));
-        assertThat(files.keySet()).anyMatch(p -> p.endsWith("hold-room.ectask.yaml"));
+        assertThat(files.keySet()).anyMatch(p -> p.endsWith("hold-room.task.yaml"));
         assertThat(files.values()).filteredOn(GeneratedProjectFile::starter)
                 .extracting(GeneratedProjectFile::path)
                 .anyMatch(p -> p.contains("andler"))
@@ -119,7 +119,7 @@ class WorkerGeneratorTest {
                 "<artifactId>worker-embedded</artifactId>");
         assertThat(module.get("src/main/java/com/example/rooms/impl/HoldRoomHandler.java").content())
                 .contains("@Component", "import com.example.rooms.rooms.HoldRoomV2Task;", "TaskContext context");
-        assertThat(module).containsKey("src/main/resources/tasks/hold-room.ectask.yaml");
+        assertThat(module).containsKey("src/main/resources/tasks/hold-room.task.yaml");
         assertThat(generate(WorkerTarget.SPRING_SERVICE).get("pom.xml").content()).contains("task-service-parent");
     }
 

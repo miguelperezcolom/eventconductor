@@ -12,7 +12,7 @@
 """
 
 from .client import ApiError, EngineClient, TaskGone
-from .worker import Task, TaskError, Worker
+from .worker import NoInitiatorError, Task, TaskError, Worker
 
-__all__ = ["ApiError", "EngineClient", "Task", "TaskError", "TaskGone", "Worker"]
+__all__ = ["ApiError", "EngineClient", "NoInitiatorError", "Task", "TaskError", "TaskGone", "Worker"]
 __version__ = "0.1.0"

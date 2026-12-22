@@ -38,6 +38,13 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
     final WorkflowDefinitionDetailView detailView;
     final WorkflowDefinitionRepository repository;
 
+    /** Namespaces: only the definitions the caller sees (workflow.security.namespaces.enabled). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaces;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.security.CallerResolver> callers;
+
     public CrudStore<WorkflowDefinition> store() {
         return repository;
     }
@@ -51,9 +58,14 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
     public ListingData<WorkflowDefinitionRow> search(SearchRequest searchRequest, HttpRequest httpRequest) {
         var searchText = searchRequest.searchText();
         var pageable = searchRequest.pageable();
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        var caller = resolver == null ? null : resolver.current();
         var all = repository.findAll().stream()
+                .filter(wd -> access == null || access.lists(wd, caller, null))
                 .filter(wd -> searchText == null || searchText.isBlank()
                         || wd.searchableText().toLowerCase().contains(searchText.toLowerCase()))
+                .sorted(orderOf(pageable.sort()))
                 .toList();
         // The page SIZE is the one asked for, not the rows this page happens to carry: past the
         // end that is 0, and the pager divides by it ("Page 3423 of Infinity"). A page beyond the
@@ -69,9 +81,46 @@ public class WorkflowDefinitions extends Crud<Object, WorkflowDefinition, Workfl
         return new ListingData<>(new Page<>(searchText, size, pageNumber, all.size(), content));
     }
 
+    /**
+     * The order the grid asked for by clicking a column header: name, namespace, description or tags,
+     * case-insensitive, in either direction. A definition without the value (no namespace, no tags)
+     * goes last both ways, so sorting by namespace brings the namespaced ones up instead of burying
+     * them under the global ones. No sort asked for keeps the repository's order.
+     */
+    static java.util.Comparator<WorkflowDefinition> orderOf(List<io.mateu.uidl.data.Sort> sort) {
+        java.util.Comparator<WorkflowDefinition> order = (a, b) -> 0;
+        if (sort == null) return order;
+        for (var s : sort) {
+            if (s == null || s.field() == null) continue;
+            java.util.function.Function<WorkflowDefinition, String> value = switch (s.field()) {
+                case "name" -> WorkflowDefinition::name;
+                case "namespace" -> WorkflowDefinition::namespace;
+                case "description" -> WorkflowDefinition::description;
+                case "tags" -> wd -> wd.tagsOrEmpty().isEmpty() ? null : String.join(", ", wd.tagsOrEmpty());
+                case "id" -> WorkflowDefinition::id;
+                default -> null;
+            };
+            if (value == null) continue;
+            var text = s.direction() == io.mateu.uidl.data.Direction.descending
+                    ? String.CASE_INSENSITIVE_ORDER.reversed() : String.CASE_INSENSITIVE_ORDER;
+            order = order.thenComparing(wd -> blankToNull(value.apply(wd)), java.util.Comparator.nullsLast(text));
+        }
+        return order;
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
+    }
+
     // Read-only detail: summarised fields, the list of steps and an inline read-only graph.
     @Override
     public Object view(String id, HttpRequest httpRequest) {
+        var access = namespaces == null ? null : namespaces.getIfAvailable();
+        if (access != null) {
+            var resolver = callers == null ? null : callers.getIfAvailable();
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> access.refuseIfHidden(id,
+                    resolver == null ? null : resolver.current(), "view workflow '" + id + "'"));
+        }
         return detailView.load(id);
     }
 

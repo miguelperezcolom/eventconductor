@@ -70,7 +70,34 @@ public class UpdateStepExecutionUseCase {
         this.detachedTaskReplies = detachedTaskReplies;
     }
 
+    /** Whether a worker's reply that does not say which attempt it is about is taken for the running one's. */
+    public static final String ACCEPT_UNBOUND_REPLIES = "workflow.workers.accept-unbound-replies";
+
+    boolean acceptUnboundReplies;
+
+    @org.springframework.beans.factory.annotation.Value("${" + ACCEPT_UNBOUND_REPLIES + ":false}")
+    public void setAcceptUnboundReplies(boolean acceptUnboundReplies) {
+        this.acceptUnboundReplies = acceptUnboundReplies;
+    }
+
+    /** An update the engine itself, or code running in its own process, reports. */
     public void handle(UpdateStepExecutionCommand command) {
+        handle(command, null, false);
+    }
+
+    /**
+     * A reply that came in from a worker, over any channel. It has to be about the dispatch the step is on:
+     * besides the attempt it names, which every update is held to, it must not name another process than the
+     * step's, and — once the step was dispatched more than once — it must name its attempt, for without it the
+     * late reply of an abandoned dispatch reads the same as the running one's.
+     *
+     * @param processId the process the reply names; null when it names none
+     */
+    public void handleReply(UpdateStepExecutionCommand command, String processId) {
+        handle(command, processId, true);
+    }
+
+    private void handle(UpdateStepExecutionCommand command, String reportedProcessId, boolean reply) {
         if (io.mateu.workflow.application.detached.DetachedTasks.isDetached(command.stepId())) {
             // Not a step's: no process to lock, no step execution to update.
             if (detachedTaskReplies != null) {
@@ -83,6 +110,11 @@ public class UpdateStepExecutionUseCase {
         var processId = repository.findById(command.stepId())
                 .orElseThrow(() -> new UnknownStepExecutionException(command.stepId()))
                 .getProcessId();
+        if (reportedProcessId != null && !reportedProcessId.equals(processId)) {
+            log.warn("Ignoring status update {} for step execution {}: it names process {}, and the step is of {}",
+                    command.status(), command.stepId(), reportedProcessId, processId);
+            return;
+        }
 
         // Waiting rather than dropping: silently discarding a worker status update because
         // another node happened to hold the process would leave the step PENDING/RUNNING
@@ -91,7 +123,7 @@ public class UpdateStepExecutionUseCase {
         // back unacquired (a lost race / rebalance) the worker's result must not be dropped —
         // that would leave the step PENDING/RUNNING forever. It fails with a retryable exception
         // so whoever delivered the event redelivers it, exactly as for a lost concurrent write.
-        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doUpdate(command));
+        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doUpdate(command, reply));
     }
 
     /**
@@ -137,6 +169,21 @@ public class UpdateStepExecutionUseCase {
         }
     }
 
+    /**
+     * Whether {@code reported} is a status a task's outcome can be reported in: running, completed, failed or
+     * timed out — and, for an agent's invocation only, waiting for a review or cancelled.
+     */
+    static boolean isReportable(StepExecutionStatus reported, io.mateu.workflow.domain.aggregates.StepExecution execution) {
+        if (reported == null) {
+            return false;
+        }
+        return switch (reported) {
+            case RUNNING, COMPLETED, ERROR, TIMEOUT -> true;
+            case REVIEW_REQUIRED, CANCELLED -> execution.getInvocationId() != null;
+            case CREATED, PENDING, AWAITING_RETRY, WAITING_ON_LOCK -> false;
+        };
+    }
+
     private io.mateu.workflow.domain.aggregates.ProcessStatus processStatusOf(
             io.mateu.workflow.domain.aggregates.StepExecution execution) {
         return processRepository.findById(execution.getProcessId())
@@ -144,7 +191,25 @@ public class UpdateStepExecutionUseCase {
                 .orElse(null);
     }
 
-    private void doUpdate(UpdateStepExecutionCommand command) {
+    /**
+     * Whether a reply without an attempt could be a late one: the step was dispatched before. A USER_TASK's is
+     * taken: each dispatch opens a task of its own and closes the previous one, and a task opened by an engine
+     * older than 2.55 does not know its attempt — refusing it would leave nobody able to answer the step.
+     */
+    private boolean cannotTellItsAttempt(UpdateStepExecutionCommand command, StepExecution execution) {
+        if (acceptUnboundReplies || command.attempt() != null || execution.getInvocationId() != null
+                || execution.getDispatchCount() <= 1) {
+            return false;
+        }
+        try {
+            return !io.mateu.workflow.domain.aggregates.StepType.USER_TASK.equals(io.mateu.core.infra.JsonSerializer
+                    .pojoFromJson(execution.getStepJson(), io.mateu.workflow.domain.aggregates.Step.class).type());
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    private void doUpdate(UpdateStepExecutionCommand command, boolean reply) {
         var stepExecutionId = command.stepId();
         var execution = repository.findById(command.stepId())
                 .orElseThrow(() -> new UnknownStepExecutionException(stepExecutionId));
@@ -165,7 +230,7 @@ public class UpdateStepExecutionUseCase {
             }
             command = new UpdateStepExecutionCommand(command.stepId(), usage.variables(), command.log(),
                     command.status(), command.nonRetryable(), command.attempt(), command.invocationId(),
-                    command.reviewResolved(), command.stateSequence());
+                    command.reviewResolved(), command.stateSequence(), command.workerId(), command.actor());
         }
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED && execution.getInvocationId() == null) return;
         if (execution.getInvocationId() != null && command.stateSequence() != null
@@ -201,7 +266,7 @@ public class UpdateStepExecutionUseCase {
                     command.status(), execution.id(), execution.getStatus());
             return;
         }
-        if (StepExecutionStatus.AWAITING_RETRY.equals(execution.getStatus())) {
+        if (StepExecutionStatus.AWAITING_RETRY.equals(execution.getStatus()) && !isItsChildCompleting(execution, command)) {
             // Parked waiting out its backoff: no attempt is running, so whatever this reports is
             // about the attempt that already failed — typically the same failure redelivered.
             // Applying it again would park the step a second time and burn another attempt.
@@ -216,6 +281,30 @@ public class UpdateStepExecutionUseCase {
             // attempt a result it never produced (or complete a step that has not even started).
             log.warn("Ignoring status update {} for step execution {} from attempt {} — the current one is {}",
                     command.status(), execution.id(), command.attempt(), execution.getDispatchCount());
+            return;
+        }
+        if (reply && cannotTellItsAttempt(command, execution)) {
+            log.warn("Ignoring status update {} for step execution {}: it does not say which attempt it is about, and"
+                            + " the step is on attempt {}. The worker has to echo TaskExecutionRequested.attempt"
+                            + " (WorkerReply does); {}=true takes such replies meanwhile",
+                    command.status(), execution.id(), execution.getDispatchCount(), ACCEPT_UNBOUND_REPLIES);
+            return;
+        }
+        if (!isReportable(command.status(), execution)) {
+            // A report says what became of a task: that it runs, that it finished, that it failed. The other
+            // statuses are the engine's own bookkeeping, and applied as reported they were instructions —
+            // CREATED had the step dispatched again on every report, and CANCELLED, from an ordinary worker,
+            // ended the step with nothing after it, so the process completed around it.
+            log.warn("Ignoring status update {} for step execution {}: not a status a task is reported in",
+                    command.status(), execution.id());
+            return;
+        }
+        if (StepExecutionStatus.CREATED.equals(execution.getStatus())) {
+            // Not dispatched yet (its turn has not come, or it went back to wait for a retry's dispatch):
+            // there is no task this could be the outcome of, and taking it would run the flow on from a
+            // step that never ran.
+            log.warn("Ignoring status update {} for step execution {}, which has not been dispatched",
+                    command.status(), execution.id());
             return;
         }
         // Checked after the attempt: a retried HTTP_CALL that re-armed its wait ignores the previous
@@ -242,6 +331,25 @@ public class UpdateStepExecutionUseCase {
                 // Validate JSON syntax again at the engine boundary. The runtime validates its schema.
                 new io.mateu.workflow.expression.JsonFunctions().parse(resultVariables.getFirst().value());
             } else resultVariables = java.util.List.of();
+        }
+        if (command.status() == StepExecutionStatus.RUNNING && resultVariables != null && !resultVariables.isEmpty()) {
+            // Variables a task reports while it runs (TaskContext.variables, the worker API's /variables — 2.50).
+            var names = resultVariables.stream().map(io.mateu.workflow.domain.aggregates.Variable::name).toList();
+            if (declaresOutputMapping(execution)) {
+                // Its mapping is the contract: what reaches the process is that and nothing else, computed from
+                // the completion. A partial, unmapped write mid-task would break it, so it is not applied.
+                logMessageRepository.save(new LogMessage(UUID.randomUUID().toString(), EngineClock.now(),
+                        execution.getProcessId(), execution.id(), MessageType.Warning.name(),
+                        "Variables " + names + " reported while the task runs were not applied: step "
+                                + execution.getStepId() + " declares an output mapping, so only its mapped outputs "
+                                + "reach the process when it completes", "system"));
+                resultVariables = java.util.List.of();
+            } else if (command.log() == null || command.log().isBlank()) {
+                command = new UpdateStepExecutionCommand(command.stepId(), command.variables(),
+                        "Task reported variables " + names + " while running", command.status(), command.nonRetryable(),
+                        command.attempt(), command.invocationId(), command.reviewResolved(), command.stateSequence(),
+                        command.workerId(), command.actor());
+            }
         }
         if (command.status() == StepExecutionStatus.COMPLETED) {
             // The step's output mapping: what reaches the process — that and nothing else — computed from
@@ -273,6 +381,7 @@ public class UpdateStepExecutionUseCase {
                     + "(compensateLosers): its variables are kept on this run, not written to the process.");
         } else {
             process.updateVariables(resultVariables);
+            execution.keepOutputForCompensation(resultVariables);
         }
 
         if (command.status() == StepExecutionStatus.REVIEW_REQUIRED) {
@@ -315,6 +424,11 @@ public class UpdateStepExecutionUseCase {
         // A worker that says its failure is final (FailureMarkers) spares the step its retries.
         var nonRetryable = (StepExecutionStatus.ERROR.equals(command.status()) || StepExecutionStatus.TIMEOUT.equals(command.status()))
                 && (command.nonRetryable() || io.mateu.workflow.worker.FailureMarkers.isNonRetryable(command.log()));
+        if (StepExecutionStatus.RUNNING.equals(command.status())) {
+            // Who holds the task now (an HTTP worker's activation names it; a redelivery replaces it).
+            execution.assignWorker(command.workerId());
+        }
+        execution.recordActor(command.actor());
         execution.updateStatus(command.status(), nonRetryable);
         // A failure with retries left is parked for its retry here, in the same transaction that
         // records it, so no reader ever sees it as a final ERROR in between (see AutoRetryService).
@@ -337,6 +451,23 @@ public class UpdateStepExecutionUseCase {
         }
 
         recordWhatHappened(command, execution);
+    }
+
+    /**
+     * A PROCESS step waiting out its backoff, told that its child COMPLETED. Unlike a worker's attempt,
+     * the child outlives the step's timeout — the retry re-attaches to it — so its completion during the
+     * backoff is the step's outcome, not a stale report about the attempt that timed out.
+     */
+    private static boolean isItsChildCompleting(StepExecution execution, UpdateStepExecutionCommand command) {
+        if (command.status() != StepExecutionStatus.COMPLETED || command.attempt() != null) {
+            return false;
+        }
+        try {
+            return io.mateu.workflow.domain.aggregates.StepType.PROCESS.equals(io.mateu.core.infra.JsonSerializer
+                    .pojoFromJson(execution.getStepJson(), io.mateu.workflow.domain.aggregates.Step.class).type());
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** What an output mapping made of a reply: the variables to write, or why it could not. */
@@ -366,6 +497,18 @@ public class UpdateStepExecutionUseCase {
                     execution.id()), null);
         } catch (io.mateu.workflow.domain.services.StepIoMapping.MappingException e) {
             return new MappedOutput(java.util.List.of(), e.getMessage());
+        }
+    }
+
+    /** Whether the step maps its outputs ({@code output:} on a step type that has one), as {@link #mappedOutput} applies it. */
+    static boolean declaresOutputMapping(StepExecution execution) {
+        try {
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            return step != null && step.output() != null && step.type() != null
+                    && io.mateu.workflow.analysis.IoMappingRules.MAPPED_TYPES.contains(step.type().name());
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

@@ -20,7 +20,7 @@ class GenerateWorkerMojoTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        var contract = work.resolve("hold-room.ectask.yaml");
+        var contract = work.resolve("hold-room.task.yaml");
         Files.writeString(contract, """
                 id: hold-room
                 version: 1
@@ -51,7 +51,7 @@ class GenerateWorkerMojoTest {
         mojo.execute();
 
         assertThat(work.resolve("out/hold_room/contract.py")).exists();
-        assertThat(work.resolve("out/tasks/hold-room.ectask.yaml")).hasContent(Files.readString(work.resolve("hold-room.ectask.yaml")));
+        assertThat(work.resolve("out/tasks/hold-room.task.yaml")).hasContent(Files.readString(work.resolve("hold-room.task.yaml")));
     }
 
     @Test

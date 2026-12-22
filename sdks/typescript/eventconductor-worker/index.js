@@ -33,7 +33,9 @@ export class TaskError extends Error {
 /** The worker API, one call per endpoint. */
 export class EngineClient {
   constructor(baseUrl, apiKey = null, { timeoutMs = 30_000 } = {}) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    let end = baseUrl.length;
+    while (end > 0 && baseUrl[end - 1] === "/") end--;
+    this.baseUrl = baseUrl.slice(0, end);
     this.apiKey = apiKey || null;
     this.timeoutMs = timeoutMs;
   }

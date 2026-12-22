@@ -1,0 +1,23 @@
+{
+  "eyebrow": "EventConductor a fondo · 15",
+  "title": "PUBLISH_EVENT y SEND_MESSAGE: **contárselo al mundo**",
+  "sub": "paleta · Integrations & messages · destino · correlación · no se guarda",
+  "yaml.n1": "`destination`: un **nombre lógico** · la configuración lo lleva a un topic",
+  "yaml.n2": "`key`, `payload`: **plantillas** · lo envía un worker incorporado, **al menos una vez**",
+  "yaml.n3": "`SEND_MESSAGE`: para procesos **que esperan aquí** · mismo nombre, misma clave",
+  "yaml.n4": "`messageVariables`: **todo lo que lleva**",
+  "kin.head": "¿Cuál?",
+  "kin.items": [
+    ["PUBLISH_EVENT", "otros servicios", "a un **destino**: puede escuchar cualquiera · al menos una vez, deduplica por su `id`", "c0"],
+    ["SEND_MESSAGE", "un proceso que espera", "a los procesos que esperan con el **mismo nombre y clave** · solo `messageVariables` · **no se guarda**", "c1"],
+    ["onEvent", "WAIT_FOR_MESSAGE", "una espera puede escuchar un **evento** en vez de un mensaje", "c2"],
+    ["awaitReply", "PUBLISH_EVENT", "un evento que es una **petición**: el paso espera su respuesta", "c3"]
+  ],
+  "close.line": "Eventos para quien escucha. **Mensajes para quien espera.**",
+  "close.next": "Próximos a fondo · REPLY, PROCESS",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Publicar eventos de dominio",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**Contárselo al mundo**",
+  "thumb.sub": "PUBLISH_EVENT y SEND_MESSAGE"
+}

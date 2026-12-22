@@ -26,7 +26,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import io.mateu.workflow.domain.services.ForEachReplan;
+import io.mateu.workflow.domain.services.StepExecutions;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -138,8 +141,36 @@ public class ApplyProcessUpdateUseCase {
         }
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.process.childcancel.CancelChildProcessService>
+            cancelChildProcessService;
+
+    @Value("${workflow.foreach.max-items:1000}")
+    int maxForEachItems = 1000;
+
     private void apply(ProcessUpdate update, Process process, UpdateDefinition handler, List<StepExecution> steps,
                        UpdateEvaluator.Applied applied, boolean sensitiveResult) {
+        // The re-plans are worked out first, against the process as the update leaves it, so one that cannot be
+        // made (items that will not evaluate, two with one key) fails the update before anything is written.
+        var replans = new ArrayList<ForEachReplan.Result>();
+        if (handler.replan() != null) {
+            var after = process.withVariables(new ArrayList<>(process.getVariables() == null ? List.of() : process.getVariables()));
+            after.updateVariables(applied.variables());
+            var definition = definitionOf(process);
+            try {
+                for (var stepId : handler.replan()) {
+                    var step = definition == null ? null : definition.steps().stream()
+                            .filter(candidate -> stepId.equals(candidate.id())).findFirst().orElse(null);
+                    var container = StepExecutions.currentOf(stepId, steps);
+                    if (step != null && container != null) {
+                        replans.add(ForEachReplan.replan(container, step, steps, after, maxForEachItems));
+                    }
+                }
+            } catch (ForEachReplan.ReplanException e) {
+                finish(update, process, ProcessUpdate.Status.FAILED, null, e.getMessage());
+                return;
+            }
+        }
         if (!applied.variables().isEmpty()) {
             process.updateVariables(applied.variables());
             processRepository.save(process);
@@ -153,18 +184,48 @@ public class ApplyProcessUpdateUseCase {
                         Duration.between(resumed.getStartedAt(), EngineClock.now()));
             }
         }
+        for (var replan : replans) {
+            for (var execution : replan.changed()) {
+                // A kept PROCESS iteration whose item changed: its child is told, through the outbox with this save,
+                // as an operator's change of its variables would be (its timers over the item re-arm there).
+                var childVariables = replan.children().get(execution.getId());
+                if (childVariables != null) {
+                    processRepository.findByBusinessKey("parent:" + execution.getId()).ifPresent(child ->
+                            execution.send(new io.mateu.workflow.dtos.events.integration.SetProcessVariablesRequested(
+                                    child.getId(), childVariables.stream()
+                                    .map(v -> new io.mateu.workflow.dtos.Variable(v.name(), v.value())).toList(),
+                                    null, "Update '" + update.name() + "' re-planned step '" + execution.getStepId()
+                                    + "': this item changed", "system")));
+                }
+                stepExecutionRepository.save(execution);
+            }
+        }
+        for (var replan : replans) {
+            // A removed item's PROCESS iteration that was running: its child is rolled back — what it did for an
+            // item that is no longer there is undone (compensated), as for a branch the engine cut short.
+            replan.stopped().forEach(iteration -> {
+                var children = cancelChildProcessService == null ? null : cancelChildProcessService.getIfAvailable();
+                if (children != null) {
+                    children.rollBackChildrenOf(iteration, "update '" + update.name() + "' removed its item from step '"
+                            + iteration.getStepId() + "'");
+                }
+            });
+        }
         finish(update, process, ProcessUpdate.Status.COMPLETED,
                 sensitiveResult ? sealedResult(applied.result(), encryption) : applied.result(), null);
         log(process, resumed == null ? null : resumed.id(), "Update '" + update.name() + "' applied"
                 + by(update)
                 + (applied.variables().isEmpty() ? "" : ": set " + String.join(", ",
                         applied.variables().stream().map(io.mateu.workflow.domain.aggregates.Variable::name).toList()))
-                + (resumed == null ? "" : "; resumed step '" + handler.completes() + "'"));
+                + (resumed == null ? "" : "; resumed step '" + handler.completes() + "'")
+                + (replans.isEmpty() ? "" : "; re-planned " + String.join(", ", replans.stream()
+                        .filter(r -> r != ForEachReplan.Result.NOTHING).map(ForEachReplan.Result::describe).toList())));
         if (!applied.variables().isEmpty()) {
             // What derives from the variables follows them, as when a worker or an operator writes them.
             messageSubscriptionService.rearm(process);
         }
-        if (resumed == null && !applied.variables().isEmpty() && ProcessStatus.RUNNING.equals(process.getStatus())) {
+        boolean replanned = replans.stream().anyMatch(r -> r != ForEachReplan.Result.NOTHING);
+        if (resumed == null && (!applied.variables().isEmpty() || replanned) && ProcessStatus.RUNNING.equals(process.getStatus())) {
             // A step held by a link guard reading one of these may be free to go now. (A resumed step moves
             // the flow on through its own COMPLETED status change.)
             stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));

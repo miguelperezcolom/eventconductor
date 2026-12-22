@@ -1,0 +1,2 @@
+org.springframework.context.ApplicationContextInitializer=\
+io.mateu.workflow.e2e.support.MongoPersistenceInitializer

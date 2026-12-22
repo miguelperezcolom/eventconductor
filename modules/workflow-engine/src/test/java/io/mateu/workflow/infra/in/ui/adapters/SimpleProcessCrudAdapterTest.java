@@ -59,7 +59,7 @@ class SimpleProcessCrudAdapterTest {
                         .created(LocalDateTime.of(2026, 1, 1, 0, 0).plusMinutes(i))
                         .build())
                 .toList());
-        return new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null);
+        return new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null, null);
     }
 
     @Test
@@ -76,18 +76,18 @@ class SimpleProcessCrudAdapterTest {
                 mock(org.springframework.beans.factory.ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(definitions);
         var adapter = new SimpleProcessCrudAdapter(null, mock(ProcessRepository.class), mock(ObjectProvider.class),
-                new ProcessStatusAnnouncer(false, ""), null, provider);
+                new ProcessStatusAnnouncer(false, ""), null, provider, null);
 
         assertThat(adapter.definitionsTagged("billing")).containsExactly("orders", "refunds");
         assertThat(adapter.definitionsTagged("EU")).containsExactly("orders");
         assertThat(adapter.definitionsTagged("nobody")).containsExactly(SimpleProcessCrudAdapter.NO_DEFINITION);
         assertThat(adapter.definitionsTagged(null)).isNull();
 
-        var filters = new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(null, null, null, "billing", null, null, null, null, null);
+        var filters = new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(null, null, null, "billing", null, null, null, null, null, null, null);
         assertThat(adapter.listingFilter(null, filters, null).workflowDefinitionIds()).containsExactly("orders", "refunds");
 
         // A tag nobody carries lists nothing, without the store being asked to match an empty set.
-        var nobody = new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(null, null, null, "nobody", null, null, null, null, null);
+        var nobody = new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(null, null, null, "nobody", null, null, null, null, null, null, null);
         var page = adapter.search(null, nobody, new io.mateu.uidl.data.Pageable(0, 10, List.of()), null);
         assertThat(page.page().totalElements()).isZero();
         assertThat(page.page().content()).isEmpty();
@@ -107,16 +107,52 @@ class SimpleProcessCrudAdapterTest {
                 Process.builder().id("child").name("Book a room").businessKey("parent:se-1")
                         .parentStepExecutionId("se-1").status(ProcessStatus.ERROR)
                         .workflowDefinitionId("booking.rooms").created(created.plusSeconds(1)).build()));
-        var adapter = new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null);
+        var adapter = new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null, null);
 
         var topLevel = adapter.search(null, null, new Pageable(0, 10, List.of()), null).page();
         assertThat(topLevel.content()).extracting(r -> ((ProcessRow) r).id()).containsExactly("parent");
         assertThat(topLevel.content()).extracting(r -> ((ProcessRow) r).businessKey()).containsExactly("BOOKING-1");
 
         var withChildren = new io.mateu.workflow.infra.in.ui.pages.process.ProcessFilters(
-                null, true, null, null, null, null, null, null, null);
+                null, true, null, null, null, null, null, null, null, null, null);
         var all = adapter.search(null, withChildren, new Pageable(0, 10, List.of()), null).page();
         assertThat(all.content()).extracting(r -> ((ProcessRow) r).id()).containsExactly("child", "parent");
+    }
+
+    /** Clicking a column header sorts the listing: it used to flip the arrow and nothing else. */
+    @Test
+    void aColumnHeaderSortsTheListingBothWaysAcrossPages() {
+        when(repository.searchSummaries(any(), anyInt(), anyInt())).thenCallRealMethod();
+        when(repository.searchSummaries(any(), anyInt(), anyInt(), any())).thenCallRealMethod();
+        var processes = List.of(
+                process("p-a", "Minibar restock", "BK-3", LocalDateTime.of(2026, 1, 1, 0, 2)),
+                process("p-b", "airport transfer", "BK-1", LocalDateTime.of(2026, 1, 1, 0, 0)),
+                process("p-c", "Refund approval", "BK-2", LocalDateTime.of(2026, 1, 1, 0, 1)),
+                process("p-d", null, "BK-4", LocalDateTime.of(2026, 1, 1, 0, 3)));
+        when(repository.findAll()).thenReturn(processes);
+        var adapter = new SimpleProcessCrudAdapter(null, repository, index, readModel, null, null, null);
+
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("name", io.mateu.uidl.data.Direction.ascending), 0, 10))
+                .containsExactly("p-b", "p-a", "p-c", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("name", io.mateu.uidl.data.Direction.descending), 0, 10))
+                .containsExactly("p-c", "p-a", "p-b", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("created", io.mateu.uidl.data.Direction.ascending), 1, 2))
+                .containsExactly("p-a", "p-d");
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("businessKey", io.mateu.uidl.data.Direction.descending), 0, 2))
+                .containsExactly("p-d", "p-a");
+        // A field that is not a sortable column is ignored: newest first, as before.
+        assertThat(ids(adapter, new io.mateu.uidl.data.Sort("id); drop table x", io.mateu.uidl.data.Direction.ascending), 0, 10))
+                .containsExactly("p-d", "p-a", "p-c", "p-b");
+    }
+
+    private static Process process(String id, String name, String businessKey, LocalDateTime created) {
+        return Process.builder().id(id).name(name).businessKey(businessKey).status(ProcessStatus.COMPLETED)
+                .workflowDefinitionId("d").created(created).build();
+    }
+
+    private static List<String> ids(SimpleProcessCrudAdapter adapter, io.mateu.uidl.data.Sort sort, int page, int size) {
+        return adapter.search(null, null, new Pageable(page, size, List.of(sort)), null).page().content().stream()
+                .map(r -> ((ProcessRow) r).id()).toList();
     }
 
     private io.mateu.uidl.data.Page<?> page(int processes, int pageNumber, int size) {
@@ -195,7 +231,7 @@ class SimpleProcessCrudAdapterTest {
     @Test
     void withTheReadModelOnTheListingComesFromTheIndex() {
         var on = new SimpleProcessCrudAdapter(null, repository, index,
-                new ProcessStatusAnnouncer(true, ""), null, null);
+                new ProcessStatusAnnouncer(true, ""), null, null, null);
         var indexStore = mock(ProcessIndexRepository.class);
         when(index.getIfAvailable()).thenReturn(indexStore);
         // The console lists top-level processes unless asked otherwise: the index is asked for those.

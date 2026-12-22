@@ -70,9 +70,9 @@ public record WorkerSpec(
         return blank(ecVersion) ? "1.0-SNAPSHOT" : ecVersion;
     }
 
-    /** {@code reservar-habitacion.ectask.yaml}: the name the contract is copied under. */
+    /** {@code reservar-habitacion.task.yaml}: the name the contract is copied under. */
     public String contractFileName() {
-        return id() + ".ectask.yaml";
+        return id() + ".task.yaml";
     }
 
     public WorkerSpec withTarget(WorkerTarget other) {

@@ -97,10 +97,24 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
         }
     }
 
-    /** What may change on an app; null fields are left as they are. */
+    /**
+     * What may change on an app; null fields are left as they are. {@code clientSecret} is needed when
+     * {@code tokenUri} changes: the client secret is sent there.
+     */
     public record AppChanges(String description, String authorizationUri, String tokenUri, List<String> scopes,
                              Boolean pkce, String clientAuthentication, Map<String, String> authorizationParameters,
-                             List<String> hosts) {
+                             List<String> hosts, String clientId, String clientSecret) {
+        public AppChanges(String description, String authorizationUri, String tokenUri, List<String> scopes,
+                          Boolean pkce, String clientAuthentication, Map<String, String> authorizationParameters,
+                          List<String> hosts) {
+            this(description, authorizationUri, tokenUri, scopes, pkce, clientAuthentication, authorizationParameters,
+                    hosts, null, null);
+        }
+
+        @Override
+        public String toString() {
+            return "AppChanges[" + description + ", tokenUri=" + tokenUri + "]";
+        }
     }
 
     /** A new client id and/or secret (a null id keeps the current one). */
@@ -164,21 +178,57 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
         return app;
     }
 
+    /**
+     * Changes an app. Another token endpoint is another place for the client secret — and for the refresh tokens
+     * granted to the app — to be sent to: it needs the client secret entered again, and no credential granted to it.
+     */
     public OAuth2App updateApp(String name, AppChanges changes, String actor) {
         credentials.cipher();
         var stored = storedApp(name);
         var current = stored.app();
         var c = changes == null ? new AppChanges(null, null, null, null, null, null, null, null) : changes;
-        var secret = credentials.cipher().open(APP_AUDIT_PREFIX + name, stored.client()).get("clientSecret");
+        var client = credentials.cipher().open(APP_AUDIT_PREFIX + name, stored.client());
+        var moved = c.tokenUri() != null && !c.tokenUri().equals(current.tokenUri());
+        if (moved) {
+            refuseToMove(name, client.get("clientSecret") != null && blank(c.clientSecret()), actor);
+        }
+        var secret = blank(c.clientSecret()) ? client.get("clientSecret") : c.clientSecret();
         var updated = validated(new OAuth2App(name, or(c.description(), current.description()),
                 or(c.authorizationUri(), current.authorizationUri()), or(c.tokenUri(), current.tokenUri()),
                 or(c.scopes(), current.scopes()), c.pkce() == null ? current.pkce() : c.pkce(),
                 or(c.clientAuthentication(), current.clientAuthentication()),
                 or(c.authorizationParameters(), current.authorizationParameters()), or(c.hosts(), current.hosts()),
                 OAuth2App.STORE, current.createdAt(), current.createdBy(), credentials.clock().instant(), actor), secret);
-        repository.updateApp(new OAuth2Repository.StoredApp(updated, stored.client()));
-        credentials.recordAudit(APP_AUDIT_PREFIX + name, "updated", actor, null);
+        var entered = !blank(c.clientSecret()) || !blank(c.clientId());
+        if (moved) {
+            // A consent under way was given for the old endpoint: its code is not for the new one.
+            repository.discardAuthorizations(name);
+        }
+        repository.updateApp(new OAuth2Repository.StoredApp(updated, entered ? credentials.cipher().seal(APP_AUDIT_PREFIX + name,
+                client(blank(c.clientId()) ? client.get("clientId") : c.clientId(), secret)) : stored.client()));
+        credentials.recordAudit(APP_AUDIT_PREFIX + name, "updated", actor,
+                moved ? "token endpoint " + current.tokenUri() + " → " + updated.tokenUri() : null);
+        if (entered) {
+            credentials.recordAudit(APP_AUDIT_PREFIX + name, "rotated", actor, null);
+        }
         return updated;
+    }
+
+    private void refuseToMove(String name, boolean secretMissing, String actor) {
+        var users = credentialsOf(name);
+        if (!users.isEmpty()) {
+            credentials.recordAudit(APP_AUDIT_PREFIX + name, "update-refused", actor, "token endpoint changed; credentials " + users);
+            throw new CredentialException.Conflict("The token endpoint of OAuth2 app '" + name + "' cannot change while"
+                    + " credentials are granted to it (" + String.join(", ", users) + "): their refresh tokens would be"
+                    + " sent to the new one. Register another app and authorise them there, or delete them first.");
+        }
+        if (secretMissing) {
+            log.warn("Refused to change the token endpoint of OAuth2 app '{}' without its client secret, asked by {}", name, actor);
+            credentials.recordAudit(APP_AUDIT_PREFIX + name, "update-refused", actor, "token endpoint changed without the client secret");
+            throw new CredentialException.Invalid("Changing the token endpoint of OAuth2 app '" + name + "' sends its client"
+                    + " secret somewhere else, so the secret has to be entered again: send clientSecret together with the"
+                    + " change. Nothing was changed.");
+        }
     }
 
     /** Replaces the client secret (and the client id, when given): after the provider rotated it. */
@@ -268,6 +318,12 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
      * its scopes. The credential keeps working with its current tokens until the flow completes.
      */
     public AuthorizationStart reauthorize(String name, List<String> scopes, String actor, String requestRedirectUri) {
+        return reauthorize(name, scopes, null, actor, requestRedirectUri);
+    }
+
+    /** {@link #reauthorize(String, List, String, String)}, for other hosts: they are the credential's once the flow completes. */
+    public AuthorizationStart reauthorize(String name, List<String> scopes, List<String> hosts, String actor,
+                                          String requestRedirectUri) {
         credentials.cipher();
         var credential = credentials.get(name);
         if (credential.type() != CredentialType.OAUTH2_AUTHORIZATION_CODE) {
@@ -277,7 +333,9 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
         var app = getApp(credential.settings().get("app"));
         var scope = scopes != null && !scopes.isEmpty() ? String.join(" ", scopes(scopes))
                 : credential.settings().getOrDefault("scope", String.join(" ", app.scopes()));
-        return start(name, app, REAUTHORIZE, credential.description(), credential.hosts(), scope, actor, requestRedirectUri);
+        return start(name, app, REAUTHORIZE, credential.description(),
+                hosts == null || hosts.isEmpty() ? credential.hosts() : CredentialService.hosts(hosts), scope, actor,
+                requestRedirectUri);
     }
 
     private AuthorizationStart start(String name, OAuth2App app, String mode, String description, List<String> hosts,
@@ -367,8 +425,10 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
             tokens = endpoint.exchange(app, client(app), code, pending.redirectUri(), verifier);
         } catch (OAuth2TokenEndpoint.Refused | CredentialException e) {
             credentials.recordAudit(name, "authorization-failed", pending.createdBy(), e.getMessage());
-            return new Completion(name, false, e instanceof OAuth2TokenEndpoint.Refused r ? r.error() : "invalid_app",
-                    "The code could not be exchanged: " + e.getMessage());
+            // The browser gets the error code only; the exception's text stays in the audit log.
+            var reason = e instanceof OAuth2TokenEndpoint.Refused r ? r.error() : "invalid_app";
+            return new Completion(name, false, reason, "The code could not be exchanged (" + reason
+                    + "). The credential's audit log has the details.");
         }
         var secrets = secrets(tokens, null, now);
         var scope = blank(tokens.scope()) ? pending.scope() : tokens.scope();
@@ -395,7 +455,8 @@ public class OAuth2Service implements CredentialService.AuthorizationCode {
                 }
                 var current = found.get().credential();
                 credentials.repository().update(new CredentialRepository.Stored(new Credential(name, current.type(),
-                        current.description(), current.hosts(), settings, CredentialStatus.ACTIVE, null,
+                        current.description(), pending.hosts().isEmpty() ? current.hosts() : pending.hosts(), settings,
+                        CredentialStatus.ACTIVE, null,
                         current.createdAt(), current.createdBy(), now, pending.createdBy(), current.lastUsedAt()),
                         credentials.cipher().seal(name, secrets)));
                 return true;

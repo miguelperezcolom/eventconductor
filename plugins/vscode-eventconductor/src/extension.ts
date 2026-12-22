@@ -4,9 +4,13 @@ import * as yaml from "js-yaml";
 import { registerWorkflowExecution, GraphExecutionController, executionMarkup } from "./execution";
 import { registerTryStep } from "./tryStep";
 import { registerGenerateWorker } from "./generateWorker";
+import { registerLocalDebug } from "./localDebug";
 import { catalogueEndpoint, fetchAgentCatalogue } from "./agentCatalogue";
 import { readConnectors } from "./connectorCatalogue";
 import { applyDefinitionEdit, parseDefinition } from "./yamlEdit";
+import { registerImplementations } from "./implementationsHost";
+import { registerNewWorker } from "./newWorker";
+import { drawingName, firstDrawing, isFormFile } from "./formDrawing";
 import {
   applicationYaml,
   artifactIdFor,
@@ -36,8 +40,11 @@ export function activate(context: vscode.ExtensionContext) {
   });
   registerTryStep(context, activeUri);
   registerGenerateWorker(context, activeUri);
+  localDebug = registerLocalDebug(context, activeUri);
+  implementations = registerImplementations(context);
+  registerNewWorker(context);
   context.subscriptions.push(
-    // The .ec graph editor and the .ecform visual editor share the same webview machinery, differing
+    // The .ec graph editor and the form visual editor share the same webview machinery, differing
     // only in the component they host and the default new-document body — see EditorConfig.
     vscode.window.registerCustomEditorProvider(GRAPH_VIEW_TYPE, new EventConductorEditorProvider(context, GRAPH_CONFIG), {
       webviewOptions: { retainContextWhenHidden: true },
@@ -60,10 +67,11 @@ export function activate(context: vscode.ExtensionContext) {
       if (e.key.startsWith(CATALOGUE_SECRET_PREFIX)) reloadAgentCatalogues();
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => reloadAgentCatalogues()),
-    // .ecform visual editor commands (mirrors the .ec ones).
+    // form visual editor commands (mirrors the .ec ones).
     vscode.commands.registerCommand("eventconductor.form.openAsText", () => reopenActive("default")),
     vscode.commands.registerCommand("eventconductor.form.openAsForm", () => reopenActive(FORM_VIEW_TYPE)),
     vscode.commands.registerCommand("eventconductor.form.showTextBeside", () => openActiveBeside()),
+    vscode.commands.registerCommand("eventconductor.form.draw", (uri?: vscode.Uri) => drawForm(uri)),
     // Task-contract scaffolding: from a .ectask, generate a worker project or wire a module to it.
     vscode.commands.registerCommand("eventconductor.createTaskModule", (uri?: vscode.Uri) => createTaskProject("module", uri)),
     vscode.commands.registerCommand("eventconductor.createTaskService", (uri?: vscode.Uri) => createTaskProject("service", uri)),
@@ -74,6 +82,11 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+/** Run / Debug locally (the workflow-runner over DAP) and the graph's node breakpoints. */
+let localDebug: ReturnType<typeof registerLocalDebug> | undefined;
+/** Go to / create the code behind an ACTION step (graph editor, CodeLens). */
+let implementations: ReturnType<typeof registerImplementations> | undefined;
 
 function reloadAgentCatalogues() {
   for (const panel of graphPanels) panel.webview.postMessage({ type: "reloadAgentCatalogue" });
@@ -149,7 +162,7 @@ async function readContract(uri: vscode.Uri): Promise<TaskContract> {
 async function createTaskProject(variant: Variant, uri?: vscode.Uri) {
   const contractUri = taskUri(uri);
   if (!contractUri) {
-    vscode.window.showErrorMessage("Run this on a task contract (.ectask.yaml).");
+    vscode.window.showErrorMessage("Run this on a task contract (.task.yaml).");
     return;
   }
   const workspace = vscode.workspace.getWorkspaceFolder(contractUri) ?? vscode.workspace.workspaceFolders?.[0];
@@ -194,7 +207,7 @@ async function createTaskProject(variant: Variant, uri?: vscode.Uri) {
 async function addTaskDependency(uri?: vscode.Uri) {
   const contractUri = taskUri(uri);
   if (!contractUri) {
-    vscode.window.showErrorMessage("Run this on a task contract (.ectask.yaml).");
+    vscode.window.showErrorMessage("Run this on a task contract (.task.yaml).");
     return;
   }
   const contract = await readContract(contractUri);
@@ -253,7 +266,7 @@ async function findNearestPom(from: vscode.Uri): Promise<vscode.Uri | undefined>
 /**
  * Bind the bundled JSON schemas through the Red Hat YAML extension's API, so YAML (and JSON, a
  * YAML subset) definition files get validation and completion in the text view: workflow files
- * (`*.ec`, `*.workflow.yaml`, `*.ec.yaml`, ...) against the workflow-definition schema, `*.ecform`
+ * (`*.ec`, `*.workflow.yaml`, `*.ec.yaml`, ...) against the workflow-definition schema, `*.form.yaml`
  * against the form schema, `*.ecrule` and `*.ectask` against theirs.
  *
  * The same associations are declared in package.json under `yamlValidation`, which is what the YAML
@@ -319,6 +332,30 @@ function reopenActive(viewType: string) {
   if (uri) vscode.commands.executeCommand("vscode.openWith", uri, viewType);
 }
 
+/** Create the `.ui.yaml` of a form, if it has none, and open it: in Mateu's visual editor when it is installed. */
+async function drawForm(uri?: vscode.Uri) {
+  const form = uri ?? activeUri();
+  if (!form || !isFormFile(form.path)) {
+    void vscode.window.showErrorMessage("Open a form (*.form.yaml) to draw it.");
+    return;
+  }
+  const drawing = form.with({ path: drawingName(form.path) });
+  try {
+    await vscode.workspace.fs.stat(drawing);
+  } catch {
+    const document = await vscode.workspace.openTextDocument(form);
+    try {
+      await vscode.workspace.fs.writeFile(drawing, Buffer.from(firstDrawing(parseDefinition(document.getText())), "utf8"));
+    } catch (e: any) {
+      void vscode.window.showErrorMessage(`Could not create ${drawing.path}: ${e?.message ?? e}`);
+      return;
+    }
+  }
+  const mateu = vscode.extensions.all.some((e) =>
+    (e.packageJSON?.contributes?.customEditors ?? []).some((c: any) => c.viewType === "mateu.visualEditor"));
+  await vscode.commands.executeCommand("vscode.openWith", drawing, mateu ? "mateu.visualEditor" : "default");
+}
+
 /** Open the raw YAML/JSON in a text editor beside the visual editor, so both show the same file. */
 function openActiveBeside() {
   const uri = activeUri();
@@ -326,7 +363,7 @@ function openActiveBeside() {
 }
 
 /**
- * What differs between the .ec graph editor and the .ecform visual editor: the hosted web component,
+ * What differs between the .ec graph editor and the form visual editor: the hosted web component,
  * the bundle + bridge scripts, the new-document body and the labels shown to the user. Everything
  * else (the YAML<->JSON round-trip, the document sync, the CSP) is identical and lives in the
  * provider below.
@@ -356,7 +393,7 @@ const FORM_CONFIG: EditorConfig = {
   tag: "eventconductor-form-editor",
   bundle: "form-editor.js",
   main: "form-main.js",
-  ext: ".ecform",
+  ext: ".form.yaml",
   emptyValue: () => ({ name: "New Form", fields: [] }),
 };
 
@@ -387,6 +424,8 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
     const execution = this.config.tag === GRAPH_CONFIG.tag
       ? new GraphExecutionController(this.context, webviewPanel, document, () => pendingDocumentEdit) : undefined;
     if (execution) graphExecutions.set(document.uri.toString(), { panel: webviewPanel, execution });
+    const debugGraph = this.config.tag === GRAPH_CONFIG.tag ? localDebug?.attachGraph(document, webview) : undefined;
+    const implementationGraph = this.config.tag === GRAPH_CONFIG.tag ? implementations?.attachGraph(document, webview) : undefined;
 
     const pushAgentCatalogue = async () => {
       const requestId = ++catalogueRequestId;
@@ -447,11 +486,17 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
     webviewPanel.onDidDispose(() => {
       disposed = true;
       changeSub.dispose();
+      debugGraph?.dispose();
+      implementationGraph?.dispose();
       graphPanels.delete(webviewPanel);
       if (graphExecutions.get(document.uri.toString())?.panel === webviewPanel) graphExecutions.delete(document.uri.toString());
     });
 
     webview.onDidReceiveMessage(async (msg) => {
+      // Breakpoint toggles and Run / Debug locally; `ready` also goes on to the handlers below.
+      if (debugGraph && !disposed && await debugGraph.message(msg)) return;
+      // Go to / create the code behind an ACTION; `ready` also goes on.
+      if (implementationGraph && !disposed && await implementationGraph.message(msg)) return;
       if (msg?.type === "ready") {
         pushToWebview();
         await execution?.message(msg);
@@ -557,7 +602,7 @@ class EventConductorEditorProvider implements vscode.CustomTextEditorProvider {
 <body>
   <div id="error"></div>
   <!-- no-expand: the custom editor already fills the pane, so expanding it means nothing -->
-  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution" : ""}></${tag}>
+  <${tag} no-expand${this.config.tag === GRAPH_CONFIG.tag ? " host-agent-catalogue host-connector-catalogue host-execution host-local-run" : ""}></${tag}>
   <script nonce="${nonce}" type="module" src="${bundle}"></script>
   ${graph ? executionMarkup() + `<script nonce="${nonce}" src="${media("graph-state.js")}"></script><script nonce="${nonce}" src="${media("execution.js")}"></script>` : ""}
   <script nonce="${nonce}" src="${main}"></script>

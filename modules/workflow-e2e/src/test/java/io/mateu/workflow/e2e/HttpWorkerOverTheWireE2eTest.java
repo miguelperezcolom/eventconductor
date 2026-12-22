@@ -108,14 +108,65 @@ class HttpWorkerOverTheWireE2eTest {
         assertThat(JSON.readTree(beat.body()).path("cancelled").asBoolean()).isFalse();
 
         var stale = post("/tasks/" + task.path("id").asText() + "/complete", "wire-key",
-                "{\"attempt\": 99, \"variables\": {}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": 99, \"variables\": {}}");
         assertThat(stale.statusCode()).isEqualTo(409);
         assertThat(JSON.readTree(stale.body()).path("reason").asText()).isEqualTo("STALE_ATTEMPT");
 
         var done = post("/tasks/" + task.path("id").asText() + "/complete", "wire-key",
-                "{\"attempt\": " + task.path("attempt").asInt() + ", \"variables\": {\"chargeId\": \"ch-9\", \"n\": 3}}");
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + task.path("attempt").asInt() + ", \"variables\": {\"chargeId\": \"ch-9\", \"n\": 3}}");
         assertThat(done.statusCode()).isEqualTo(204);
         await().atMost(Duration.ofSeconds(10)).until(() -> status("wire-1") == ProcessStatus.COMPLETED);
+    }
+
+    private JsonNode activate() throws Exception {
+        var activation = post("/activate", "wire-key",
+                "{\"workerId\":\"wire\",\"topics\":[\"http-payments\"],\"maxTasks\":1,\"leaseMs\":30000,\"waitMs\":10000}");
+        assertThat(activation.statusCode()).isEqualTo(200);
+        return JSON.readTree(activation.body()).path("tasks").get(0);
+    }
+
+    /**
+     * A completion over the engine's input limits was answered 503 "retry it", every time: no worker could ever
+     * report the task, and it was delivered again at every lease expiry. It is answered 422 REJECTED and the
+     * engine fails the task with the reason; the task is gone.
+     */
+    @Test
+    void aCompletionOverTheInputLimitsIsAnswered422AndFailsTheStep() throws Exception {
+        start("wire-oversized");
+        var task = activate();
+        var path = "/tasks/" + task.path("id").asText();
+        var attempt = task.path("attempt").asInt();
+
+        // A mid-task report over the limits is the worker's mistake, and the task goes on.
+        var report = post(path + "/variables", "wire-key",
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
+        assertThat(report.statusCode()).isEqualTo(400);
+
+        var refused = post(path + "/complete", "wire-key",
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {\"blob\": \"" + "x".repeat(1_100_000) + "\"}}");
+
+        assertThat(refused.statusCode()).isEqualTo(422);
+        assertThat(refused.headers().firstValue("Retry-After")).isEmpty();
+        var problem = JSON.readTree(refused.body());
+        assertThat(problem.path("reason").asText()).isEqualTo("REJECTED");
+        assertThat(problem.path("detail").asText()).contains("variable 'blob'").contains("failed the task");
+        await().atMost(Duration.ofSeconds(10)).until(() -> status("wire-oversized") == ProcessStatus.ERROR);
+        assertThat(post(path + "/complete", "wire-key", "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + attempt + ", \"variables\": {}}").statusCode())
+                .as("the task is gone: nothing to redeliver").isEqualTo(404);
+    }
+
+    /** A failure whose message is over the limit could not be reported either (503); its reason is cut instead. */
+    @Test
+    void aFailureWithAMessageOverTheInputLimitsIsTakenWithItsReasonCut() throws Exception {
+        start("wire-long-failure");
+        var task = activate();
+
+        var failed = post("/tasks/" + task.path("id").asText() + "/fail", "wire-key",
+                "{\"leaseToken\": \"" + task.path("leaseToken").asText() + "\", \"attempt\": " + task.path("attempt").asInt() + ", \"code\": \"BOOM\", \"message\": \""
+                        + "x".repeat(1_100_000) + "\", \"retryable\": false}");
+
+        assertThat(failed.statusCode()).isEqualTo(204);
+        await().atMost(Duration.ofSeconds(10)).until(() -> status("wire-long-failure") == ProcessStatus.ERROR);
     }
 
     @Test

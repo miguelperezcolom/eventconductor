@@ -90,6 +90,7 @@ steps: [...]
 | `version` | integer | **Ignored for numbering.** The engine assigns versions itself on each content change (see [Versioning](#versioning)); any value here is not authoritative and is overwritten |
 | `description` | string | Optional description |
 | `tags` | array | Optional tags, short labels for finding and grouping definitions and their processes in the console (`[billing, team:payments]`; letters, digits, `.`, `_`, `:`, `/`, `-`). Metadata: changing them mints no version. The Definitions page lists and searches them; the Processes page filters by **Tag**, as does the [REST listing](/reference/processes-rest-api/#listing) (`?tag=`) |
+| `namespace` | string | Optional. The team or tenant the definition — and its processes and human tasks — belongs to: lower-case letters, digits, `.`, `_`, `-`. Every listing filters by it; with `workflow.security.namespaces.enabled` a caller sees only the namespaces it is granted (`namespace:<name>` role or scope). See [Namespaces](/guides/namespaces/). |
 | `retention` | string \| object | How long a finished process is kept before the purge deletes it, counted from its end: `P30D` for every terminal status, or one per status (`{completed: P30D, error: P180D}`); `forever` keeps them. Unset: the engine defaults decide, and they are off unless configured. Metadata: changing it mints no version. See [Process retention](#process-retention) |
 | `sensitiveVariables` | string[] | Variables whose values are sensitive — names or globs (`[cardNumber, "patient.*"]`): stored and transported only encrypted (needs `workflow.encryption.keys.<id>`), masked in the console, REST and MCP and revealed only on an audited request, never a search attribute, kept out of LLM prompts unless the step opts in. Part of the version. See [Sensitive data and encryption](/guides/sensitive-data-and-encryption/) |
 | `searchAttributes` | object | Named values every process is indexed by, computed from its variables: `customerId: "${customerId}"` (a keyword) or `amount: { value: "${total}", type: number }` — types `keyword`, `text`, `number`, `date`, `bool`; at most 20. Part of the version. See [Searching and bulk operations](/guides/searching-and-bulk-operations/) |
@@ -97,17 +98,26 @@ steps: [...]
 | `paused` | boolean | Runtime flag — **not authored in the definition file**. Toggled at runtime (UI, `PauseWorkflowUseCase`/`ResumeWorkflowUseCase`, MCP). While `true`, all the definition's processes are held and new instances (cron included) are created born-`PAUSED`. Kept in the schema (default `false`) only so exported definitions round-trip |
 | `status` | string | `ACTIVE` (default), `DISABLED` or `ARCHIVED`. **Authored in the definition file**, and a floor: an operator can take a workflow out of service at runtime, but cannot put one into service that its own definition closes. This is how a definition lives in the repository without being live |
 | `disabled`, `archived` | boolean | The older way of saying the same thing, still read: `disabled: true` means `status: DISABLED`, `archived: true` means `status: ARCHIVED` |
-| `limitConcurrentExecutions` | boolean | Cap concurrent running instances |
-| `maxConcurrentExecutions` | integer | Max instances (if limit enabled) |
-| `enqueueOnLimit` | boolean | Queue new instances when limit reached |
+| `limitConcurrentExecutions` | boolean | Cap concurrent running instances. **Not enforced yet** — see the note below |
+| `maxConcurrentExecutions` | integer | Max instances (if limit enabled). **Not enforced yet** |
+| `enqueueOnLimit` | boolean | Queue new instances when limit reached. **Not enforced yet** |
 | `cronExpression` | string | Spring cron expression (six fields, seconds first). Unless the definition is disabled or archived, the engine creates a process instance at each occurrence. `null` = no scheduled starts |
 | `triggers` | array | Event triggers, each `{id?, destination, type, filter?, businessKey?, variables?}`: the domain events (CloudEvents) that start a process of this definition — a logical destination, a type (`*` wildcards), a JEXL filter, and templates over the event for the business key and the initial variables. Each event starts at most one process per trigger. An optional `startPolicy` (debounce, throttle, singleton per key; see [Flow control](/guides/flow-control/)) controls the trigger's starts. The same entries, naming their workflow, can live in an `events.yaml` next to the definitions. See [Starting on and waiting for domain events](/guides/domain-event-triggers/) |
 | `startPolicy` | object | Per-key flow control of this definition's starts — `{key?, debounce?, throttle?: {limit, period, onLimit?: queue\|drop}, singleton?: skip\|replace}` — applied to `POST /workflow/api/processes`, synchronous invocation, and the triggers without a policy of their own. A trigger can carry its own `startPolicy` (key over the event). See [Flow control](/guides/flow-control/) |
 | `businessKeyPolicy` | string | Whether a start may reuse a business key a run of this definition already holds: `unique` (default), `allowAfterFinished`, `allowAfterFailed`, `terminateRunning`. Applies to every start path. See [Long-running processes](/guides/long-running-processes/#businesskeypolicy) |
+| `groups` | array | Step groups: steps (named by their `group`) that fail, are compensated and route on as one — `{id, name, description, timeout, onError, onTimeout}`. Part of the version. See [Step groups](/guides/retries-timeouts-compensation/#step-groups-handle-a-failure-in-one-part-of-the-flow) |
 | `schedules` | array | Scheduled starts, each `{id?, cron, zone?, variables?}`: an optional name (one schedule per id), a Spring cron, an optional IANA zone (default `workflow.time.zone`) and the initial process variables. Coexists with `cronExpression`; entries can also live in a `cron.yaml` next to the definitions (see [Starting a process](/guides/starting-a-process/#schedules-with-parameters)) |
 | `defaultMaxStepExecutions` | integer | Default cap on how many times each step may successfully run within one process instance; a step's own `maxSuccessfulExecutions` overrides it. Enforced when a `repeat` or `loopBack` would run a step again (see [Loops and Multi-Instance](/guides/loops-and-multi-instance/#caps)). `0` or `null` = no cap of its own |
 | `maxSteps` | integer | Cap on the total number of step executions one process instance may ever hold, runtime injections included (see [Dynamic Workflows](/guides/dynamic-workflows/)). `0` or `null` falls back to the engine-wide `workflow.dynamic.max-steps-per-process` default; any positive value overrides it for this definition's processes |
 | `layout` | object | Where each step's node sits on the diagram, keyed by step id: `{x, y}` in whole pixels. Written by the graph editor as you drag, not by hand. Absent means the graph is laid out automatically (see [Diagram layout](#diagram-layout)) |
+
+:::caution[`limitConcurrentExecutions` is not enforced yet]
+`limitConcurrentExecutions`, `maxConcurrentExecutions` and `enqueueOnLimit` are read, stored and shown in
+the console, but the engine does not apply them: every start runs, whatever the cap says, and importing a
+definition that sets them logs a warning. To limit starts today use a
+[`startPolicy`](/guides/flow-control/) — `singleton` for one run per key, `throttle` (with `onLimit:
+queue`) for a rate.
+:::
 
 ### Diagram layout
 
@@ -252,8 +262,8 @@ Whatever keeps a tree is looked at again on the next pass.
 
 The engine keeps a **history of every version** of a definition. Whenever a definition is saved
 (imported from Git, or its content otherwise changed) the engine hashes its *content* — the steps
-and configuration, **excluding** the runtime state (pause, and the operator's disable/archive) and the
-`version` field — and, if that hash differs from the latest recorded version, records a new
+and configuration, `requiredScopes`, `requiredRoles` and `maxSteps` included, **excluding** the runtime state
+(pause, and the operator's disable/archive) and the `version` field — and, if that hash differs from the latest recorded version, records a new
 immutable version: an incrementing number (starting at **1**), a **creation timestamp**, and a
 frozen JSON snapshot. Re-importing an unchanged definition, or a runtime toggle (pause/disable/
 archive), records **nothing** — only a real content change bumps the version.
@@ -285,8 +295,13 @@ workflow:
 
 or, in the standalone app, `WORKFLOW_DEFINITIONS_DIRS=/definitions/workflows` (comma-separated).
 
-Each directory is scanned recursively for `.ec.yaml` / `.yaml` / `.yml` / `.json` / `.ec` files, and every file
-that has both `name` and `steps` is imported. A directory that is not there is reported as an
+Each directory is scanned recursively for `.ec.yaml` / `.yaml` / `.yml` / `.json` / `.ec` files, in path
+order, and every file that has both `name` and `steps` is imported. A `.json` or `.yaml` that is something
+else — a form, a rule, a `package.json` — is passed over. A file that says it is a workflow in its name
+(`.ec`, `.ec.yaml`, `.workflow.yaml`), or whose `steps` are workflow steps, and has no `name` or no `steps`
+(a misspelled key, an empty file) is an **error**, not a file that is not there: its definition is not
+archived by the prune. Two files that declare the same `id` are an error naming both, and neither is
+imported — what is stored stays as it is until one of them goes or takes another id. A directory that is not there is reported as an
 error rather than passed over in silence — the failure this saves you from is a typo in a mount
 path, an engine that starts clean, and an empty definition list for no stated reason.
 
@@ -444,6 +459,8 @@ archiving.
 | `retries` | integer | `0` | Auto-retry attempts on ERROR or TIMEOUT |
 | `compensable` | boolean | `false` | Trigger compensation step on failure |
 | `compensationStepId` | string | — | Step to run as compensation (required when `compensable: true`) |
+| `group` | string | — | The step group (top-level `groups`) this step belongs to. See [Step groups](/guides/retries-timeouts-compensation/#step-groups-handle-a-failure-in-one-part-of-the-flow) |
+| `onErrorStepId` | string | — | Compensation steps only: the step to run if this compensation fails for good, after which the rollback goes on. See [When a compensation fails](/guides/retries-timeouts-compensation/#when-a-compensation-fails-onerrorstepid) |
 | `maxSuccessfulExecutions` | integer | `0` | Cap on successful runs of this step per process instance, enforced when a loop would run it again; `0` inherits the workflow's `defaultMaxStepExecutions` |
 | `forEach` | object | — | Run the step once per item of a list — `{items, as?, indexAs?, mode?, maxConcurrency?, output?, outputElement?, completion?}` (ACTION, USER_TASK, PROCESS, HTTP_CALL, LLM_CALL, RULE). See [Loops and Multi-Instance](/guides/loops-and-multi-instance/) |
 | `repeat` | object | — | Run the step again until a condition holds — `{until, maxIterations, delay?}` |
@@ -480,12 +497,14 @@ compensation pipeline starts it directly and does not evaluate the guard).
 
 ## Validation at load
 
-Beyond the JSON schema, the engine checks these invariants when a definition is loaded or saved (`WorkflowDefinition.checkInvariants()`) and rejects the definition if any is violated:
+Beyond the JSON schema, the engine checks these invariants when a definition is loaded or saved (`WorkflowDefinition.checkInvariants()`) and rejects the definition if any is violated. Every store applies them, and at every way in — the classpath at startup, a directory or git import, the [deployment API](/guides/deploying-definitions/), the console — with `workflow.persistence` `memory` (the default, and what the [workflow-test kit](/guides/testing-workflows/) runs on), `mongo` or `jpa` alike: a definition one of them refuses, all of them refuse. At startup a file that does not validate is logged and skipped; the others load.
 
 - **Duplicate step ids** — every `id` must be unique within the workflow.
 - **Self-reference** — a step cannot be one of its own preconditions or its own `compensationStepId`.
 - **Dangling references** — every id in `preconditionStepIds`/`preconditionStepId` and `compensationStepId` must point to an existing step.
-- **Reachability (roots rule)** — a step with no preconditions never starts by itself, so it must be something that another mechanism starts: a `START`, a `WAIT_FOR_MESSAGE` that begins a flow, or a step named as some other step's `compensationStepId` (started by the rollback pipeline). Anything else with no preconditions is rejected — nothing would ever start it. Conversely, a `START` step must have **no** preconditions.
+- **On-timeout branches** — a step's `onTimeoutStepId` (and a `USER_TASK`'s `escalateTo`) must name a step that exists, is not the step itself, is not the `START` and is not a step the timed-out one waits for, directly or through others: that one has already run, so nothing would handle the timeout — the process would end `COMPLETED` with what followed the step cancelled. Checked by the shared `RouteRules`.
+- **Compensation targets** — a `compensationStepId` cannot name a `START`, an `END` or a `CONTINUE_AS_NEW`.
+- **Reachability (roots rule)** — a step with no preconditions never starts by itself, so it must be something that another mechanism starts: a `START`, a `WAIT_FOR_MESSAGE` that begins a flow, a step named as some other step's `compensationStepId` (started by the rollback pipeline) or `onErrorStepId`, a step group's route, or a step named as another's `onTimeoutStepId` / `escalateTo` (started when that step times out). Anything else with no preconditions is rejected — nothing would ever start it. Conversely, a `START` step must have **no** preconditions.
 - **At most one START** — a workflow has a single entry point (or enters via `WAIT_FOR_MESSAGE`); more than one `START` is rejected. Multiple `END` steps are fine — a flow may finish through several distinct outcomes.
 - **Precondition cycles** — the precondition graph must be acyclic (A waits for B waits for … waits for A would deadlock). Steps may declare several preconditions, so the check is a DFS over the multi-edge graph.
 - **Loops and multi-instance** — a loop is declared, never drawn as a cycle: `forEach`, `repeat` and `loopBack` are checked by the shared `LoopRules` (the step types that may carry them, `loopBack.to` upstream of its step, no REPLY or END inside a loop's section, loops nested or apart, required `maxIterations`) and their JEXL must parse. See [Loops and Multi-Instance](/guides/loops-and-multi-instance/#rules).

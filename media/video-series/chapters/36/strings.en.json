@@ -1,0 +1,40 @@
+{
+  "eyebrow": "EventConductor deep dive · 19",
+  "close.docs": "eventconductor.mateu.io",
+  "close.license": "Open source · MIT",
+  "title": "DYNAMIC: **steps decided at run time**",
+  "sub": "palette · StepsInjected · maxSteps · the diagram",
+  "yaml.n1": "a **task for a worker**, like an ACTION",
+  "yaml.n2": "`maxSteps`: the **most steps** this process may hold · default **500**",
+  "plan.n1": "a step as in YAML, **with its precondition**",
+  "plan.n2": "the plan decides the **shape**, not only the number",
+  "plan.n3": "a JOIN and a last step · **nothing is wired for you**",
+  "hand.n1": "**first** the steps",
+  "hand.n2": "**then** the step is done · over Kafka, `injectAndComplete`",
+  "which.head": "Which one?",
+  "which.items": [
+    [
+      "FORK",
+      "fixed",
+      "written in the definition, **drawn in advance**",
+      "c0"
+    ],
+    [
+      "forEach",
+      "how many?",
+      "the **same steps** for each item of a list",
+      "c1"
+    ],
+    [
+      "DYNAMIC",
+      "which ones?",
+      "a worker reads the data and **writes the steps**",
+      "c2"
+    ]
+  ],
+  "close.line": "Decided at run time, **still a graph.**",
+  "close.next": "Next deep dives · LOCK and UNLOCK, CONTINUE_AS_NEW",
+  "close.guide": "Guides · Dynamic workflows",
+  "thumb.title": "**DYNAMIC**",
+  "thumb.sub": "Steps decided at run time"
+}

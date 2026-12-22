@@ -17,7 +17,7 @@ public final class BatchOperationParameters {
     public static Map<String, String> of(Map<String, String> set, Collection<String> remove, String stepId, String reason) {
         var parameters = new LinkedHashMap<String, String>();
         if (set != null) {
-            set.forEach((name, value) -> parameters.put(BatchOperationType.SET_PREFIX + name, value));
+            set.forEach((name, value) -> parameters.put(BatchOperationType.SET_PREFIX + name, valued(name, value)));
         }
         if (remove != null) {
             remove.stream().filter(name -> name != null && !name.isBlank())
@@ -46,12 +46,23 @@ public final class BatchOperationParameters {
             stepMapping.forEach((from, to) -> parameters.put(BatchOperationType.MAP_PREFIX + from, to == null ? "" : to));
         }
         if (variables != null) {
-            variables.forEach((name, value) -> parameters.put(BatchOperationType.VAR_PREFIX + name, value));
+            variables.forEach((name, value) -> parameters.put(BatchOperationType.VAR_PREFIX + name, valued(name, value)));
         }
         if (reason != null && !reason.isBlank()) {
             parameters.put(BatchOperationType.REASON, reason.strip());
         }
         return parameters;
+    }
+
+    /**
+     * A variable to set needs a value: a null one is the caller's mistake (to take a variable away there is
+     * {@code remove}), said as such — it used to reach the batch's immutable copy and fail there, a 500.
+     */
+    private static String valued(String name, String value) {
+        if (value == null) {
+            throw new IllegalArgumentException("Variable '" + name + "' has no value: give it one, or list it under 'remove'.");
+        }
+        return value;
     }
 
     /** The entries under {@code prefix}, without it, in order. */

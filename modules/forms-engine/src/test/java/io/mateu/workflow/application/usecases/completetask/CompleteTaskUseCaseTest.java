@@ -44,6 +44,12 @@ class CompleteTaskUseCaseTest {
 
     @InjectMocks CompleteTaskUseCase useCase;
 
+    /** The store's atomic update, as a store that offers nothing better does it: read, then save. */
+    @org.junit.jupiter.api.BeforeEach
+    void theStoreUpdatesByReadingAndSaving() {
+        lenient().when(formExecutionRepository.update(any(), any())).thenCallRealMethod();
+    }
+
     private FormExecution formExecution(String id) {
         return FormExecution.builder()
                 .id(id).formId("f-1").processId("p-1").stepExecutionId("se-1")
@@ -66,6 +72,21 @@ class CompleteTaskUseCaseTest {
     /** The broker takes everything it is offered. */
     private void brokerAccepts() {
         when(streamBridge.send(eq("upstream"), any())).thenReturn(true);
+    }
+
+    /** The step may have been dispatched again since: the engine has to be able to tell which it answers. */
+    @Test
+    void theAnswerSaysWhichDispatchOfTheStepTheTaskWasOpenedFor() {
+        when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1").withAttempt(3)));
+        formDeclares("name");
+        brokerAccepts();
+
+        useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
+
+        var sent = org.mockito.ArgumentCaptor.forClass(Object.class);
+        verify(streamBridge, atLeastOnce()).send(eq("upstream"), sent.capture());
+        assertThat(sent.getAllValues()).filteredOn(TaskStatusChanged.class::isInstance).singleElement()
+                .isInstanceOfSatisfying(TaskStatusChanged.class, reply -> assertThat(reply.attempt()).isEqualTo(3));
     }
 
     @Test
@@ -103,6 +124,7 @@ class CompleteTaskUseCaseTest {
         // Without the key the reply lands wherever the partitioner puts it, and the pod that owns
         // the process has to be told about it second-hand.
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));
+        formDeclares("name");
         brokerAccepts();
 
         useCase.handle(new CompleteTaskCommand("fe-1", List.of()));
@@ -113,6 +135,7 @@ class CompleteTaskUseCaseTest {
     @Test
     void retriesAReplyTheBrokerRefuses() {
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));
+        formDeclares("name");
         when(streamBridge.send(eq("upstream"), any(TaskLogEmitted.class))).thenReturn(true);
         when(streamBridge.send(eq("upstream"), any(TaskStatusChanged.class)))
                 .thenReturn(false).thenReturn(true);
@@ -129,6 +152,7 @@ class CompleteTaskUseCaseTest {
         // and a USER_TASK gets no fallback deadline. So a dropped reply would strand the process
         // for good. The task must stay open instead, for the user to submit again.
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));
+        formDeclares("name");
         when(streamBridge.send(eq("upstream"), any())).thenReturn(false);
 
         assertThatThrownBy(() -> useCase.handle(new CompleteTaskCommand("fe-1", List.of())))
@@ -141,6 +165,7 @@ class CompleteTaskUseCaseTest {
     @Test
     void aLostLogLineDoesNotStopTheReply() {
         when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));
+        formDeclares("name");
         when(streamBridge.send(eq("upstream"), any(TaskLogEmitted.class)))
                 .thenThrow(new IllegalStateException("broker refused the log line"));
         when(streamBridge.send(eq("upstream"), any(TaskStatusChanged.class))).thenReturn(true);
@@ -220,6 +245,41 @@ class CompleteTaskUseCaseTest {
         verify(formExecutionRepository, never()).save(any());
         verify(streamBridge, never()).send(eq("upstream"), argThat(
                 message -> message instanceof io.mateu.workflow.dtos.events.integration.TaskStatusChanged));
+    }
+
+    /**
+     * A task whose form is not in the catalogue — never imported, or removed while the task was open —
+     * is not completed: with no form there is nothing to check the answers against and no roles to
+     * require, and it used to complete with no answers at all. Refused before the engine is told.
+     */
+    @Test
+    void aTaskWhoseFormIsNotInTheCatalogueIsNotCompleted() {
+        when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")));
+        when(formRepository.findById("f-1")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> useCase.handle(new CompleteTaskCommand("fe-1", List.of(new Value("name", "John")))))
+                .isInstanceOf(io.mateu.workflow.application.services.TaskActionRefusedException.class)
+                .hasMessageContaining("'f-1' is not in the catalogue");
+
+        verify(formExecutionRepository, never()).save(any());
+        verify(streamBridge, never()).send(anyString(), any());
+    }
+
+    /**
+     * The engine cancelled the task (a timeout, an escalateTo) between the moment it was read and the
+     * moment its completion is written: it stays cancelled — a closed task is never written over.
+     */
+    @Test
+    void aTaskClosedWhileItWasBeingCompletedKeepsItsRecord() {
+        when(formExecutionRepository.findById("fe-1")).thenReturn(Optional.of(formExecution("fe-1")))
+                .thenReturn(Optional.of(formExecution("fe-1").withStatus(FormExecutionStatus.CANCELLED)));
+        formDeclares("name");
+        brokerAccepts();
+
+        useCase.handle(new CompleteTaskCommand("fe-1", List.of(new Value("name", "John"))));
+
+        verify(formExecutionRepository, never()).save(any());
+        verify(humanTaskEvents, never()).changed(any(), any());
     }
 
     /** A task someone picked up (ASSIGNED) is still open: its completion goes through like a pending one. */

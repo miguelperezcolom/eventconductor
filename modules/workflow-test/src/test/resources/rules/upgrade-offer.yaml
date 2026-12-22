@@ -1,0 +1,14 @@
+# RuleStepEmbeddedTest: who is offered an upgrade. First matching row wins; the last row catches everyone else.
+id: upgrade-offer
+name: Upgrade offer
+type: decision-table
+hitPolicy: FIRST
+inputs: [tier, nights]
+outputs: [upgradeTo]
+rows:
+  - when: [gold, "*"]
+    then: ["'suite'"]
+  - when: ["*", ">= 3"]
+    then: ["'sea view'"]
+  - when: ["*", "*"]
+    then: ["'none'"]

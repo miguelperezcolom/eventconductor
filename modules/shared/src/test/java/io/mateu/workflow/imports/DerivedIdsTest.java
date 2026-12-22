@@ -53,6 +53,15 @@ class DerivedIdsTest {
     }
 
     @Test
+    void the_form_suffix_is_one_extension() {
+        var root = Path.of("/repo");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/checkin.form.yaml"))).isEqualTo("checkin");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/desk/checkin.form.yml"))).isEqualTo("desk.checkin");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/form.yaml"))).isEqualTo("form");
+        assertThat(DerivedIds.forFile(root, Path.of("/repo/desk/form.yaml"))).isEqualTo("desk.form");
+    }
+
+    @Test
     void a_suffix_that_is_not_an_extension_is_part_of_the_name() {
         // The author put the version in the file name on purpose; it is part of what identifies it.
         assertThat(DerivedIds.forFile(Path.of("/repo"), Path.of("/repo/order.v2.ec")))
@@ -108,5 +117,38 @@ class DerivedIdsTest {
 
         assertThatCode(() -> DerivedIds.refuseIfTaken("sagas.onboarding", Set.of("other"), Set.of("another")))
                 .doesNotThrowAnyException();
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    @Test
+    void the_files_of_an_import_come_in_path_order(@TempDir Path root) throws Exception {
+        Files.createDirectories(root.resolve("sagas"));
+        for (var name : java.util.List.of("m.json", "sagas/b.json", "a.json", "z.json", "notes.txt")) {
+            Files.writeString(root.resolve(name), "{}");
+        }
+
+        assertThat(DerivedIds.filesUnder(root, file -> file.toString().endsWith(".json")))
+                .containsExactly(root.resolve("a.json"), root.resolve("m.json"), root.resolve("sagas/b.json"),
+                        root.resolve("z.json"));
+    }
+
+    @Test
+    void an_id_two_files_declare_refuses_both_and_names_the_other(@TempDir Path root) throws Exception {
+        Files.createDirectories(root.resolve("old"));
+        Files.writeString(root.resolve("order.json"), "{\"id\": \"order\", \"name\": \"Order\"}");
+        Files.writeString(root.resolve("old/order.json"), "{\"id\": \"order\", \"name\": \"Order, before\"}");
+        Files.writeString(root.resolve("invoice.json"), "{\"id\": \"invoice\", \"name\": \"Invoice\"}");
+        // Not a definition of this kind (no name), and one that cannot be read: neither claims the id.
+        Files.writeString(root.resolve("package.json"), "{\"id\": \"order\"}");
+        Files.writeString(root.resolve("broken.json"), "{ \"id\": \"order\", ");
+        var files = DerivedIds.filesUnder(root, file -> file.toString().endsWith(".json"));
+
+        var refused = DerivedIds.declaredTwice(root, files, file -> JSON.readTree(file.toFile()), node -> node.has("name"));
+
+        assertThat(refused).containsOnlyKeys(root.resolve("order.json"), root.resolve("old/order.json"));
+        assertThat(refused.get(root.resolve("order.json"))).contains("the id 'order'")
+                .contains(Path.of("old", "order.json").toString()).contains("none of them was imported");
+        assertThat(refused.get(root.resolve("old/order.json"))).contains("which order.json declares too");
     }
 }

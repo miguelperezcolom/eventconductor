@@ -1,0 +1,23 @@
+# OWASP ZAP baseline rules for .github/workflows/zap-baseline.yml — one line per rule:
+# <rule id>	<IGNORE|WARN|FAIL>	<why>   (tab-separated; lines starting with # are comments)
+# A rule not listed is a WARN. Every IGNORE says why the finding does not apply.
+# --- Gates: none of these is found today; finding one is a regression. ---
+10010	FAIL	Cookie No HttpOnly Flag: a session cookie readable from script.
+10054	FAIL	Cookie without SameSite Attribute.
+10098	FAIL	Cross-Domain Misconfiguration: a permissive CORS policy on the engine or consoles.
+10023	FAIL	Information Disclosure - Debug Error Messages.
+90022	FAIL	Application Error Disclosure: stack traces or internals in a response.
+# --- Browser security headers: sent by SecurityHeadersFilter (workflow.security.headers.*) since the
+# security-headers change; losing one is a regression. ---
+10020	FAIL	Missing anti-clickjacking header (X-Frame-Options / CSP frame-ancestors).
+10021	FAIL	X-Content-Type-Options missing.
+10038	FAIL	Content-Security-Policy missing.
+10063	FAIL	Permissions-Policy missing.
+90004	WARN	Cross-Origin-Embedder-Policy is not sent on purpose (require-corp would block forms' https: images and cross-origin web components); COOP and CORP are sent.
+# --- Informational findings that do not apply (IGNORE), each with its reason. ---
+10109	IGNORE	Modern Web Application: informational, the consoles are single-page apps.
+10094	IGNORE	Base64 Disclosure: base64 strings inside the bundled JavaScript and fonts, not data.
+10049	IGNORE	Storable/non-cacheable content: informational cache analysis; nothing private is cached publicly.
+10027	IGNORE	Suspicious comments: words like "TODO"/"user" inside third-party minified bundles.
+90005	IGNORE	Sec-Fetch-* request headers missing: describes the scanner's own requests, not the app.
+120000	IGNORE	Information in sessionStorage: the UI keeps its session record there by design (Mateu's documented token/session storage); no secret beyond the caller's own session.

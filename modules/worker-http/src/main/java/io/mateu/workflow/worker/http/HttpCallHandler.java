@@ -150,6 +150,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var method = text(request, "method") == null ? "GET" : text(request, "method");
         var auth = authOf(request, connection);
         if (auth != null) {
+            auth.context = context;
             var refusal = credentialRefusal(auth, connection, uri);
             if (refusal != null) {
                 throw new TaskFailure("HTTP_FORBIDDEN_AUTH", refusal, false);
@@ -259,7 +260,18 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (auth != null) {
             target = auth.apply(headers, uri);
         }
-        headers.forEach(builder::header);
+        for (var header : headers.entrySet()) {
+            try {
+                builder.header(header.getKey(), header.getValue());
+            } catch (IllegalArgumentException refused) {
+                // A line break or control character in the value, a name that is not a token, or one the
+                // client sets itself (Host, Content-Length…): the same request is refused every time, so
+                // it is not worth a retry. The name only — the value may be a credential.
+                throw new TaskFailure("HTTP_REQUEST", "the request header '" + printable(header.getKey())
+                        + "' cannot be sent: its name or its value is not a legal HTTP header (a line break or"
+                        + " control character, or a header the HTTP client sets itself)", false);
+            }
+        }
         sent.clear();
         sent.put("method", method);
         // Query values may carry personal data, and an api-key profile may have put a key there.
@@ -272,9 +284,19 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             sent.put("body", body);
         }
         builder.uri(target);
-        builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        try {
+            builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException refused) {
+            throw new TaskFailure("HTTP_REQUEST", "'" + printable(method) + "' is not an HTTP method", false);
+        }
         return builder.build();
+    }
+
+    /** A name from the definition, safe in a failure reason: bounded, and without control characters. */
+    private static String printable(String name) {
+        var cut = name.length() > 80 ? name.substring(0, 80) + "…" : name;
+        return cut.replaceAll("\\p{Cntrl}", "?");
     }
 
     private URI uriOf(JsonNode request, HttpWorkerProperties.Connection connection) {
@@ -297,11 +319,56 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     .append(URLEncoder.encode(entry.getValue().asText(), StandardCharsets.UTF_8));
         });
         var full = query.isEmpty() ? base : base + (base.contains("?") ? "&" : "?") + query;
+        URI uri;
         try {
-            return URI.create(full);
+            uri = URI.create(full);
         } catch (IllegalArgumentException e) {
             throw new TaskFailure("HTTP_REQUEST", "not a valid URL: " + full, false);
         }
+        if (connection != null && connection.getBaseUrl() != null && !connection.getBaseUrl().isBlank()) {
+            confine(uri, connection.getBaseUrl());
+        }
+        return uri;
+    }
+
+    /**
+     * Refuses a request whose path does not stay under its connection's base URL. A connection is an address and
+     * the credential that goes with it; a step adds a path <em>under</em> it. The engine percent-encodes the
+     * values a definition interpolates into a path, so this is the second line, for a path that still arrives
+     * with a way out in it — a literal {@code ..} in a definition, a value an expression encoded itself, a
+     * request rendered by an engine older than that rule: {@code /charges/../admin/refunds} is not a charge.
+     * A dot segment is refused however it is spelled ({@code %2e%2e} is the same segment to the server).
+     */
+    private static void confine(URI uri, String baseUrl) {
+        URI base;
+        try {
+            base = URI.create(baseUrl);
+        } catch (IllegalArgumentException e) {
+            return; // not ours to report: the request itself fails on it
+        }
+        var path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        for (var segment : path.split("/", -1)) {
+            var plain = segment.replace("%2e", ".").replace("%2E", ".");
+            if (plain.equals(".") || plain.equals("..")) {
+                throw new TaskFailure("HTTP_REQUEST", "the path " + path + " has a '" + plain
+                        + "' segment: a request stays under its connection's base URL", false);
+            }
+        }
+        var basePath = base.getRawPath() == null ? "" : base.getRawPath();
+        if (basePath.endsWith("/")) {
+            basePath = basePath.substring(0, basePath.length() - 1);
+        }
+        boolean sameServer = java.util.Objects.equals(lower(base.getScheme()), lower(uri.getScheme()))
+                && java.util.Objects.equals(lower(base.getRawAuthority()), lower(uri.getRawAuthority()));
+        boolean under = path.equals(basePath) || path.startsWith(basePath + "/");
+        if (!sameServer || !under) {
+            throw new TaskFailure("HTTP_REQUEST", "the request would go to " + uri.getScheme() + "://"
+                    + uri.getRawAuthority() + path + ", which is not under its connection's base URL", false);
+        }
+    }
+
+    private static String lower(String text) {
+        return text == null ? null : text.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** The auth to apply: the step's (profile name or inline block), else the connection's default. */
@@ -366,11 +433,39 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                     + "'): list the hosts it may reach in workflow.http.auth." + auth.name()
                     + ".hosts (or restrict workflow.http.allowed-hosts), or call through a connection";
         }
-        if (connection != null || allowedHostsSet || !referencesSecrets(profile)) {
+        // An inline token endpoint is an absolute URL its author chose, whatever the call itself goes through:
+        // with allowed-hosts empty (set, it is checked against them when the token is fetched) the client
+        // secret goes to the connection's own host or nowhere.
+        if (!allowedHostsSet && "oauth2-client-credentials".equals(profile.getType()) && referencesSecrets(profile)
+                && !sameHost(profile.getTokenUri(), connection)) {
+            return "an inline auth block's ${secret:…} credentials may not be sent to its token endpoint (host '"
+                    + hostOf(profile.getTokenUri()) + "') while workflow.http.allowed-hosts is empty: restrict it,"
+                    + " or use an auth profile (workflow.http.auth)";
+        }
+        if (connection != null || allowedHostsSet || !(referencesSecrets(profile) || "on-behalf-of".equals(profile.getType()))) {
             return null;
+        }
+        if ("on-behalf-of".equals(profile.getType())) {
+            return "an inline on-behalf-of block may not send the user's token to an absolute URL (host '" + host
+                    + "') while workflow.http.allowed-hosts is empty: restrict it, or call through a connection";
         }
         return "an inline auth block's ${secret:…} credentials may not be sent to an absolute URL (host '" + host
                 + "') while workflow.http.allowed-hosts is empty: restrict it, or call through a connection";
+    }
+
+    private static String hostOf(String url) {
+        try {
+            var host = url == null ? null : URI.create(url.trim()).getHost();
+            return host == null ? "" : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    /** Whether {@code url} is on the host the connection is bound to; never without a connection. */
+    private static boolean sameHost(String url, HttpWorkerProperties.Connection connection) {
+        var host = hostOf(url);
+        return connection != null && !host.isEmpty() && host.equals(hostOf(connection.getBaseUrl()));
     }
 
     private static boolean referencesSecrets(HttpWorkerProperties.AuthProfile profile) {
@@ -438,6 +533,8 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         private final boolean fromDefinition;
         /** A credential from the store: its values are the material itself, never {@code ${secret:…}} references. */
         private final io.mateu.workflow.worker.api.credentials.CredentialAccess stored;
+        /** The task the call is made for: an on-behalf-of token is the user's of its process. */
+        private TaskContext context;
 
         ResolvedAuth(String name, HttpWorkerProperties.AuthProfile profile, boolean fromDefinition) {
             this(name, profile, fromDefinition, null);
@@ -458,6 +555,28 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
 
         String name() {
             return name;
+        }
+
+        /** The process's user's token for the profile's audience: HTTP_NO_INITIATOR when it runs for nobody. */
+        private String onBehalfOf() {
+            if (profile.getAudience() == null || profile.getAudience().isBlank()) {
+                throw new TaskFailure("HTTP_CONFIG", "auth '" + name + "' is on-behalf-of without an audience", false);
+            }
+            if (context == null) {
+                throw new TaskFailure("HTTP_CONFIG", "on-behalf-of needs the task's context", false);
+            }
+            var scopes = profile.getScope() == null || profile.getScope().isBlank() ? new String[0]
+                    : profile.getScope().trim().split("\\s+");
+            try {
+                return context.tokenFor(profile.getAudience(), scopes);
+            } catch (io.mateu.workflow.worker.api.TaskTokens.NoInitiatorException e) {
+                throw new TaskFailure("HTTP_NO_INITIATOR", e.getMessage(), false);
+            } catch (io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException e) {
+                // Unreachable or a 5xx: worth a retry; a refusal is not.
+                throw new TaskFailure("HTTP_TOKEN_EXCHANGE", e.getMessage(), e.status() == 0 || e.status() >= 500);
+            } catch (IllegalStateException | UnsupportedOperationException e) {
+                throw new TaskFailure("HTTP_CONFIG", e.getMessage(), false);
+            }
         }
 
         HttpWorkerProperties.AuthProfile profile() {
@@ -485,6 +604,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
                             profile.getTokenUri(), secret(profile.getClientId()),
                             secret(profile.getClientSecret()), profile.getScope(),
                             fromDefinition ? hostGuard : null));
+                    case "on-behalf-of" -> headers.put("Authorization", "Bearer " + onBehalfOf());
                     default -> throw new TaskFailure("HTTP_CONFIG", "unknown auth type '" + profile.getType() + "'", false);
                 }
             } catch (SecretResolver.MissingSecretException e) {

@@ -1,5 +1,8 @@
 package io.mateu.workflow;
 
+import io.mateu.workflow.infra.config.HttpWorkersProperties;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -55,6 +58,11 @@ import java.util.UUID;
  * unauthenticated so a deployment API key ({@code X-Api-Key}) can reach it: Basic credentials or a token
  * sent with it are still authenticated, and the endpoint itself refuses a caller without a key, an
  * identity holding the deploy role, or the explicit local-only opt-in.
+ *
+ * The worker API ({@code /workflow/api/workers/**}) is let through when the request carries a key listed in
+ * {@code workflow.workers.http.api-keys}: HTTP workers authenticate with that key alone, and the chain would
+ * otherwise answer 401 before the engine could check it. A worker request without such a key is authenticated
+ * by the chain like any other.
  */
 @Configuration
 @ConfigurationProperties(prefix = "eventconductor.security")
@@ -133,7 +141,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http, Environment environment) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, Environment environment,
+            ObjectProvider<HttpWorkersProperties> httpWorkers) throws Exception {
         if (!enabled) {
             return http
                 .csrf(csrf -> csrf.disable())
@@ -147,9 +156,15 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                // The engine's public signing keys. Workers verify task assertions against them, and an identity
+                // provider verifies the engine's subject tokens for token exchange. Neither has credentials for
+                // this chain; behind it, every assertion was "unreadable" and every exchange refused.
+                .requestMatchers(HttpMethod.GET, "/workflow/.well-known/jwks.json").permitAll()
                 // The deployment API decides itself (API key, deploy role, or 404 when disabled).
                 .requestMatchers(HttpMethod.PUT, "/workflow/api/definitions/*").permitAll()
                 .requestMatchers(HttpMethod.DELETE, "/workflow/api/definitions/*").permitAll()
+                // HTTP workers with a worker key: the engine checks the key and the key opens nothing else.
+                .requestMatchers(request -> carriesWorkerKey(request, httpWorkers.getIfAvailable())).permitAll()
                 .anyRequest().authenticated())
             .httpBasic(httpBasic -> {});
         if (jwtConfigured(environment)) {
@@ -160,6 +175,16 @@ public class SecurityConfig {
             log.info("EventConductor: OAuth2 bearer tokens (JWT) are accepted beside HTTP Basic.");
         }
         return http.build();
+    }
+
+    /** A request to the worker API whose {@code X-Api-Key} is one of {@code workflow.workers.http.api-keys}. */
+    static boolean carriesWorkerKey(HttpServletRequest request, HttpWorkersProperties httpWorkers) {
+        if (httpWorkers == null) {
+            return false;
+        }
+        var path = request.getRequestURI().substring(request.getContextPath().length());
+        return path.startsWith("/workflow/api/workers/")
+                && httpWorkers.workerCredential(request.getHeader("X-Api-Key")) != null;
     }
 
     static boolean jwtConfigured(Environment environment) {

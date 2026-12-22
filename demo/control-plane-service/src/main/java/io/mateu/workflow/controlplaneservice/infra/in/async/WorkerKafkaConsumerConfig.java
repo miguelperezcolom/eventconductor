@@ -56,17 +56,17 @@ public class WorkerKafkaConsumerConfig {
 
             switch (task.stepId()) {
                 case "capturar" -> scrapeUseCase.handle(new ScrapeCommand(
-                        variable(task, "siteId"), task.taskExecutionId(), task.processId()));
+                        variable(task, "siteId"), task.taskExecutionId(), task.processId(), task.attempt()));
 
                 case "download" -> downloadAssetsUseCase.handle(new DownloadAssetsCommand(
-                        variable(task, "siteId"), task.taskExecutionId(), task.processId()));
+                        variable(task, "siteId"), task.taskExecutionId(), task.processId(), task.attempt()));
 
                 case "create-content" -> createReleaseUseCase.handle(new CreateReleaseCommand(
                         variable(task, "name"),
                         variable(task, "siteId"),
                         variable(task, "userId"),
                         task.taskExecutionId(),
-                        task.processId()));
+                        task.processId(), task.attempt()));
 
                 case "upload" -> uploadToR2UseCase.handle(new UploadToR2Command(
                         variable(task, "name"),
@@ -74,7 +74,7 @@ public class WorkerKafkaConsumerConfig {
                         variable(task, "userId"),
                         task.taskExecutionId(),
                         variable(task, "releaseId"),
-                        task.processId()));
+                        task.processId(), task.attempt()));
 
                 case "update-script" -> deployUseCase.handle(deployCommand(task, List.of()));
 
@@ -94,7 +94,7 @@ public class WorkerKafkaConsumerConfig {
                 routeIds,
                 variable(task, "releaseId"),
                 variable(task, "deploymentId"),
-                task.processId());
+                task.processId(), task.attempt());
     }
 
     private String variable(TaskExecutionRequested task, String name) {

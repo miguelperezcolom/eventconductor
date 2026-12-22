@@ -87,7 +87,9 @@ public class CredentialRestController {
     }
 
     @PatchMapping("/{name}")
-    @Operation(operationId = "updateCredential", summary = "Change a credential's description, hosts or settings")
+    @Operation(operationId = "updateCredential", summary = "Change a credential's description, hosts or settings",
+            description = "Null fields are left as they are, and so is the secret - unless hosts or settings.tokenUri change:"
+                    + " that sends the secret somewhere else, and it is refused (400) without all of the type's secrets in secrets.")
     public Credential update(@Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
                              @PathVariable("name") String name, @RequestBody CredentialService.CredentialChanges changes) {
         EngineApiAccess.verify(apiProperties, apiKey);

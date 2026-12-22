@@ -35,6 +35,13 @@ same document.
   Every trigger with `poll:` gets the run icon too: it renders or executes the poll's call
   (`POST /workflow/api/try/poll`) with a sample's `cursor`, none (a first poll) or the cursor the last
   executed poll of it left; nothing is marked seen and no process starts.
+- **Go to / create the code behind an ACTION**: a `</>` badge on each ACTION node and an **Implementation**
+  field in its properties, a gutter icon on its `id:` line in the YAML and Ctrl/Cmd+click on the id. The
+  project (every module) is searched with the Java PSI when the Java plugin is there (inheritors of the
+  generated `<Id>V<n>Task`, handlers given to `new TaskRegistration<>("<id>", …)`; optional dependency,
+  `eventconductor-java.xml`) and with a text reading of Java and Kotlin (`case "<id>"`, `equals`, Kotlin).
+  *Create implementation…* (a dialog) writes a task contract + handler, or a `TaskHandler` + a separate
+  registration, into the definition's module (`implementation/`).
 - **Run a workflow**: the graph's **▶ Run workflow** (or *EventConductor: Run Workflow* in the editor and
   project-view menus) opens an execution dock under the graph, the same as the VS Code extension's: input
   variables prefilled from what the definition reads, **Execute workflow** (a test run of the definition as
@@ -57,6 +64,32 @@ same document.
   *Configure Local Engine* for another engine version or a jar of your own (an engine built from source:
   `mvn -pl apps/dev-app -am package -DskipTests`, then `apps/dev-app/target/dev-app-*.jar`). The version
   downloaded by default is `engine.version` in `src/main/resources/eventconductor-local-engine.properties`.
+- **Run / Debug a workflow locally, like a `main`**: a run configuration type, **EventConductor Workflow**,
+  runs one definition with the local runner (`modules/workflow-runner`) in a process of its own and exits:
+  `java -jar eventconductor-runner-<version>.jar <file> …` with the project SDK's Java (when it is a Java SDK)
+  or the IDE's. Right-click an `*.ec.yaml` (project view or editor), or the ▶ in the gutter of its first line,
+  for *Run / Debug '<name>'*; the graph's ▶ Run workflow offers *Run locally (process)* and *Debug locally
+  (process)* next to the engines. The configuration takes start variables (JSON, or a variables file), a
+  scenario (`file#name`), offline, a timeout, runner arguments, VM options and a `--config` file (default: the
+  project's `eventconductor-dev.properties`; the runner skips a missing one); it saves to `.run/` like any other.
+  The Run console is the runner's: it shows the step trace and takes the answers to USER_TASKs on stdin; the exit
+  code is explained when it ends (0 completed, 1 ended otherwise, 2 invalid, 3 needs input, 4 timeout, 130
+  aborted). **Debug** starts it with `--debug 0`, reads the port it prints and speaks DAP to it
+  (`modules/workflow-runner/DEBUG-PROTOCOL.md`; the client is `debug/DapClient.kt`): line breakpoints on the
+  definition's steps (conditions over the process variables, a hit count), *EventConductor Step Failures* in the
+  Breakpoints dialog (stop before retry / compensation), each process a thread, the steps that led here as
+  frames, the process variables (editable) with the step, what it was sent and its output as groups, Evaluate /
+  watches / hover over the variables, Resume / Step Over / Into / Out / Pause / Stop. An open graph of the
+  definition lights the current step and colours the ones passed (until the definition is edited). The graph has
+  **node breakpoints** too: the dot left of a node (or F9 on the selected one) toggles the EventConductor line
+  breakpoint on the step's `id` line, and a node shows a dot whenever a line breakpoint sits anywhere in its item
+  (inline PROCESS bodies included); while a session is stopped, the step it stopped at has the amber border and the
+  execution arrow. The graph's toolbar has **Run locally** / **Debug locally**, which launch the run configuration. The runner
+  jar comes like the engine's — `eventconductor-runner-<version>.jar` from the release, SHA-256 checked, cached —
+  or from *Tools → EventConductor: Configure Local Runner* (a jar of your own:
+  `mvn install -pl modules/workflow-test,modules/workflow-runner -am`, then
+  `modules/workflow-runner/target/workflow-runner-1.0-SNAPSHOT-exec.jar`; releases before the runner shipped
+  have no asset, and the error says so).
 - **Deploy to engine**: *EventConductor: Deploy to Engine* (editor, editor-tab and project-view menus, *Tools*)
   publishes the workflow as it is in the editor — under its `id:` or its file name without the suffix — on the
   local engine or the remote one (after a confirmation), through the engine's deployment API
@@ -67,9 +100,13 @@ same document.
   cached until it nearly expires) or a pasted bearer token.
 - **Schema validation** for `.ec` (and the compound suffixes above) against the
   workflow-definition JSON schema (works for JSON and, with the bundled YAML support, YAML too).
-  `.ec`, `.ecform.yaml`, `.ecrule` and `.ectask.yaml` are an **EventConductor** file type of their own whose
+  `.ec`, `.form.yaml`, `.ecrule` and `.task.yaml` are an **EventConductor** file type of their own whose
   language is YAML — not extra extensions on the YAML file type, which a stale
   `<removed_mapping ext="ec" type="YAML"/>` in the IDE's `filetypes.xml` could strip on every start.
+
+- **New worker service**: *File → New → EventConductor Worker* generates a worker on Spring Boot, plain Java,
+  Micronaut or Quarkus, from the bundled `worker-archetype` (rendered with Velocity, as `mvn archetype:generate` would).
+  On an ACTION step, *Create implementation… → In a new worker service* generates one that serves that step.
 
 ## Build & run
 
@@ -88,3 +125,21 @@ bundle (`workflow-graph.js`) and the JSON schema from the main repo into the plu
 resources (git-ignored). Re-run a build after rebuilding the frontend to pick up changes.
 
 > JCEF must be available in the running IDE (it ships with all recent IntelliJ builds).
+
+## End-to-end tests in a real IDE
+
+`e2e/run.sh` installs the plugin in a real IntelliJ IDEA Community inside a container (Xvfb + openbox), opens the
+sample project in `e2e/project` and drives it with a real mouse and keyboard (xdotool), reading the graph and form
+editors' pages over JCEF's DevTools port. It checks that a workflow opens in exactly one graph while the IDE indexes,
+that *Run locally* runs it to its end, that a YAML edit redraws the graph and a palette drop writes a step to the file,
+and that a form opens in the form editor. Screenshots go to `build/e2e/shots`, the IDE's log to
+`build/e2e/home/log/idea.log`. The harness is Modux's (`intellij-plugin/e2e` in miguelperezcolom/modux).
+
+```bash
+mvn -q -pl modules/worker-codegen,modules/worker-archetype -am install -DskipTests   # once, from the repo root
+plugins/intellij-eventconductor/e2e/run.sh      # Docker (~5 GB for the container), Node 22, curl, python3
+KEEP=1 plugins/intellij-eventconductor/e2e/run.sh   # leaves the IDE running: DevTools at http://127.0.0.1:9333/json
+```
+
+On a Mac the container runs the Linux build of the same IntelliJ version, downloaded once into `~/.cache/ide-e2e`.
+CI runs it on changes to the plugin and nightly (`.github/workflows/intellij-e2e.yml`).

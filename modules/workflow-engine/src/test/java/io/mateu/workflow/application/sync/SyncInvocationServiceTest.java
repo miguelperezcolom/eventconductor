@@ -141,7 +141,7 @@ class SyncInvocationServiceTest {
     @Test
     void aBusyLockRefusesWhenTheDefinitionSaysFail() {
         when(definitions.findById("wd")).thenReturn(Optional.of(definition(
-                new SyncInvocation(true, null, SyncInvocation.LockBusyPolicy.FAIL, 0)).withProcessLock(new ProcessLock(null, "a"))));
+                new SyncInvocation(true, null, SyncInvocation.LockBusyPolicy.FAIL, 0)).withProcessLock(new ProcessLock(null, "a", null))));
         when(locks.tryAcquire(anyString(), anyString(), anyString())).thenReturn(LockService.Outcome.BUSY);
         assertThatThrownBy(() -> service.start(request("k", Map.of("a", "B1"), null)))
                 .isInstanceOf(SyncInvocationRejectedException.class).hasMessageContaining("holds the lock");
@@ -163,8 +163,8 @@ class SyncInvocationServiceTest {
         var ghost = new Invocation("i", "wd", "k", "h", "no-process", null, null, null, null);
         assertThat(service.view(ghost).processStatus()).isNull();
         assertThat(service.tick(ghost, new InvocationProgress(null)).events()).isEmpty();
-        assertThat(service.find(started.invocation().id())).isPresent();
-        assertThat(service.findByKey("wd", "k")).isPresent();
+        assertThat(service.find(started.invocation().id(), null)).isPresent();
+        assertThat(service.findByKey("wd", "k", null)).isPresent();
     }
 
     @Test

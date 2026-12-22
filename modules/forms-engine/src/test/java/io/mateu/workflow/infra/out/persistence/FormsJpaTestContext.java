@@ -1,7 +1,6 @@
 package io.mateu.workflow.infra.out.persistence;
 
 import jakarta.persistence.EntityManagerFactory;
-import org.flywaydb.core.Flyway;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,12 +27,9 @@ class FormsJpaTestContext {
 
     /** Applies the forms migrations, as {@code FormsSchemaAutoConfiguration} does in a deployment. */
     static void migrate(DataSource dataSource) {
-        Flyway.configure()
-                .dataSource(dataSource)
-                .locations("classpath:db/migration/forms")
-                .table("flyway_schema_history_forms")
-                .load()
-                .migrate();
+        // Through ManagedSchema, so each database gets its own migrations (db/vendor/<db>/forms).
+        new io.mateu.workflow.schema.ManagedSchema("forms", "classpath:db/migration/forms", "flyway_schema_history_forms")
+                .migrate(dataSource);
     }
 
     static AnnotationConfigApplicationContext open(DataSource dataSource) {
@@ -44,6 +40,20 @@ class FormsJpaTestContext {
         return context;
     }
 
+    /**
+     * {@code validate} everywhere but Oracle: the entities declare {@code columnDefinition = "TEXT"}, which
+     * Hibernate does not take for Oracle's CLOB — there the migrations alone own the schema ({@code none}),
+     * as the configuration reference tells Oracle deployments to run, and the tests still read and write it.
+     */
+    private static String ddlAuto(DataSource dataSource) {
+        try (var connection = dataSource.getConnection()) {
+            return connection.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("oracle")
+                    ? "none" : "validate";
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Bean
     LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
         var factory = new LocalContainerEntityManagerFactoryBean();
@@ -51,7 +61,7 @@ class FormsJpaTestContext {
         factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
         factory.setPackagesToScan(FormExecutionEntity.class.getPackageName());
         factory.setJpaPropertyMap(Map.of(
-                "hibernate.hbm2ddl.auto", "validate",
+                "hibernate.hbm2ddl.auto", ddlAuto(dataSource),
                 "hibernate.physical_naming_strategy",
                 "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"));
         return factory;

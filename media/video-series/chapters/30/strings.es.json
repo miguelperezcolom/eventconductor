@@ -1,0 +1,27 @@
+{
+  "eyebrow": "EventConductor a fondo · 13",
+  "title": "RULE: **las reglas de negocio, fuera del código**",
+  "sub": "paleta · Work · ruleId · tablas de decisión · FIRST · dónde se ejecuta",
+  "yaml.n1": "el paso nombra la regla: `ruleId` · aquí **ni** condiciones **ni** números",
+  "yaml.n2": "las salidas de la regla son **variables del proceso**: el paso siguiente las lee",
+  "rule.n1": "una **tabla de decisión**: entradas, salidas, una fila por caso",
+  "rule.n2": "`FIRST`: **gana** la primera fila que encaja · la más específica arriba",
+  "rule.n3": "silver, **3 noches** o más, por debajo del 80 %: vistas al mar, pagando",
+  "rule.n4": "**siempre** una última fila para el resto · sin coincidencia = **sin salidas**",
+  "run.n1": "un RULE es la tarea `evaluate-rule` · en modo Kafka la responde el runtime de reglas",
+  "run.n2": "embebido: pásala al **runtime de reglas** · reglas del classpath o de un catálogo",
+  "kin.head": "No confundir con",
+  "kin.items": [
+    ["RULE", "un paso", "valores que decide una tabla que es **del negocio** · cambia sin publicar versión", "c0"],
+    ["CHOICE", "enrutar", "elige **la salida** · sus guardas leen lo que escribió un RULE", "c1"],
+    ["TRANSFORM", "un paso", "da forma a los datos con **plantillas** · a fondo 12", "c2"],
+    ["ACTION", "un worker", "el mundo exterior · código con **sus propias pruebas**", "c3"]
+  ],
+  "close.line": "Decide en una tabla. **Cámbiala sin publicar versión.**",
+  "close.next": "Próximos a fondo · HTTP_CALL, PUBLISH_EVENT",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Guías · Definiciones de reglas",
+  "close.license": "Código abierto · MIT",
+  "thumb.title": "**RULE**",
+  "thumb.sub": "Las reglas de negocio, fuera del código"
+}

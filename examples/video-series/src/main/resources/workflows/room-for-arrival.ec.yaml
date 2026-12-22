@@ -1,0 +1,42 @@
+# Deep dive 5 — FORK and JOIN. Three jobs get a room ready for tomorrow's arrival, at the same time: housekeeping
+# cleans it (and says so with a message), the minibar is stocked, the welcome pack is prepared. The AND join waits
+# for all three before the room is ready.
+id: room-for-arrival
+name: Room for an arrival
+steps:
+  - id: start
+    type: START
+    name: Arrival tomorrow
+
+  - id: get-ready
+    type: FORK
+    name: Get the room ready
+    preconditionStepId: start
+
+  - id: wait-clean
+    type: WAIT_FOR_MESSAGE
+    name: Room cleaned
+    preconditionStepId: get-ready
+    messageName: room-clean
+    correlationExpression: room            # housekeeping's message names the room
+
+  - id: fill-minibar
+    type: ACTION
+    name: Stock the minibar
+    preconditionStepId: get-ready
+
+  - id: place-welcome-pack
+    type: ACTION
+    name: Welcome pack
+    preconditionStepId: get-ready
+
+  - id: all-done
+    type: JOIN
+    name: All three done
+    joinType: AND                          # wait for every branch (XOR: go on at the first)
+    preconditionStepIds: [wait-clean, fill-minibar, place-welcome-pack]
+
+  - id: room-ready
+    type: END
+    name: Room ready
+    preconditionStepId: all-done

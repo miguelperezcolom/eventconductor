@@ -38,8 +38,9 @@ public final class RuleTaskTrialRunner implements TaskTrialRunner {
     @Override
     public TaskTrialOutcome run(TaskExecutionRequested task) {
         var variables = task.variables() == null ? List.<Variable>of() : task.variables();
-        var ruleId = variables.stream().filter(variable -> "ruleId".equals(variable.name()))
-                .map(Variable::value).findFirst().orElse(null);
+        // The engine's ruleId — the last of that name, never a process variable called the same.
+        var ruleId = io.mateu.workflow.dtos.ReservedVariables.engineValue(variables,
+                io.mateu.workflow.dtos.ReservedVariables.RULE_ID);
         if (ruleId == null || ruleId.isBlank()) {
             return TaskTrialOutcome.failed("Missing ruleId variable", List.of(), Map.of());
         }
@@ -47,7 +48,7 @@ public final class RuleTaskTrialRunner implements TaskTrialRunner {
             var facts = coercer.toFacts(variables);
             var result = evaluator.evaluate(ruleId, facts);
             var outputs = new ArrayList<Variable>();
-            result.outputs().forEach((name, value) -> outputs.add(new Variable(name, value == null ? null : String.valueOf(value))));
+            result.outputs().forEach((name, value) -> outputs.add(new Variable(name, FactCoercer.asVariableValue(value))));
             var observed = new LinkedHashMap<String, Object>();
             observed.put("facts", facts);
             observed.put("matched", result.matched());

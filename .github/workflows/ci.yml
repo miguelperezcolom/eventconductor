@@ -9,23 +9,161 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its previous run; runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# What runs on a pull request depends on what it changes (the `changes` job). Pushes to main, a PR
+# labelled `full-ci` (label it, then push — a re-run reuses the old labels) and a PR that changes this
+# file run everything. The required checks (Build & test, Distributed suite, Browser suite, Helm chart
+# lint, Trivy) are plain jobs gated by a job-level `if`: when skipped they report as passing, so a
+# docs-only PR is never left waiting. Never move them behind a workflow-level `paths:` filter.
+# What a skipped leg would have caught on a PR is still caught on main and by the nightly chaos matrix
+# (H2, PostgreSQL, MariaDB, Oracle, Mongo; it gates every release).
+
+env:
+  # Empty when the secret is not available (pull requests from forks): the Docker Hub login below is then skipped.
+  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # paths-filter lists a pull request's files through the API
+    outputs:
+      full: ${{ steps.full.outputs.full }}
+      engine: ${{ steps.filter.outputs.engine || 'false' }}
+      docs: ${{ steps.filter.outputs.docs || 'false' }}
+      sql: ${{ steps.filter.outputs.sql || 'false' }}
+      mongo: ${{ steps.filter.outputs.mongo || 'false' }}
+      vscode: ${{ steps.filter.outputs.vscode || 'false' }}
+      video: ${{ steps.filter.outputs.video || 'false' }}
+      workshop: ${{ steps.filter.outputs.workshop || 'false' }}
+      remote: ${{ steps.filter.outputs.remote || 'false' }}
+      empty: ${{ steps.filter.outputs.empty || 'false' }}
+      helm: ${{ steps.filter.outputs.helm || 'false' }}
+      claude: ${{ steps.filter.outputs.claude || 'false' }}
+    steps:
+      - name: Which areas the pull request touches
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            ci:
+              - '.github/workflows/ci.yml'
+            # Everything the Maven reactor builds (Build & test, the Distributed and Browser suites,
+            # the Quick Start project).
+            engine:
+              - 'modules/**'
+              - 'apps/**'
+              - 'parents/**'
+              - 'examples/greetings-tasks/**'
+              - 'pom.xml'
+              - '.mvn/**'
+              - 'mvnw*'
+            # Read by tests (doc examples, OpenAPI spec, connector guide, the AI reference and skills):
+            # a docs-only PR still runs those tests.
+            docs:
+              - 'doc/**'
+              - 'plugins/eventconductor/skills/**'
+            sql:
+              - 'modules/**/db/**'
+              - 'modules/**/infra/out/persistence/**'
+              - 'modules/**/jpa/**'
+              - 'modules/**/*Jpa*'
+              - 'modules/workflow-e2e/**'
+              - 'scripts/db/**'
+              - 'pom.xml'
+            mongo:
+              - 'modules/**/mongo/**'
+              - 'modules/**/*Mongo*'
+              - 'modules/workflow-e2e/**'
+              - 'pom.xml'
+            vscode:
+              - 'plugins/vscode-eventconductor/**'
+              - 'modules/workflow-engine/frontend/**'
+            video:
+              - 'examples/video-series/**'
+              - 'modules/workflow-maven-plugin/**'
+              - 'modules/workflow-test/**'
+            workshop:
+              - 'examples/workshop-hotel-booking/**'
+              - 'modules/workflow-maven-plugin/**'
+              - 'modules/workflow-test/**'
+            remote:
+              - 'examples/remote-worker/**'
+              - 'modules/worker-remote/**'
+              - 'modules/worker-api/**'
+            empty:
+              - 'examples/empty-embedded/**'
+            helm:
+              - 'charts/**'
+            claude:
+              - '.claude-plugin/**'
+              - '.claude/skills/**'
+              - 'plugins/eventconductor/**'
+
+      - name: Run everything?
+        id: full
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          CI_CHANGED: ${{ steps.filter.outputs.ci }}
+        run: |
+          if [ "$EVENT" != pull_request ] || [ "$FULL_LABEL" = true ] || [ "$CI_CHANGED" = true ]; then
+            echo full=true >> "$GITHUB_OUTPUT"
+          else
+            echo full=false >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build & test
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.docs == 'true'
+    # GitHub-hosted: on the self-hosted Hetzner runner the Mongo Testcontainers container (mongo:8.0)
+    # died mid-suite, twice at the same point (MongoHttpTaskQueueTest), so this job stays here until that
+    # is understood on the host.
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
+      # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for
+      # pull requests from forks, which pull anonymously as before).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build, test & verify (JaCoCo enforces each module's line-coverage floor)
+        if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
         run: mvn -B -ntp verify
+
+      # Docs-only pull request: only the tests that read doc/ and the skills (every example block
+      # schema-checked and loaded by the engine, the committed OpenAPI spec, the connector guide).
+      - name: Doc-reading tests (docs-only change)
+        if: needs.changes.outputs.full != 'true' && needs.changes.outputs.engine != 'true'
+        run: >-
+          mvn -B -ntp -Djacoco.skip=true test
+          -pl modules/workflow-engine,modules/connectors,modules/workflow-maven-plugin,modules/workflow-test -am
+          '-Dtest=EngineOpenApiSpecTest,AiReferenceExamples*Test,ConnectorPackTest,BuiltInTaskStubsTest'
+          -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Upload JaCoCo coverage reports
         if: always()
@@ -36,12 +174,123 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      - name: Test report
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 scripts/test-report.py test-report --at "$GITHUB_SHA"
+
+      - name: Keep the test report
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report
+          path: test-report/
+          retention-days: 7
+
+  database-e2e:
+    name: JPA suite on ${{ matrix.database }}
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: mariadb
+            image: mariadb:11.4
+            port: 3306
+            url: jdbc:mariadb://localhost:3306/workflow
+            user: root
+            health: healthcheck.sh --connect --innodb_initialized
+          # Each test context gets a user of its own, created by SYS (it also grants EXECUTE on DBMS_LOCK).
+          - database: oracle
+            image: gvenzl/oracle-free:23-slim-faststart
+            port: 1521
+            url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
+            user: sys as sysdba
+            health: healthcheck.sh
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MARIADB_ROOT_PASSWORD: secret
+          MARIADB_DATABASE: workflow
+          ORACLE_PASSWORD: secret
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s --health-timeout 5s --health-retries 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+
+      - name: Every schema at the same version on every database
+        run: scripts/db/check-vendor-migrations.sh
+
+      - name: Build the engine
+        run: mvn -B -ntp -Djacoco.skip=true install -DskipTests -pl modules/workflow-e2e -am
+
+      # Every JPA end-to-end test on the real database: its schema from the engine's own migrations for it,
+      # Hibernate validating it except on Oracle (VendorDatabaseInitializer gives each test context a database of its own).
+      - name: JPA end-to-end suite
+        run: >-
+          mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e -Dtest='*JpaE2eTest'
+          -Dsurefire.failIfNoSpecifiedTests=false
+          -De2e.database=${{ matrix.database }} -De2e.jdbc.url=${{ matrix.url }}
+          '-De2e.jdbc.user=${{ matrix.user }}' -De2e.jdbc.password=secret
+
+  mongo-e2e:
+    name: Embedded suite on MongoDB
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.mongo == 'true'
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+
+      - name: Build the engine
+        run: mvn -B -ntp -Djacoco.skip=true install -DskipTests -pl modules/workflow-e2e -am
+
+      # The memory-mode end-to-end suite with workflow.persistence=mongo (MongoPersistenceInitializer gives each
+      # test context a database of its own): the same scenarios and assertions, on the Mongo stores.
+      - name: Embedded end-to-end suite on MongoDB
+        run: >-
+          mvn -B -ntp -Djacoco.skip=true test -pl modules/workflow-e2e '-Dtest=!*Jpa*'
+          -Dsurefire.failIfNoSpecifiedTests=false
+          -De2e.persistence=mongo -De2e.mongo.uri=mongodb://localhost:27017
+
   vscode-plugin:
     name: VS Code execution and editor tests
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.vscode == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
       - name: Build the shared graph
@@ -53,6 +302,8 @@ jobs:
 
   ui-e2e:
     name: Browser suite (Playwright)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     # TESTING.md §7: the engine's UI driven in a real Chromium. Kept out of the
     # default `mvn verify` reactor because the first run downloads a browser and
@@ -65,13 +316,16 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # test-worker too: the browser journeys drive the worker's own pages, so the module has to
       # be in the local repository before the suite resolves its dependencies.
       # The integration modules too: the suite mounts their pages in the Integrations menu.
-      - name: Build the engine, the test worker and the integration modules (unit tests already run in the build job)
-        run: mvn -B -ntp -pl modules/workflow-engine,modules/test-worker,modules/integration-credentials,modules/integration-connectors,modules/connectors,modules/integration-polling -am -DskipTests -Djacoco.skip=true install
+      # And forms-engine: a form definition is created by hand in its administration pages.
+      - name: Build the engines, the test worker and the integration modules (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/forms-engine,modules/test-worker,modules/integration-credentials,modules/integration-connectors,modules/connectors,modules/integration-polling -am -DskipTests -Djacoco.skip=true install
 
       - name: Run the browser journeys
         run: mvn -B -ntp -Pui-e2e -pl modules/workflow-ui-e2e -Djacoco.skip=true verify
@@ -86,6 +340,8 @@ jobs:
 
   video-series-example:
     name: Series app (examples/video-series)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.video == 'true'
     runs-on: ubuntu-latest
     # The app the video series is recorded from: its definitions, scenarios, coverage floors
     # (eventconductor:verify) and an end-to-end run of the whole app. It builds against the engine
@@ -98,10 +354,12 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the modules the app uses (unit tests already run in the build job)
-        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
 
       - name: Test and verify the app
         working-directory: examples/video-series
@@ -109,6 +367,8 @@ jobs:
 
   workshop-example:
     name: Workshop app (examples/workshop-hotel-booking)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.workshop == 'true'
     runs-on: ubuntu-latest
     # The app the workshop pages are written from: its definitions, tests, scenarios and coverage
     # floors (eventconductor:verify, bound to verify). It builds against the engine of this commit,
@@ -121,7 +381,9 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Build the modules the app uses (unit tests already run in the build job)
         run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
@@ -130,12 +392,15 @@ jobs:
         working-directory: examples/workshop-hotel-booking
         run: mvn -B -ntp verify
 
-  dist-e2e:
-    name: Distributed suite (Testcontainers)
+  empty-embedded:
+    name: Empty embedded project (examples/empty-embedded)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.empty == 'true'
     runs-on: ubuntu-latest
-    # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
-    # PostgreSQL and Kafka via Testcontainers. Kept out of the default
-    # `mvn verify` reactor because it needs Docker and takes minutes.
+    # The Quick Start, verbatim: a Spring Boot project whose only addition is workflow-engine, with
+    # memory persistence. Built outside the reactor on purpose, as a user's project is, so an optional
+    # dependency the engine secretly needs (the servlet API, spring-jdbc, ...) or a bean only some
+    # applications declare fails here instead of in the first project someone starts.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -144,7 +409,51 @@ jobs:
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+
+      - name: Build the engine and worker-embedded (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded -am -DskipTests -Djacoco.skip=true install
+
+      - name: Test the empty project
+        working-directory: examples/empty-embedded
+        run: mvn -B -ntp verify
+
+  dist-e2e:
+    name: Distributed suite (Testcontainers)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
+    # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's
+    # pull request never reaches it.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
+    # PostgreSQL and Kafka via Testcontainers. Kept out of the default
+    # `mvn verify` reactor because it needs Docker and takes minutes.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # self-hosted only: Maven, a per-runner Maven repository (no-op on GitHub-hosted runners)
+      - uses: ./.github/actions/self-hosted-setup
+
+      # Testcontainers pulls its images from Docker Hub. Anonymous pulls have been refused (401), which skipped
+      # the container tests and broke the coverage gate, so log in when the secrets are there (they are not for
+      # pull requests from forks, which pull anonymously as before).
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       # test-worker too: DIST-13 drives a saga through the real worker, so the module has to be in
       # the local repository before the suite resolves its dependencies. And the built-in workers:
@@ -159,12 +468,66 @@ jobs:
         if: always()
         run: grep -rh "DIST-05 RESULT" modules/workflow-dist-e2e/target/surefire-reports/ | tee -a "$GITHUB_STEP_SUMMARY" || true
 
-  helm-lint:
-    name: Helm chart lint
+  remote-worker-example:
+    name: Remote worker example (examples/remote-worker)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.remote == 'true'
+    runs-on: ubuntu-latest
+    # One tasks module run embedded (worker-embedded) and as a remote worker (worker-remote): built
+    # outside the reactor, as a user's project is, against the engine and SDK of this commit.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+
+      - name: Build the engine, worker-embedded and worker-remote (unit tests already run in the build job)
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/worker-embedded,modules/worker-remote -am -DskipTests -Djacoco.skip=true install
+
+      - name: Test the example
+        working-directory: examples/remote-worker
+        run: mvn -B -ntp verify
+
+  claude-plugin:
+    name: Claude Code plugin (marketplace, skills, links)
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.claude == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+      - name: Check the marketplace, the plugin and the .claude/skills links
+        # The skills have one copy, in plugins/eventconductor/skills (what `/plugin install` copies);
+        # .claude/skills/<name> are symlinks to it so the repo's own sessions load the same files.
+        run: |
+          set -eu
+          jq -e '.name and .owner.name and (.plugins | length > 0)' .claude-plugin/marketplace.json > /dev/null
+          jq -e '.name == "eventconductor" and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' plugins/eventconductor/.claude-plugin/plugin.json > /dev/null
+          for dir in plugins/eventconductor/skills/*/; do
+            name=$(basename "$dir")
+            grep -q "^name: $name$" "$dir/SKILL.md" || { echo "::error file=$dir/SKILL.md::frontmatter name must be '$name'"; exit 1; }
+            link=".claude/skills/$name"
+            [ -L "$link" ] || { echo "::error file=$link::must be a symlink to ../../plugins/eventconductor/skills/$name"; exit 1; }
+            [ "$(readlink "$link")" = "../../plugins/eventconductor/skills/$name" ] || { echo "::error file=$link::points to $(readlink "$link")"; exit 1; }
+            [ -f "$link/SKILL.md" ] || { echo "::error file=$link::does not resolve"; exit 1; }
+          done
+          for link in .claude/skills/*; do
+            [ -d "plugins/eventconductor/skills/$(basename "$link")" ] || { echo "::error file=$link::no such skill in the plugin"; exit 1; }
+          done
+
+  helm-lint:
+    name: Helm chart lint
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.helm == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Lint charts
         run: |
           helm lint charts/eventconductor
@@ -172,6 +535,11 @@ jobs:
 
   trivy-config:
     name: Trivy IaC + secret scan
+    # Runs on every pull request. It also stands guard for the change detection: if `changes` fails,
+    # every job gated on it is skipped (and a skipped required check counts as passing), so this
+    # required check fails instead.
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # SCA for Java/npm dependencies is intentionally out of scope here —
     # Dependabot (see .github/dependabot.yml) handles those. We restrict
@@ -184,6 +552,13 @@ jobs:
     # Maven Central, which rate-limits the runner IP (HTTP 429) and
     # produces flaky builds.
     steps:
+      - name: Change detection succeeded
+        if: needs.changes.result != 'success'
+        env:
+          RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::The change-detection job ended '$RESULT': the gated jobs did not run."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run Trivy on the repository
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -197,3 +572,29 @@ jobs:
           # finding shows up.
           exit-code: '1'
           format: table
+
+  # The report of the last green build, in the branch `test-report`: GitHub shows its README.md, and the
+  # badges of the main README are its images. One commit, replaced each time.
+  test-report:
+    name: Publish the test report
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-report
+          path: test-report
+      - name: Replace the branch
+        working-directory: test-report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b test-report
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Test report of $GITHUB_SHA"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:test-report

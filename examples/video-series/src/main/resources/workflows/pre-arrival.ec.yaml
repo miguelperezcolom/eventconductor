@@ -1,0 +1,42 @@
+# Deep dive 10 — TIMER: the process waits for a moment, durably, with no worker. Three days before the guest
+# arrives, the balance reminder goes out (a moment computed from the booking, `until`); then the guest has a day to
+# pay (a duration, counted from when that timer starts) before the balance is checked for the front desk. A booking
+# made too late for "three days before" fires at once (ifPast: fire, the default). Nothing is ever cancelled here:
+# the front desk sees the balance before the guest arrives.
+id: pre-arrival
+name: Before the guest arrives
+steps:
+  - id: start
+    type: START
+    name: Booking confirmed
+
+  - id: three-days-before
+    type: TIMER
+    name: Three days before
+    preconditionStepId: start
+    until:
+      date: "${arrival}"        # the arrival
+      offset: -P3D              # 3 calendar days before
+      zone: Europe/Madrid       # the hotel's zone
+      ifPast: fire              # too late? at once
+
+  - id: remind-balance
+    type: ACTION
+    name: Remind the balance
+    preconditionStepId: three-days-before
+
+  - id: day-to-pay
+    type: TIMER
+    name: A day to pay
+    preconditionStepId: remind-balance
+    duration: PT20S             # P1D at the hotel
+
+  - id: check-balance
+    type: ACTION
+    name: Check the balance
+    preconditionStepId: day-to-pay
+
+  - id: done
+    type: END
+    name: Ready for arrival
+    preconditionStepId: check-balance

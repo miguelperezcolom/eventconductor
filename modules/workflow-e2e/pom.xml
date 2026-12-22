@@ -23,7 +23,31 @@
         <maven.source.skip>true</maven.source.skip>
     </properties>
 
+    <dependencyManagement>
+        <dependencies>
+            <!-- The gRPC worker modules are built against grpc-java 1.86 (the Spring Boot BOM manages 1.84). -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>1.86.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
+        <!-- -De2e.persistence=mongo runs the memory-mode suite on MongoDB (MongoPersistenceInitializer). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-mongodb</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-mongodb</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
@@ -121,6 +145,21 @@
             <version>1.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
+        <!-- The remote worker (worker-remote), run in its own Spring context against this engine over HTTP. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-remote</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- The engine's gRPC worker door (worker-grpc-server), driven by a raw stub and by worker-remote's
+             gRPC delivery. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>worker-grpc-server</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <scope>test</scope>
+        </dependency>
         <!-- The built-in http-call task, driven through the engine against a local server. -->
         <dependency>
             <groupId>io.mateu.workflow</groupId>
@@ -186,4 +225,38 @@
         <!-- The distributed suite (real Kafka + PostgreSQL via Testcontainers) lives in the
              separate, Docker-gated modules/workflow-dist-e2e module. -->
     </dependencies>
+    <profiles>
+        <!-- The JPA suite on a real database (VendorDatabaseInitializer): the drivers and Flyway's support
+             for each, so the engine applies its own migrations there. Off by default: H2 needs none of it. -->
+        <profile>
+            <id>db-tests</id>
+            <dependencies>
+                <dependency>
+                    <groupId>org.flywaydb</groupId>
+                    <artifactId>flyway-core</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.flywaydb</groupId>
+                    <artifactId>flyway-mysql</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.mariadb.jdbc</groupId>
+                    <artifactId>mariadb-java-client</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.flywaydb</groupId>
+                    <artifactId>flyway-database-oracle</artifactId>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.oracle.database.jdbc</groupId>
+                    <artifactId>ojdbc11</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
 </project>

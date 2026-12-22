@@ -7,7 +7,6 @@ import io.mateu.uidl.data.DeclaredRestSource;
 import io.mateu.uidl.data.RestSourceKind;
 import io.mateu.uidl.data.ButtonColor;
 import io.mateu.uidl.data.Details;
-import io.mateu.uidl.data.FieldDataType;
 import io.mateu.uidl.data.FormField;
 import io.mateu.uidl.data.HorizontalLayout;
 import io.mateu.uidl.data.Option;
@@ -25,6 +24,7 @@ import io.mateu.uidl.interfaces.RestSourceSupplier;
 import io.mateu.uidl.interfaces.StateSupplier;
 import io.mateu.uidl.interfaces.ValidationSupplier;
 import io.mateu.workflow.application.out.FormRepository;
+import io.mateu.workflow.application.services.TaskFormValues;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskCommand;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.application.usecases.completetask.CompleteTaskUseCase;
@@ -85,6 +85,8 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
     final TaskInbox taskInbox;
     final TaskCallers taskCallers;
     final ClaimTaskUseCase claimTaskUseCase;
+    /** The operator's web components (forms.web-components) a form may show. */
+    final org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.infra.config.FormsWebComponentsProperties> webComponents;
 
     /**
      * The open tasks this person may see, most urgent first (the inbox's rule — what the task names
@@ -163,19 +165,24 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         var mine = username != null && username.equals(task.userId());
 
         var content = new ArrayList<Component>();
-        form.fields().forEach(field -> content.add(FormField.builder()
+        var variables = io.mateu.workflow.infra.in.ui.FormDisplay.variables(task);
+        var registry = Task.webComponentRegistry(webComponents);
+        // A web component that answers is shown read-only here: its answer is given on the task's own page.
+        content.addAll(io.mateu.workflow.infra.in.ui.FormDisplay.layout(form, field -> io.mateu.workflow.infra.in.ui.FormDisplay
+                .component(field, variables, registry, false).orElseGet(() -> FormField.builder()
                 .id(task.id() + SEPARATOR + field.id())
                 .label(field.label())
                 .dataType(field.dataType())
                 .stereotype(field.stereotype())
-                .required(field.required())
-                .readOnly(completed || !mine)
+                .required(field.required() && !field.output())
+                // An output shows a process variable: never editable, whoever holds the task.
+                .readOnly(completed || !mine || field.output())
                 .description(field.description())
                 .options(field.options().stream()
                         .map(option -> new Option(option.value(), option.label()))
                         .toList())
                 .optionsSource(Task.optionsSource(field))
-                .build()));
+                .build())));
 
         var buttons = new ArrayList<Component>();
         if (!completed && unassigned) {
@@ -213,15 +220,16 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
     private Component summary(FormExecution task, Form form, boolean completed, boolean unassigned) {
         var parts = new ArrayList<Component>(List.of(
                 Text.builder()
-                        .text(form.name())
+                        // Data, not a template: escaped for the renderer's interpolation, as a form's text is.
+                        .text(io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(String.valueOf(form.name())))
                         .style("font-weight: 600;")
                         .build(),
                 Text.builder()
-                        .text(task.businessKey() != null ? task.businessKey() : task.processId())
+                        .text(io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(String.valueOf(task.businessKey() != null ? task.businessKey() : task.processId())))
                         .style("color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s);")
                         .build(),
                 Text.builder()
-                        .text(unassigned ? "Unassigned" : task.userId())
+                        .text(unassigned ? "Unassigned" : io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(task.userId()))
                         .style("color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s);")
                         .build(),
                 Text.builder()
@@ -264,12 +272,9 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
         var formCache = new HashMap<String, Optional<Form>>();
         for (var task : tasks(httpRequest)) {
             var prefix = task.id() + SEPARATOR;
-            form(task.formId(), formCache).ifPresent(form -> form.fields().stream()
-                    .filter(field -> FieldDataType.bool.equals(field.dataType()))
-                    .forEach(field -> state.put(prefix + field.id(), false)));
-            if (task.values() != null) {
-                task.values().forEach(value -> state.put(prefix + value.name(), value.value()));
-            }
+            // Saved answers, else the process variable of the same id (outputs show it, inputs start from it).
+            var form = form(task.formId(), formCache).orElse(null);
+            TaskFormValues.initial(form, task).forEach((name, value) -> state.put(prefix + name, value));
         }
         return state;
     }
@@ -284,6 +289,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
             }
             var fieldsToValidate = form(task.formId(), formCache).stream()
                     .flatMap(form -> form.fields().stream())
+                    .filter(io.mateu.workflow.domain.Field::asks)
                     .map(field -> task.id() + SEPARATOR + field.id())
                     .collect(Collectors.joining(","));
             actions.add(Action.builder()
@@ -304,7 +310,7 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
                 List.of(FormExecutionStatus.PENDING.name(), FormExecutionStatus.ASSIGNED.name()),
                 PageRequest.of(0, 1000, Sort.by("id"))).getContent()) {
             form(task.getFormId(), formCache).ifPresent(form -> form.fields().stream()
-                    .filter(Field::required)
+                    .filter(field -> field.required() && field.asks())
                     .forEach(field -> {
                         var fieldId = task.getId() + SEPARATOR + field.id();
                         validations.add(Validation.builder()
@@ -355,6 +361,11 @@ public class TasksV2 implements ComponentTreeSupplier, StateSupplier, ActionHand
             completeTaskUseCase.handle(new CompleteTaskCommand(taskId, values), taskCallers.forUser(username));
         } catch (TaskActionRefusedException | TaskNotFoundException e) {
             log.info("task {} not completable by {}: {}", taskId, username, e.getMessage());
+        } catch (io.mateu.workflow.application.services.FormSubmission.IncompleteSubmissionException
+                 | io.mateu.workflow.application.services.FormSubmission.InvalidSubmissionException
+                 | io.mateu.workflow.application.services.FormSubmission.OversizedValueException e) {
+            // What the form refused is the person's to fix, not a bug: said as it is, the task stays open.
+            throw new io.mateu.uidl.UserFacingException("Not completed", e.getMessage(), e);
         }
     }
 

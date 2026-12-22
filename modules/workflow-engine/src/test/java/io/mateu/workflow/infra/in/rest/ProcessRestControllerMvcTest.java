@@ -73,6 +73,8 @@ class ProcessRestControllerMvcTest {
     final InMemoryProcessRepositoryForTests processes = new InMemoryProcessRepositoryForTests();
     final StepExecutionRepository steps = mock(StepExecutionRepository.class);
     final InMemoryLogMessageRepository logs = new InMemoryLogMessageRepository();
+    final io.mateu.workflow.infra.out.memory.InMemoryResourceRepository resources =
+            new io.mateu.workflow.infra.out.memory.InMemoryResourceRepository();
     final WorkflowDefinitionRepository definitions = mock(WorkflowDefinitionRepository.class);
     final CreateProcessUseCase createProcessUseCase = mock(CreateProcessUseCase.class);
     final List<DomainEvent> dispatched = new ArrayList<>();
@@ -113,6 +115,7 @@ class ProcessRestControllerMvcTest {
         var service = new ProcessOperationsService(processes, steps, logs, definitions, createProcessUseCase,
                 new CommandDispatcher(dispatched::add, dispatched::add, false), listing,
                 new ProcessStatusAnnouncer(readModel, ""), index, flowAuthorization);
+        service.setResourceRepository(resources);
         var controller = new ProcessRestController(service, apiProperties, beans.getBeanProvider(CallerResolver.class));
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
@@ -272,6 +275,18 @@ class ProcessRestControllerMvcTest {
         mvc.perform(get("/workflow/api/processes/p-1/logs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].message", contains("started", "charging")));
+        resources.save(io.mateu.workflow.domain.aggregates.Resource.builder().id("r-2").processId("p-1")
+                .stepExecutionId("s-2").type("link").name("Receipt").url("https://pay.example.com/r/1")
+                .timestamp(LocalDateTime.of(2026, 10, 18, 9, 32)).build());
+        resources.save(io.mateu.workflow.domain.aggregates.Resource.builder().id("r-1").processId("p-1")
+                .stepExecutionId("s-2").type("link").name("Quote").url("https://pay.example.com/q/1")
+                .timestamp(LocalDateTime.of(2026, 10, 18, 9, 31)).build());
+        mvc.perform(get("/workflow/api/processes/p-1/resources"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].name", contains("Quote", "Receipt")))
+                .andExpect(jsonPath("$[1].url").value("https://pay.example.com/r/1"))
+                .andExpect(jsonPath("$[1].stepExecutionId").value("s-2"))
+                .andExpect(jsonPath("$[1].type").value("link"));
     }
 
     @Test
@@ -296,7 +311,8 @@ class ProcessRestControllerMvcTest {
     @Test
     void anUnknownProcessIsNotFoundEverywhere() throws Exception {
         for (var path : List.of("/workflow/api/processes/nope", "/workflow/api/processes/nope/steps",
-                "/workflow/api/processes/nope/variables", "/workflow/api/processes/nope/logs")) {
+                "/workflow/api/processes/nope/variables", "/workflow/api/processes/nope/logs",
+                "/workflow/api/processes/nope/resources")) {
             mvc.perform(get(path))
                     .andExpect(status().isNotFound())
                     .andExpect(content().contentTypeCompatibleWith(PROBLEM));

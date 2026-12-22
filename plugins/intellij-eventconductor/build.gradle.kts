@@ -8,9 +8,21 @@ plugins {
 }
 
 group = "com.eventconductor"
-version = "0.2.6"
+version = "0.9.0"
 
 repositories {
+    // The worker archetype from ~/.m2 (or -Dmaven.repo.local, which mavenLocal() below reads too) as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
+    // .maven-archetype file in mavenLocal() and call the module missing.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "localWorkerArchetype"
+                url = uri(System.getProperty("maven.repo.local") ?: "${System.getProperty("user.home")}/.m2/repository")
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("io.mateu.workflow", "worker-archetype") }
+    }
     mavenCentral()
     // The task-worker generator (worker-codegen) is built and installed from this repo's Maven
     // reactor, so the "Create task module/service" actions can reuse it — decision 16 keeps the
@@ -29,6 +41,8 @@ dependencies {
         bundledModule("com.intellij.modules.json")
         // YAML support so .ec (parsed as YAML) gets highlighting + schema validation.
         bundledPlugin("org.jetbrains.plugins.yaml")
+        // Java PSI for "go to / create the implementation of an ACTION" (optional at runtime: eventconductor-java.xml).
+        bundledPlugin("com.intellij.java")
         // Headless platform tests (`./gradlew test`): file types, schema association, validation.
         testFramework(TestFrameworkType.Platform)
         // The Marketplace ZIP Signer `signPlugin` runs before `publishPlugin` (CI sets the
@@ -39,6 +53,12 @@ dependencies {
     // local Maven repository (built with `mvn install` in the repo root); it brings jackson-databind
     // transitively, which the actions use to parse a .ectask.
     implementation("io.mateu.workflow:worker-codegen:1.0-SNAPSHOT")
+    // "New EventConductor Worker": the worker archetype's templates (a resources-only jar, packaging maven-archetype),
+    // rendered by Velocity as mvn archetype:generate would, without Maven
+    implementation("io.mateu.workflow:worker-archetype:1.0-SNAPSHOT@jar")
+    implementation("org.apache.velocity:velocity-engine-core:2.5") {
+        exclude(group = "org.slf4j")   // the IDE has its own SLF4J
+    }
     // SnakeYAML is bundled with the YAML plugin this plugin already depends on, so it is on the
     // classpath at runtime; compileOnly lets the actions parse a YAML .ectask without shipping a
     // second copy.
@@ -104,11 +124,11 @@ val syncBundle by tasks.registering(Copy::class) {
 val syncConnectors by tasks.registering(Copy::class) {
     val repo = rootProject.projectDir.resolve("../..")
     val pack = repo.resolve("modules/connectors/src/main/resources/connectors")
-    from(pack) { include("*.ecconnector", "*.ecconnector.yaml", "*.ecconnector.yml") }
+    from(pack) { include("*.ecconnector", "*.connector.yaml", "*.connector.yml") }
     into(layout.projectDirectory.dir("src/main/resources/connectors"))
     val index = layout.projectDirectory.file("src/main/resources/connectors/index.txt").asFile
     doLast {
-        val names = pack.listFiles()?.map { it.name }?.filter { it.endsWith(".ecconnector") || it.endsWith(".ecconnector.yaml") || it.endsWith(".ecconnector.yml") }?.sorted() ?: emptyList()
+        val names = pack.listFiles()?.map { it.name }?.filter { it.endsWith(".ecconnector") || it.endsWith(".connector.yaml") || it.endsWith(".connector.yml") }?.sorted() ?: emptyList()
         index.writeText(names.joinToString("\n") + "\n")
     }
 }
@@ -146,5 +166,15 @@ tasks.named("processResources") {
 tasks.named<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>("runIde") {
     providers.gradleProperty("ecOpenProject").orNull?.let { projectPath ->
         argumentProviders.add(org.gradle.process.CommandLineArgumentProvider { listOf(projectPath) })
+    }
+}
+
+/** The IDE this plugin is built against, and its version: e2e/run.sh starts that same one (or, off Linux, its Linux build). */
+tasks.register("idePath") {
+    val path = provider { intellijPlatform.platformPath.toString() }
+    val ideVersion = provider { intellijPlatform.productInfo.version }
+    doLast {
+        println("ide=" + path.get())
+        println("version=" + ideVersion.get())
     }
 }

@@ -1,0 +1,37 @@
+{
+  "eyebrow": "EventConductor deep dive · 17",
+  "title": "PROCESS: **a process inside a process**",
+  "sub": "palette · child workflow · input · outputVariables · forEach",
+  "yaml.n1": "a **definition by id**: its own version, its own history",
+  "yaml.n2": "`input`: **only these** go in · without it, **everything**",
+  "yaml.n3": "`outputVariables`: only these come out · without it, **nothing**",
+  "yaml.n4": "`forEach`: **one child per item** · results in order",
+  "kin.head": "Which kind?",
+  "kin.items": [
+    [
+      "Named",
+      "by id",
+      "**shared** by several workflows, or with an **owner** of its own",
+      "c0"
+    ],
+    [
+      "In line",
+      "steps:",
+      "only **this workflow** needs it · versioned with it",
+      "c1"
+    ],
+    [
+      "Neither",
+      "",
+      "a few steps that run **once**: just write them",
+      "c2"
+    ]
+  ],
+  "close.line": "Small workflows, **put together.**",
+  "close.next": "Next deep dives · LLM_CALL and AGENT, DYNAMIC",
+  "close.docs": "eventconductor.mateu.io",
+  "close.guide": "Reference · Step types · PROCESS",
+  "close.license": "Open source · MIT",
+  "thumb.title": "**PROCESS**",
+  "thumb.sub": "A process inside a process"
+}

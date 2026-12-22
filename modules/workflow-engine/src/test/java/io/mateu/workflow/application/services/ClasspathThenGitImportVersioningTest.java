@@ -119,4 +119,29 @@ class ClasspathThenGitImportVersioningTest {
         assertThat(errors).isEmpty();
         assertThat(history).extracting(WorkflowDefinitionVersionEntity::getVersion).containsExactly(1, 2);
     }
+
+    /**
+     * Two files declaring one id are refused, so re-importing an unchanged source records nothing — they used
+     * to be saved one over the other and each import recorded two more versions.
+     */
+    @Test
+    void twoFilesDeclaringOneIdRecordNoVersionHoweverOftenTheyAreImported(@TempDir Path clone) throws Exception {
+        Files.writeString(clone.resolve("booking.yaml"), DEFINITION);
+        var directoryImport = new ImportWorkflowDefinitionsFromDirectoryUseCase(
+                mock(DirectoryImportProperties.class), repository, new InMemoryImportedDefinitionsRegistry(),
+                new WorkflowDefinitionValidator(), tasks);
+        directoryImport.handle(List.of(clone.toString()));
+        assertThat(history).extracting(WorkflowDefinitionVersionEntity::getVersion).containsExactly(1);
+
+        Files.writeString(Files.createDirectories(clone.resolve("old")).resolve("booking-copy.yaml"),
+                DEFINITION.replace("name: Reserve", "name: Reserve the room"));
+        for (int boot = 0; boot < 3; boot++) {
+            var result = directoryImport.handle(List.of(clone.toString()));
+            assertThat(result.errors()).anySatisfy(e -> assertThat(e).contains("the id 'booking'"));
+        }
+
+        assertThat(history).extracting(WorkflowDefinitionVersionEntity::getVersion).containsExactly(1);
+        assertThat(rows.get("booking").steps()).extracting(s -> s.name()).contains("Reserve");
+        assertThat(rows.get("booking").archived()).isFalse();
+    }
 }

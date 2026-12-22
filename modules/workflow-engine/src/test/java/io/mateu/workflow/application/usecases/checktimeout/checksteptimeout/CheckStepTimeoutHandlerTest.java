@@ -57,6 +57,10 @@ class CheckStepTimeoutHandlerTest {
         verify(logMessageRepository).save(any());
         verify(workflowMetrics).stepExecutionFinished(any(), eq(StepExecutionStatus.TIMEOUT), any());
         verify(processLockService).runExclusively(eq("p-1"), any());
+        // Why it timed out is on record before the save runs the timeout's consequences (the process may end).
+        var order = org.mockito.Mockito.inOrder(logMessageRepository, stepExecutionRepository);
+        order.verify(logMessageRepository).save(any());
+        order.verify(stepExecutionRepository).save(any());
     }
 
     @Test

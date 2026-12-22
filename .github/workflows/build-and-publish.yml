@@ -13,7 +13,28 @@ permissions:
   contents: read
 
 jobs:
+  chaos-gate:
+    # An engine release only goes out when the latest nightly chaos campaign on main passed (chaos-nightly.yml:
+    # the full DB x mode x worker-transport matrix under faults). Run it by hand (Actions > Chaos nightly > Run
+    # workflow) when the last one is stale or red for a reason since fixed.
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: The latest nightly chaos run on main is green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN=$(gh run list --workflow chaos-nightly.yml --branch main --status completed --limit 1 \
+            --json conclusion,url,createdAt,headSha --jq '.[0]')
+          [ -n "$RUN" ] && [ "$RUN" != null ] || { echo "::error::No completed Chaos nightly run on main yet: run it (Actions > Chaos nightly > Run workflow) and release once it is green."; exit 1; }
+          echo "Latest Chaos nightly: $RUN"
+          [ "$(jq -r .conclusion <<<"$RUN")" = success ] || { echo "::error::The latest Chaos nightly on main did not pass: $(jq -r .url <<<"$RUN"). Fix it (the chaos issue has the seed) or rerun it, then release."; exit 1; }
+
   release:
+    needs: chaos-gate
     # Engine releases only. The version comes from the tag, so a release tagged anything else gets
     # published under that name: the IDE plugins are released from this repository as
     # `plugins-v0.1.x`, and each of those put a full set of engine artifacts on Maven Central
@@ -22,7 +43,18 @@ jobs:
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # only to attach the dev engine jar to this release (last step)
+      contents: write       # attach the dev engine jar, the runner jar and the SBOMs to this release
+      id-token: write       # keyless signing (cosign) and build provenance: the job's OIDC identity
+      attestations: write   # store the SLSA build provenance attestations on GitHub
+    outputs:
+      orchestrator_digest: ${{ steps.push.outputs.orchestrator_digest }}
+      forms_digest: ${{ steps.push.outputs.forms_digest }}
+      rule_digest: ${{ steps.push.outputs.rule_digest }}
+      projector_digest: ${{ steps.push.outputs.projector_digest }}
+      worker_digest: ${{ steps.push.outputs.worker_digest }}
+      http_worker_digest: ${{ steps.push.outputs.http_worker_digest }}
+      llm_worker_digest: ${{ steps.push.outputs.llm_worker_digest }}
+      webhook_gateway_digest: ${{ steps.push.outputs.webhook_gateway_digest }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,15 +73,24 @@ jobs:
           APP_VERSION=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' charts/eventconductor/Chart.yaml)
           [ "$APP_VERSION" = "$RELEASE_VERSION" ] || { echo "::error file=charts/eventconductor/Chart.yaml::appVersion is '$APP_VERSION' but this release is '$RELEASE_VERSION'. Bump appVersion (and the chart version) in charts/eventconductor/Chart.yaml before releasing."; exit 1; }
 
+      - name: Check the Claude Code plugin's version matches the release
+        # A warning, not a gate: installed plugins only update when this version changes, so a stale one
+        # leaves users on the previous release's skills, but it should not hold an engine release back.
+        run: |
+          PLUGIN_VERSION=$(sed -n 's/^ *"version": *"\([^"]*\)".*$/\1/p' plugins/eventconductor/.claude-plugin/plugin.json)
+          [ "$PLUGIN_VERSION" = "$RELEASE_VERSION" ] || echo "::warning file=plugins/eventconductor/.claude-plugin/plugin.json::The Claude Code plugin is version '$PLUGIN_VERSION' but this release is '$RELEASE_VERSION'. Bump it (and review the skills) so installed plugins pick up the release."
+
       - name: Set up JDK 21
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: 21
           distribution: zulu
-          cache: maven
           server-id: central
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
 
       - name: Pin Maven 3.9
         # The runner image ships Maven 3.10, whose resolver writes maven-metadata-local.xml,
@@ -71,7 +112,7 @@ jobs:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
@@ -274,11 +315,17 @@ jobs:
       # exactly the half-published state this ordering exists to prevent — and because `latest`
       # moving for some images and not others is worse than it not moving at all.
       - name: Push the images, now that every one of them is clean
+        id: push
         run: |
           for app in orchestrator forms rule projector worker http-worker llm-worker webhook-gateway; do
             image="${{ secrets.DOCKERHUB_USERNAME }}/${app}-standalone-app"
             docker push "${image}:${{ env.RELEASE_VERSION }}"
             docker push "${image}:latest"
+            # The digest the registry now serves for this tag, read back from the registry: what is
+            # signed and attested below (by digest, never by tag). Only the digest goes to the step's
+            # outputs — an output holding the (secret) user name would be dropped by the runner.
+            digest=$(docker buildx imagetools inspect "${image}:${{ env.RELEASE_VERSION }}" --format '{{.Manifest.Digest}}')
+            echo "${app//-/_}_digest=${digest}" >> "$GITHUB_OUTPUT"
           done
 
       # The local dev engine (apps/dev-app, profile `local`) the IDE plugins download and start on the
@@ -295,3 +342,159 @@ jobs:
           cp "$jar" "$RUNNER_TEMP/$name"
           (cd "$RUNNER_TEMP" && sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" --clobber
+
+      # The local runner (modules/workflow-runner): runs one workflow in a process of its own and exits, as an
+      # IDE's Run does with a main class. The plugins download it like the dev engine, checked by its SHA-256.
+      - name: Attach the local runner jar to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          jar=$(ls modules/workflow-runner/target/workflow-runner-*-exec.jar | head -1)
+          [ -n "$jar" ] || { echo "::error::modules/workflow-runner produced no executable jar"; exit 1; }
+          name="eventconductor-runner-${RELEASE_VERSION}.jar"
+          cp "$jar" "$RUNNER_TEMP/$name"
+          (cd "$RUNNER_TEMP" && sha256sum "$name" | cut -d' ' -f1 > "$name.sha256")
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" --clobber
+
+      # ---- Supply chain, part 1 (this job): the Maven SBOM and the jars' build provenance ------------
+      # After publication on purpose: these describe what was published and must never hold a clean
+      # release back. The image SBOMs, signatures and provenance are a job of their own (below), so a
+      # failure there can be re-run alone — re-running this job would publish to Central again, which
+      # Central refuses. How to verify all of it: doc/src/content/docs/guides/verifying-releases.md.
+
+      - name: SBOM of the Maven artifacts (CycloneDX, aggregate)
+        # Every published module's runtime dependency tree, as resolved for this release.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom \
+            -DoutputFormat=json -DoutputName=eventconductor-sbom -DincludeTestScope=false --file pom.xml
+          name="eventconductor-${RELEASE_VERSION}-maven.cdx.json"
+          cp target/eventconductor-sbom.json "$RUNNER_TEMP/$name"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$name" --clobber
+
+      - name: Build provenance for the release jars
+        # SLSA build provenance for the jars published to Maven Central and attached to this release.
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/eventconductor-dev-engine-*.jar
+            ${{ runner.temp }}/eventconductor-runner-*.jar
+            modules/*/target/*.jar
+            apps/*/target/*.jar
+
+  supply-chain:
+    # Part 2: SBOM, keyless signature and SLSA build provenance of each image the release job pushed,
+    # by the digest it read back from Docker Hub. Re-runnable on its own.
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # attach the image SBOMs to the release
+      id-token: write       # keyless signing (cosign) and build provenance: the job's OIDC identity
+      attestations: write   # store the build provenance attestations on GitHub
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Release version and image digests
+        env:
+          D_ORCHESTRATOR: ${{ needs.release.outputs.orchestrator_digest }}
+          D_FORMS: ${{ needs.release.outputs.forms_digest }}
+          D_RULE: ${{ needs.release.outputs.rule_digest }}
+          D_PROJECTOR: ${{ needs.release.outputs.projector_digest }}
+          D_WORKER: ${{ needs.release.outputs.worker_digest }}
+          D_HTTP_WORKER: ${{ needs.release.outputs.http_worker_digest }}
+          D_LLM_WORKER: ${{ needs.release.outputs.llm_worker_digest }}
+          D_WEBHOOK_GATEWAY: ${{ needs.release.outputs.webhook_gateway_digest }}
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          : > "$RUNNER_TEMP/image-digests.txt"
+          for app in orchestrator forms rule projector worker http-worker llm-worker webhook-gateway; do
+            var="D_$(echo "${app//-/_}" | tr '[:lower:]' '[:upper:]')"
+            digest="${!var}"
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for the ${app} image"; exit 1; }
+            echo "${app} docker.io/${REGISTRY_USER}/${app}-standalone-app@${digest}" >> "$RUNNER_TEMP/image-digests.txt"
+          done
+
+      - name: Log in to Docker Hub
+        # cosign pushes each signature next to its image.
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Install Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+
+      - name: SBOM of each image (CycloneDX), attached to the release
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom"
+          while read -r app ref; do
+            "$SYFT" scan "registry:${ref}" -o "cyclonedx-json=$RUNNER_TEMP/sbom/${app}-standalone-app-${RELEASE_VERSION}.cdx.json"
+          done < "$RUNNER_TEMP/image-digests.txt"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/sbom/*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the images (cosign, keyless)
+        # Keyless: the signature is bound to this workflow's OIDC identity and logged in Rekor; the
+        # signature itself is pushed next to the image on Docker Hub. Signed by digest, never by tag.
+        run: |
+          while read -r _ ref; do
+            cosign sign --yes "$ref"
+          done < "$RUNNER_TEMP/image-digests.txt"
+
+      - name: Build provenance for the orchestrator image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/orchestrator-standalone-app
+          subject-digest: ${{ needs.release.outputs.orchestrator_digest }}
+
+      - name: Build provenance for the forms image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/forms-standalone-app
+          subject-digest: ${{ needs.release.outputs.forms_digest }}
+
+      - name: Build provenance for the rule image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/rule-standalone-app
+          subject-digest: ${{ needs.release.outputs.rule_digest }}
+
+      - name: Build provenance for the projector image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/projector-standalone-app
+          subject-digest: ${{ needs.release.outputs.projector_digest }}
+
+      - name: Build provenance for the worker image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/worker-standalone-app
+          subject-digest: ${{ needs.release.outputs.worker_digest }}
+
+      - name: Build provenance for the http-worker image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/http-worker-standalone-app
+          subject-digest: ${{ needs.release.outputs.http_worker_digest }}
+
+      - name: Build provenance for the llm-worker image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/llm-worker-standalone-app
+          subject-digest: ${{ needs.release.outputs.llm_worker_digest }}
+
+      - name: Build provenance for the webhook-gateway image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/webhook-gateway-standalone-app
+          subject-digest: ${{ needs.release.outputs.webhook_gateway_digest }}

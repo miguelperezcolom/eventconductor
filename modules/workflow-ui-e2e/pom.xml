@@ -15,7 +15,7 @@
     <description>Browser end-to-end tests for the workflow engine's UI</description>
 
     <properties>
-        <playwright.version>1.65.1</playwright.version>
+        <playwright.version>1.65.2</playwright.version>
         <!-- No production code lives here; the module is tests. -->
         <jacoco.skip>true</jacoco.skip>
     </properties>
@@ -54,6 +54,12 @@
         <dependency>
             <groupId>io.mateu.workflow</groupId>
             <artifactId>integration-polling</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- The forms engine's administration pages: creating a form definition by hand. -->
+        <dependency>
+            <groupId>io.mateu.workflow</groupId>
+            <artifactId>forms-engine</artifactId>
             <version>${project.version}</version>
         </dependency>
         <!-- The UI is a web application and reads the JPA entity repositories directly, so it

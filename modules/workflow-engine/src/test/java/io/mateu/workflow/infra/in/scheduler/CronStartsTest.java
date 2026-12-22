@@ -98,6 +98,36 @@ class CronStartsTest {
         assertThat(legacy.variables()).isEmpty();
     }
 
+    /**
+     * The legacy key is the occurrence's local time, and a zone that puts its clocks back runs one
+     * local hour twice: the second pass had the keys of the first, so its starts collapsed into the
+     * processes of an hour before. Europe/Madrid, 2027-10-31: 03:00 CEST becomes 02:00 CET at 01:00Z.
+     */
+    @Test
+    void theLegacyCronExpressionStartsEveryOccurrenceOfTheHourTheClocksRepeat() {
+        var before = java.util.TimeZone.getDefault();
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Madrid"));
+        try {
+            var defs = List.of(definition("poll", "0 */30 * * * *", null));
+            for (var t = Instant.parse("2027-10-30T23:29:00Z"); t.isBefore(Instant.parse("2027-10-31T02:01:00Z"));
+                 t = t.plusSeconds(60)) {
+                CronStarts.fireDue(defs, List.of(), fired::add, lastFireTimes, t);
+            }
+        } finally {
+            java.util.TimeZone.setDefault(before);
+        }
+
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
+                // An unambiguous time keeps the key it always had — and so does the first pass.
+                "poll-cron-2027-10-31T01:30:00",
+                "poll-cron-2027-10-31T02:00:00",
+                "poll-cron-2027-10-31T02:30:00",
+                // The second pass says which one it is.
+                "poll-cron-2027-10-31T02:00:00+01:00",
+                "poll-cron-2027-10-31T02:30:00+01:00",
+                "poll-cron-2027-10-31T03:00:00");
+    }
+
     @Test
     void eachScheduleIsTrackedOnItsOwnSoBothFireEveryOccurrence() {
         var defs = List.of(definition("multi", null, List.of(
@@ -105,6 +135,7 @@ class CronStartsTest {
                 new CronSchedule("30 * * * * *", "UTC", null))));
 
         scan(defs, List.of(), "2026-10-14T12:00:01Z");
+        scan(defs, List.of(), "2026-10-14T12:01:01Z");
         scan(defs, List.of(), "2026-10-14T12:02:01Z");
 
         assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactlyInAnyOrder(
@@ -225,5 +256,107 @@ class CronStartsTest {
 
         assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
                 "report-cron-nightly-2026-10-14T11:00:00Z", "report-cron-nightly-2026-10-14T12:00:00Z");
+    }
+
+    // --- Catch-up (misfire) and overlap ---
+
+    private final Map<String, String> lastBusinessKeys = new HashMap<>();
+    private final java.util.Set<String> running = new java.util.HashSet<>();
+
+    private void scanWithState(List<WorkflowDefinition> definitions, String instant) {
+        CronStarts.fireDue(definitions, List.of(), java.util.Set.of(), fired::add,
+                new CronStarts.State(lastFireTimes, lastBusinessKeys), running::contains, Instant.parse(instant));
+    }
+
+    private static List<WorkflowDefinition> hourly(String misfire, String grace, String overlap) {
+        return List.of(definition("hourly", null, List.of(
+                new CronSchedule("hourly", "0 0 * * * *", "UTC", null, misfire, grace, overlap))));
+    }
+
+    @Test
+    void missedOccurrencesStartTheLatestOnceByDefault() {
+        var defs = hourly(null, null, null);
+        scanWithState(defs, "2026-10-14T08:30:00Z");      // tracked from here
+        scanWithState(defs, "2026-10-14T12:30:00Z");      // down 09:00..12:00
+
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey)
+                .containsExactly("hourly-cron-hourly-2026-10-14T12:00:00Z");
+        scanWithState(defs, "2026-10-14T13:00:05Z");      // and on time from then on
+        assertThat(fired).hasSize(2);
+    }
+
+    @Test
+    void anOccurrenceWithinTheGraceIsOnTimeAndMakesUpForTheMissedOnes() {
+        var defs = hourly(null, "PT10M", null);
+        scanWithState(defs, "2026-10-14T08:30:00Z");
+        scanWithState(defs, "2026-10-14T12:05:00Z");      // 12:00 is 5 minutes late: on time
+
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey)
+                .containsExactly("hourly-cron-hourly-2026-10-14T12:00:00Z");
+    }
+
+    @Test
+    void fireAllStartsEachMissedOccurrence() {
+        var defs = hourly("fireAll", null, null);
+        scanWithState(defs, "2026-10-14T08:30:00Z");
+        scanWithState(defs, "2026-10-14T12:30:00Z");
+
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
+                "hourly-cron-hourly-2026-10-14T09:00:00Z", "hourly-cron-hourly-2026-10-14T10:00:00Z",
+                "hourly-cron-hourly-2026-10-14T11:00:00Z", "hourly-cron-hourly-2026-10-14T12:00:00Z");
+    }
+
+    @Test
+    void fireAllCatchesUpAHundredAScan() {
+        var defs = List.of(definition("often", null, List.of(
+                new CronSchedule("often", "0 * * * * *", "UTC", null, "fireAll", null, null))));
+        scanWithState(defs, "2026-10-14T00:00:30Z");
+        scanWithState(defs, "2026-10-14T04:00:30Z");      // 240 minutes missed
+
+        assertThat(fired).hasSize(CronStarts.MAX_STARTS_PER_SCAN);
+        scanWithState(defs, "2026-10-14T04:00:30Z");
+        scanWithState(defs, "2026-10-14T04:00:30Z");
+        assertThat(fired).hasSize(240);
+        assertThat(fired.get(239).businessKey()).isEqualTo("often-cron-often-2026-10-14T04:00:00Z");
+    }
+
+    @Test
+    void skipStartsNoneOfTheMissedOccurrences() {
+        var defs = hourly("skip", null, null);
+        scanWithState(defs, "2026-10-14T08:30:00Z");
+        scanWithState(defs, "2026-10-14T12:30:00Z");
+
+        assertThat(fired).isEmpty();
+        scanWithState(defs, "2026-10-14T13:00:05Z");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey)
+                .containsExactly("hourly-cron-hourly-2026-10-14T13:00:00Z");
+    }
+
+    @Test
+    void overlapSkipLeavesOutAnOccurrenceWhileTheLastRunHasNotFinished() {
+        var defs = hourly(null, null, "skip");
+        scanWithState(defs, "2026-10-14T08:30:00Z");
+        scanWithState(defs, "2026-10-14T09:00:05Z");
+        assertThat(fired).hasSize(1);
+        running.add("hourly-cron-hourly-2026-10-14T09:00:00Z");
+
+        scanWithState(defs, "2026-10-14T10:00:05Z");      // the 09:00 run is still going
+        assertThat(fired).hasSize(1);
+
+        running.clear();
+        scanWithState(defs, "2026-10-14T11:00:05Z");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
+                "hourly-cron-hourly-2026-10-14T09:00:00Z", "hourly-cron-hourly-2026-10-14T11:00:00Z");
+    }
+
+    @Test
+    void overlapAllowStartsEveryOccurrenceWhateverIsRunning() {
+        var defs = hourly(null, null, null);
+        scanWithState(defs, "2026-10-14T08:30:00Z");
+        scanWithState(defs, "2026-10-14T09:00:05Z");
+        running.add("hourly-cron-hourly-2026-10-14T09:00:00Z");
+        scanWithState(defs, "2026-10-14T10:00:05Z");
+
+        assertThat(fired).hasSize(2);
     }
 }

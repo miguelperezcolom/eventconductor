@@ -1,0 +1,93 @@
+name: ZAP baseline
+
+# Dynamic scan (DAST): starts the series app (examples/video-series, in-memory, embedded workers)
+# and runs the OWASP ZAP baseline against it. The baseline spiders the app (the admin console,
+# forms and task inbox, the REST API's entry points) and checks every response passively: security
+# headers, cookie flags, information leaks, mixed content. Nothing is attacked. Part of the secure
+# development lifecycle (doc/src/content/docs/guides/secure-development-lifecycle.md, "Verification").
+#
+# The series app runs with its laptop switches on (allow-anonymous, trust-forwarded-token) so the
+# spider can reach the consoles; the headers and cookies it sees are the ones a production app sends.
+# Accepted findings, each with its reason, are in .zap/rules.tsv; a FAIL there fails this workflow.
+# Weekly, on demand, and on pull requests that change the scan itself.
+
+on:
+  schedule:
+    - cron: "41 3 * * 2"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/zap-baseline.yml
+      - .zap/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  zap:
+    name: ZAP baseline (series app)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+
+      - name: Maven downloads
+        uses: ./.github/actions/maven
+
+      - name: Build the modules the app uses
+        run: mvn -B -ntp -pl modules/workflow-engine,modules/builtin-workers,modules/forms-engine,modules/webhook-gateway,modules/rule-runtime,modules/workflow-test,modules/workflow-maven-plugin -am -DskipTests -Djacoco.skip=true install
+
+      - name: Start the series app
+        working-directory: examples/video-series
+        run: |
+          nohup mvn -B -ntp -q spring-boot:run > "$RUNNER_TEMP/app.log" 2>&1 &
+          for _ in $(seq 1 90); do
+            if grep -qE 'Started [A-Za-z]+ in [0-9.]+ seconds' "$RUNNER_TEMP/app.log" \
+               && curl -fsS -o /dev/null http://localhost:8096/workflow/api/processes; then
+              echo "app up"; exit 0
+            fi
+            sleep 2
+          done
+          tail -100 "$RUNNER_TEMP/app.log"; exit 1
+
+      - name: ZAP baseline
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://localhost:8096/
+          rules_file_name: .zap/rules.tsv
+          cmd_options: -a -j
+          allow_issue_writing: false
+          fail_action: false
+          artifact_name: zap-baseline-report
+
+      - name: Fail on a FAIL rule
+        # fail_action above would also fail on WARNs; only the rules marked FAIL gate.
+        run: |
+          [ -f report_json.json ] || { echo "::error::no ZAP report"; exit 1; }
+          fails=$(awk -F'\t' '$2=="FAIL"{print $1}' .zap/rules.tsv)
+          found=0
+          for id in $fails; do
+            if jq -e --arg id "$id" '[.site[].alerts[] | select(.pluginid == $id)] | length > 0' report_json.json >/dev/null; then
+              echo "::error::ZAP rule $id is marked FAIL and was found"; found=1
+            fi
+          done
+          jq -r '.site[].alerts[] | "\(.riskdesc)\t\(.pluginid)\t\(.alert)\t(\(.count) instances)"' report_json.json | sort -r
+          exit $found
+
+      - name: App log
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/app.log"

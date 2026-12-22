@@ -124,7 +124,8 @@ class AgentStepE2eTest extends AbstractE2eTest {
                 .isInstanceOf(ProcessStateConflictException.class).hasMessageContaining("under review");
         assertThatThrownBy(() -> operations.migrate(id, null, Map.of(), Map.of(), "move", ALICE))
                 .isInstanceOf(ProcessStateConflictException.class).hasMessageContaining("under review");
-        assertThatThrownBy(() -> operations.resume(id, ALICE)).hasMessageContaining("Reconcile");
+        assertThatThrownBy(() -> operations.resume(id, ALICE))
+                .isInstanceOf(ProcessStateConflictException.class).hasMessageContaining("under review");
         // A process update waits too (the process is PAUSED); setting variables moves no step and is allowed.
         assertThatThrownBy(() -> updates.submitInline(new ProcessUpdateService.UpdateRequest(id, null, "addNote",
                 "{\"note\":\"x\"}", null, null, ALICE))).isInstanceOf(ProcessUpdateRejectedException.class)

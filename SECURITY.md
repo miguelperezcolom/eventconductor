@@ -34,9 +34,17 @@ Please include:
 - The version / commit you tested against
 - Your assessment of the impact
 
-We will acknowledge receipt within 72 hours and aim to publish a fix within
-30 days for high-severity issues. Coordinated disclosure is appreciated:
-we will credit you in the release notes unless you ask otherwise.
+We will acknowledge receipt within 72 hours, assess severity with CVSS, and
+aim to ship a fixed release within **7 days for critical, 30 days for high
+and 90 days for medium** issues (low: the next convenient release). Fixes
+are prepared in a private advisory; the advisory is published (with a CVE
+where one applies) once the release is out. Coordinated disclosure is
+appreciated: we will credit you in the release notes unless you ask otherwise.
+
+How security is handled across the development lifecycle — requirements, the
+STRIDE threat model, the review checklist, CI checks, the release checklist —
+is described in the docs:
+<https://miguelperezcolom.github.io/eventconductor/guides/secure-development-lifecycle/>
 
 ## What is tested, and what that means
 
@@ -47,10 +55,24 @@ browser. The behaviour that follows from that is pinned by an adversarial test s
 test by test in [TESTING.md §8](TESTING.md) and run in CI on every change:
 
 - **Expression sandbox** — every JEXL expression (step guards, link conditions, correlation
-  expressions, rule expressions) runs under `JexlPermissions.RESTRICTED` with loops, lambdas,
-  instantiation and global assignment denied, and behind a length and nesting ceiling. Reflection
-  reaches nothing, an expression cannot spin an orchestration thread, and an oversized one fails as
-  an ordinary exception rather than unwinding the thread that was evaluating it.
+  expressions, templates, trigger filters, rule expressions) runs under `JexlPermissions.RESTRICTED`
+  with loops, instantiation and assignment denied, lambdas allowed only as arguments of the function
+  library, interpolated strings refused, and behind a length and nesting ceiling. Reflection reaches
+  nothing, and an oversized expression fails as an ordinary exception rather than unwinding the
+  thread that was evaluating it.
+- **Expression cost** — what one evaluation may do is bounded, not assumed: a work budget of
+  1,000,000 steps (one per item a library function reads — a range is charged for its size before
+  anything is read — and one per lambda call, nested calls against the same budget), 16,777,216
+  characters of text produced, and 2 seconds of CPU time
+  (`eventconductor.expression.max-steps`, `.max-text`, `.max-millis`). The methods an expression may
+  call on text, numbers, lists and maps are an allowlist; the ones that take a pattern (`matches`,
+  `replaceAll`, `replaceFirst`, `split`) run on the same linear-time engine as `=~`, and the ones that
+  allocate or compute without bound (`format`, `indent`, `pow`, a list's `addAll`, …) are refused. An
+  expression that spends its budget fails closed like one that does not parse. What is *not* bounded
+  is how many expressions a definition contains.
+- **Outbound addresses** — a value interpolated into the `path` or `url` of an HTTP call is
+  percent-encoded as one segment, so a variable cannot redirect a request made with a connection's
+  credential; the worker refuses a path that leaves the connection's base URL.
 - **Definitions** — graph invariants (duplicate ids, dangling references, cycles, unreachable
   steps), the document validated as written so a misspelled key cannot be silently ignored, and a
   runtime cap on how deeply PROCESS steps may nest, so two workflows that start each other cannot

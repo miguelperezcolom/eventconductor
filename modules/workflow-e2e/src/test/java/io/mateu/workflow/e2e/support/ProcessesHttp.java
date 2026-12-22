@@ -54,6 +54,11 @@ public class ProcessesHttp {
                 .post("/workflow/api/processes" + path).header("X-Api-Key", API_KEY)).andReturn().getResponse();
     }
 
+    public MockHttpServletResponse post(String path, String body) throws Exception {
+        return mvc.perform(MockMvcRequestBuilders.post("/workflow/api/processes" + path).header("X-Api-Key", API_KEY)
+                .contentType("application/json").content(body)).andReturn().getResponse();
+    }
+
     /** The same GET without the key: what an anonymous caller is told. */
     public MockHttpServletResponse getWithoutKey(String path) throws Exception {
         return mvc.perform(MockMvcRequestBuilders.get("/workflow/api/processes" + path)).andReturn().getResponse();

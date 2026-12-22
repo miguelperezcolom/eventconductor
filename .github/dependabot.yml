@@ -36,11 +36,22 @@ updates:
           - "org.junit*:*"
           - "org.mockito:*"
           - "org.assertj:*"
+      # Everything else in one PR: each PR runs the whole CI. A major version still comes on its own.
+      maven-minor-patch:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
 
   # The apps' images, all of them in one PR. The JRE line is chosen by hand, not by Dependabot:
   # the images run on the current LTS that Spring Boot supports (eclipse-temurin 25), and a major
@@ -69,3 +80,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      doc-minor-patch:
+        patterns:
+          - "*"
+        update-types: ["minor", "patch"]

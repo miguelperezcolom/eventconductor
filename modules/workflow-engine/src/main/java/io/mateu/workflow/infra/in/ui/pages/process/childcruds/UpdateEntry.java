@@ -9,6 +9,6 @@ import java.time.LocalDateTime;
  * One update of a process, as the Updates tab lists it: when, which, who asked, how it ended, what it
  * carried (sensitive fields masked) and what it answered — or why it was refused.
  */
-public record UpdateEntry(@HiddenInList String processId, @HiddenInList String id, LocalDateTime time, String update,
+public record UpdateEntry(@HiddenInList String processId, @HiddenInList String id, String time, String update,
                           String caller, String status, String payload, String result) implements Identifiable {
 }

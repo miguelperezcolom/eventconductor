@@ -141,7 +141,7 @@ abstract class CreateTaskProjectAction(
         val project = event.project ?: return
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
         if (!EcFiles.isTask(file)) {
-            Messages.showErrorDialog(project, "Run this on a task contract (.ectask.yaml).", templatePresentation.text)
+            Messages.showErrorDialog(project, "Run this on a task contract (.task.yaml).", templatePresentation.text)
             return
         }
         val contractText = VfsUtil.loadText(file)

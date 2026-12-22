@@ -529,6 +529,33 @@ paths:
           description: OK
       tags:
       - message-rest-controller
+  /workflow/api/messages/buffered:
+    get:
+      operationId: buffered
+      parameters:
+      - in: query
+        name: messageName
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BufferedMessageView"
+          description: OK
+      tags:
+      - message-rest-controller
   /workflow/api/processes:
     get:
       description: "One page of processes, newest first, narrowed by every filter\
@@ -550,6 +577,14 @@ paths:
       - description: Only processes of the definitions carrying this tag (case-insensitive).
         in: query
         name: tag
+        required: false
+        schema:
+          type: string
+      - description: Only processes in this namespace (their definition's); "-" for
+          the ones with none. With workflow.security.namespaces.enabled the listing
+          only ever holds the namespaces the caller is granted.
+        in: query
+        name: namespace
         required: false
         schema:
           type: string
@@ -585,6 +620,13 @@ paths:
       - description: Name or business key contains this (case-insensitive).
         in: query
         name: q
+        required: false
+        schema:
+          type: string
+      - description: Only processes started by this subject (exact; the initiator's
+          subject). A sub-process counts as started by whoever started its parent.
+        in: query
+        name: startedBy
         required: false
         schema:
           type: string
@@ -1122,10 +1164,41 @@ paths:
       summary: Pause a process
       tags:
       - Processes
+  /workflow/api/processes/{id}/resources:
+    get:
+      description: "The named links its tasks attached (TaskContext.resource, the\
+        \ worker API's /resources), oldest first."
+      operationId: getProcessResources
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ResourceView"
+          description: "Its resources, oldest first."
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: No such process.
+      summary: The process's resources
+      tags:
+      - Processes
   /workflow/api/processes/{id}/restart:
     post:
       description: "ERROR or CANCELLED: every step runs again, including the ones\
-        \ that succeeded, with the variables it was created with."
+        \ that succeeded, with the variables it was created with. Refused with 409\
+        \ while a saga is rolling back or after it has (COMPENSATED, COMPENSATION_FAILED),\
+        \ and for a run whose business key a later run has taken."
       operationId: restartProcess
       parameters:
       - in: path
@@ -1190,7 +1263,9 @@ paths:
   /workflow/api/processes/{id}/retry:
     post:
       description: "ERROR or CANCELLED: the failed (or cancelled) steps run again;\
-        \ the ones that succeeded are left alone."
+        \ the ones that succeeded are left alone. Refused with 409 while a saga is\
+        \ rolling back or after it has (COMPENSATED, COMPENSATION_FAILED), and for\
+        \ a run whose business key a later run has taken."
       operationId: retryProcess
       parameters:
       - in: path
@@ -2102,6 +2177,32 @@ paths:
       summary: Long-poll for tasks
       tags:
       - Workers
+  /workflow/api/workers/deactivate:
+    post:
+      description: "Ends the worker's waiting activations now, empty, so no task is\
+        \ leased to a request it no longer reads. Call it before closing the long-poll."
+      operationId: deactivateWorker
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeactivateRequest"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeactivateResponse"
+          description: How many activations ended.
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: No workerId.
+      summary: A worker is stopping
+      tags:
+      - Workers
   /workflow/api/workers/tasks/{id}/complete:
     post:
       description: Reports the task done with its output variables; echo the attempt
@@ -2140,8 +2241,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2189,8 +2290,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2284,8 +2385,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "STALE_ATTEMPT (the step ran again), or CANCELLED: drop the\
-            \ task."
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
         "503":
           content:
             application/problem+json:
@@ -2293,6 +2394,191 @@ paths:
                 $ref: "#/components/schemas/ProblemDetail"
           description: The engine could not take the reply; retry it (Retry-After).
       summary: Inject steps (DYNAMIC)
+      tags:
+      - Workers
+  /workflow/api/workers/tasks/{id}/log:
+    post:
+      description: "Adds a line to the step's log (the process's Messages tab, or\
+        \ Errors for level Error) while the task runs. level: Info (default), Warning\
+        \ or Error. An Error line does not fail the task: use /fail for that. Long\
+        \ lines are cut; a task attempt may write a bounded number of lines."
+      operationId: logTask
+      parameters:
+      - description: The task id (the step execution id) from the activation.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogRequest"
+      responses:
+        "204":
+          description: Taken.
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "Malformed request (no message, an unknown level, a missing\
+            \ attempt) or the task reached its limit of log lines."
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "No such task waiting for a reply: answered already, cancelled\
+            \ and dropped, or never served over HTTP."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: The engine could not take it; retry it (Retry-After).
+      summary: Write a log line on a running task
+      tags:
+      - Workers
+  /workflow/api/workers/tasks/{id}/release:
+    post:
+      description: "A worker that will not run a task it was handed (it is stopping)\
+        \ gives it back: the next worker gets it now instead of when the lease expires.\
+        \ A lease token that is no longer the task's changes nothing."
+      operationId: releaseTask
+      parameters:
+      - description: The task id (the step execution id) from the activation.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseRequest"
+      responses:
+        "204":
+          description: "Given back, or not ours any more."
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: No leaseToken.
+      summary: Give a task back
+      tags:
+      - Workers
+  /workflow/api/workers/tasks/{id}/resources:
+    post:
+      description: "Adds a named link (an absolute http or https URL) to the process's\
+        \ resources — its Resources tab and GET /workflow/api/processes/{id}/resources.\
+        \ A task attempt may attach a bounded number."
+      operationId: addTaskResource
+      parameters:
+      - description: The task id (the step execution id) from the activation.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceRequest"
+      responses:
+        "204":
+          description: Taken.
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "Malformed request (no name, a url that is not absolute http(s),\
+            \ a missing attempt) or the task reached its limit of resources."
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "No such task waiting for a reply: answered already, cancelled\
+            \ and dropped, or never served over HTTP."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: The engine could not take it; retry it (Retry-After).
+      summary: Attach a resource to a running task's process
+      tags:
+      - Workers
+  /workflow/api/workers/tasks/{id}/variables:
+    post:
+      description: "Merges the variables into the process now, while the task runs,\
+        \ as a completion would (strings as they are, anything else as its JSON text).\
+        \ Not applied for a step with an output mapping (the engine logs a warning).\
+        \ The completion still reports the task's outputs."
+      operationId: updateTaskVariables
+      parameters:
+      - description: The task id (the step execution id) from the activation.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariablesRequest"
+      responses:
+        "204":
+          description: Taken.
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "Malformed request (no variables, too many or too large, a\
+            \ missing attempt) or the task reached its limit of updates."
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "No such task waiting for a reply: answered already, cancelled\
+            \ and dropped, or never served over HTTP."
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: "STALE_ATTEMPT (the step ran again), LEASE_LOST (the leaseToken\
+            \ is not the task's current one), or CANCELLED: drop the task."
+        "503":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+          description: The engine could not take it; retry it (Retry-After).
+      summary: Merge variables into a running task's process
       tags:
       - Workers
 components:
@@ -2318,6 +2604,11 @@ components:
     ActivatedTask:
       type: object
       properties:
+        assertion:
+          type: string
+          description: "The engine's signature over this task (a compact JWS, verifiable\
+            \ with /workflow/.well-known/jwks.json); absent when task assertions are\
+            \ off"
         attempt:
           type: integer
           format: int32
@@ -2328,6 +2619,13 @@ components:
           format: int32
         id:
           type: string
+        initiator:
+          $ref: "#/components/schemas/Initiator"
+        initiatorToken:
+          type: string
+          description: "The engine's signed statement of who the process runs for,\
+            \ to exchange for a token on their behalf (RFC 8693); only for a user\
+            \ initiator, with workflow.security.initiator-tokens.enabled"
         leaseToken:
           type: string
         processId:
@@ -2532,6 +2830,19 @@ components:
           type: string
           description: "CANCEL, RETRY, RESTART, PAUSE, RESUME, SET_VARIABLES, RETRY_FROM_STEP\
             \ or MIGRATE."
+    BufferedMessageView:
+      type: object
+      properties:
+        correlationKey:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        messageName:
+          type: string
+        receivedAt:
+          type: string
+          format: date-time
     ChildProcessView:
       type: object
       properties:
@@ -2604,6 +2915,8 @@ components:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         variables:
           type: object
           additionalProperties: {}
@@ -2669,6 +2982,17 @@ components:
       required:
       - filter
       - type
+    DeactivateRequest:
+      type: object
+      properties:
+        workerId:
+          type: string
+    DeactivateResponse:
+      type: object
+      properties:
+        ended:
+          type: integer
+          format: int32
     EventReceipt:
       type: object
       properties:
@@ -2724,6 +3048,8 @@ components:
           type: integer
           format: int32
         code:
+          type: string
+        leaseToken:
           type: string
         message:
           type: string
@@ -2939,12 +3265,42 @@ components:
         truncated:
           type: boolean
           description: Whether the incident view was truncated (workflow.incidents.scan-limit).
+    Initiator:
+      type: object
+      description: Who a process runs for (see the security-defaults guide).
+      properties:
+        claims:
+          type: object
+          additionalProperties:
+            type: string
+          description: The caller's claims workflow.security.context.claims allows;
+            empty by default.
+        roles:
+          type: array
+          description: The roles the caller held when the process was created.
+          items:
+            type: string
+        scopes:
+          type: array
+          description: The scopes the caller held when the process was created.
+          items:
+            type: string
+        subject:
+          type: string
+          description: The caller's stable id; "system" for the system identity.
+        type:
+          type: string
+          description: "user (a caller identified at the door), system (the engine\
+            \ itself: a cron start) or service (a machine identity the engine verified:\
+            \ a signed webhook, a trusted event source)."
     InjectRequest:
       type: object
       properties:
         attempt:
           type: integer
           format: int32
+        leaseToken:
+          type: string
         steps: {}
     InvocationResponse:
       type: object
@@ -2982,6 +3338,18 @@ components:
           type: string
           description: "The message type (INFO, ERROR, …)."
         workerId:
+          type: string
+    LogRequest:
+      type: object
+      properties:
+        attempt:
+          type: integer
+          format: int32
+        leaseToken:
+          type: string
+        level:
+          type: string
+        message:
           type: string
     MigrateRequest:
       type: object
@@ -3169,6 +3537,11 @@ components:
           type: string
         id:
           type: string
+        initiator:
+          $ref: "#/components/schemas/Initiator"
+          description: "Who the process runs for: captured from the caller that started\
+            \ it, inherited by sub-processes and later runs. An identity, never a\
+            \ token. Null when none was captured."
         name:
           type: string
           description: The definition's name.
@@ -3300,6 +3673,39 @@ components:
           type: string
           description: "The update's id; GET /workflow/api/updates/{updateId} reads\
             \ it again."
+    ReleaseRequest:
+      type: object
+      properties:
+        leaseToken:
+          type: string
+    ResourceRequest:
+      type: object
+      properties:
+        attempt:
+          type: integer
+          format: int32
+        leaseToken:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+    ResourceView:
+      type: object
+      description: A named link a task attached to the process (2.50).
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        stepExecutionId:
+          type: string
+        timestamp:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
     Result:
       type: object
       properties:
@@ -3583,7 +3989,8 @@ components:
             \ a restart discarded it): history, not the step's current execution."
         workerId:
           type: string
-          description: "Worker that ran it, when one did."
+          description: "Worker that holds or ran it, when one says: an HTTP worker's\
+            \ activation names it (2.49), and a redelivery replaces it."
     SummaryRow:
       type: object
       properties:
@@ -3755,6 +4162,17 @@ components:
       required:
       - businessKey
       - update
+    VariablesRequest:
+      type: object
+      properties:
+        attempt:
+          type: integer
+          format: int32
+        leaseToken:
+          type: string
+        variables:
+          type: object
+          additionalProperties: {}
   securitySchemes:
     apiKey:
       in: header

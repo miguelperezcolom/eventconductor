@@ -33,6 +33,8 @@ public class FieldEntity {
     @Id
     private String id;
 
+    /** The question a person reads: free text, as long as the form's author wrote it (V13). */
+    @Column(columnDefinition = "TEXT")
     private String label;
 
     private String dataType;
@@ -67,6 +69,31 @@ public class FieldEntity {
      * the order has to be stored to survive a round trip.
      */
     private int fieldOrder;
+
+    /**
+     * Whether the field only shows the process variable of the same id (see {@code Field.output}).
+     * Declared last, after {@link #fieldOrder}, so the all-args constructor keeps its order for every
+     * existing caller but this one value. Its column is not called {@code output}, a reserved word in
+     * some databases.
+     */
+    @Column(name = "output_only", nullable = false)
+    private boolean output;
+
+    /**
+     * What a display element is and shows ({@code Field.element}, {@code text}, {@code level},
+     * {@code theme}, {@code tag}, {@code attributes}, {@code src}), as one JSON object; null for an
+     * input field. Serialized like {@link #options} and for the same reasons. Declared last so the
+     * all-args constructor keeps its order for every existing caller but this one value.
+     */
+    @Column(name = "display_element", columnDefinition = "TEXT")
+    private String displayElement;
+
+    /**
+     * The row this entry shares with its neighbours ({@code Field.row}); null for an entry on a line of its
+     * own. Its column is not called {@code row}, a reserved word in more than one database.
+     */
+    @Column(name = "layout_row")
+    private String layoutRow;
 
     @Getter@Setter
     @NoArgsConstructor@AllArgsConstructor

@@ -52,4 +52,9 @@ public final class InMemoryOAuth2Repository implements OAuth2Repository {
     public void purgeAuthorizations(Instant now) {
         authorizations.values().removeIf(pending -> pending.expiresAt().isBefore(now));
     }
+
+    @Override
+    public void discardAuthorizations(String app) {
+        authorizations.values().removeIf(pending -> pending.app().equals(app));
+    }
 }
