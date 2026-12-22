@@ -29,6 +29,18 @@ class HoldLockOnErrorJpaE2eTest extends AbstractJpaE2eTest {
     @Autowired RetryProcessUseCase retryProcessUseCase;
     @Autowired CancelProcessUseCase cancelProcessUseCase;
     @Autowired ExpireLockLeasesUseCase expireLeases;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /**
+     * The process shows ERROR as soon as its step's failure is saved; the lock is pinned by the step-over that
+     * follows. Reaping in between would test the lease, not the pin: wait until the row has no deadline.
+     */
+    private void awaitPinned(String businessKey) {
+        String processId = process(businessKey).getId();
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT COUNT(*) FROM process_lock WHERE holder_process_id = ? AND lease_deadline_at IS NULL",
+                Integer.class, processId) == 1);
+    }
 
     private void reapTwoDaysLater() {
         EngineClock.set(java.time.Clock.offset(EngineClock.system(), Duration.ofDays(2)));
@@ -55,6 +67,7 @@ class HoldLockOnErrorJpaE2eTest extends AbstractJpaE2eTest {
         updateStepExecutionUseCase.handle(new UpdateStepExecutionCommand(
                 step("hoej-A", "post").id(), List.of(), "the ledger refused the charge", StepExecutionStatus.ERROR));
         awaitStatus("hoej-A", ProcessStatus.ERROR);
+        awaitPinned("hoej-A");
 
         reapTwoDaysLater();
         await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).until(() ->
