@@ -510,7 +510,7 @@ jobs:
     # every job gated on it is skipped (and a skipped required check counts as passing), so this
     # required check fails instead.
     needs: changes
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # SCA for Java/npm dependencies is intentionally out of scope here —
     # Dependabot (see .github/dependabot.yml) handles those. We restrict
