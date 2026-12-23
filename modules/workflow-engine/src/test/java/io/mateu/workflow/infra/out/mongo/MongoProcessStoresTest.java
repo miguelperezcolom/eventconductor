@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.application.out.ConcurrentProcessAccessException;
 import io.mateu.workflow.application.services.ProcessStatusAnnouncer;
 import io.mateu.workflow.ddd.DomainEvent;
@@ -30,6 +34,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /** The process and step stores, the outbox they write their events to and its relay. */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-mongo")
 class MongoProcessStoresTest {
 
     private static final LocalDateTime T0 = LocalDateTime.of(2026, 12, 17, 10, 0);

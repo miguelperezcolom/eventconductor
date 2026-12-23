@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.application.services.TaskReferenceResolver;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepType;
@@ -13,6 +17,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Definitions and task contracts saved through the engine survive a restart in Mongo mode. */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-mongo")
 class MongoDefinitionStoresTest {
 
     @Test

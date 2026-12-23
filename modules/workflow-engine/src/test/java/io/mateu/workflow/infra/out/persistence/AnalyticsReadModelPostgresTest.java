@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 
@@ -12,6 +16,8 @@ import static org.awaitility.Awaitility.await;
 /**
  * The analytics read model on PostgreSQL, the database production runs it on. Skipped without Docker.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-postgres")
 class AnalyticsReadModelPostgresTest extends AnalyticsReadModelContract {
 
     @Override

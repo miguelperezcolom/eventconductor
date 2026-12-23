@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.schema.ManagedSchema;
 import org.junit.jupiter.api.Test;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
@@ -14,6 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * them on over such a schema adopts it: the baseline creates what Hibernate could not — the indexes —
  * and leaves the existing tables alone. Skipped without Docker.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-mariadb")
 class DdlAutoSchemaAdoptionMariaDbTest {
 
     @Test

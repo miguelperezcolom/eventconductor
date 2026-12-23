@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import jakarta.persistence.EntityManagerFactory;
@@ -36,6 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * mode): a RUNNING process with no step left to run is reported, and one whose only unfinished
  * step is waiting out a retry backoff or queued behind a lock is not — those are still going.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-h2")
 class FindStalledProcessesH2Test {
 
     static final LocalDateTime LONG_AGO = LocalDateTime.now().minusHours(3);

@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.mateu.workflow.application.flowcontrol.FlowControlService;
 import io.mateu.workflow.application.flowcontrol.FlowControlStore;
@@ -38,6 +42,8 @@ import static org.mockito.Mockito.when;
  * own connection pool on the same database, as two pods would be — admitting starts for one key at once. The
  * row lock on the key is what keeps them from both seeing room in the window, or both writing a debounce.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-postgres")
 class FlowControlStoresPostgresTest extends FlowControlStoresContract {
 
     @Override

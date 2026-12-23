@@ -1,11 +1,17 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
 import java.util.UUID;
 
 /** Sensitive variables at rest on H2 in PostgreSQL mode — the embedded deployment, and every build. */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-h2")
 class SensitiveVariablesStorageH2Test extends SensitiveVariablesStorageContract {
 
     @Override

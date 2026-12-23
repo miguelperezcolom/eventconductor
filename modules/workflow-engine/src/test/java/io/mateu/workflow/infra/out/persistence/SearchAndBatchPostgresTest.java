@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.mateu.workflow.application.services.BatchOperationService;
 import io.mateu.workflow.infra.config.BatchOperationProperties;
@@ -21,6 +25,8 @@ import static org.mockito.Mockito.when;
  * real PostgreSQL holds across sessions: while one pod works a page, another pod's tick does nothing.
  * Skipped without Docker.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-postgres")
 class SearchAndBatchPostgresTest extends SearchAndBatchContract {
 
     @Override

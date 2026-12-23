@@ -1,10 +1,16 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 
 import java.sql.Statement;
 
 /** {@link OracleDbLockDialect} against a real Oracle: DBMS_LOCK and the outbox claim. Skipped without Docker. */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-oracle")
 class OracleDbLockDialectOracleTest extends DbLockDialectContract {
 
     @Override

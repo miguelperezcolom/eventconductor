@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.application.out.ConcurrentProcessAccessException;
 import io.mateu.workflow.application.out.PoisonEventException;
 import io.mateu.workflow.application.out.ProcessLockService;
@@ -31,6 +33,7 @@ import static org.mockito.Mockito.when;
  * became a cause-less {@link ConcurrentProcessAccessException} — retryable — so a poison event was
  * retried by the relay forever instead of being parked.
  */
+@ResourceLock("db-h2")
 class JdbcProcessLockServiceTest {
 
     JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
