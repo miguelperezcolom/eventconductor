@@ -3,6 +3,7 @@ package io.mateu.workflow.infra.in.ui.pages;
 import io.mateu.workflow.application.out.FormRepository;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.application.services.TaskInbox;
+import io.mateu.workflow.application.services.TaskActionRefusedException;
 import io.mateu.workflow.application.services.TaskNotFoundException;
 import io.mateu.workflow.domain.FormExecution;
 import io.mateu.workflow.domain.FormExecutionStatus;
@@ -53,16 +54,56 @@ class FormExecutionsVisibilityTest {
     }
 
     @Test
-    void anyoneElseGetsOnlyTheTasksTheyMaySeeAndCannotChangeTheOthers() {
+    void anyoneElseGetsOnlyTheTasksTheyMaySeeAndChangesNone() {
         var store = new FormExecutions.VisibleTasks(repository, inbox, EVE);
 
         assertThat(store.findAll()).extracting(FormExecution::id).containsExactly("open");
         assertThat(store.findById("bobs")).isEmpty();
         assertThatThrownBy(() -> store.save(task("bobs").status(FormExecutionStatus.ASSIGNED).userId("eve").build()))
                 .isInstanceOf(TaskNotFoundException.class);
-        store.deleteAllById(List.of("bobs", "open"));
+        // A task they may see, even one offered to them, is still not theirs to rewrite or delete: they claim,
+        // complete or release it on its own page.
+        assertThatThrownBy(() -> store.save(task("open").status(FormExecutionStatus.ASSIGNED).userId("eve").build()))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThatThrownBy(() -> store.deleteAllById(List.of("bobs", "open")))
+                .isInstanceOf(TaskActionRefusedException.class);
 
         assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("bob");
-        assertThat(repository.findById("open")).isEmpty();
+        assertThat(repository.findById("open")).get().extracting(FormExecution::userId).isNull();
+    }
+
+    @Test
+    void aCandidateOrTheAssigneeCannotDeleteAPendingTask() {
+        repository.save(task("offered").status(FormExecutionStatus.PENDING).restricted(true)
+                .candidateGroups(List.of("finance")).build());
+        var candidate = TaskCaller.of("carol", List.of("finance"), false);
+        var assignee = TaskCaller.of("bob", List.of(), false);
+
+        assertThat(new FormExecutions.VisibleTasks(repository, inbox, candidate).findById("offered")).isPresent();
+        assertThatThrownBy(() -> new FormExecutions.VisibleTasks(repository, inbox, candidate).deleteAllById(List.of("offered")))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThatThrownBy(() -> new FormExecutions.VisibleTasks(repository, inbox, assignee).deleteAllById(List.of("bobs")))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThat(repository.findById("offered")).isPresent();
+        assertThat(repository.findById("bobs")).isPresent();
+    }
+
+    @Test
+    void nobodyCreatesATaskByHandNotEvenAnAdmin() {
+        for (var caller : List.of(EVE, ADMIN)) {
+            var store = new FormExecutions.VisibleTasks(repository, inbox, caller);
+            assertThatThrownBy(() -> store.save(FormExecution.builder().formId("review").status(FormExecutionStatus.PENDING).build()))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(() -> store.save(task("forged").status(FormExecutionStatus.PENDING).build()))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+        assertThat(repository.findById("forged")).isEmpty();
+    }
+
+    @Test
+    void aTaskAdminMayStillCorrectATaskRecord() {
+        var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
+        store.save(task("bobs").status(FormExecutionStatus.ASSIGNED).userId("carol").restricted(true).build());
+        assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("carol");
     }
 }
