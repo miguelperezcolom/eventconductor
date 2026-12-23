@@ -1471,6 +1471,15 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * For a compensation container, the ids of the units it undoes; null when it did not record them
      * (one started by an engine before 2.39, or not a compensation container).
      */
+    public List<String> compensatedUnitIdsInOrder() {
+        var units = scope().get("units");
+        if (units == null || units.isBlank()) {
+            return null;
+        }
+        return List.of(units.split(","));
+    }
+
+    /** As {@link #compensatedUnitIdsInOrder()}, as a set. */
     public java.util.Set<String> compensatedUnitIds() {
         var units = scope().get("units");
         if (units == null || units.isBlank()) {
