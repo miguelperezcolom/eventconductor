@@ -52,6 +52,14 @@ updates:
       actions:
         patterns:
           - "*"
+      # A group applies to version updates only. Security updates need their own, or each action of one
+      # advisory comes in its own PR: GHSA-r4rr-x8p7-qv2x opened three for github/codeql-action (init,
+      # analyze, upload-sarif), and init merged without analyze broke CodeQL ("Loaded a configuration file
+      # for version '4.39.7', but running version '4.39.1'"). All the actions of one security update: one PR.
+      actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   # The apps' images, all of them in one PR. The JRE line is chosen by hand, not by Dependabot:
   # the images run on the current LTS that Spring Boot supports (eclipse-temurin 25), and a major
