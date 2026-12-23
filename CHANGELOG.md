@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
+
+### Fixed
+
+- **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no
+  longer matched the volume, and the Redpanda healthcheck never matched `rpk`'s padded output, so the documented stack
+  never came up. PostgreSQL is pinned to 17 and Redpanda to v24.1.7 (one core, 1 GB), the healthcheck reads the padded
+  value, the ports are published on `127.0.0.1` only, and `EVENTCONDUCTOR_VERSION` picks the apps' image tag. The same
+  pins and loopback ports in `.dev/docker-compose.yml`. A CI smoke test (`compose-smoke.yml`) starts the stack as the
+  docs say, on every change to it and weekly.
+
 ## [2.56.0] - 2026-12-23
 
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules

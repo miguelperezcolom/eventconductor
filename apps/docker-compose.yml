@@ -2,7 +2,9 @@ services:
 
   # ── PostgreSQL ────────────────────────────────────────────────────────────────
   postgres-db:
-    image: postgres:latest
+    # Pinned: postgres:latest became 18, whose data directory moved (/var/lib/postgresql/18/docker), so the volume
+    # below no longer matched it and the database never started.
+    image: postgres:17
     container_name: postgres-db
     restart: always
     environment:
@@ -10,7 +12,7 @@ services:
       POSTGRES_USER: workflow
       POSTGRES_PASSWORD: secret
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     networks:
@@ -23,7 +25,8 @@ services:
 
   # ── Redpanda (Kafka-compatible broker) ────────────────────────────────────────
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:latest
+    # Pinned to the version the Helm chart runs (a newer one did not pass this healthcheck)
+    image: docker.redpanda.com/redpandadata/redpanda:v24.1.7
     container_name: redpanda-broker
     command:
       - redpanda start
@@ -34,26 +37,31 @@ services:
       - --rpc-addr 0.0.0.0:33145
       - --advertise-rpc-addr redpanda:33145
       - --mode dev-container
+      # one core and 1 GB: Redpanda otherwise starts a shard per core and takes most of a laptop's memory
+      - --smp 1
+      - --memory 1G
     ports:
-      - "9092:9092"
-      - "19092:19092"
-      - "8082:8082"
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:19092:19092"
+      - "127.0.0.1:8082:8082"
     networks:
       - backend
     healthcheck:
-      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy: true'"]
+      # rpk pads the value ("Healthy:     true"): the old 'Healthy: true' never matched
+      test: ["CMD-SHELL", "rpk cluster health | grep -Eq 'Healthy:[[:space:]]+true'"]
       interval: 15s
       timeout: 10s
       retries: 5
+      start_period: 60s
 
   # ── Redpanda Console ──────────────────────────────────────────────────────────
   redpanda-console:
-    image: docker.redpanda.com/redpandadata/console:latest
+    image: docker.redpanda.com/redpandadata/console:v2.8.20
     container_name: redpanda-console
     environment:
       KAFKA_BROKERS: redpanda:19092
     ports:
-      - "8888:8080"
+      - "127.0.0.1:8888:8080"
     depends_on:
       - redpanda
     networks:
@@ -61,7 +69,7 @@ services:
 
   # ── Orchestrator ──────────────────────────────────────────────────────────────
   orchestrator:
-    image: miguelperezcolom/orchestrator-standalone-app:latest
+    image: miguelperezcolom/orchestrator-standalone-app:${EVENTCONDUCTOR_VERSION:-latest}
     container_name: orchestrator
     restart: on-failure
     environment:
@@ -92,7 +100,7 @@ services:
       WORKFLOW_CREDENTIALS_MASTER_KEY: ${WORKFLOW_CREDENTIALS_MASTER_KEY:-}
       WORKFLOW_CREDENTIALS_OAUTH2_REDIRECT_URI: http://localhost:8105/workflow/oauth2/callback
     ports:
-      - "8105:8080"
+      - "127.0.0.1:8105:8080"
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -103,7 +111,7 @@ services:
 
   # ── Forms ─────────────────────────────────────────────────────────────────────
   forms:
-    image: miguelperezcolom/forms-standalone-app:latest
+    image: miguelperezcolom/forms-standalone-app:${EVENTCONDUCTOR_VERSION:-latest}
     container_name: forms
     restart: on-failure
     environment:
@@ -117,7 +125,7 @@ services:
       DDL_AUTO: update
       SECURITY_PASSWORD: ${SECURITY_PASSWORD:-changeme}
     ports:
-      - "8106:8080"
+      - "127.0.0.1:8106:8080"
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -133,7 +141,7 @@ services:
   # database where before it needed none. For a worker with no database, set
   # SPRING_PROFILES_ACTIVE=memory and drop the DB_ variables and the postgres dependency.
   worker:
-    image: miguelperezcolom/worker-standalone-app:latest
+    image: miguelperezcolom/worker-standalone-app:${EVENTCONDUCTOR_VERSION:-latest}
     container_name: worker
     restart: on-failure
     environment:
@@ -145,7 +153,7 @@ services:
       DB_PASSWORD: secret
       DDL_AUTO: update
     ports:
-      - "8107:8080"
+      - "127.0.0.1:8107:8080"
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -164,7 +172,7 @@ services:
   #   WORKFLOW_EVENTS_DESTINATIONS_GITHUB-EVENTS_TOPIC: github-events
   # (the orchestrator needs the same WORKFLOW_EVENTS_DESTINATIONS_..._TOPIC).
   webhook-gateway:
-    image: miguelperezcolom/webhook-gateway-standalone-app:latest
+    image: miguelperezcolom/webhook-gateway-standalone-app:${EVENTCONDUCTOR_VERSION:-latest}
     container_name: webhook-gateway
     restart: on-failure
     environment:
@@ -172,7 +180,7 @@ services:
       KAFKA_BROKERS: redpanda:19092
       WEBHOOKS_TRANSPORT: kafka
     ports:
-      - "8109:8080"
+      - "127.0.0.1:8109:8080"
     depends_on:
       redpanda:
         condition: service_healthy
