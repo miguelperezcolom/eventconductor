@@ -125,10 +125,15 @@ Three deployment modes with no code changes:
 
 | Scenario | `workflow.mode` | `workflow.persistence` | External dependencies |
 |---|---|---|---|
-| Unit tests / embedded library | `embedded` | `memory` | None |
+| Unit tests / demos | `embedded` | `memory` | None |
 | Demo / dev with H2 | `embedded` | `jpa` | None (H2 in-memory) |
 | Single-node with persistence | `embedded` | `jpa` | PostgreSQL / MariaDB / Oracle |
 | Full distributed / multi-pod | `kafka` | `jpa` | PostgreSQL + Kafka |
+
+`workflow.mode` names the transport, not where the engine lives. The engine is a library: embed it in each
+service, or run it as a dedicated orchestration service with the workers outside, connected over HTTP (any
+mode) or Kafka. See
+[Where the engine runs](doc/src/content/docs/guides/deployment-modes.md#where-the-engine-runs).
 
 ### Native AI integration via MCP — the key differentiator
 EventConductor is, to our knowledge, the first workflow engine with a native

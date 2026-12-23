@@ -1,6 +1,32 @@
 ---
 title: "Comparison: Camunda, Temporal & Conductor"
 description: An honest, in-depth comparison of EventConductor, Camunda 8, Temporal, and Conductor (OSS / Orkes) — philosophy, architecture, licensing, human tasks, failure handling, and AI integration.
+head:
+  - tag: style
+    content: |
+      /* This page only: room for the five-column tables. */
+      :root { --sl-content-width: 78rem; }
+      @media (min-width: 72rem) and (max-width: 88rem) { :root { --sl-sidebar-width: 15rem; } }
+      /* The article is wider than a comfortable line, so the text keeps the usual measure. */
+      .sl-markdown-content > :not(table) { max-width: 50rem; }
+      .sl-markdown-content table {
+        font-size: var(--sl-text-sm);
+        /* A shadow on the right edge while there are columns left to see: the first layer moves with
+           the content and covers the second, which stays put, once the end is reached. */
+        background:
+          linear-gradient(var(--sl-color-bg), var(--sl-color-bg)) right / 1.5rem 100% no-repeat local,
+          linear-gradient(to left, rgb(0 0 0 / var(--ec-table-shadow)), transparent) right / 1.25rem 100% no-repeat scroll;
+      }
+      :root { --ec-table-shadow: 0.7; }
+      :root[data-theme='light'] { --ec-table-shadow: 0.15; }
+      .sl-markdown-content :is(th, td) { padding-inline: 0.6rem; }
+      .sl-markdown-content :is(th, td):first-child {
+        position: sticky;
+        left: 0;
+        z-index: 1;
+        padding-inline-start: 0;
+        background: var(--sl-color-bg);
+      }
 ---
 
 Camunda, Temporal, Conductor, and EventConductor all orchestrate long-running business processes, but they start from very different philosophies:
@@ -18,18 +44,18 @@ None of the four is universally "better" — they optimize for different teams a
 |---|---|---|---|---|
 | **Workflow definition** | Declarative JSON/YAML DSL (flat file, PR-reviewable) | BPMN 2.0 XML diagrams (+ DMN for decisions) | Code (workflow functions in your language) | Declarative JSON DSL (versioned, developer-owned) + UI visualizer |
 | **Execution model** | Event-driven state machine (outbox pattern) | Token-based BPMN engine (Zeebe) | Durable execution via event-sourced replay | Central decider + queue-driven sweeper; state in an external store |
-| **Runs as** | Library embedded in your Spring Boot app | Dedicated cluster (Zeebe + Operate + Tasklist + Identity + Elasticsearch/OpenSearch) or SaaS | Dedicated cluster (server + DB, optional Elasticsearch) or Temporal Cloud | Dedicated server cluster (+ store + Elasticsearch) or Orkes managed cloud |
+| **Runs as** | Library: embedded in your app, or in a dedicated Spring Boot service | Dedicated cluster (Zeebe + Operate + Tasklist + Identity + Elasticsearch/<wbr>OpenSearch) or SaaS | Dedicated cluster (server + DB, optional Elasticsearch) or Temporal Cloud | Dedicated server cluster (+ store + Elasticsearch) or Orkes managed cloud |
 | **Minimum footprint** | Zero dependencies (in-memory, in-process) | Docker Compose / Helm with several services | Local dev server (single binary); production needs a cluster | Docker (server + Redis + Elasticsearch); SDK harness for unit tests |
-| **Production infrastructure** | PostgreSQL (+ Kafka for distributed mode) | Full component stack, typically on Kubernetes | Temporal cluster + Cassandra/PostgreSQL/MySQL | Redis/Dynomite, Cassandra, or Postgres/MySQL + Elasticsearch/OpenSearch |
-| **License** | MIT | Source-available (Camunda License); production self-managed requires a paid Enterprise license | MIT (server); Temporal Cloud is the paid SaaS | Apache 2.0 (OSS); Orkes is the paid managed/enterprise build |
-| **Human tasks & forms** | Built-in forms engine + drag-and-drop form editor | Built-in (Tasklist + Camunda Forms) | Not built-in — model with signals/updates, build your own UI | Basic `Human` task (OSS); full human-task orchestration + forms in Orkes |
+| **Production infrastructure** | PostgreSQL (+ Kafka for distributed mode) | Full component stack, typically on Kubernetes | Temporal cluster + Cassandra/<wbr>PostgreSQL/<wbr>MySQL | Redis/Dynomite, Cassandra, or Postgres/MySQL + Elasticsearch/<wbr>OpenSearch |
+| **License** | MIT | Source-available (Camunda License); production self-managed requires a paid Enterprise license | MIT (server); Temporal Cloud is the paid SaaS | Apache 2.0 (OSS); Orkes is the paid managed/<wbr>enterprise build |
+| **Human tasks & forms** | Built-in forms engine + drag-and-drop form editor | Built-in (Tasklist + Camunda Forms) | Not built-in — model with signals/<wbr>updates, build your own UI | Basic `Human` task (OSS); full human-task orchestration + forms in Orkes |
 | **Visual designer** | Drag-and-drop workflow & form editors (persist back to JSON) | Best-in-class BPMN Modeler (desktop & web) | None (code is the source of truth) | UI workflow visualizer (JSON is the source); drag-and-drop editor in Orkes |
-| **Operations UI** | Built-in management UI | Operate + Optimize | Temporal Web UI | Built-in UI (search via Elasticsearch/OpenSearch) |
+| **Operations UI** | Built-in management UI | Operate + Optimize | Temporal Web UI | Built-in UI (search via Elasticsearch/<wbr>OpenSearch) |
 | **Retries / timeouts** | Declarative per step (`retries`, `timeout`) | BPMN error/timer events + job retries | Retry policies & timeouts in code (very fine-grained) | Declarative per task definition (`retryCount`, backoff, timeout policies) |
 | **Saga / compensation** | Declarative (`compensable` + `compensationStepId`, reverse-order execution) | BPMN compensation events | Coded manually (saga pattern in workflow code) | `failureWorkflow` — a compensating workflow on failure (not reverse-order steps) |
-| **Worker languages** | Java/Spring first-class; any language via Kafka in distributed mode | Polyglot job workers over gRPC (Java, Node, Go, ...) | Go, Java, TypeScript, Python, .NET, PHP, Ruby SDKs | Polyglot SDKs long-polling (Java, Python, Go, JS/TS, C#, Clojure) |
+| **Worker languages** | Java/Spring first-class; any language over HTTP in every mode (Python SDK included), or via Kafka in distributed mode | Polyglot job workers over gRPC (Java, Node, Go, ...) | Go, Java, TypeScript, Python, .NET, PHP, Ruby SDKs | Polyglot SDKs long-polling (Java, Python, Go, JS/TS, C#, Clojure) |
 | **AI integration** | Native MCP servers in every module + bundled AI agent service | AI Agent connector, MCP client & A2A (8.8+), API MCP server | MCP server, OpenAI Agents SDK & Google ADK integrations | In-workflow LLM & vector tasks + A2A (OSS); AI Prompt Studio in Orkes |
-| **Maturity & community** | Young open-source project | Very mature (company founded 2008, large ecosystem) | Mature (2019, from Uber's Cadence; large community) | Mature (Netflix 2016; community/Orkes-governed since 2023; large community) |
+| **Maturity & community** | Young open-source project | Very mature (company founded 2008, large ecosystem) | Mature (2019, from Uber's Cadence; large community) | Mature (Netflix 2016; community/<wbr>Orkes-governed since 2023; large community) |
 | **Learning curve** | Low (a JSON schema and a worker contract) | High (BPMN, DMN, component suite, operations) | Medium-high (determinism rules, replay semantics, versioning) | Medium (JSON DSL + task/worker model + a cluster to operate) |
 
 ## Philosophy: who owns the workflow?
@@ -38,7 +64,7 @@ None of the four is universally "better" — they optimize for different teams a
 
 **Temporal** is code-first to the extreme: there is no definition artifact at all. A workflow *is* a function, and the engine reconstructs it by **replaying its recorded history** — not only after a crash, but whenever the workflow is evicted from a worker's cache or resumes after a wait, which for long-running processes is routine. This is enormously powerful — loops, conditionals, and abstractions in a real programming language with full type safety. The trade-off is that workflow code must stay **deterministic** (no random numbers, no wall-clock reads, no direct I/O, no iterating unordered maps in some SDKs): a violation makes the replay diverge from its history and the instance gets stuck on a non-determinism error — which, because a fast in-and-out workflow may never replay, can surface late, in production, on one long-lived or redeployed instance. It is a real cost, well-managed in practice with the SDK's deterministic APIs and replay tests in CI, but it is discipline the definition-as-data engines do not require. Versioning running workflows likewise needs explicit patching APIs, and the workflow logic is only readable by programmers of that language.
 
-**Conductor** is the closest of the three to EventConductor's answer: the workflow is *data* too — a versioned JSON document, developer-owned, not a diagram and not code. The differences are of deployment and style, not philosophy. It is a **platform, not a library**: a central server cluster owns and drives the state while your workers poll it from outside, so unlike EventConductor it is something you run *alongside* your applications rather than *inside* them. And its control flow is **explicit and structural** — `FORK_JOIN`, `SWITCH`, `DO_WHILE`, `SUB_WORKFLOW` drawn as nodes — where EventConductor lets concurrency emerge from preconditions; the explicit graph reads more directly for someone who did not write it, at the cost of more ceremony in the definition.
+**Conductor** is the closest of the three to EventConductor's answer: the workflow is *data* too — a versioned JSON document, developer-owned, not a diagram and not code. The differences are of deployment and style, not philosophy. It is a **platform, not a library**: a dedicated server cluster owns and drives the state while your workers poll it from outside. With EventConductor that placement is your choice: the engine can run inside a service, or in a Spring Boot application of its own with the workers outside. And its control flow is **explicit and structural** — `FORK_JOIN`, `SWITCH`, `DO_WHILE`, `SUB_WORKFLOW` drawn as nodes — where EventConductor lets concurrency emerge from preconditions; the explicit graph reads more directly for someone who did not write it, at the cost of more ceremony in the definition.
 
 **EventConductor** sits deliberately in the middle: the workflow is *data* (a flat JSON/YAML document), not a diagram and not code. It is expressive enough for retries, timeouts, compensation, parallel branches, sub-processes, conditional expressions, and human tasks — but it stays a single file that fits in a pull request, diffs cleanly, and can be edited either by hand or in the included drag-and-drop editor. Business logic never lives in the definition; it lives in your workers.
 
@@ -52,15 +78,24 @@ None of the four is universally "better" — they optimize for different teams a
 
 **Conductor** is likewise a dedicated cluster, but with an unusually **pluggable** backend. A stateless Conductor server (Spring Boot) owns orchestration; durable state lives in a persistence tier you choose — Redis/Dynomite (the classic default), Cassandra, or a relational store (Postgres/MySQL) — with Elasticsearch or OpenSearch alongside for search and the UI, and optional external payload storage (S3/GCS/Blob) for large task payloads. Servers coordinate through shared **dyno-queues** (work is sharded across nodes) and a distributed lock (Redisson or Postgres) that keeps one server deciding a given workflow at a time, while a **sweeper/reconciler** re-runs the decider on a short interval so a workflow always makes progress even with no external trigger. Your workers run outside the cluster and **long-poll** it over REST or gRPC. Orkes packages and operates this stack as a managed cloud (or on-prem enterprise build). Like Camunda and Temporal, it is a platform to run, not a library to embed.
 
-**EventConductor** inverts the model: the engine is a **library inside your Spring Boot application**. There is no separate orchestrator platform to operate. Three modes, selected by configuration only, cover the whole spectrum with zero changes to business code:
+**EventConductor** inverts the model: the engine is a **library**, and you decide which Spring Boot application it runs in. There are two topologies:
 
-| Mode | Infrastructure | Typical use |
-|---|---|---|
-| `embedded` + `memory` | None | Unit tests, demos, prototyping |
-| `embedded` + `jpa` | PostgreSQL / MariaDB / Oracle / H2 | Single-node production, local dev |
-| `kafka` + `jpa` | PostgreSQL + Kafka | Multi-pod distributed production |
+- **Embedded in each service.** The engine is a dependency of the business application and runs in its process. Workers run in the same JVM, or in other services.
+- **A dedicated orchestration service.** A Spring Boot application whose job is to run the engine — your own, or the `orchestrator-standalone-app` in the repo — with the workers outside, in other services. They consume their tasks from Kafka, or call the engine [over HTTP](/guides/http-workers/), which works in every mode and needs no broker.
 
-In distributed mode, orchestrator instances coordinate through Kafka partition ownership (events are keyed by process, so each process is owned by exactly one instance) and the transactional outbox pattern, and stateless workers scale horizontally as Kafka consumers. The honest trade-off: EventConductor has not been benchmarked at the extreme throughputs Zeebe and Temporal publish. If you need millions of process instances per day, the dedicated-cluster architectures have proven headroom; for the vast majority of business workloads (thousands to hundreds of thousands of instances per day), an embedded engine on PostgreSQL + Kafka is simpler to operate and more than sufficient.
+No separate platform is required. The dedicated topology is not free, though: it is one more service to deploy, monitor, secure and upgrade, with a database behind it, and the processes of every application that relies on it stop advancing while it is down. What you get for that is one place to operate, and business services that do not carry the engine.
+
+Three modes, selected by configuration only, cover the whole spectrum with zero changes to business code:
+
+| Mode | Infrastructure | Typical use | As a dedicated orchestration service |
+|---|---|---|---|
+| `embedded` + `memory` | None | Unit tests, demos, prototyping | Tests and demos only (state is lost on restart); workers over HTTP |
+| `embedded` + `jpa` | PostgreSQL / MariaDB / Oracle / H2 | Single-node production, local dev | Yes, without Kafka; workers over HTTP |
+| `kafka` + `jpa` | PostgreSQL + Kafka | Multi-pod distributed production | Yes, on one or more pods; workers over Kafka or HTTP |
+
+The `embedded` mode names the **transport, not where the engine lives**: the engine passes its events along in-process instead of through Kafka, and hands tasks to workers in its own JVM unless their topic is served over HTTP. A dedicated orchestration service can run in `embedded` mode, and an engine inside a business service can run in `kafka` mode.
+
+In distributed mode, orchestrator instances coordinate through Kafka partition ownership (events are keyed by process, so each process is owned by exactly one instance) and the transactional outbox pattern, and stateless workers scale horizontally as Kafka consumers. The honest trade-off: EventConductor has not been benchmarked at the extreme throughputs Zeebe and Temporal publish. If you need millions of process instances per day, the dedicated-cluster architectures have proven headroom; for the vast majority of business workloads (thousands to hundreds of thousands of instances per day), a library engine on PostgreSQL + Kafka, inside your services or in one of its own, is simpler to operate and more than sufficient.
 
 ## Robustness & correctness guarantees
 
@@ -113,8 +148,9 @@ levers:
 
 EventConductor uses neither. It makes **one durable write per transition** against the PostgreSQL
 WAL, and gets amortisation only incidentally, from group commit when concurrency happens to be
-high. That is a direct consequence of the value proposition — the engine lives inside your
-application, on the database you already operate — and it is what sets the ceiling described below.
+high. That is a direct consequence of the value proposition — the engine is a library that keeps its
+state in an ordinary relational database, whether it runs inside your application or in a service of its own —
+and it is what sets the ceiling described below.
 
 |  | Durability by replication | Durability by local disk |
 |---|---|---|
@@ -205,10 +241,15 @@ set against other engines' published figures.
 ### The axis that does scale: one engine per bounded context
 
 Because the ceiling is a property of a database rather than of the engine, the way to raise it is
-not to add orchestrator pods — it is to **stop sharing the database**. EventConductor is embedded,
-so its natural unit of deployment is the service: one engine in billing with its own PostgreSQL, one
-in booking with its own, one in fulfilment. Separate WALs, separate ceilings, and total capacity
-that grows linearly with the number of contexts.
+not to add orchestrator pods — it is to **stop sharing the database**. EventConductor is a library,
+so you choose the unit of deployment: embed it in each service, or run it as a dedicated
+orchestration service. When embedded, each service scales with its own engine and its own database:
+one engine in billing with its own PostgreSQL, one in booking with its own, one in fulfilment.
+Separate WALs, separate ceilings, and total capacity that grows linearly with the number of contexts.
+
+A dedicated orchestration service shared by several contexts does not get this: they share its
+database, and so its ceiling. You can shard it, as below, or run one orchestration service per context,
+which restores the separate ceilings at the price of one more service to operate for each.
 
 For a peak inside a *single* context — booking alone on Black Friday — the complementary axis is
 [**sharding**](/reference/configuration/#sharding-advanced-opt-in): it spreads one context across N
@@ -220,18 +261,19 @@ across every shard from one place.
 This is the same reasoning that produced database-per-service, applied to orchestration. It is also
 why the comparison looks different from the other direction: running one Zeebe or Temporal cluster
 per domain is not something teams do, so a shared cluster with **multi-tenancy** is how those
-platforms partition workloads. EventConductor partitions by deployment instead. That is why
-multi-tenancy is absent from the feature matrix — the isolation boundary is the service, not a
-tenant inside a shared cluster.
+platforms partition workloads. EventConductor partitions workloads by deployment instead: the boundary
+for data and capacity is the engine you deploy, embedded or dedicated. Inside one engine,
+[namespaces](/guides/namespaces/) separate what each team or tenant can see and operate, but they share
+its database and its workers — which is why multi-tenancy is only partial in the feature matrix.
 
 ## Licensing & cost
 
-- **EventConductor** is **MIT-licensed**, free for any use, including production. Your only costs are your own infrastructure (a database you probably already run, plus Kafka if you go distributed).
+- **EventConductor** is **MIT-licensed**, free for any use, including production. Your only costs are your own infrastructure (a database you probably already run, plus Kafka if you go distributed) and, if you choose a dedicated orchestration service, the effort of running one more service.
 - **Temporal**'s server is **MIT-licensed** and free to self-host; you pay in operational effort or by using **Temporal Cloud**.
 - **Camunda 8** moved to a **source-available license** (Camunda License 1.0) with version 8.6: self-managed is free for development and non-production use, but **production self-managed requires a paid Enterprise license** (a free non-commercial license exists for qualifying individuals, academia, and non-profits). Camunda 7's community edition reached end of life in October 2025.
 - **Conductor** is **Apache-2.0** and free to self-host — you operate the server cluster and its backing store. **Orkes** is the paid offering (managed cloud or on-prem enterprise), and it is where RBAC, a secrets store, mature human tasks, analytics dashboards, and the multi-region SLA live — so the OSS/paid split resembles Temporal's, except Orkes bundles more enterprise capability into the commercial tier.
 
-If a fully free, open-source production deployment matters to you, that narrows the field to Temporal, Conductor (both self-hosted clusters, MIT / Apache-2.0), or EventConductor (embedded, on infrastructure you already have) — with the caveat that the two clusters cost you operational effort EventConductor does not, and that Conductor's enterprise features largely sit in the paid Orkes tier.
+If a fully free, open-source production deployment matters to you, that narrows the field to Temporal, Conductor (both self-hosted clusters, MIT / Apache-2.0), or EventConductor (a library, on infrastructure you already have) — with the caveat that the two clusters cost you operational effort EventConductor does not require (embedded, it adds no service to operate; dedicated, it adds one Spring Boot service), and that Conductor's enterprise features largely sit in the paid Orkes tier.
 
 ## Failure handling: retries, timeouts, sagas
 
@@ -333,22 +375,22 @@ A detailed capability-by-capability view. ✅ built-in · 🟡 possible with ext
 | Human tasks + forms + task UI | ✅ built-in module + editors | ✅ Tasklist + Forms | ❌ build your own | 🟡 OSS (`Human` task) · ✅ Orkes |
 | Timer / delay steps ("wait 3 days") | ✅ `TIMER` step (duration or date variable) | ✅ timer events | ✅ durable timers | ✅ `WAIT` task |
 | Cron / scheduled process starts | ✅ `cronExpression` on the definition | ✅ timer start events | ✅ Schedules | ✅ scheduler module |
-| Message correlation into running processes | ✅ `WAIT_FOR_MESSAGE` / `SEND_MESSAGE` steps (JEXL correlation) | ✅ message events | ✅ signals & updates | ✅ event handlers (SQS/Kafka/AMQP/NATS) |
+| Message correlation into running processes | ✅ `WAIT_FOR_MESSAGE` / `SEND_MESSAGE` steps (JEXL correlation) | ✅ message events | ✅ signals & updates | ✅ event handlers (SQS/<wbr>Kafka/<wbr>AMQP/<wbr>NATS) |
 | Query running workflow state | ✅ repositories / API / UI | ✅ Operate API | ✅ queries + visibility API | ✅ REST/gRPC + UI |
 | Business decision tables | ✅ rule engine (`RULE` step; expression rules & decision tables in JSON/YAML) | ✅ DMN engine | 🟡 code | 🟡 no DMN (use `SWITCH`/`Inline`) |
 | Definition versioning | ✅ versions + draft working copies | ✅ versioned deployments | 🟡 code patching APIs | ✅ versioned workflow defs |
 | Per-definition concurrency limits & queueing | 🟡 per key: `startPolicy` (`singleton`, `throttle` with a queue); `maxConcurrentExecutions` is declared but not enforced yet | 🟡 not built-in | 🟡 workflow-id uniqueness, worker limits | ✅ task rate / concurrency limits |
-| Multi-tenancy | ❌ | ✅ | ✅ namespaces | ✅ Orkes (❌ OSS) |
+| Multi-tenancy | 🟡 [namespaces](/guides/namespaces/): opt-in isolation of who sees and operates what; database and workers are shared | ✅ | ✅ namespaces | ✅ Orkes (❌ OSS) |
 | GitOps import of definitions | ✅ built-in Git import | 🟡 Web Modeler / pipelines | n/a (code deploys) | 🟡 metadata API / CLI |
 | Audit trail / history per instance | ✅ logs + step history | ✅ Operate + history data | ✅ full event history | ✅ execution history + search |
-| Engine metrics (Prometheus etc.) | ✅ engine counters/timers/gauges via Micrometer ([reference](/reference/observability/#metrics)) | ✅ extensive | ✅ extensive | ✅ Prometheus / metrics |
-| Process analytics & reporting | ✅ built-in per-definition analytics ([guide](/guides/analytics/)) — not a BI suite like Optimize | ✅ Optimize | 🟡 visibility/search attributes | ✅ Orkes dashboards (🟡 OSS) |
+| Engine metrics (Prometheus etc.) | ✅ engine counters/<wbr>timers/<wbr>gauges via Micrometer ([reference](/reference/observability/#metrics)) | ✅ extensive | ✅ extensive | ✅ Prometheus / metrics |
+| Process analytics & reporting | ✅ built-in per-definition analytics ([guide](/guides/analytics/)) — not a BI suite like Optimize | ✅ Optimize | 🟡 visibility/<wbr>search attributes | ✅ Orkes dashboards (🟡 OSS) |
 | Workflow & form visual editors | ✅ included, output is JSON | ✅ Modeler (best-in-class) | ❌ | 🟡 visualizer · ✅ Orkes editor |
 | AI agent / MCP integration | ✅ native, engine + your services | ✅ connectors (8.8+) | ✅ SDK integrations + MCP server | ✅ in-workflow LLM / A2A |
 | Embeddable in your application | ✅ core design | ❌ | ❌ (dev server only for tests) | ❌ (dedicated cluster) |
 | Zero-infrastructure test mode | ✅ in-memory, in-process | 🟡 Testcontainers | 🟡 local dev server / test framework | 🟡 SDK test harness / in-memory |
 
-The gaps are as informative as the checkmarks: if you need multi-tenancy **inside a single engine** — one deployment serving isolated tenants — Camunda, Temporal, and Orkes have it and EventConductor does not. Note, though, that this follows from the architecture rather than being a missing feature: an embedded engine partitions by deployment, so the isolation boundary is the service (see [one engine per bounded context](#the-axis-that-does-scale-one-engine-per-bounded-context)). If your tenants are genuinely a runtime dimension of one shared deployment, that distinction will not help you and the platforms are the better fit. Conversely, if you want the engine *inside* your application, workflows as reviewable data, forms included, and MIT licensing in production, only EventConductor offers that combination.
+The gaps are as informative as the checkmarks: if you need multi-tenancy **inside a single engine** — one deployment serving isolated tenants — Camunda, Temporal, and Orkes have it and EventConductor covers it only in part: its [namespaces](/guides/namespaces/) can limit each caller to the processes, tasks and definitions it is granted, but every namespace shares the engine's database and workers. Note, though, that this follows from the architecture: EventConductor partitions data and load by deployment, so the hard boundary is each engine you deploy, embedded or dedicated (see [one engine per bounded context](#the-axis-that-does-scale-one-engine-per-bounded-context)). If your tenants are genuinely a runtime dimension of one shared deployment and need more than access isolation, that distinction will not help you and the platforms are the better fit. Conversely, if you want to be able to run the engine *inside* your application, workflows as reviewable data, forms included, and MIT licensing in production, only EventConductor offers that combination.
 
 ## When to choose which
 
@@ -366,13 +408,13 @@ The gaps are as informative as the checkmarks: if you need multi-tenancy **insid
 
 **Choose Conductor (OSS / Orkes) if:**
 
-- You want declarative JSON workflows like EventConductor's, but as a **standalone, language-agnostic platform** with first-class polyglot worker SDKs (Go, Python, .NET, JS) rather than an embedded Java/Spring library.
+- You want declarative JSON workflows like EventConductor's, but as a **standalone, language-agnostic platform** with first-class polyglot worker SDKs (Go, Python, .NET, JS) rather than a Java/Spring library.
 - You want an explicit, structural control-flow graph (`FORK_JOIN`, `SWITCH`, `DO_WHILE`) and a pluggable persistence tier — Cassandra when you need proven high scale — and you are willing to run the cluster, or to buy **Orkes** to have it managed with enterprise RBAC, secrets, and human tasks.
 - Your workers are polyglot and a poll-based task model suits them.
 
 **Choose EventConductor if:**
 
-- You live in the Java/Spring ecosystem and want orchestration as a **library, not another platform to operate**.
+- You live in the Java/Spring ecosystem and want orchestration as a **library, with no other platform you are obliged to operate**: inside your services, or in a dedicated Spring Boot service if you prefer to run one.
 - You want workflows as reviewable, versionable *data* files — with retries, timeouts, sagas, parallelism, and human tasks declared, not coded.
 - Human tasks and forms matter, and you want them (plus editors and a management UI) included.
 - You want MIT-licensed software in production and the same code running from a unit test to a Kubernetes cluster.
@@ -380,4 +422,4 @@ The gaps are as informative as the checkmarks: if you need multi-tenancy **insid
 
 Read the Temporal trade-off as **fit, not fragility**. Its determinism rules, workflow versioning and replay debugging are a genuine learning curve and an ongoing discipline — but a learnable and well-tooled one (SDK guardrails, replay tests in CI, and Temporal Cloud to take the cluster off your hands), not a defect. If your process truly needs durable execution as code, that discipline is worth the investment and nothing else matches it. If your process is naturally steps and data, a declarative engine simply spares you the discipline — you skip the cost because you would be paying for power you are not going to use, not because the alternative is delicate. Choosing the simpler tool is a statement about your problem, not a verdict on the others.
 
-It is fair to also state the reverse: EventConductor is a young project without Camunda's ecosystem, Temporal's proven extreme-scale deployments, or Conductor's polyglot-platform maturity; its engine is Java/Spring only (workers can be any language via Kafka), and there is no BPMN standard behind it. Conductor in particular is the closest alternative in philosophy — declarative JSON owned by developers — so if you want that model as a standalone, polyglot platform (and are happy to run a cluster, or pay Orkes to) rather than an embedded library, it is the natural thing to weigh EventConductor against. If those are your constraints, the alternatives above are excellent tools.
+It is fair to also state the reverse: EventConductor is a young project without Camunda's ecosystem, Temporal's proven extreme-scale deployments, or Conductor's polyglot-platform maturity; its engine is Java/Spring only (workers can be any language, over HTTP or Kafka), and there is no BPMN standard behind it. Conductor in particular is the closest alternative in philosophy — declarative JSON owned by developers — so if you want that model as a standalone, polyglot platform (and are happy to run a cluster, or pay Orkes to) rather than an embedded library, it is the natural thing to weigh EventConductor against. If those are your constraints, the alternatives above are excellent tools.
