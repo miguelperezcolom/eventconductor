@@ -54,4 +54,13 @@ object EcFiles {
         val name = file.name.lowercase()
         return WORKFLOW_SUFFIXES.any { name.endsWith(it) }
     }
+
+    /** A form's file names; `.ecform` is what it was called before. The engine's `FormDrawing` has the same. */
+    val FORM_SUFFIXES = listOf(".form.yaml", ".form.yml", ".ecform")
+
+    fun isForm(file: VirtualFile): Boolean = formBase(file.name) != null
+
+    /** `approval.form.yaml` → `approval`, or null when it is no form. */
+    fun formBase(name: String): String? =
+        FORM_SUFFIXES.firstOrNull { name.lowercase().endsWith(it) }?.let { name.dropLast(it.length) }
 }

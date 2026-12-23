@@ -75,7 +75,8 @@ public class FormEditor implements TriggersSupplier {
         attrs.put("import", EDITOR_MODULE);
         // Escaped for the renderer, which interpolates attributes: a `${guest}` in an entry's text is the
         // definition's own placeholder, to be edited as written, not something to fill in on this page.
-        attrs.put("value", io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(toJson(def)));
+        attrs.put("value", io.mateu.workflow.infra.in.ui.FormDisplay.escapeTemplate(toJson(new Form(def.id(),
+                def.name(), def.description(), def.fields(), def.requiredScopes(), def.requiredRoles()))));
         // Bind the component's value-changed event to the save action, so an edit persists. The
         // trigger below (OnCustomEventTrigger) is the subscription; this is the DOM-level wiring.
         this.editor = Element.builder()
@@ -109,7 +110,9 @@ public class FormEditor implements TriggersSupplier {
             var stored = repository.findById(id).orElse(null);
             var scopes = declares(json, "requiredScopes") || stored == null ? edited.requiredScopes() : stored.requiredScopes();
             var roles = declares(json, "requiredRoles") || stored == null ? edited.requiredRoles() : stored.requiredRoles();
-            var toSave = new Form(id, edited.name(), edited.description(), edited.fields(), scopes, roles);
+            var toSave = new Form(id, edited.name(), edited.description(), edited.fields(), scopes, roles,
+                    // the editor knows the definition, not the drawing: that one stays
+                    stored == null ? null : stored.layout());
             repository.save(toSave);
         } catch (RuntimeException e) {
             // A transient invalid document (mid-edit) must not blow up the view; the next valid

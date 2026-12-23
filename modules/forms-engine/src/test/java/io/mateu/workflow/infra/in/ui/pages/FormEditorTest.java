@@ -174,4 +174,21 @@ class FormEditorTest {
         assertThat(captor.getValue().requiredScopes()).containsExactly("refunds:write");
         assertThat(captor.getValue().requiredRoles()).containsExactly("finance");
     }
+
+    @Test
+    void theDrawingIsNotShownInTheEditorAndASaveKeepsIt() {
+        var repository = mock(FormRepository.class);
+        var drawn = new Form("f-1", "Contact", null, form("f-1").fields(), List.of(), List.of(), "{\"type\":\"Card\"}");
+        when(repository.findById("f-1")).thenReturn(Optional.of(drawn));
+        var editor = view(repository).load("f-1");
+
+        assertThat(editor.editor.attributes().get("value")).doesNotContain("layout", "Card");
+
+        editor.save(emitting("{\"id\":\"f-1\",\"name\":\"Renamed\",\"fields\":[]}"));
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Form.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().name()).isEqualTo("Renamed");
+        assertThat(captor.getValue().layout()).isEqualTo(drawn.layout());
+    }
 }

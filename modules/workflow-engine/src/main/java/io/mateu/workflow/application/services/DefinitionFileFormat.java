@@ -50,6 +50,7 @@ public final class DefinitionFileFormat {
         if (name == null) return false;
         if (io.mateu.workflow.analysis.ScheduleRules.isCronFileName(name)) return false;
         if (io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(name)) return false;
+        if (io.mateu.workflow.analysis.FormDrawing.isDrawing(name) || io.mateu.workflow.analysis.FormDrawing.isForm(name)) return false;
         var n = name.toLowerCase();
         return n.endsWith(EC_EXTENSION) || n.endsWith(".json") || n.endsWith(".yaml") || n.endsWith(".yml");
     }

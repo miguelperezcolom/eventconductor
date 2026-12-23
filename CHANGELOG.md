@@ -43,6 +43,13 @@ Highlights:
 
 ### Added
 
+- **A form is a `*.form.yaml`, and can be drawn with Mateu.** The IDE plugins open `*.form.yaml` in the form editor and
+  validate it, as they do `.ecform`, which is still read. The file only defines the form. How it looks goes in a
+  `.ui.yaml` with the same name next to it, a Mateu page that arranges the form's fields in columns, cards, tabs or
+  sections; **Draw with Mateu** in both plugins creates it. The form stays the authority on what is asked, and a field
+  the drawing leaves out is shown below it. The Maven plugin validates both together. Needs the `V15` forms migration.
+  Two changes to know about: a `*.form.yaml` or `.ecform` without `name` and `fields` is now an import error instead of
+  being skipped, and `x.form.yaml` without an `id` is now imported as `x`, where it used to be `x.form`.
 - **A message that arrives before its wait is no longer lost — when the wait asks for it.** A `WAIT_FOR_MESSAGE`
   declares `buffer: PT24H` (an ISO-8601 duration): a message that matches no waiting step is then kept by message
   name and correlation key (variables encrypted when sensitive) for the longest buffer declared for that name, and
@@ -101,6 +108,10 @@ Highlights:
 
 ### Fixed
 
+- **A schedule skips its missed occurrences in one jump, not one at a time.** A schedule that missed many
+  occurrences (an every-second one after a day without scans, or after the engine clock moved) kept the cron
+  scheduler's only thread busy stepping through each of them — minutes after a long gap — and no other schedule
+  fired meanwhile. Which occurrences start is unchanged (`misfire: fireOnce`, `skip`; `fireAll` still steps).
 - **A message wait whose correlation key moves re-announces its subscription.** When a variable the
   `correlationExpression` reads changed while the step waited, the stored key moved but the routing subscription
   (sharded message routing, the per-shard waiting filter) kept the old one.

@@ -933,7 +933,7 @@ parseability for rules.
 ```
 
 The `validate` goal binds to `process-resources` and scans `src/main/resources/{workflows,forms,rules}`
-for `*.ec`, `*.ecform`, `*.ecrule`, `*.json`, `*.yaml` and `*.yml` — the same six extensions the
+for `*.ec`, `*.ecform` (a form is best called `*.form.yaml`), `*.ecrule`, `*.json`, `*.yaml` and `*.yml` — the same six extensions the
 engine imports (a workflow is best named `*.ec.yaml` — or `*.workflow.yaml` — which are `.yaml`
 files to every tool), and the same layout it loads from the classpath. Run
 it in the build (`mvn verify`) or on demand with `mvn eventconductor:validate`; on a violation

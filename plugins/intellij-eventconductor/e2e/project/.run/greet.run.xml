@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <!-- What "Run locally" in the graph starts (WorkflowRuns.settingsFor picks the saved configuration of the file):
+       the run is written down as a scenario the harness reads, and nothing waits for console input. -->
+  <configuration default="false" name="greet" type="EventConductorWorkflow" factoryName="EventConductorWorkflow">
+    <option name="file" value="$PROJECT_DIR$/greet.ec.yaml" />
+    <option name="programArgs" value="--no-input --save-scenario /work/greet.scenario.yaml" />
+    <method v="2" />
+  </configuration>
+</component>

@@ -70,6 +70,33 @@ class EcFileTypeTest : BasePlatformTestCase() {
         assertFalse("$schemas", schemas.any { it.name == "ec.schema.json" })
     }
 
+    fun testAFormIsRecognisedByItsNameAndGetsItsSchema() {
+        val form = "name: Approval\nfields:\n  - id: ok\n    label: OK\n    dataType: bool\n"
+        for (name in listOf("approval.form.yaml", "approval.form.yml", "approval.ecform")) {
+            val file = myFixture.configureByText(name, form)
+            assertTrue(name, EcFiles.isForm(file.virtualFile))
+            assertEquals("approval", EcFiles.formBase(name))
+            val schemas = JsonSchemaService.Impl.get(project).getSchemaFilesForFile(file.virtualFile)
+            assertTrue("$name: $schemas", schemas.any { it.name == "form.schema.json" })
+        }
+        for (name in listOf("approval.ui.yaml", "form.yaml", "approval.ec.yaml")) {
+            assertFalse(name, EcFiles.isForm(myFixture.configureByText(name, form).virtualFile))
+        }
+    }
+
+    fun testDrawingAFormStartsWithEveryEntryAndIsNeverOverwritten() {
+        val form = myFixture.configureByText("approval.form.yaml", "name: A\nfields:\n  - {id: ok, label: OK, dataType: bool}\n  - {id: t, element: header, text: Hi}\n")
+        myFixture.testAction(DrawFormAction())
+        val drawing = form.virtualFile.parent.findChild("approval.ui.yaml")!!
+        val text = String(drawing.contentsToByteArray())
+        assertTrue(text, text.contains("id: ok") && text.contains("dataType: bool") && text.contains("label: Hi"))
+
+        WriteAction.runAndWait<Throwable> { drawing.setBinaryContent("layout: {}\n".toByteArray()) }
+        myFixture.openFileInEditor(form.virtualFile)
+        myFixture.testAction(DrawFormAction())
+        assertEquals("layout: {}\n", String(drawing.contentsToByteArray()))
+    }
+
     fun testASchemaViolationIsReported() {
         myFixture.enableInspections(YamlJsonSchemaHighlightingInspection::class.java)
         for (name in listOf("bad.ec", "bad.workflow.yaml")) {

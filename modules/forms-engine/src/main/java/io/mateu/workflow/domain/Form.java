@@ -32,12 +32,25 @@ public record Form(
          * <p>Enforced only when {@code workflow.security.flow-authorization.enabled}.
          */
         List<String> requiredScopes,
-        List<String> requiredRoles
+        List<String> requiredRoles,
+        /**
+         * How it looks, when it is drawn: the arrangement read from the {@code .ui.yaml} next to its file
+         * ({@code FormDrawing.Node}, as JSON). Not part of the definition: null shows the entries in order.
+         */
+        @Hidden
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String layout
 ) implements Identifiable {
 
     public Form {
         requiredScopes = requiredScopes == null ? List.of() : List.copyOf(requiredScopes);
         requiredRoles = requiredRoles == null ? List.of() : List.copyOf(requiredRoles);
+    }
+
+    /** A form with no drawing of its own. */
+    public Form(String id, String name, String description, List<Field> fields, List<String> requiredScopes,
+                List<String> requiredRoles) {
+        this(id, name, description, fields, requiredScopes, requiredRoles, null);
     }
 
     /** The shape before flow authorization existed: a form anybody may work on. */

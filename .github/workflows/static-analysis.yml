@@ -90,7 +90,7 @@ jobs:
       - name: Build and analyse
         run: |
           SPOTBUGS="$SPOTBUGS_PLUGIN:spotbugs -Dspotbugs.pluginList=$RUNNER_TEMP/findsecbugs.jar -Dspotbugs.sarifOutput=true
-            -Dspotbugs.failOnError=false -Dspotbugs.effort=Max -Dspotbugs.threshold=Low
+            -Dspotbugs.failOnError=false -Dspotbugs.effort=Max -Dspotbugs.threshold=Low -Dspotbugs.maxHeap=6144
             -Dspotbugs.includeFilterFile=$GITHUB_WORKSPACE/.github/spotbugs/include.xml
             -Dspotbugs.excludeFilterFile=$GITHUB_WORKSPACE/.github/spotbugs/exclude.xml"
           # install, not compile: modules use the reactor's own Maven plugin, which needs its descriptor

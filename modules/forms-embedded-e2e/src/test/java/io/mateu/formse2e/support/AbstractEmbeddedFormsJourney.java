@@ -70,6 +70,7 @@ public abstract class AbstractEmbeddedFormsJourney {
         // forms.directory-import, with the workflow engine in the same application: the engine has a
         // workflow.directory-import of its own, and its properties class used to shadow the forms one.
         var form = forms.findById("approval-form").orElseThrow();
+        assertThat(form.layout()).as("read from approval-form.ui.yaml").contains("Card", "decision");
         assertThat(form.name()).isEqualTo("Approve the booking");
         assertThat(form.fields()).extracting(Field::id).containsExactly("decision");
     }

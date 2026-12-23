@@ -84,7 +84,7 @@ The same extensions the engine imports. Workflows, rules and task contracts are 
 load from the classpath. **Forms are not**: the forms engine imports them with
 `forms.directory-import.directories` or `forms.git-import` (whose `directory` can name this folder in the
 repository), so `src/main/resources/forms/` is only the default place the plugin validates them — point
-`formsDirectory` at wherever your forms really live. The plugin logs a reminder when it validates forms. `.ec`, `.ecform` and `.ecrule` are what the graph editor and the
+`formsDirectory` at wherever your forms really live. The plugin logs a reminder when it validates forms. A form is checked together with the `.ui.yaml` that [draws it](/guides/form-definitions/#drawing-a-form), if there is one. `.ec`, `.form.yaml` (or `.ecform`) and `.ecrule` are what the graph editor and the
 two IDE plugins write (alongside `*.ec.yaml`, the recommended name for a workflow, collected as a `.yaml`), and they were not collected before 2.2.3 — a repository of them was walked,
 nothing was found, and the build passed. Anything that is not `.json` is read by the YAML parser,
 which reads JSON too, so an `.ec` holding either parses.

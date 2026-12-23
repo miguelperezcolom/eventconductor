@@ -1,0 +1,14 @@
+name: Greet
+steps:
+  - id: start
+    type: START
+    name: Start
+  - id: wait
+    type: TIMER
+    name: Wait a day
+    duration: P1D
+    preconditionStepId: start
+  - id: end
+    type: END
+    name: Done
+    preconditionStepId: wait

@@ -210,7 +210,7 @@ public class Task implements ComponentTreeSupplier, ValidationSupplier, ActionHa
         var registry = webComponentRegistry(webComponents);
         // Entries sharing a row side by side; each one a display element (a header, a notice, a web
         // component — shown, never an input, unless it answers) or an input field.
-        List<Component> rows = io.mateu.workflow.infra.in.ui.FormDisplay.layout(form.fields(), field ->
+        List<Component> rows = io.mateu.workflow.infra.in.ui.FormDisplay.layout(form, field ->
                 io.mateu.workflow.infra.in.ui.FormDisplay.component(field, variables, registry, mine)
                         .orElseGet(() -> FormField.builder()
                                 .id(field.id())

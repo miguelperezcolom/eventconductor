@@ -1,0 +1,22 @@
+# How booking-approval.form.yaml looks: a Mateu page, drawn in Mateu's visual editor. What the form asks — the
+# labels, what is required — is in the form.
+layout:
+  type: FormLayout
+  maxColumns: 2
+  content:
+    - type: Card
+      title: { type: Text, text: Decision }
+      content:
+        type: FormField
+        id: approved
+        label: Approve this booking
+        dataType: bool
+        stereotype: checkbox
+    - type: Card
+      title: { type: Text, text: For the guest file }
+      content:
+        type: FormField
+        id: comment
+        label: Comment
+        dataType: string
+        stereotype: textarea

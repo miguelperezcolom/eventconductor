@@ -225,6 +225,18 @@ class CronStarts {
         ZonedDateTime missed = null;    // the latest occurrence missed, for fireOnce
         int started = 0;
         var next = start.next(last);
+        if (policy != CronSchedule.Misfire.FIRE_ALL && next.isPresent() && next.get().toInstant().isBefore(onTimeFrom)) {
+            // Occurrences missed by more than the grace, under a policy that starts none of them or only the
+            // latest: jump straight to the latest instead of stepping through each one. Stepping costs one
+            // CronExpression.next() per occurrence, and an every-second schedule after a day without scans is
+            // 86 400 of them (years of them after a clock jump) on the scheduler's only thread.
+            var latestLate = latestBefore(start, last, onTimeFrom);
+            if (policy == CronSchedule.Misfire.FIRE_ONCE) {
+                missed = latestLate;
+            }
+            last = latestLate;
+            next = start.next(last);
+        }
         while (next.isPresent() && !next.get().toInstant().isAfter(now)) {
             var occurrence = next.get();
             next = start.next(occurrence);
@@ -252,6 +264,45 @@ class CronStarts {
             start(start, missed, sink, state, running);
         }
         lastFireTimes.put(start.trackingKey(), last);
+    }
+
+    /**
+     * The latest occurrence strictly after {@code last} and strictly before {@code bound}, given that there is
+     * one ({@code start.next(last)} is before {@code bound}). Logarithmic in the gap: widens a window ending at
+     * {@code bound} until it holds an occurrence, then bisects (to the second, the cron resolution) for the
+     * latest point {@code t} whose next occurrence is still before {@code bound}; that occurrence is the answer.
+     */
+    static ZonedDateTime latestBefore(ScheduledStart start, ZonedDateTime last, Instant bound) {
+        var zone = start.zone();
+        long lastSecond = last.toInstant().getEpochSecond();
+        long hi = bound.getEpochSecond() + (bound.getNano() > 0 ? 1 : 0);  // next(hi) is at or after bound
+        long lo = lastSecond;                                              // next(lo) is before bound
+        for (long width = 1; hi - width > lastSecond; width *= 2) {
+            if (isBefore(start.next(Instant.ofEpochSecond(hi - width).atZone(zone)), bound)) {
+                lo = hi - width;
+                break;
+            }
+            hi = Math.max(hi - width, lastSecond + 1);
+            if (width > Long.MAX_VALUE / 4) {
+                break;
+            }
+        }
+        var lowest = lo == lastSecond ? last : Instant.ofEpochSecond(lo).atZone(zone);
+        while (hi - lo > 1) {
+            long mid = lo + (hi - lo) / 2;
+            var at = Instant.ofEpochSecond(mid).atZone(zone);
+            if (isBefore(start.next(at), bound)) {
+                lo = mid;
+                lowest = at;
+            } else {
+                hi = mid;
+            }
+        }
+        return start.next(lowest).orElseThrow();
+    }
+
+    private static boolean isBefore(Optional<ZonedDateTime> occurrence, Instant bound) {
+        return occurrence.isPresent() && occurrence.get().toInstant().isBefore(bound);
     }
 
     private static void start(ScheduledStart start, ZonedDateTime occurrence, Consumer<ProcessCreationRequested> sink,

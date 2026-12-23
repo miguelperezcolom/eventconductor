@@ -5,7 +5,7 @@ const manifest = require('../package.json');
 // Every place the extension recognises a workflow file must accept the same names: `*.ec.yaml` is
 // the recommended one, `.ec` and `*.workflow.yaml` (and the `.yml` twins) stay supported.
 const WORKFLOWS = ['order.ec', 'order.ec.yaml', 'order.ec.yml', 'order.workflow.yaml', 'order.workflow.yml', 'Order.EC.YAML'];
-const OTHERS = ['order.yaml', 'contact.ecform', 'pricing.ecrule', 'send.ectask', 'order.ec.json', 'spec.yaml'];
+const OTHERS = ['order.yaml', 'contact.ecform', 'contact.form.yaml', 'contact.ui.yaml', 'pricing.ecrule', 'send.ectask', 'order.ec.json', 'spec.yaml'];
 
 /** The `resourceFilename =~ /.../flags` regex of a when clause. */
 function filenameRegex(when) {

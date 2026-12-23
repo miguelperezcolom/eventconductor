@@ -117,7 +117,7 @@ schedules:
 
 | Field | |
 |---|---|
-| `misfire` | What to do with occurrences no node started on time — the engine was down, restarting, or the scan was moving to another pod. `fireOnce` starts the **latest** missed one, once (an on-time occurrence in the same scan makes up for them instead); `fireAll` starts each of them, at most 100 per schedule per scan; `skip` starts none and waits for the next occurrence |
+| `misfire` | What to do with occurrences no node started on time — the engine was down, restarting, or the scan was moving to another pod. `fireOnce` starts the **latest** missed one, once (an on-time occurrence in the same scan makes up for them instead); `fireAll` starts each of them, at most 100 per schedule per scan — and nothing else limits it: `misfireGrace` does not apply, so after a long outage it keeps catching up until it reaches the present (an every-second schedule down for a month starts about 2.6 million runs, over some three days at the default 10 s scan). Use it for schedules with few occurrences (hourly, daily) whose every run must happen; `skip` starts none and waits for the next occurrence |
 | `misfireGrace` | An occurrence a scan sees later than this was missed; within it, it starts as on time. ISO-8601, positive. Keep it above `workflow.cron-scan-interval-ms` (10 s) |
 | `overlap` | `skip`: an occurrence is skipped (logged; it counts as fired) while the process this schedule started last has not finished — `PENDING`, `RUNNING`, `PAUSED`, or `ERROR` waiting for an operator (retry it or cancel it to let the schedule go on). `allow`: every occurrence starts one |
 
