@@ -15,6 +15,25 @@ EventConductor supports three deployment modes controlled by two independent pro
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` |
 | `workflow.persistence` | `jpa` \| `memory` \| `mongo` (embedded only) | `memory` |
 
+## Where the engine runs
+
+The engine is a library, and the mode does not decide where it lives. That is a separate choice, with two answers:
+
+- **Embedded in each service.** The engine is a dependency of the business application and runs in its process.
+- **A dedicated orchestration service.** A Spring Boot application whose job is to run the engine — your own, or `apps/orchestrator-standalone-app` — with the workers in other services.
+
+`workflow.mode` names the **transport**. With `embedded`, the engine passes its events along in-process and hands tasks to workers in its own JVM, unless their topic is [served over HTTP](/guides/http-workers/). With `kafka`, both travel through Kafka topics, and tasks can be served over HTTP too. So a dedicated service can run in any mode:
+
+| Mode | How the workers of a dedicated service connect |
+|---|---|
+| `embedded` + `memory` | Over HTTP. Tests and demos only: state is lost on restart |
+| `embedded` + `jpa` | Over HTTP, with no broker |
+| `kafka` + `jpa` | Over Kafka or HTTP |
+
+`examples/remote-worker` runs an engine in `embedded` mode with its workers in another process (profile `remote-workers`).
+
+Embedding adds no service to operate, and each service scales with its own engine and database. A dedicated service keeps the engine out of your business services and gives you one place to operate, at the price of one more service to deploy, monitor, secure and upgrade: while it is down, the processes of every application that relies on it stop advancing.
+
 ## Mode 1 — Fully embedded (`embedded` + `memory`)
 
 Default mode. No Kafka, no database. Everything runs in-process. Ideal for **unit tests**, **local development**, and **embedding in other applications**.

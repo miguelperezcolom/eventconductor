@@ -3,11 +3,13 @@ title: Architecture
 description: How EventConductor works inside — hexagonal core, transactional outbox, ownership by partition, and horizontally scalable workers.
 ---
 
-EventConductor's architecture can be summarized in one sentence: **a hexagonal engine embedded in your application, whose every state transition is an immutable event written in the same ACID transaction as the state itself**. Everything else — distribution, scaling, recovery — falls out of that decision.
+EventConductor's architecture can be summarized in one sentence: **a hexagonal engine, delivered as a library, whose every state transition is an immutable event written in the same ACID transaction as the state itself**. Everything else — distribution, scaling, recovery — falls out of that decision.
+
+Which Spring Boot application the engine runs in is your choice: a business service that embeds it, or a [dedicated orchestration service](/guides/deployment-modes/#where-the-engine-runs) with the workers outside. The diagram is the same in both cases.
 
 ## The big picture
 
-<svg viewBox="0 0 960 660" width="960" height="660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="EventConductor architecture: actors on top (operators, AI agents, other services), your Spring Boot application containing inbound adapters, the hexagonal engine core and outbound adapters, a database with state and outbox table below, and Kafka topics with horizontally scaled workers on the right." style="max-width:100%;height:auto;font-family:inherit">
+<svg viewBox="0 0 960 660" width="960" height="660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="EventConductor architecture: actors on top (operators, AI agents, other services), the Spring Boot application that runs the engine (a business service or a dedicated one) containing inbound adapters, the hexagonal engine core and outbound adapters, a database with state and outbox table below, and Kafka topics with horizontally scaled workers on the right." style="max-width:100%;height:auto;font-family:inherit">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 9 5 L 0 9 z" fill="currentColor" opacity="0.65"/>
@@ -34,7 +36,7 @@ EventConductor's architecture can be summarized in one sentence: **a hexagonal e
     <!-- app container -->
     <rect x="40" y="100" width="520" height="330" rx="12" stroke-opacity="0.75" stroke-width="1.5"/>
     <g stroke="none" fill="currentColor">
-      <text x="56" y="124" font-size="13" font-weight="700">Your Spring Boot application</text>
+      <text x="56" y="124" font-size="13" font-weight="700">Spring Boot application — business or dedicated</text>
       <text x="544" y="124" font-size="11" text-anchor="end" opacity="0.6">orchestrator · ×n pods</text>
     </g>
     <!-- inbound adapters -->

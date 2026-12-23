@@ -12,7 +12,7 @@ Most workflow engines fall into one of two traps:
 - **Too heavy**: BPMN-based engines (Camunda, Flowable) require dedicated XML diagrams, separate process engines, and steep learning curves for developers.
 - **Too coupled**: SaaS solutions (Temporal Cloud, Conductor Cloud) introduce external dependencies and vendor lock-in.
 
-EventConductor sits in the middle: a **library** you embed in your Spring Boot application, with a JSON DSL designed to be written and reviewed by developers, and three deployment modes that scale from a unit test to a multi-pod Kubernetes cluster.
+EventConductor sits in the middle: a **library** that you embed in each of your Spring Boot services or run as a dedicated orchestration service, with a JSON DSL designed to be written and reviewed by developers, and three deployment modes that scale from a unit test to a multi-pod Kubernetes cluster.
 
 ## Engine or hand-written code?
 
@@ -52,7 +52,7 @@ A companion module that manages form definitions and form executions. When a USE
 | Feature | EventConductor | Camunda 8 | Temporal |
 |---|---|---|---|
 | Definition format | JSON/YAML DSL (code-friendly) | BPMN 2.0 XML (diagram-first) | Code (Go/Java/TS/Python/.NET SDKs) |
-| Deployment | Embedded library | Dedicated cluster / SaaS | Dedicated cluster / SaaS |
+| Deployment | Library: embedded in your app, or in a dedicated Spring Boot service | Dedicated cluster / SaaS | Dedicated cluster / SaaS |
 | External dependencies | None / PostgreSQL / Kafka | Component stack + Elasticsearch | Temporal cluster + database |
 | License (production) | MIT | Paid (source-available) | MIT |
 | Human tasks (forms) | Built-in, with form editor | Built-in (Tasklist + Forms) | Manual (signals + your own UI) |
