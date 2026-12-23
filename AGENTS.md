@@ -5,6 +5,11 @@ Guidance for AI coding agents working in this repository. For how to build, test
 workflows, use the skills in `.claude/skills/` (`eventconductor`, `eventconductor-run`, `eventconductor-scaffold`) and the
 documentation in `doc/`.
 
+**Tests and the test-result cache.** `mvn verify` runs every test. `scripts/mvn-cached.sh verify` skips the modules whose
+inputs did not change since a successful build (see [TEST-CACHE.md](TEST-CACHE.md)). Use it to iterate, never to prove that a
+release, a fix or a security change works. A test you add that starts a container or reads a file outside its module must
+either declare those files (`maven.build.cache.input.N` in the module's pom) or belong to a module that is never cached.
+
 ## Security (rules for agents)
 
 The secure development lifecycle is described for users in `SECURITY.md` and on the documentation site under **Security** (`doc/src/content/docs/guides/security.md`, `secure-development-lifecycle.md`, `security-defaults.md`). The working plan (SSDF/SAMM mapping, maturity, backlog, the

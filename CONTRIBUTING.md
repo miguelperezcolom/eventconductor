@@ -31,6 +31,8 @@ mvn clean install
 
 This runs the full unit-test suite and produces all module jars and the
 standalone app uber-jars.
+To iterate faster, `scripts/mvn-cached.sh install` skips the modules that did not change since your last successful
+build ([TEST-CACHE.md](TEST-CACHE.md)).
 
 ### Run locally (fully embedded — no external dependencies)
 
@@ -83,6 +85,9 @@ See the top-level `README.md` for a complete map. Brief summary:
   `mvn verify`.
 - We aim for ≥85% line coverage on the engine modules. JaCoCo enforces this
   on every build — see `pom.xml`.
+- **Test-result cache** ([TEST-CACHE.md](TEST-CACHE.md)): `scripts/mvn-cached.sh verify` skips the modules whose
+  inputs did not change since a successful build; plain `mvn verify` always runs everything. CI uses it only on pull
+  requests from branches of this repository; `main`, the nightly and every release run every test.
 
 ## What CI downloads from Maven
 
@@ -119,7 +124,8 @@ is saturated. One repository variable switches it, with no workflow edits:
 - Unset (or anything else): everything is back on `ubuntu-latest`. **To switch back:**
   `gh variable delete SELF_HOSTED -R miguelperezcolom/eventconductor`.
 
-Never self-hosted, whatever the variable says: fork pull requests, release/publish/deploy jobs (including the
+Never self-hosted, whatever the variable says: fork pull requests, Dependabot pull requests (so that every job on the
+VMs comes from a branch of this repository, which the test-result cache relies on), release/publish/deploy jobs (including the
 Docs deploy on main), the chaos campaign (the release gate), ZAP (its container uses the host network),
 Scorecard and the Maven-cache warmer.
 
