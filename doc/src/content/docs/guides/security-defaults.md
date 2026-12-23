@@ -369,6 +369,8 @@ See [HTTP calls](/guides/http-calls/) for connections, auth profiles and inline 
   repository and replace definitions. With repositories configured and no `workflow.git-import.webhook-secret`
   (or `forms.`/`rules.`/`tasks.git-import.webhook-secret`), they answer **401** unless the application has a
   Spring Security filter chain or `allow-anonymous=true` (2.28.0).
+  On the standalone apps a webhook with its secret set is let past HTTP Basic, and only its signature or token
+  check lets it in (2.57.0); without a secret it stays behind Basic.
 - **The webhook gateway** checks each delivery's HMAC signature: required for GitHub, and for a `generic`
   endpoint whenever it has a `secret` — an endpoint without one accepts what it is sent, so keep it behind
   something that checks. See [Starting a workflow from a webhook](/guides/webhooks/).

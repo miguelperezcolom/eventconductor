@@ -412,10 +412,16 @@ set the Payload URL to `https://your-server/workflow/webhooks/github`, Content t
 
 **Authentication** (per provider, using `webhook-secret`). Since 2.28.0 an **unsigned** webhook
 (no `webhook-secret` set) is refused with `401` while repositories are configured, unless the
-application is protected by Spring Security (the standalone apps are: the provider then sends
-HTTP Basic credentials in the payload URL) or `workflow.message-api.allow-anonymous=true` — the
+application is protected by Spring Security or `workflow.message-api.allow-anonymous=true` — the
 same rule as the engine's REST API. A webhook makes the engine clone and replace definitions, so
-set the secret:
+set the secret.
+
+On the **standalone apps** (orchestrator, forms, rules), the webhook is let past HTTP Basic once its
+secret is set (`workflow.git-import.webhook-secret` or `tasks.git-import.webhook-secret`;
+`forms.`/`rules.git-import.webhook-secret`): the provider sends no credentials, and the endpoint's own
+signature or token check decides, answering `401` to anything else. Only `POST <prefix>/{provider}` is
+let through; every other path still needs credentials. Without a secret the webhook stays behind
+Basic, and the provider has to send Basic credentials in the payload URL, as before.
 
 | Provider | Endpoint | Verification |
 |---|---|---|
