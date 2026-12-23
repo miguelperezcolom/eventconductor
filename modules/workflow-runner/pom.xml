@@ -49,7 +49,7 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
-                <version>4.2.0</version>
+                <version>4.2.1</version>
                 <configuration>
                     <mainClass>io.mateu.workflow.runner.WorkflowRunner</mainClass>
                     <!-- The plain jar stays a library (an IDE or the Maven plugin can run it on a project's classpath);
