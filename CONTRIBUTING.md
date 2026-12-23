@@ -130,6 +130,12 @@ containers, Testcontainers) at `$TESTCONTAINERS_HOST_OVERRIDE` rather than local
 on random host ports and build their URLs from both. The VM setup lives in the ci-runners repository
 (`vm-tools.sh`, `runner-netns.sh`).
 
+On a self-hosted runner, `.github/actions/self-hosted-setup` also sizes each job for about 4 CPUs
+(`VITEST_MAX_WORKERS=3`, `JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=4`, Gradle `org.gradle.workers.max=4`,
+no searchable-options IDE build), and points Maven and Gradle at the host's shared caching Maven proxy
+(`10.211.255.1:8081`) when the host has one, so the runners stop downloading everything from Maven Central
+one by one. Without a proxy they go to Central directly. Nothing changes on GitHub-hosted runners.
+
 ## Pull request checklist
 
 Before opening a PR:
