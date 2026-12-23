@@ -28,6 +28,24 @@ class EventFailuresTest {
     }
 
     @Test
+    void theMongoDriversOwnUnreachableFailuresAreWorthRetrying() {
+        var server = new com.mongodb.ServerAddress("db", 27017);
+        assertThat(EventFailures.isRetryable(new com.mongodb.MongoSocketReadException("Prematurely reached end of stream", server))).isTrue();
+        assertThat(EventFailures.isRetryable(new com.mongodb.MongoSocketOpenException("Exception opening socket", server))).isTrue();
+        assertThat(EventFailures.isRetryable(new com.mongodb.MongoTimeoutException("no server within 10000 ms"))).isTrue();
+        // Wrapped, as a store that let it through a use case delivers it.
+        assertThat(EventFailures.isRetryable(new IllegalStateException("dispatch failed",
+                new com.mongodb.MongoSocketReadException("Exception receiving message", server)))).isTrue();
+    }
+
+    @Test
+    void aMongoWriteTheDatabaseRefusedIsNot() {
+        var error = new com.mongodb.WriteError(121, "Document failed validation", new org.bson.BsonDocument());
+        assertThat(EventFailures.isRetryable(new com.mongodb.MongoWriteException(error,
+                new com.mongodb.ServerAddress("db", 27017), java.util.Set.of()))).isFalse();
+    }
+
+    @Test
     void aDefectiveEventIsNot() {
         // A report for a step execution that no longer exists will fail the same way forever.
         assertThat(EventFailures.isRetryable(new java.util.NoSuchElementException("No value present")))

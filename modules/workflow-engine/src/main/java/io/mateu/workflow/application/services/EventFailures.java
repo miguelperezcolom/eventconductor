@@ -65,7 +65,8 @@ public final class EventFailures {
                     // fine; parking it dead-lettered operators' cancels during a broker outage.
                     || cause instanceof BrokerUnavailableException
                     || cause instanceof org.springframework.messaging.MessageDeliveryException
-                    || isKafkaRetriable(cause)) {
+                    || isKafkaRetriable(cause)
+                    || isMongoUnreachable(cause)) {
                 return true;
             }
             if (cause instanceof SQLException sql && (isConnectionFailure(sql) || rolledBackByTheDatabase(sql))) {
@@ -162,6 +163,31 @@ public final class EventFailures {
     }
 
     private EventFailures() {
+    }
+
+    /** The MongoDB driver's own words for a database it cannot reach now (see {@link #isMongoUnreachable}). */
+    private static final java.util.Set<String> MONGO_UNREACHABLE = java.util.Set.of(
+            "com.mongodb.MongoSocketException",
+            "com.mongodb.MongoTimeoutException",
+            "com.mongodb.MongoConnectionPoolClearedException",
+            "com.mongodb.MongoNotPrimaryException",
+            "com.mongodb.MongoNodeIsRecoveringException");
+
+    /**
+     * The MongoDB driver's failures for a database it cannot reach now — a socket that broke or would not open, no
+     * server within the selection timeout, a cleared pool, a node that is no primary or is recovering — named by class
+     * so this stays free of a compile-time dependency on the driver. Spring translates them into
+     * {@link DataAccessResourceFailureException} when they come through {@code MongoTemplate}; a store that talks to
+     * the driver directly gets them raw, and they used to be parked as defective: the chaos nightly (embedded-mongo,
+     * seed 99574) lost a task's dispatch that way while the database was unreachable for a few seconds.
+     */
+    private static boolean isMongoUnreachable(Throwable cause) {
+        for (Class<?> type = cause.getClass(); type != null; type = type.getSuperclass()) {
+            if (MONGO_UNREACHABLE.contains(type.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
