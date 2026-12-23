@@ -110,6 +110,7 @@ spec:
               port: {{ .Values.forms.port }}
             initialDelaySeconds: 60
             periodSeconds: 20
+          {{- include "eventconductor.startupProbe" (dict "root" $ "v" .Values.forms) | nindent 10 }}
       volumes:
         - name: tmp
           emptyDir: {}

@@ -22,6 +22,14 @@ image:
 # Only needed while the demo images are private on Docker Hub.
 imagePullSecrets: []
 
+## Startup probe for the services with `kafka: true`: up to periodSeconds × failureThreshold (5 minutes)
+## to start before the liveness probe takes over, so one restarted while the broker is away is not killed
+## mid-start over and over. Same reasoning as the eventconductor chart's startupProbe.
+startupProbe:
+  enabled: true
+  periodSeconds: 10
+  failureThreshold: 30
+
 ## Every demo service, in one place. `db` and `kafka` decide which environment a service gets;
 ## the rest is the shape of any Spring Boot deployment.
 services:
