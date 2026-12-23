@@ -1,9 +1,12 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ResourceLock("db-h2")
 class LockRowIdTest {
 
     @Test

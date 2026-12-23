@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.in.scheduler;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.domain.aggregates.CronFileSchedule;
 import io.mateu.workflow.domain.aggregates.CronSchedule;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
@@ -22,7 +24,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class CronStartsTest {
 
     private final List<ProcessCreationRequested> fired = new ArrayList<>();

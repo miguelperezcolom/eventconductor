@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import io.mateu.workflow.application.httpworkers.HttpTaskQueue;
 import io.mateu.workflow.application.httpworkers.HttpTaskQueueContract;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,6 +14,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.UUID;
 
 /** The HTTP worker queue's SQL on H2 in PostgreSQL mode, over the real migrations (V50). */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-h2")
 class JdbcHttpTaskQueueH2Test extends HttpTaskQueueContract {
 
     @Override

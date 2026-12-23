@@ -1,5 +1,7 @@
 package io.mateu.workflow.domain.aggregates;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.dtos.events.integration.TaskLogEmitted;
@@ -23,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * moments derived from its start and the count already fired, folded into the deadline the scan
  * finds it by, recorded once each.
  */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class StepExecutionEscalationTest {
 
     static final Instant T0 = Instant.parse("2026-10-19T08:00:00Z");

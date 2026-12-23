@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.mateu.workflow.application.sync.SyncReplyWaiters;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +27,8 @@ import static org.mockito.Mockito.verify;
  * pod wakes the waiters on another, the notice is exactly as durable as the transaction that raised
  * it, and the listener survives losing its connection. Skipped without Docker.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-postgres")
 class PostgresReplyNotificationPostgresTest {
 
     private HikariDataSource dataSource;

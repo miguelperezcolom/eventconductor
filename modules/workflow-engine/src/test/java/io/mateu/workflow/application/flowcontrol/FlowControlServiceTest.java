@@ -1,5 +1,7 @@
 package io.mateu.workflow.application.flowcontrol;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.WorkflowMetrics;
 import io.mateu.workflow.application.services.IngressRouter;
@@ -32,7 +34,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 public class FlowControlServiceTest {
 
     static final Instant T0 = Instant.parse("2026-10-19T10:00:00Z");

@@ -1,5 +1,9 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.mateu.workflow.application.httpworkers.HttpTask;
 import io.mateu.workflow.application.httpworkers.HttpTaskQueue;
@@ -26,6 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * rests on — concurrent activations, as several nodes would make them, take disjoint tasks through
  * {@code FOR UPDATE SKIP LOCKED} and none waits for another. Skipped without Docker.
  */
+@Execution(ExecutionMode.CONCURRENT)
+@ResourceLock("db-mariadb")
 class JdbcHttpTaskQueueMariaDbTest extends HttpTaskQueueContract {
 
     private final List<HikariDataSource> dataSources = new ArrayList<>();

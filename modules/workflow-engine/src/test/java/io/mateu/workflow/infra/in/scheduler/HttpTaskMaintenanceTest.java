@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.in.scheduler;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.application.httpworkers.HttpTask;
 import io.mateu.workflow.application.httpworkers.HttpTaskService;
 import io.mateu.workflow.application.httpworkers.HttpTaskSignal;
@@ -24,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /** The HTTP worker queue's scheduler pass: purges, gauges, and the wake-up — on demand and in the background. */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class HttpTaskMaintenanceTest {
 
     final InMemoryHttpTaskQueue queue = new InMemoryHttpTaskQueue();

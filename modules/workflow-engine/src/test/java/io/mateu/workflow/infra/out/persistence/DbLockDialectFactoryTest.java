@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
+
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,6 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /** The dialect inferred from the url, when the database is not up as the engine starts. */
+@ResourceLock("db-h2")
 class DbLockDialectFactoryTest {
 
     @ParameterizedTest
