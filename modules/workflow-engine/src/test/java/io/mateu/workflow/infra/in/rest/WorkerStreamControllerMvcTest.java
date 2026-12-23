@@ -63,6 +63,17 @@ class WorkerStreamControllerMvcTest {
     }
 
     @Test
+    void headOpensNoStream() throws Exception {
+        // Spring would serve HEAD with the GET handler: it would lease tasks into a response nobody reads
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .head("/workflow/api/workers/stream?workerId=w&topics=payments").header("X-Api-Key", "worker-secret"))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(405);
+        assertThat(response.getHeader("Allow")).isEqualTo("GET");
+        assertThat(streams.openCount()).isZero();
+    }
+
+    @Test
     void noCredentialNoStream() throws Exception {
         assertThat(status("?workerId=w&topics=payments", null)).isEqualTo(401);
         assertThat(status("?workerId=w&topics=payments", "wrong")).isEqualTo(401);

@@ -56,10 +56,17 @@ carries no CSRF tokens, so a request is judged by the headers browsers add and p
   behind a proxy). Opening a worker task stream counts as a change. Requests that carry neither header pass: workers,
   the IDE plugins, scripts, webhooks. The consoles' own pages pass, and Mateu's endpoints (`/mateu/**`) are left to
   Mateu, which accepts only JSON there.
-- **Behind a reverse proxy** nothing is needed for current browsers: `Sec-Fetch-Site` is the browser's own verdict
-  and a rewritten `Host` does not change it. A browser without fetch metadata (Chrome before 76, Firefox before 90,
-  Safari before 16.4) is judged by `Origin` against the host it used, so a proxy that rewrites `Host` should forward
-  `X-Forwarded-Host` (or `Forwarded: host=`) — or list the public origin in the trusted origins below.
+- **Plain HTTP and reverse proxies.** Browsers send `Sec-Fetch-Site` only to HTTPS sites and `localhost`. On a
+  plain-HTTP install under another name, every browser is judged by `Origin` against the host it used — the `Host`
+  header, or `X-Forwarded-Host` / `Forwarded: host=` when a proxy rewrote `Host`. So a proxy that rewrites `Host` must
+  forward one of those (or list the public origin among the trusted origins below); over HTTPS a rewritten `Host` does
+  not matter to current browsers.
+- **The worker task stream** (`GET /workflow/api/workers/stream`, only with `workflow.workers.http.enabled=true`)
+  leases tasks when it opens, and an image or a no-cors fetch from a page sends no `Origin` over plain HTTP. A
+  browser's request there (its `User-Agent` starts with `Mozilla/`, which a page cannot change) is refused unless it
+  is provably same-origin (`Sec-Fetch-Site: same-origin`) or comes from a trusted origin. `HEAD` on it answers `405`.
+  Worker clients send their own `User-Agent` (Java's and Python's HTTP clients, curl, Node, Go, OkHttp…); a worker
+  you wrote yourself must not send one that starts with `Mozilla/`.
 - **A browser page on another origin that must call the API** (an operations portal, a gateway serving its own UI):
   list its origin in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
   `<component>.security.trustedOrigins`). Origins in `mateu.cors.allowed-origins` are trusted too.

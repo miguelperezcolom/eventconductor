@@ -70,13 +70,9 @@ public class SecurityConfig {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SecurityConfig.class);
 
-    /** Origins whose pages may call this app's API from a browser (comma-separated, e.g. https://ops.example.com). */
-    @Value("${eventconductor.security.trusted-origins:}")
-    private java.util.List<String> trustedOrigins = java.util.List.of();
-
-    /** Mateu's CORS allow-list: an origin trusted to call the consoles is trusted to call the API too. */
-    @Value("${mateu.cors.allowed-origins:}")
-    private java.util.List<String> mateuAllowedOrigins = java.util.List.of();
+    /** Read for the trusted origins: a comma-separated value or a YAML list both bind. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.core.env.Environment environment;
 
     @Value("${eventconductor.security.enabled:true}")
     private boolean enabled;
@@ -240,9 +236,18 @@ public class SecurityConfig {
         return List.of();
     }
 
-    /** Refuses state-changing requests a browser sends for another site; trusted: ours and Mateu's CORS list. */
+    /**
+     * Refuses state-changing requests a browser sends for another site. Trusted: {@code
+     * eventconductor.security.trusted-origins} (whose pages may call the API from a browser) and Mateu's CORS
+     * allow-list {@code mateu.cors.allowed-origins}.
+     */
     private io.mateu.workflow.security.browser.CrossSiteRequestGuard crossSiteGuard() {
-        return new io.mateu.workflow.security.browser.CrossSiteRequestGuard(
-                java.util.stream.Stream.concat(trustedOrigins.stream(), mateuAllowedOrigins.stream()).toList());
+        var binder = org.springframework.boot.context.properties.bind.Binder.get(environment);
+        var origins = new java.util.ArrayList<String>();
+        for (var name : java.util.List.of("eventconductor.security.trusted-origins", "mateu.cors.allowed-origins")) {
+            binder.bind(name, org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+                    .ifBound(origins::addAll);
+        }
+        return new io.mateu.workflow.security.browser.CrossSiteRequestGuard(origins);
     }
 }

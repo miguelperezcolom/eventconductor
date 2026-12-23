@@ -218,6 +218,9 @@ data:
 - **`GET /workflow/api/workers/stream`**, query parameters `workerId`, `topics` (comma-separated or
   repeated), `maxTasks` (default 1, capped by `max-tasks`) and `leaseMs` (as `/activate`). Same credentials as
   every worker endpoint.
+  A client of your own must not send a `User-Agent` that starts with `Mozilla/`: the standalone apps refuse a
+  browser's request for the stream unless it is provably same-origin (`HEAD` answers `405`). See
+  [Security defaults](/guides/security-defaults/#requests-a-browser-sends-for-another-site).
 - **`event: task`**'s `data` is exactly one element of `/activate`'s `tasks`: same leasing, `attempt`,
   `leaseToken`, `delivery`, `deadline`, the same `RUNNING` report. A stream is an activation that keeps going —
   it uses the same queue, the same fairness between workers, and while it waits it takes one of the node's

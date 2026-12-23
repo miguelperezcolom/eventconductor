@@ -132,4 +132,57 @@ class CrossSiteRequestGuardTest {
         assertThat(CrossSiteRequestGuard.forwardedHost(request)).isEqualTo("ec.example.com");
         assertThat(status(request)).isEqualTo(200);
     }
+
+    @Test
+    void headOnTheWorkerStreamIsJudgedLikeItsGet() throws Exception {
+        // a no-cors fetch may use HEAD, and Spring serves HEAD with the GET handler
+        assertThat(status(crossSite("HEAD", "/workflow/api/workers/stream"))).isEqualTo(403);
+        assertThat(status(new MockHttpServletRequest("HEAD", "/workflow/api/workers/stream"))).isEqualTo(200);
+    }
+
+    static final String CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36";
+
+    MockHttpServletRequest plainHttpGet(String userAgent, String... headers) {
+        // plain HTTP, not localhost: browsers send no Sec-Fetch-*, and a GET carries no Origin
+        var request = new MockHttpServletRequest("GET", "/workflow/api/workers/stream");
+        request.addHeader("Host", "ec.internal:8105");
+        if (userAgent != null) request.addHeader("User-Agent", userAgent);
+        for (int i = 0; i < headers.length; i += 2) request.addHeader(headers[i], headers[i + 1]);
+        return request;
+    }
+
+    @Test
+    void overPlainHttpABrowsersRequestForTheWorkerStreamIsRefused() throws Exception {
+        assertThat(status(plainHttpGet(CHROME, "Accept", "image/avif,*/*;q=0.8"))).isEqualTo(403); // <img>
+        assertThat(status(plainHttpGet(CHROME, "Accept", "text/event-stream"))).isEqualTo(403); // no-cors fetch
+        assertThat(status(plainHttpGet(CHROME, "Origin", "http://ec.internal:8105"))).isEqualTo(403); // not provable
+        // provably same-origin, or a trusted origin
+        assertThat(status(plainHttpGet(CHROME, "Sec-Fetch-Site", "same-origin"))).isEqualTo(200);
+        assertThat(status(plainHttpGet(CHROME, "Origin", "https://ops.example.com"))).isEqualTo(200);
+        // worker clients
+        for (var ua : List.of("Java-http-client/21.0.5", "python-requests/2.32.3", "python-httpx/0.28.1", "curl/8.7.1",
+                "node", "Go-http-client/1.1", "okhttp/4.12.0", "axios/1.7.9")) {
+            assertThat(status(plainHttpGet(ua, "Accept", "text/event-stream"))).as(ua).isEqualTo(200);
+        }
+        assertThat(status(plainHttpGet(null))).isEqualTo(200);
+    }
+
+    @Test
+    void overPlainHttpAPostIsJudgedByItsOrigin() {
+        assertThat(guard.refuses("POST", null, "http://evil.example", "ec.internal:8105", null)).isTrue();
+        assertThat(guard.refuses("POST", null, "http://ec.internal:8105", "ec.internal:8105", null)).isFalse();
+    }
+
+    @Test
+    void hostNamesWithUnderscoresAreReadToo() {
+        // Docker Compose service names; java.net.URI reads no host in them
+        assertThat(guard.refuses("POST", null, "http://ec_engine:8080", "ec_engine:8080", null)).isFalse();
+        assertThat(guard.refuses("POST", null, "http://other_app:8080", "ec_engine:8080", null)).isTrue();
+        var trusting = new CrossSiteRequestGuard(List.of("http://ops_portal:3000"));
+        assertThat(trusting.refuses("POST", "cross-site", "http://ops_portal:3000", "ec_engine:8080", null)).isFalse();
+        assertThat(CrossSiteRequestGuard.normalizedOrigin("HTTP://EC_Engine:80")).isEqualTo("http://ec_engine");
+        assertThat(CrossSiteRequestGuard.normalizedOrigin("https://[::1]:8443")).isEqualTo("https://[::1]:8443");
+        assertThat(CrossSiteRequestGuard.normalizedOrigin("https://user@host")).isNull();
+        assertThat(CrossSiteRequestGuard.normalizedOrigin("https://host/path")).isNull();
+    }
 }

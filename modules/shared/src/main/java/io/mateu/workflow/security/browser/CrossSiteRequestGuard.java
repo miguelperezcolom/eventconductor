@@ -28,8 +28,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *   <li>Without {@code Sec-Fetch-Site}, an {@code Origin} must name this host (the {@code Host}, or the first
  *       {@code X-Forwarded-Host}) or a trusted origin; {@code Origin: null} never passes.</li>
  *   <li>A request with neither header passes: it does not come from a browser page.</li>
- *   <li>{@code GET} to the worker task stream ({@code /workflow/api/workers/stream}) is judged like a {@code POST}:
- *       opening it leases tasks.</li>
+ *   <li>{@code GET} (or {@code HEAD}) to the worker task stream ({@code /workflow/api/workers/stream}) is judged like a
+ *       {@code POST}: opening it leases tasks. A browser's request there ({@code User-Agent: Mozilla/…}) passes only when
+ *       it is provably same-origin or comes from a trusted origin, since over plain HTTP nothing else identifies it.</li>
  *   <li>Mateu's own endpoints ({@code /mateu/**}) are left to Mateu, which accepts only JSON bodies there (a
  *       cross-site page cannot send one without a CORS preflight) and applies {@code mateu.cors.allowed-origins}.</li>
  * </ul>
@@ -84,11 +85,18 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         var method = request.getMethod();
-        if ("GET".equalsIgnoreCase(method) && STATE_CHANGING_GETS.stream().anyMatch(pathOf(request)::startsWith)) {
-            method = "POST"; // judged as what it does
+        boolean stateChangingGet = ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
+                && STATE_CHANGING_GETS.stream().anyMatch(pathOf(request)::startsWith);
+        if (stateChangingGet) {
+            method = "POST"; // judged as what it does (Spring serves HEAD with the GET handler)
         }
-        if (refuses(method, request.getHeader("Sec-Fetch-Site"), request.getHeader("Origin"),
-                request.getHeader("Host"), forwardedHost(request))) {
+        boolean refused = refuses(method, request.getHeader("Sec-Fetch-Site"), request.getHeader("Origin"),
+                request.getHeader("Host"), forwardedHost(request));
+        if (!refused && stateChangingGet) {
+            refused = browserNotProvablySameOrigin(request.getHeader("User-Agent"), request.getHeader("Sec-Fetch-Site"),
+                    request.getHeader("Origin"));
+        }
+        if (refused) {
             response.setStatus(REFUSED);
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().write(MESSAGE);
@@ -140,6 +148,23 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
         return own == null || !originAuthority.equalsIgnoreCase(withoutDefaultPort(own, originScheme(origin)));
     }
 
+    /**
+     * For a state-changing GET: a browser's request passes only when it is provably same-origin ({@code Sec-Fetch-Site:
+     * same-origin}) or names a trusted Origin. Over plain HTTP on a name other than localhost browsers send no fetch
+     * metadata, and an {@code <img>} or a no-cors {@code fetch} GET carries no Origin, so nothing else tells a page's
+     * request apart. Every browser's {@code User-Agent} starts with {@code Mozilla/}, and a page cannot change it for
+     * such a request; worker clients (Java's and Python's HTTP clients, curl, Node, Go, OkHttp…) send their own.
+     */
+    boolean browserNotProvablySameOrigin(String userAgent, String secFetchSite, String origin) {
+        if (userAgent == null || !userAgent.startsWith("Mozilla/")) return false;
+        if (secFetchSite != null && secFetchSite.trim().equalsIgnoreCase("same-origin")) return false;
+        return !trusted(origin);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
     private boolean trusted(String origin) {
         var normalized = normalizedOrigin(origin);
         return normalized != null && trustedOrigins.contains(normalized);
@@ -152,28 +177,57 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
     }
 
     private static String originScheme(String origin) {
-        return URI.create(origin.trim()).getScheme().toLowerCase(Locale.ROOT);
+        var parsed = parse(origin, false);
+        return parsed == null ? "http" : parsed[0];
     }
 
     /** {@code host[:port]} of an origin, without a default port; null for "null" or anything unreadable. */
     private static String authority(String origin) {
-        if (origin == null) {
-            return null;
+        var parsed = parse(origin, false);
+        return parsed == null ? null : parsed[1] + parsed[2];
+    }
+
+    /**
+     * {scheme, host, ":port" or ""} of {@code scheme://host[:port]} (with a path only when {@code withPath}), read by
+     * hand: {@link URI#getHost()} refuses host names with an underscore ({@code ec_engine}), which Docker Compose
+     * service names often have, and an origin it could not read was refused.
+     */
+    private static String[] parse(String value, boolean withPath) {
+        if (value == null) return null;
+        var v = value.trim();
+        var sep = v.indexOf("://");
+        if (sep <= 0) return null;
+        var scheme = v.substring(0, sep).toLowerCase(Locale.ROOT);
+        if (!scheme.equals("http") && !scheme.equals("https")) return null;
+        var rest = v.substring(sep + 3);
+        var end = rest.length();
+        for (var stop : new char[] {'/', '?', '#'}) {
+            var at = rest.indexOf(stop);
+            if (at >= 0 && at < end) end = at;
         }
-        try {
-            var uri = URI.create(origin.trim());
-            var scheme = uri.getScheme();
-            if (uri.getHost() == null || scheme == null
-                    || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-                return null;
+        if (!withPath && end != rest.length()) return null;
+        var authority = rest.substring(0, end).toLowerCase(Locale.ROOT);
+        if (authority.isEmpty() || authority.contains("@")) return null;
+        String host = authority, port = "";
+        if (authority.startsWith("[")) { // IPv6 literal
+            var close = authority.indexOf(']');
+            if (close < 0) return null;
+            host = authority.substring(0, close + 1);
+            var after = authority.substring(close + 1);
+            if (!after.isEmpty() && !after.matches(":\\d{1,5}")) return null;
+            port = after;
+        } else {
+            var colon = authority.lastIndexOf(':');
+            if (colon >= 0) {
+                host = authority.substring(0, colon);
+                port = authority.substring(colon);
+                if (!port.matches(":\\d{1,5}")) return null;
             }
-            var host = uri.getHost().toLowerCase(Locale.ROOT);
-            var port = uri.getPort();
-            var defaultPort = scheme.equalsIgnoreCase("https") ? 443 : 80;
-            return port < 0 || port == defaultPort ? host : host + ":" + port;
-        } catch (IllegalArgumentException e) {
-            return null;
+            if (!host.matches("[a-z0-9._~-]+")) return null;
         }
+        var defaultPort = scheme.equals("https") ? ":443" : ":80";
+        if (port.equals(defaultPort)) port = "";
+        return new String[] {scheme, host, port};
     }
 
     private static String withoutDefaultPort(String hostHeader, String scheme) {
