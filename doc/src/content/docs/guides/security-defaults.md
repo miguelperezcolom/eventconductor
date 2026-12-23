@@ -71,6 +71,8 @@ carries no CSRF tokens, so a request is judged by the headers browsers add and p
 - **A browser page on another origin that must call the API** (an operations portal, a gateway serving its own UI):
   list its origin in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
   `<component>.security.trustedOrigins`). Origins in `mateu.cors.allowed-origins` are trusted too.
+  A trusted origin passes this check only: to read the answers, its page also needs the API to send CORS headers for
+  that origin (a gateway that serves the page and proxies the API under its own origin needs neither).
 - **An application that embeds the engine** keeps whatever its own Spring Security does. With CSRF protection on
   (Spring Security's default for browser sessions), nothing changes. If it turns CSRF off for the engine's paths
   (so that machine clients can post) while browsers sign in with a cookie or HTTP Basic, set
