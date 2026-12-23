@@ -12,12 +12,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Generate a worker from a task contract or from a step.** `worker-codegen` turns one `.task.yaml` into a whole worker project — typed input and output, a handler interface with the contract's business errors, the wiring, a starter handler, a test and a README on running it against the local engine — in nine targets: Spring Boot task module and task service, plain Java over the HTTP worker API, Quarkus and Micronaut (HTTP worker API, no extension), a plain handler for an embedded engine (found by `ServiceLoader` through worker-api's new `TaskRegistrationProvider`), plain Java on kafka-clients (manual commits, refused replies redelivered, redeliveries answered without running the handler twice), Python and TypeScript. Generated files are rewritten on each run; starter files (the handler, its test, the build file) are kept. From an `ACTION` step that has no contract, the contract is drafted from its `input`/`output` mappings and `task:` is inserted on the step, nothing else touched. In IntelliJ (*Generate Worker…* and an Alt+Enter intention on the step; for an HTTP target it offers to serve the topic on the local engine and start it), VS Code (a CodeLens on every `ACTION` step, running the goal) and the Maven goal `eventconductor:generate-worker`. Python workers use the existing `sdks/python` client; TypeScript workers a new dependency-free client, `sdks/typescript/eventconductor-worker` (not yet on npm). `examples/workers` has one project per target from one contract, with business logic and tests, built in CI with a regeneration drift check. Guide: *Generating Workers*.
 - **Kind suffixes for the other definition files:** task contracts `*.task.yaml`, forms `*.form.yaml`, connectors `*.connector.yaml` (and `.yml`), so every editor reads them as YAML. The bare `.ectask`, `.ecform` and `.ecconnector` keep working everywhere. A file that declares a kind is never read as another one — a contract is never imported as a workflow — in the engine's directory and classpath imports, the Maven plugin, and both IDE plugins (`EcFileKinds`). Generators, the bundled connector pack and the examples now use the new names.
 
+### Fixed
+
+- **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no
+  longer matched the volume, and the Redpanda healthcheck never matched `rpk`'s padded output, so the documented stack
+  never came up. PostgreSQL is pinned to 17 and Redpanda to v24.1.7 (one core, 1 GB), the healthcheck reads the padded
+  value, the ports are published on `127.0.0.1` only, and `EVENTCONDUCTOR_VERSION` picks the apps' image tag. The same
+  pins and loopback ports in `.dev/docker-compose.yml`. A CI smoke test (`compose-smoke.yml`) starts the stack as the
+  docs say, on every change to it and weekly.
+
 ## [2.56.0] - 2026-12-23
 
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
 with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
 notes first: two new workflow migrations and one forms migration run on start, and how a JPA engine treats schedules
-missed while it was down has changed.
+missed while it was down has changed. It also carries security fixes; upgrading is strongly recommended. Security
+advisories: [GHSA-mcrp-9jf3-xw78](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-mcrp-9jf3-xw78)
+(the standalone apps and browser requests from other sites) and
+[GHSA-r97j-4wqq-m7f2](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-r97j-4wqq-m7f2) (long number
+texts in expressions).
 
 Highlights:
 

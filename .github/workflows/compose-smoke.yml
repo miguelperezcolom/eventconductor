@@ -1,0 +1,56 @@
+name: Compose smoke
+
+# The stack the docs start first (guides/deployment-modes, "Docker Compose"): `cd apps && docker compose up -d`, word for
+# word, on a clean machine. It must come up healthy — PostgreSQL, Redpanda, the orchestrator, forms and the worker —
+# and the console must accept the documented login. Runs when the compose file changes and weekly, so a moved image
+# tag or a released image that no longer starts is noticed before a new user meets it.
+
+on:
+  pull_request:
+    paths:
+      - 'apps/docker-compose.yml'
+      - '.github/workflows/compose-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/docker-compose.yml'
+      - '.github/workflows/compose-smoke.yml'
+  schedule:
+    - cron: '17 5 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Compose smoke (apps/docker-compose.yml)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker compose up -d, as the docs say
+        working-directory: apps
+        run: docker compose up -d --wait --wait-timeout 420
+      - name: The apps answer, and the console takes the documented login
+        run: |
+          for port in 8105 8106 8107; do
+            curl -fsS -o /dev/null "http://127.0.0.1:$port/actuator/health" && echo "$port healthy"
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u admin:changeme http://127.0.0.1:8105/_workflow)" = 200
+      - name: What failed
+        if: failure()
+        working-directory: apps
+        run: |
+          docker compose ps
+          docker compose logs --tail 80
+      - name: docker compose down
+        if: always()
+        working-directory: apps
+        run: docker compose down -v

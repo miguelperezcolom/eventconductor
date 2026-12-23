@@ -1,6 +1,7 @@
 services:
   postgres-db:
-    image: postgres:latest
+    # Pinned to 18, the version whose data directory this volume (/var/lib/postgresql) matches
+    image: postgres:18
     container_name: postgres-db
     restart: always
     environment:
@@ -8,7 +9,7 @@ services:
       - POSTGRES_USER=user_app
       - POSTGRES_PASSWORD=user_password
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql
       # ESTA ES LA LÍNEA NUEVA:
@@ -16,7 +17,7 @@ services:
 
   # --- REDPANDA (KAFKA REPLACEMENT) ---
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:latest
+    image: docker.redpanda.com/redpandadata/redpanda:v24.1.7
     container_name: redpanda-broker
     command:
       - redpanda start
@@ -27,23 +28,25 @@ services:
       - --rpc-addr 0.0.0.0:33145
       - --advertise-rpc-addr redpanda:33145
       - --mode dev-container # Optimiza para desarrollo (menos requisitos de hardware)
+      - --smp 1
+      - --memory 1G
     ports:
-      - "9192:9192"   # Para IntelliJ y Spring Boot (desde tu Linux)
-      - "19192:19192"
-      - "8081:8081"
-      - "8082:8082"
+      - "127.0.0.1:9192:9192"   # Para IntelliJ y Spring Boot (desde tu Linux)
+      - "127.0.0.1:19192:19192"
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8082:8082"
     networks:
       - backend
 
   # --- REDPANDA CONSOLE (GUI) ---
   redpanda-console:
-    image: docker.redpanda.com/redpandadata/console:latest
+    image: docker.redpanda.com/redpandadata/console:v2.8.20
     container_name: redpanda-console
     environment:
       # CORRECCIÓN: Usamos el puerto INTERNAL y el nombre del servicio
       KAFKA_BROKERS: redpanda:19192
     ports:
-      - "8888:8080" # CAMBIO: He puesto 8888 para que no choque con nada
+      - "127.0.0.1:8888:8080" # CAMBIO: He puesto 8888 para que no choque con nada
     depends_on:
       - redpanda
     networks:
