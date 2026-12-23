@@ -42,7 +42,7 @@ jobs:
     # Engine releases only (tag v*): the IDE plugins are released from this repository as plugins-v*.
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     timeout-minutes: 30
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: doc

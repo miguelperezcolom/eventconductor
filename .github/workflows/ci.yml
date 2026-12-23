@@ -5,13 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main, 'release-*']
+  # Nightly on main: everything, and never the test-result cache (TEST-CACHE.md). Off-peak for the self-hosted VMs.
+  schedule:
+    - cron: '23 1 * * *'
 
 permissions:
   contents: read
 
 # A new push to a pull request cancels its previous run; runs on main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # What runs on a pull request depends on what it changes (the `changes` job). Pushes to main, a PR
@@ -29,7 +32,7 @@ env:
 jobs:
   changes:
     name: Detect changes
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read   # paths-filter lists a pull request's files through the API
@@ -126,7 +129,7 @@ jobs:
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.docs == 'true'
     # Docker's default nofile is raised on every VM (ci-runners vm-tools.sh): at 1024 the shared mongo:8.0
     # container hit EMFILE after ~200 test databases and died.
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,9 +155,25 @@ jobs:
       - name: Maven downloads
         uses: ./.github/actions/maven
 
+      # Pull requests from our own branches reuse the results of modules whose inputs did not change; main and the
+      # nightly run everything (TEST-CACHE.md). The job summary lists every module restored from the cache.
+      - name: Test-result cache
+        id: test-cache
+        if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
+        uses: ./.github/actions/test-cache
+
       - name: Build, test & verify (JaCoCo enforces each module's line-coverage floor)
         if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
-        run: mvn -B -ntp verify
+        env:
+          CACHED: ${{ steps.test-cache.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHED" = true ]; then
+            scripts/mvn-cached.sh -B -ntp verify
+          else
+            mvn -B -ntp verify -Dmaven.build.cache.enabled=false | tee "$RUNNER_TEMP/maven.log"
+            scripts/test-cache-summary.sh --assert-none "$RUNNER_TEMP/maven.log"
+          fi
 
       # Docs-only pull request: only the tests that read doc/ and the skills (every example block
       # schema-checked and loaded by the engine, the committed OpenAPI spec, the connector guide).
@@ -191,7 +210,7 @@ jobs:
     name: JPA suite on ${{ matrix.database }}
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -261,7 +280,7 @@ jobs:
     name: Embedded suite on MongoDB
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.mongo == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     services:
       mongo:
         image: mongo:8.0
@@ -301,7 +320,7 @@ jobs:
     name: VS Code execution and editor tests
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.vscode == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -320,7 +339,7 @@ jobs:
     name: Browser suite (Playwright)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # TESTING.md §7: the engine's UI driven in a real Chromium. Kept out of the
     # default `mvn verify` reactor because the first run downloads a browser and
     # the suite is slower, and differently flaky, from everything else here.
@@ -360,7 +379,7 @@ jobs:
     name: Series app (examples/video-series)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.video == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The app the video series is recorded from: its definitions, scenarios, coverage floors
     # (eventconductor:verify) and an end-to-end run of the whole app. It builds against the engine
     # of this commit, so a change that breaks what the videos show breaks here.
@@ -389,7 +408,7 @@ jobs:
     name: Workshop app (examples/workshop-hotel-booking)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.workshop == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The app the workshop pages are written from: its definitions, tests, scenarios and coverage
     # floors (eventconductor:verify, bound to verify). It builds against the engine of this commit,
     # so a change that breaks what the workshop shows breaks here.
@@ -418,7 +437,7 @@ jobs:
     name: Empty embedded project (examples/empty-embedded)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true' || needs.changes.outputs.empty == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # The Quick Start, verbatim: a Spring Boot project whose only addition is workflow-engine, with
     # memory persistence. Built outside the reactor on purpose, as a user's project is, so an optional
     # dependency the engine secretly needs (the servlet API, spring-jdbc, ...) or a bean only some
@@ -448,7 +467,7 @@ jobs:
     name: Distributed suite (Testcontainers)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.engine == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # DIST-01…DIST-05 (TESTING.md §5): orchestrator + worker over real
     # PostgreSQL and Kafka via Testcontainers. Kept out of the default
     # `mvn verify` reactor because it needs Docker and takes minutes.
@@ -494,7 +513,7 @@ jobs:
     name: Remote worker example (examples/remote-worker)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.remote == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # One tasks module run embedded (worker-embedded) and as a remote worker (worker-remote): built
     # outside the reactor, as a user's project is, against the engine and SDK of this commit.
     steps:
@@ -522,7 +541,7 @@ jobs:
     name: Claude Code plugin (marketplace, skills, links)
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.claude == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -550,7 +569,7 @@ jobs:
     name: Helm chart lint
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.helm == 'true'
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -568,7 +587,7 @@ jobs:
     # required check fails instead.
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     # SCA for Java/npm dependencies is intentionally out of scope here —
     # Dependabot (see .github/dependabot.yml) handles those. We restrict
     # Trivy to scanning IaC misconfigurations (Dockerfiles, Kubernetes

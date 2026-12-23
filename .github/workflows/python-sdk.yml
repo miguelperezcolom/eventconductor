@@ -27,7 +27,7 @@ jobs:
   test:
     timeout-minutes: 15
     # setup-python has no 3.9 build for Ubuntu 26.04 (ubuntu-latest); 24.04 still carries every supported one.
-    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

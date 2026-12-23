@@ -38,7 +38,7 @@ jobs:
       # SNAPSHOT. Install it (and the reactor poms it needs) before Gradle looks for it.
       - name: Install worker-codegen and worker-archetype into the local Maven repository
         working-directory: .
-        run: mvn -B -q -pl modules/worker-codegen,modules/worker-archetype -am install -DskipTests -Djacoco.skip=true
+        run: mvn -B -q -Dmaven.build.cache.enabled=false -pl modules/worker-codegen,modules/worker-archetype -am install -DskipTests -Djacoco.skip=true
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Sign & publish to the JetBrains Marketplace
         run: ./gradlew publishPlugin

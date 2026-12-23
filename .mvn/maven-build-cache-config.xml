@@ -29,7 +29,8 @@
   </configuration>
 
   <input>
-    <global glob="*">
+    <global>
+      <glob>*</glob>
       <excludes>
         <exclude glob="node_modules" entryType="DIRECTORY"/>
         <exclude glob=".idea" entryType="DIRECTORY"/>
