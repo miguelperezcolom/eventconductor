@@ -4,7 +4,8 @@ description: >-
   Maven and share one host between several runners: installs Maven (checksum-verified, cached per
   host), points Maven at a local repository of THIS runner (two jobs never write the same
   ~/.m2/repository, nor read the snapshots another job installed) and gives .NET a per-runner,
-  user-writable install directory.
+  user-writable install directory. Sizes each job for about 4 CPUs, and points Maven and Gradle at the
+  host's shared caching Maven proxy when there is one.
 runs:
   using: composite
   steps:
@@ -45,3 +46,87 @@ runs:
         gh_home="$HOME/.gradle-$RUNNER_NAME"; mkdir -p "$gh_home"
         echo "systemProp.maven.repo.local=$HOME/.m2/repository-$RUNNER_NAME" > "$gh_home/gradle.properties"
         echo "GRADLE_USER_HOME=$gh_home" >> "$GITHUB_ENV"
+        # About 4 CPUs' worth per job. Several runners share a 16-vCPU VM with no CPU quota, and every tool
+        # sizes itself for all 16 (vitest starts 15 workers, each JVM 16 GC and ForkJoin threads).
+        echo "VITEST_MAX_WORKERS=3" >> "$GITHUB_ENV"
+        echo "JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=4" >> "$GITHUB_ENV"
+        echo "org.gradle.workers.max=4" >> "$gh_home/gradle.properties"
+        mkdir -p "$gh_home/init.d"
+        # No searchable-options index here: building it starts a headless IDE beside the Gradle daemon (on
+        # mateu it took the job past its runner's 6 GB memory limit). Tests and the plugin verifier don't read it.
+        cat > "$gh_home/init.d/self-hosted.gradle" <<'GRADLE'
+        allprojects {
+            tasks.matching { it.name in ['buildSearchableOptions', 'prepareJarSearchableOptions', 'jarSearchableOptions'] }
+                .configureEach { enabled = false }
+        }
+        GRADLE
+        # The VM's shared caching Maven proxy (ci-runners/maven-proxy.sh, 10.211.255.1:8081): Maven Central
+        # blocks a host that downloads too much, and every runner used to fetch everything itself. Maven goes
+        # through it via the global settings of the Maven installed above, Gradle via an init script; when the
+        # proxy is not there (another host, or it is down) both go straight to Central again.
+        proxy=http://10.211.255.1:8081/maven2
+        settings="$home/conf/settings.xml"
+        if curl -fsS -m 3 -o /dev/null "$proxy/org/apache/maven/plugins/maven-metadata.xml"; then
+          if ! grep -q '<id>ci-maven-proxy</id>' "$settings"; then
+            # the distribution's settings.xml holds only Maven's HTTP blocker; keep it for every other repository
+            tmp_settings=$(mktemp "$settings.XXXX")
+            cat > "$tmp_settings" <<XML
+        <?xml version="1.0" encoding="UTF-8"?>
+        <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+          <mirrors>
+            <mirror>
+              <id>ci-maven-proxy</id>
+              <mirrorOf>central</mirrorOf>
+              <url>$proxy</url>
+            </mirror>
+            <mirror>
+              <id>maven-default-http-blocker</id>
+              <mirrorOf>external:http:*,!ci-maven-proxy</mirrorOf>
+              <name>Pseudo repository to mirror external repositories initially using HTTP.</name>
+              <url>http://0.0.0.0/</url>
+              <blocked>true</blocked>
+            </mirror>
+          </mirrors>
+        </settings>
+        XML
+            mv -f "$tmp_settings" "$settings"   # atomic: other runners of the host read it concurrently
+          fi
+          cat > "$gh_home/init.d/ci-maven-proxy.gradle" <<GRADLE
+        def ciMavenProxy = '$proxy/'
+        def ciUseProxy = { repos ->
+            repos.withType(MavenArtifactRepository).configureEach { r ->
+                if (r.url.toString().startsWith('https://repo.maven.apache.org/maven2')) {
+                    r.url = ciMavenProxy
+                    r.allowInsecureProtocol = true
+                }
+            }
+        }
+        settingsEvaluated { s -> ciUseProxy(s.pluginManagement.repositories); ciUseProxy(s.dependencyResolutionManagement.repositories) }
+        allprojects { p -> ciUseProxy(p.repositories); p.buildscript { ciUseProxy(repositories) } }
+        GRADLE
+          echo "Maven and Gradle use the VM's Maven proxy ($proxy)"
+        else
+          rm -f "$gh_home/init.d/ci-maven-proxy.gradle"
+          if grep -q '<id>ci-maven-proxy</id>' "$settings"; then
+            # the proxy is gone: back to the distribution's own settings (only Maven's HTTP blocker)
+            tmp_settings=$(mktemp "$settings.XXXX")
+            cat > "$tmp_settings" <<XML
+        <?xml version="1.0" encoding="UTF-8"?>
+        <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+          <mirrors>
+            <mirror>
+              <id>maven-default-http-blocker</id>
+              <mirrorOf>external:http:*</mirrorOf>
+              <name>Pseudo repository to mirror external repositories initially using HTTP.</name>
+              <url>http://0.0.0.0/</url>
+              <blocked>true</blocked>
+            </mirror>
+          </mirrors>
+        </settings>
+        XML
+            mv -f "$tmp_settings" "$settings"
+          fi
+          echo "No Maven proxy on this host: Maven and Gradle go to Maven Central directly"
+        fi
