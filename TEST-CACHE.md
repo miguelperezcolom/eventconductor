@@ -108,8 +108,10 @@ On each self-hosted VM, `http://10.211.255.1:8083`, an nginx store reachable onl
 GET, HEAD and PUT, and refuses DELETE. Entries unused for 14 days are evicted, and the store is capped at 15 GB
 (ci-runners `build-cache.sh`). Every job also starts from an empty local directory of its own.
 
-Pull requests from forks and from Dependabot run on GitHub-hosted runners (the `runs-on` expressions), so every job on
-the VMs comes from a branch of this repository, and only those jobs can read or write the store. GitHub-hosted runs
-never use the cache.
+Pull requests from forks and from Dependabot run on GitHub-hosted runners (the `runs-on` expressions), never on the VMs.
+The reason: every job on a VM runs as the same OS user, so a flag cannot stop a job from writing to the store (or to the
+runner's Maven repository) directly. A Dependabot pull request runs the code of a dependency nobody has reviewed yet.
+Keeping those jobs off the VMs is the only way to guarantee that they never write to a cache that others read. Every job
+left on the VMs comes from a branch of this repository. GitHub-hosted runs never use the cache.
 
 Only successful modules are stored: a module whose tests fail is not saved, and a re-run never saves.
