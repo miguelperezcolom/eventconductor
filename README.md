@@ -62,7 +62,7 @@ real engine, in memory — with task mocks (`whenTask("charge-card").thenFail("D
 (`isCompensated()`, `hasPassedSteps(...)`, `isWaitingAt(...)`, `hasReplied(...)`) and a clock you
 move: `advanceTime(Duration.ofDays(3))` fires every TIMER, timeout, retry backoff and cron
 occurrence on the way, in milliseconds. See the
-[Testing Workflows guide](https://miguelperezcolom.github.io/eventconductor/guides/testing-workflows/).
+[Testing Workflows guide](https://eventconductor.mateu.io/guides/testing-workflows/).
 
 ### Built-in forms engine
 The `forms-engine` module handles form definitions, validation, and rendering. User-task steps
@@ -102,23 +102,23 @@ A web UI is provided out of the box for operators and developers:
 - **Metrics & tracing** — every engine emits Micrometer metrics when the host app provides a
   `MeterRegistry` (Prometheus scrape at `/actuator/prometheus` in the standalone apps), and the
   standalone apps ship optional OpenTelemetry tracing over OTLP. See the
-  [Observability reference](https://miguelperezcolom.github.io/eventconductor/reference/observability/).
+  [Observability reference](https://eventconductor.mateu.io/reference/observability/).
 - **Processes REST API** — start (idempotent on the business key), read, list with filters and paging,
   cancel, pause, resume, retry and restart processes under `/workflow/api/processes`, with an
-  [OpenAPI description](https://miguelperezcolom.github.io/eventconductor/openapi/eventconductor-api.yaml).
-  See the [Processes REST API reference](https://miguelperezcolom.github.io/eventconductor/reference/processes-rest-api/).
-- **REST message delivery** — `POST /workflow/api/messages` (`X-Api-Key` or the app's Spring Security; [HTTP security](https://miguelperezcolom.github.io/eventconductor/reference/configuration/#http-security))
+  [OpenAPI description](https://eventconductor.mateu.io/openapi/eventconductor-api.yaml).
+  See the [Processes REST API reference](https://eventconductor.mateu.io/reference/processes-rest-api/).
+- **REST message delivery** — `POST /workflow/api/messages` (`X-Api-Key` or the app's Spring Security; [HTTP security](https://eventconductor.mateu.io/reference/configuration/#http-security))
   delivers external messages to waiting `WAIT_FOR_MESSAGE` steps, so webhooks and SaaS callbacks can
   resume processes without producing to Kafka.
 - **Asynchronous request/response** — answer another system's request with an event or a callback, or send a request and wait for its answer with a deadline, without losing a fast reply. See the
-  [Asynchronous Request/Response guide](https://miguelperezcolom.github.io/eventconductor/guides/request-response/).
+  [Asynchronous Request/Response guide](https://eventconductor.mateu.io/guides/request-response/).
 - **Broker/DB outage resilience** — the orchestrator boots gracefully with Kafka or PostgreSQL
   down and resumes parked work when they return (outbox-based recovery, chaos-tested — see
   [TESTING.md](./TESTING.md)).
 - **Built-in analytics** — per-definition instance counts, completion/error rates, durations
   and bottleneck detection, in the UI (Workflow → Analytics) and via the
   `getWorkflowAnalytics` / `findBottleneck` MCP tools. See the
-  [Process Analytics guide](https://miguelperezcolom.github.io/eventconductor/guides/analytics/).
+  [Process Analytics guide](https://eventconductor.mateu.io/guides/analytics/).
 
 ### Deploy anywhere, from a unit test to production
 Three deployment modes with no code changes:
@@ -841,7 +841,7 @@ durable home of a schedule, not a precondition for having one:
 REST API — since 2.27.0 the engine's REST API (`/workflow/api/**`) refuses anonymous requests: send an
 `X-Api-Key` matching `workflow.message-api.api-key`, or authenticate through the application's Spring
 Security; only `workflow.message-api.allow-anonymous=true` opens it (see
-[HTTP security](https://miguelperezcolom.github.io/eventconductor/reference/configuration/#http-security)).
+[HTTP security](https://eventconductor.mateu.io/reference/configuration/#http-security)).
 Put it behind whatever guards `/_workflow-admin`, since a schedule starts its workflow as the engine itself:
 
 | Method and path | |
@@ -947,7 +947,7 @@ files to every tool), and the same layout it loads from the classpath. Run
 it in the build (`mvn verify`) or on demand with `mvn eventconductor:validate`; on a violation
 it fails with a per-file report. Directories, per-type toggles, `failOnError`, `failOnMissing`
 and `skip` are configurable — see the
-[Maven plugin reference](https://miguelperezcolom.github.io/eventconductor/reference/maven-plugin/).
+[Maven plugin reference](https://eventconductor.mateu.io/reference/maven-plugin/).
 
 ---
 
@@ -1247,4 +1247,4 @@ contract**, the documented **embedded entry points**, the **HTTP message + MCP**
 `eventconductor.*` **metric names**. The internal Java classes — including the `WorkflowDefinition`
 and `Step` model types — are **not** a public API: program against the definition format, not
 against those types. Full policy, format versioning and deprecation rules:
-[Versioning & Compatibility](https://miguelperezcolom.github.io/eventconductor/reference/versioning/).
+[Versioning & Compatibility](https://eventconductor.mateu.io/reference/versioning/).

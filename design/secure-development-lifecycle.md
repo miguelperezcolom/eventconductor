@@ -7,9 +7,9 @@ variant analysis, adversarial campaigns) live in the canonical document in the M
 This file holds the evidence and the items for EventConductor only. Keep the two consistent: a shared rule
 changes there first.
 
-What users read: [Security](https://miguelperezcolom.github.io/eventconductor/guides/security/) (overview,
+What users read: [Security](https://eventconductor.mateu.io/guides/security/) (overview,
 reporting, supported versions, advisories, CI checks, verification) and
-[Secure development lifecycle](https://miguelperezcolom.github.io/eventconductor/guides/secure-development-lifecycle/)
+[Secure development lifecycle](https://eventconductor.mateu.io/guides/secure-development-lifecycle/)
 (requirements, STRIDE threat model, review checklist, SSDF practice map).
 
 > Public repository: no unfixed vulnerability, exploit step, customer or vendor appears here. Embargoed work
