@@ -35,6 +35,14 @@ public class SecurityConfig {
     @Value("${eventconductor.security.password:}")
     private String password;
 
+    /**
+     * The task admin roles ({@code forms.tasks.admin-roles}), given to the built-in login and to nobody else: it is
+     * this app's one operator, who corrects and deletes task records. A user forwarded by a gateway keeps only the
+     * roles their token names.
+     */
+    @Value("${forms.tasks.admin-roles:task-admin}")
+    private java.util.List<String> taskAdminRoles;
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
@@ -56,9 +64,24 @@ public class SecurityConfig {
         }
         UserDetails admin = User.withUsername(user)
             .password(encoder.encode(effectivePassword))
-            .roles("ADMIN")
+            .roles(builtInLoginRoles())
             .build();
         return new InMemoryUserDetailsManager(admin);
+    }
+
+    /** {@code ADMIN} and the task admin roles, as Spring wants them (without the {@code ROLE_} prefix). */
+    String[] builtInLoginRoles() {
+        var roles = new java.util.LinkedHashSet<String>();
+        roles.add("ADMIN");
+        if (taskAdminRoles != null) {
+            taskAdminRoles.stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(String::strip)
+                    .map(role -> role.startsWith("ROLE_") ? role.substring("ROLE_".length()) : role)
+                    .filter(role -> !role.isEmpty())
+                    .forEach(roles::add);
+        }
+        return roles.toArray(String[]::new);
     }
 
     @Bean
