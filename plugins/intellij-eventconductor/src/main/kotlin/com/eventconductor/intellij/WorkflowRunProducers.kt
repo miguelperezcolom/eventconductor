@@ -48,8 +48,14 @@ internal object WorkflowRuns {
         return settings
     }
 
-    /** Runs or debugs [file] as a local process. Call on the EDT. */
+    private val starts = LaunchGuard()
+
+    /**
+     * Runs or debugs [file] as a local process. Call on the EDT. A second start of the same definition while one is
+     * starting is dropped (see [LaunchGuard]).
+     */
     fun launch(project: Project, file: VirtualFile, debug: Boolean) {
+        if (!starts.shouldStart(file.path)) return
         val executor = if (debug) DefaultDebugExecutor.getDebugExecutorInstance() else DefaultRunExecutor.getRunExecutorInstance()
         ProgramRunnerUtil.executeConfiguration(settingsFor(project, file), executor)
     }
@@ -92,4 +98,23 @@ class WorkflowRunLineMarkerContributor : RunLineMarkerContributor() {
 
     /** Whitespace, comments and YAML's end-of-line / indent tokens (which are not PsiWhiteSpace). */
     private fun blank(leaf: PsiElement) = leaf is PsiWhiteSpace || leaf is PsiComment || leaf.text.isBlank()
+}
+
+/**
+ * Drops a second start of the same definition within [windowMillis] of the first, the time a run takes to get going
+ * (save, resolve the runner jar, start the JVM). Once, in the IDE e2e harness, one click on the graph's Run locally
+ * started three runs of the same file in the same second; it was not reproduced again, so this guards the launch
+ * whatever sent the duplicates (a repeated page event, the gutter and the graph at once, a double click).
+ */
+internal class LaunchGuard(private val windowMillis: Long = 3_000, private val clock: () -> Long = System::currentTimeMillis) {
+    private val lastStart = HashMap<String, Long>()
+
+    @Synchronized
+    fun shouldStart(key: String): Boolean {
+        val now = clock()
+        val last = lastStart[key]
+        if (last != null && now - last < windowMillis) return false
+        lastStart[key] = now
+        return true
+    }
 }
