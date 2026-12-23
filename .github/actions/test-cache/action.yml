@@ -1,0 +1,68 @@
+# Decides whether this job's Maven build uses the test-result cache (TEST-CACHE.md) and how. It never turns the cache on
+# by itself for anything that must run every test: the cache is OFF in the build files, and only `enabled == 'true'`
+# here makes the job call scripts/mvn-cached.sh instead of plain mvn.
+#
+#   pull_request from a branch of this repository, first attempt     read the cache, store successful modules
+#   pull_request, re-run (run_attempt > 1)                           read only: a result that passed on a retry is never stored
+#   pull_request labelled `no-test-cache`                            off: everything runs
+#   push to main                                                     run EVERYTHING (no lookup) and store the results
+#   pull request from a fork or from Dependabot, schedule (nightly), off
+#   workflow_dispatch, GitHub-hosted runner, anything else
+#
+# Where: the VM's shared store (http://10.211.255.1:8083, ci-runners/build-cache.sh; reachable only from that VM's
+# runners) plus a per-job local directory. Forks and Dependabot never get here: they run on GitHub-hosted runners (the
+# runs-on expressions), so every job on these VMs comes from a branch of this repository.
+name: Test-result cache
+description: Decide whether this job's Maven build may use the test-result cache, and configure it
+outputs:
+  enabled:
+    description: "'true' when the job should build with scripts/mvn-cached.sh"
+    value: ${{ steps.decide.outputs.enabled }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        ATTEMPT: ${{ github.run_attempt }}
+        RUNNER_ENV: ${{ runner.environment }}
+        SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        NO_CACHE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'no-test-cache') }}
+      run: |
+        set -euo pipefail
+        enabled=false lookup=true save=false why=""
+        if [ "$RUNNER_ENV" != self-hosted ]; then why="GitHub-hosted runner"
+        elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+          enabled=true lookup=false save=true why="main: everything runs, results are stored for pull requests"
+        elif [ "$EVENT" = pull_request ]; then
+          if [ "$SAME_REPO" != true ] || [ "$PR_AUTHOR" = 'dependabot[bot]' ]; then why="pull request from a fork or Dependabot"
+          elif [ "$NO_CACHE_LABEL" = true ]; then why="labelled no-test-cache"
+          else
+            enabled=true
+            if [ "$ATTEMPT" = 1 ]; then save=true why="pull request: unchanged modules restored, new results stored"
+            else why="pull request re-run (attempt $ATTEMPT): unchanged modules restored, nothing stored"; fi
+          fi
+        else why="$EVENT"; fi
+
+        echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+        if [ "$enabled" != true ]; then
+          echo "Test-result cache: off ($why). Every module is built and tested." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        {
+          echo "TEST_CACHE_DIR=$RUNNER_TEMP/test-cache"
+          echo "TEST_CACHE_LOOKUP=$lookup"
+          echo "TEST_CACHE_SAVE=$save"
+          echo "TEST_CACHE_LOG=$RUNNER_TEMP/maven.log"
+        } >> "$GITHUB_ENV"
+        code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://10.211.255.1:8083/ || true)
+        if [ "$code" = 404 ] || [ "$code" = 200 ]; then
+          echo "TEST_CACHE_REMOTE_URL=http://10.211.255.1:8083" >> "$GITHUB_ENV"
+          where="the VM's shared store"
+        else
+          where="this job only (the VM's shared store is not reachable: $code)"
+        fi
+        echo "Test-result cache: on ($why); store: $where." | tee -a "$GITHUB_STEP_SUMMARY"

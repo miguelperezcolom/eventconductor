@@ -22,6 +22,9 @@
     </description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): its tests read these files outside the module, so they are part of
+             its cache key (a change there runs its tests again). -->
+        <maven.build.cache.input.1>../connector-generator/src/test/resources/openapi</maven.build.cache.input.1>
         <!-- Just under what it measures today (94%). Raise it when the module improves; never lower it. -->
         <jacoco.line.minimum>0.92</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

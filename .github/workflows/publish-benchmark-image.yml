@@ -44,7 +44,7 @@ jobs:
       # Built here rather than inside the image: Maven caching works, and the jar is bytecode, so
       # the same one serves whatever architecture the image targets.
       - name: Build the benchmark jar
-        run: mvn -q -B -Pbenchmark -pl modules/workflow-benchmark -am -DskipTests -Djacoco.skip=true package
+        run: mvn -q -B -Pbenchmark -pl modules/workflow-benchmark -am -DskipTests -Djacoco.skip=true -Dmaven.build.cache.enabled=false package
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

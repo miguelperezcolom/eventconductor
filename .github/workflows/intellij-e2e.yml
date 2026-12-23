@@ -40,7 +40,7 @@ jobs:
     name: IntelliJ plugin in a real IDE
     # The Hetzner runner (self-hosted) for this repository's own pull requests and pushes; a fork's pull request never
     # reaches it.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     continue-on-error: true   # report-only until 2026-12-30, see the top of this file
     steps:

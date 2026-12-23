@@ -59,12 +59,12 @@ jobs:
       # never published. On a developer machine it is in ~/.m2 from some earlier build, which is
       # why the demo appears to build from a clean checkout and does not.
       - name: Install the engine artifact the demo builds against
-        run: mvn -B -ntp -DskipTests -Djacoco.skip=true install -pl modules/shared -am
+        run: mvn -B -ntp -Dmaven.build.cache.enabled=false -DskipTests -Djacoco.skip=true install -pl modules/shared -am
 
       # Built here rather than inside the images: the Dockerfiles are runtime-only (they copy
       # target/<service>-*.jar), Maven caching works, and one build serves all seven.
       - name: Build the demo services
-        run: mvn -B -ntp -f demo/pom.xml -DskipTests package
+        run: mvn -B -ntp -Dmaven.build.cache.enabled=false -f demo/pom.xml -DskipTests package
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

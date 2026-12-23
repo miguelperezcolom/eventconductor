@@ -16,6 +16,8 @@
         infrastructure you provide. Only built under the benchmark Maven profile.</description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: it measures, against databases you provide. -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.javadoc.skip>true</maven.javadoc.skip>

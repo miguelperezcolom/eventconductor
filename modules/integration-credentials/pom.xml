@@ -21,6 +21,8 @@
     </description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: its tests start database containers (Testcontainers). -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <!-- Just under what it measures today (84%). Raise it when the module improves; never lower it. -->
         <jacoco.line.minimum>0.82</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

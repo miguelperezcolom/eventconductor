@@ -16,6 +16,12 @@
         definitions (JSON/YAML) against their published specifications at build time.</description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): its tests read these files outside the module, so they are part of
+             its cache key (a change there runs its tests again). -->
+        <maven.build.cache.input.1>../../doc/public</maven.build.cache.input.1>
+        <maven.build.cache.input.2>../../doc/src/content/docs</maven.build.cache.input.2>
+        <maven.build.cache.input.3>../../plugins/eventconductor/skills</maven.build.cache.input.3>
+        <maven.build.cache.input.4>../connectors/src/main/resources/connectors</maven.build.cache.input.4>
         <!-- Coverage floor for this module, just under what it measures today
              (89.5%). Raise it when the module improves; never lower it. -->
         <jacoco.line.minimum>0.89</jacoco.line.minimum>

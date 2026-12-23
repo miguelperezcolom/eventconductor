@@ -130,11 +130,16 @@ jobs:
           mvn -B versions:set -DnewVersion=${{ env.RELEASE_VERSION }} -DprocessAllModules=true -DgenerateBackupPoms=false --file pom.xml
           mvn -B versions:set-property -Dproperty=ec.version -DnewVersion=${{ env.RELEASE_VERSION }} -DprocessAllModules=true -DgenerateBackupPoms=false --file pom.xml
 
+      # A release runs EVERY test: the test-result cache is off in the build files and is turned off here explicitly
+      # as well, and the release fails if any module was restored from it anyway (TEST-CACHE.md).
       - name: Build + run tests + JaCoCo coverage check
-        run: mvn -B -ntp verify --file pom.xml
+        run: |
+          set -euo pipefail
+          mvn -B -ntp verify -Dmaven.build.cache.enabled=false --file pom.xml | tee "$RUNNER_TEMP/maven.log"
+          scripts/test-cache-summary.sh --assert-none "$RUNNER_TEMP/maven.log"
 
       - name: Publish to Maven Central
-        run: mvn -B -ntp deploy -P release -DskipTests -f pom.xml
+        run: mvn -B -ntp deploy -P release -DskipTests -Dmaven.build.cache.enabled=false -f pom.xml
         env:
           MAVEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}

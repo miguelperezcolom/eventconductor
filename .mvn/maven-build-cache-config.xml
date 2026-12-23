@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test-result cache (Apache Maven Build Cache Extension 1.3.0). What it does, what it never caches and how to use it:
+  TEST-CACHE.md. In short:
+
+  - OFF unless a build asks for it with -Dmaven.build.cache.enabled=true (the property overrides <enabled> below).
+    Pull-request CI and scripts/mvn-cached.sh ask; releases, main, the nightly and a plain `mvn verify` never do.
+  - A module is restored, tests and coverage gate included, only when everything that can change its result is the
+    same: its sources and resources, its effective pom (dependency versions, plugin configuration, profiles,
+    properties such as jacoco.line.minimum), the checksums of the reactor modules it depends on, the version (below)
+    and the extra inputs a module declares (maven.build.cache.input.N, for tests that read files outside the module).
+    JDK, OS, architecture and Maven version are not in the extension's key: the cache LOCATION is partitioned by them
+    (scripts/mvn-cached.sh, .github/actions/test-cache).
+  - Modules whose tests start containers (Testcontainers) or read the repository root set
+    <maven.build.cache.enabled>false</maven.build.cache.enabled> in their pom: they always run.
+-->
+<cache xmlns="http://maven.apache.org/BUILD-CACHE-CONFIG/1.4.0"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://maven.apache.org/BUILD-CACHE-CONFIG/1.4.0 https://maven.apache.org/xsd/build-cache-config-1.4.0.xsd">
+  <configuration>
+    <enabled>false</enabled>
+    <hashAlgorithm>SHA-256</hashAlgorithm>
+    <projectVersioning calculateProjectVersionChecksum="true"/>
+    <!-- the URL is given only by CI on the self-hosted runners (-Dmaven.build.cache.remote.url=…) -->
+    <remote enabled="false" saveToRemote="false" id="ci-build-cache"/>
+    <local>
+      <maxBuildsCached>3</maxBuildsCached>
+    </local>
+  </configuration>
+
+  <input>
+    <global>
+      <glob>*</glob>
+      <excludes>
+        <exclude glob="node_modules" entryType="DIRECTORY"/>
+        <exclude glob=".idea" entryType="DIRECTORY"/>
+        <exclude glob="*.iml" entryType="FILE"/>
+      </excludes>
+    </global>
+  </input>
+
+  <executionControl>
+    <runAlways>
+      <goalsLists>
+        <!-- `mvn install` from a restored module still puts the jar in the local repository -->
+        <goalsList groupId="org.apache.maven.plugins" artifactId="maven-install-plugin">
+          <goals>
+            <goal>install</goal>
+          </goals>
+        </goalsList>
+      </goalsLists>
+    </runAlways>
+
+    <!--
+      Parameters that change what a test or coverage run proves. A cached result is reused only when they are the
+      same as when it was stored. skipValue: a build that SKIPS may reuse a result that ran, never the other way round
+      (a result stored with -DskipTests or -Djacoco.skip=true is never reused by a build that runs them).
+    -->
+    <reconcile logAllProperties="true">
+      <plugins>
+        <plugin groupId="org.apache.maven.plugins" artifactId="maven-surefire-plugin" goal="test">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+            <reconcile propertyName="skipExec" skipValue="true"/>
+            <reconcile propertyName="skipTests" skipValue="true"/>
+            <reconcile propertyName="testFailureIgnore"/>
+            <reconcile propertyName="test"/>
+            <reconcile propertyName="groups"/>
+            <reconcile propertyName="excludedGroups"/>
+            <reconcile propertyName="rerunFailingTestsCount"/>
+          </reconciles>
+        </plugin>
+        <plugin groupId="org.apache.maven.plugins" artifactId="maven-failsafe-plugin" goal="integration-test">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+            <reconcile propertyName="skipExec" skipValue="true"/>
+            <reconcile propertyName="skipTests" skipValue="true"/>
+            <reconcile propertyName="skipITs" skipValue="true"/>
+            <reconcile propertyName="test"/>
+            <reconcile propertyName="groups"/>
+            <reconcile propertyName="excludedGroups"/>
+            <reconcile propertyName="rerunFailingTestsCount"/>
+          </reconciles>
+        </plugin>
+        <plugin groupId="org.apache.maven.plugins" artifactId="maven-failsafe-plugin" goal="verify">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+            <reconcile propertyName="skipTests" skipValue="true"/>
+            <reconcile propertyName="skipITs" skipValue="true"/>
+            <reconcile propertyName="testFailureIgnore"/>
+          </reconciles>
+        </plugin>
+        <plugin groupId="org.jacoco" artifactId="jacoco-maven-plugin" goal="prepare-agent">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+          </reconciles>
+        </plugin>
+        <plugin groupId="org.jacoco" artifactId="jacoco-maven-plugin" goal="report">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+          </reconciles>
+        </plugin>
+        <plugin groupId="org.jacoco" artifactId="jacoco-maven-plugin" goal="check">
+          <reconciles>
+            <reconcile propertyName="skip" skipValue="true"/>
+            <reconcile propertyName="haltOnFailure"/>
+          </reconciles>
+        </plugin>
+      </plugins>
+    </reconcile>
+  </executionControl>
+</cache>

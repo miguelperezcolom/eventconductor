@@ -17,6 +17,9 @@
         assertions. Add it with test scope.</description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): its tests read these files outside the module, so they are part of
+             its cache key (a change there runs its tests again). -->
+        <maven.build.cache.input.1>../../doc/src/content/docs/guides</maven.build.cache.input.1>
         <jacoco.line.minimum>0.90</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
