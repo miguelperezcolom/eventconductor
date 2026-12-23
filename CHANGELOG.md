@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **New**: a task is created by its process. Everybody else opens a record read-only and works the task on its own
   page (claim, complete, release). The standalone forms app's built-in login now holds the task admin roles
   itself, so it still corrects and deletes records; a user a gateway forwards keeps only the roles their token names.
+- **The engine takes the forms engine's answers for USER_TASK steps only**: the forms engine marks its answers
+  (`workerId` `eventconductor-forms`), and an answer so marked for any other kind of step is ignored and logged. A task
+  admin's correction of a task record keeps which step, form and namespace the task answers.
 
 ### Fixed
 
