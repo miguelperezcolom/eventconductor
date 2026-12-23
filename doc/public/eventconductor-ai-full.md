@@ -8,7 +8,7 @@ It scales from a single JVM with no external dependencies up to a multi-pod Kube
 
 ## 1. Maven dependencies
 
-All artifacts are under `io.mateu.workflow` and share one version (2.55.0 at the time of writing —
+All artifacts are under `io.mateu.workflow` and share one version (2.56.0 at the time of writing —
 check Maven Central / `CHANGELOG.md` for the newest). Spring Boot 4.2, Java 21. There is no archetype
 or BOM: a project is a Spring Boot app with these dependencies.
 

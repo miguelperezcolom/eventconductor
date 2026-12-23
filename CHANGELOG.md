@@ -7,12 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.56.0] - 2026-12-23
+
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
 with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
-notes first: two new workflow migrations run on start, and how a JPA engine treats schedules missed while it was down
-has changed. It also carries security fixes: upgrading is strongly recommended if you run the standalone apps, or
-compare text with numbers in expressions or rules. Security advisories:
-https://github.com/miguelperezcolom/eventconductor/security/advisories.
+notes first: two new workflow migrations and one forms migration run on start, and how a JPA engine treats schedules
+missed while it was down has changed.
 
 Highlights:
 
@@ -26,12 +26,19 @@ Highlights:
 
 ### Upgrade notes
 
-- **The standalone apps refuse (`403`) state-changing requests a browser sends for another site.** Workers, the IDE
-  plugins, scripts and webhooks send no browser headers and are not affected, nor are the consoles' own pages. A page
-  served from another origin that calls an app's API from the browser (an operations portal, a gateway with its own
-  UI) has to be listed in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
-  `<component>.security.trustedOrigins`); origins in `mateu.cors.allowed-origins` are trusted already. An embedded
-  application with `workflow.message-api.allow-anonymous=true` gets the same check on the engine's API paths.
+- **The standalone apps only accept state-changing browser requests from their own or trusted origins** (`403`
+  otherwise), with `SECURITY_ENABLED` on or off. Workers, the IDE plugins, scripts and webhooks are not affected, nor
+  are the consoles' own pages. A page served from another origin that calls an app's API from the browser (an
+  operations portal, a gateway with its own UI) has to be listed in `eventconductor.security.trusted-origins`
+  (`SECURITY_TRUSTED_ORIGINS`, Helm `<component>.security.trustedOrigins`); origins in `mateu.cors.allowed-origins`
+  are trusted already. On a plain-HTTP install, a proxy that rewrites `Host` has to forward `X-Forwarded-Host` (or
+  `Forwarded: host=`). An embedded application with `workflow.message-api.allow-anonymous=true` gets the same rule on
+  the engine's API paths. A worker of your own that opens the task stream must not send a `User-Agent` starting with
+  `Mozilla/`, and the stream no longer answers `HEAD` (`405`).
+- **One new forms migration: `V15`** adds a nullable `layout` column to `form_entity` (how a form is drawn, from the
+  `.ui.yaml` next to it). No downtime; existing rows keep `NULL`. Forms: a `*.form.yaml` or `.ecform` without `name`
+  and `fields` is now an import error instead of being skipped, and `x.form.yaml` without an `id` is imported as `x`
+  (it used to be `x.form`).
 - **Two new workflow migrations: `V69` and `V70`.** `V69` creates `buffered_message`, the store of the
   `WAIT_FOR_MESSAGE` buffer. `V70` creates `cron_state`, which keeps what each schedule fired last, and adds three
   nullable columns to `cron_schedule`: `misfire`, `misfire_grace` and `overlap_policy`. Both only add tables, indexes
@@ -100,20 +107,14 @@ Highlights:
   workflows.
 
 
-### Security
-
-- **The standalone apps (orchestrator, forms, rules) refuse state-changing requests that a browser sends on behalf of
-  another site**, judged by `Sec-Fetch-Site` (or `Origin` in browsers without it), whether `SECURITY_ENABLED` is
-  on (HTTP Basic, no CSRF tokens for machine clients) or off. New `eventconductor.security.trusted-origins`; an embedded engine
-  can turn the same check on with `workflow.security.cross-site-guard.enabled=true` (on by itself with
-  `allow-anonymous`). See *Security defaults → Requests a browser sends for another site*.
-- **Expressions and rules: comparing text with a number reads the text in linear time.**
-- **Incidents: a very long error message no longer breaks the incident list**; a credential's host list refuses
-  overlong names up front.
-- **Workflow runner: the debug port answers only a debug client.**
-
 ### Changed
 
+- **The standalone apps (orchestrator, forms, rules) only accept state-changing browser requests from their own or
+  trusted origins**, judged by `Sec-Fetch-Site`, else `Origin`. New `eventconductor.security.trusted-origins` (a
+  comma-separated value or a YAML list); an embedded engine can apply the same rule with
+  `workflow.security.cross-site-guard.enabled=true` (on by itself with `allow-anonymous`). See *Security defaults →
+  Requests a browser sends for another site*.
+- **Workflow runner: the debug port answers only a debug client.**
 - **Cron: occurrences missed while no node ran are caught up once, not dropped (JPA) or all replayed (MongoDB).**
   Before, a JPA engine skipped what fell due while it was down and a MongoDB one started every missed occurrence.
   Both now follow the schedule's `misfire`, `fireOnce` by default: declare `misfire: skip` for the old JPA behaviour,
@@ -130,6 +131,15 @@ Highlights:
 
 ### Fixed
 
+- **Expressions and rules: comparing text with a number reads the text in linear time.**
+- **Incidents: a very long error message no longer breaks the incident list**; a credential's host list refuses
+  overlong names up front.
+- **The graph keeps a usable canvas beside the step properties in a narrow pane.** In a narrow editor split (an IntelliJ
+  pane of ~570px) the palette and the properties panel squeezed the canvas to nothing after a palette drop; the panel
+  now docks only while the canvas keeps its minimum width, and floats over it otherwise. IntelliJ, the VS Code webview
+  and the console share the fix.
+- **IntelliJ: one click on Run locally starts one run.** A repeated start is
+  dropped (a second start of the same definition within 3 s).
 - **A schedule skips its missed occurrences in one jump, not one at a time.** A schedule that missed many
   occurrences (an every-second one after a day without scans, or after the engine clock moved) kept the cron
   scheduler's only thread busy stepping through each of them — minutes after a long gap — and no other schedule
