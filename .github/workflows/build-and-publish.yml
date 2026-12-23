@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The standalone images (apps/<app>-standalone-app) and the platforms each is published for.
+  IMAGE_APPS: orchestrator forms rule projector worker http-worker llm-worker webhook-gateway
+  IMAGE_ARCHS: amd64 arm64
+
 jobs:
   chaos-gate:
     # An engine release only goes out when the latest nightly chaos campaign on main passed (chaos-nightly.yml:
@@ -134,6 +139,15 @@ jobs:
           MAVEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
 
+      # arm64 next to amd64: the images are a JRE and a jar, so the arm64 build is the base image's
+      # own arm64 variant plus two RUN lines (apk upgrade, adduser) under QEMU, a few seconds each.
+      # Without it every Apple-silicon Mac and every Graviton/Ampere node ran the amd64 image under
+      # emulation.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -143,188 +157,86 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build orchestrator image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/orchestrator-standalone-app
-          file: apps/orchestrator-standalone-app/Dockerfile.ci
-          # Loaded into the runner's docker daemon, not pushed: the scans below are
-          # the gate, and a gate that runs after publication is a report.
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/orchestrator-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/orchestrator-standalone-app:latest
+      # Each image, once per platform, loaded into the runner's docker daemon under a per-platform
+      # tag (<version>-amd64, <version>-arm64) and not pushed: the scans below are the gate, and a
+      # gate that runs after publication is a report. What is scanned is what is pushed, byte for
+      # byte: the push step pushes these very images, it does not build again.
+      #
+      # The worker is published from here since it was first pushed by hand from a laptop, from a
+      # Dockerfile that could not resolve the project's own SNAPSHOT modules. http-worker serves
+      # HTTP_CALL steps, llm-worker LLM_CALL steps, webhook-gateway verifies each sender's signature
+      # and publishes the delivery as a CloudEvent.
+      - name: Build the images (linux/amd64 and linux/arm64)
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          for app in ${IMAGE_APPS}; do
+            for arch in ${IMAGE_ARCHS}; do
+              start=$(date +%s)
+              docker buildx build --load --platform "linux/${arch}" --provenance=false --sbom=false \
+                -f "apps/${app}-standalone-app/Dockerfile.ci" \
+                -t "${REGISTRY_USER}/${app}-standalone-app:${RELEASE_VERSION}-${arch}" \
+                "apps/${app}-standalone-app"
+              echo "${app} linux/${arch}: $(( $(date +%s) - start ))s"
+            done
+          done
 
-      - name: Build forms image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
-          context: apps/forms-standalone-app
-          file: apps/forms-standalone-app/Dockerfile.ci
-          # Loaded into the runner's docker daemon, not pushed: the scans below are
-          # the gate, and a gate that runs after publication is a report.
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/forms-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/forms-standalone-app:latest
+          version: v0.70.0
+          cache: true
 
-      - name: Build rules image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/rule-standalone-app
-          file: apps/rule-standalone-app/Dockerfile.ci
-          # Loaded into the runner's docker daemon, not pushed: the scans below are
-          # the gate, and a gate that runs after publication is a report.
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/rule-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/rule-standalone-app:latest
+      # Every image, on both platforms: an arm64 image has its own packages (the base image's arm64
+      # variant, upgraded under emulation), so a clean amd64 scan says nothing about it.
+      - name: Scan every image with Trivy
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          failed=""
+          for app in ${IMAGE_APPS}; do
+            for arch in ${IMAGE_ARCHS}; do
+              echo "::group::${app} linux/${arch}"
+              trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress \
+                "${REGISTRY_USER}/${app}-standalone-app:${RELEASE_VERSION}-${arch}" || failed="${failed} ${app}/${arch}"
+              echo "::endgroup::"
+            done
+          done
+          # All of them scanned before failing, so one run lists every image that needs a fix.
+          [ -z "$failed" ] || { echo "::error::Trivy found fixable CRITICAL/HIGH vulnerabilities in:${failed}"; exit 1; }
 
-      - name: Build projector image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/projector-standalone-app
-          file: apps/projector-standalone-app/Dockerfile.ci
-          # Loaded into the runner's docker daemon, not pushed: the scans below are
-          # the gate, and a gate that runs after publication is a report.
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/projector-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/projector-standalone-app:latest
-
-      # The test worker. Published from here for the first time: its image had only ever been
-      # pushed by hand from a laptop, from a Dockerfile whose builder stage could not resolve the
-      # project's own SNAPSHOT modules and whose COPY named a jar that is not the artifact. Nothing
-      # recorded which commit any published image came from.
-      - name: Build worker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/worker-standalone-app
-          file: apps/worker-standalone-app/Dockerfile.ci
-          # Loaded into the runner's docker daemon, not pushed: the scans below are
-          # the gate, and a gate that runs after publication is a report.
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/worker-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/worker-standalone-app:latest
-
-      # The HTTP egress worker: serves HTTP_CALL steps from the http-calls topic.
-      - name: Build http-worker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/http-worker-standalone-app
-          file: apps/http-worker-standalone-app/Dockerfile.ci
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/http-worker-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/http-worker-standalone-app:latest
-
-      # The model egress worker: serves LLM_CALL steps from the llm-calls topic.
-      - name: Build llm-worker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/llm-worker-standalone-app
-          file: apps/llm-worker-standalone-app/Dockerfile.ci
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/llm-worker-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/llm-worker-standalone-app:latest
-
-      # Webhooks in: verifies each sender's signature and publishes the delivery as a CloudEvent.
-      - name: Build webhook-gateway image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: apps/webhook-gateway-standalone-app
-          file: apps/webhook-gateway-standalone-app/Dockerfile.ci
-          load: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/webhook-gateway-standalone-app:${{ env.RELEASE_VERSION }}
-            ${{ secrets.DOCKERHUB_USERNAME }}/webhook-gateway-standalone-app:latest
-
-      - name: Scan orchestrator image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/orchestrator-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan forms image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/forms-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan rules image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/rule-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan worker image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/worker-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan http-worker image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/http-worker-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan llm-worker image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/llm-worker-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan webhook-gateway image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/webhook-gateway-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      - name: Scan projector image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/projector-standalone-app:${{ env.RELEASE_VERSION }}
-          severity: CRITICAL,HIGH
-          exit-code: '1'
-          ignore-unfixed: true
-
-      # Every image is pushed here, and only here, once all seven have passed the scan.
+      # Every image is pushed here, and only here, once all of them have passed the scan.
       #
       # They used to be pushed as they were built, with the scans afterwards. That made the gate a
       # report: v2.2.0 published five images and *then* failed on the worker's 4 CRITICAL CVEs, so
       # the bad image was on Docker Hub under both its version tag and `latest`, and the projector's
       # scan never ran at all because the failure skipped it. Undoing that took another release.
       #
-      # One step rather than five, because a failure part-way through five push steps would leave
-      # exactly the half-published state this ordering exists to prevent — and because `latest`
-      # moving for some images and not others is worse than it not moving at all.
+      # One step, because a failure part-way through several push steps would leave exactly the
+      # half-published state this ordering exists to prevent — and because `latest` moving for some
+      # images and not others is worse than it not moving at all. The per-platform tags go first;
+      # `<version>` and `latest` are then one multi-platform index over them, so `docker pull` picks
+      # the platform of the machine.
       - name: Push the images, now that every one of them is clean
         id: push
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          for app in orchestrator forms rule projector worker http-worker llm-worker webhook-gateway; do
-            image="${{ secrets.DOCKERHUB_USERNAME }}/${app}-standalone-app"
-            docker push "${image}:${{ env.RELEASE_VERSION }}"
-            docker push "${image}:latest"
-            # The digest the registry now serves for this tag, read back from the registry: what is
-            # signed and attested below (by digest, never by tag). Only the digest goes to the step's
-            # outputs — an output holding the (secret) user name would be dropped by the runner.
-            digest=$(docker buildx imagetools inspect "${image}:${{ env.RELEASE_VERSION }}" --format '{{.Manifest.Digest}}')
+          for app in ${IMAGE_APPS}; do
+            image="${REGISTRY_USER}/${app}-standalone-app"
+            sources=()
+            for arch in ${IMAGE_ARCHS}; do
+              docker push "${image}:${RELEASE_VERSION}-${arch}"
+              sources+=("${image}:${RELEASE_VERSION}-${arch}")
+            done
+            docker buildx imagetools create -t "${image}:${RELEASE_VERSION}" -t "${image}:latest" "${sources[@]}"
+            # The index digest the registry now serves for this tag, read back from the registry: what
+            # is signed and attested below (by digest, never by tag; the supply-chain job reads the
+            # per-platform digests from this index). Only the digest goes to the step's outputs — an
+            # output holding the (secret) user name would be dropped by the runner.
+            digest=$(docker buildx imagetools inspect "${image}:${RELEASE_VERSION}" --format '{{.Manifest.Digest}}')
+            [[ "$digest" == sha256:* ]] || { echo "::error::no index digest for ${image}:${RELEASE_VERSION}"; exit 1; }
+            docker buildx imagetools inspect "${image}:${RELEASE_VERSION}"
             echo "${app//-/_}_digest=${digest}" >> "$GITHUB_OUTPUT"
           done
 
@@ -397,6 +309,16 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
+      - name: Log in to Docker Hub
+        # cosign pushes each signature next to its image.
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # One line per image index and one per platform image in it: `<app> <platform|index> <ref@digest>`.
+      # The platform digests are read from the index the release job pushed, by its digest, so what is
+      # described, signed and attested below is exactly what a `docker pull` resolves to.
       - name: Release version and image digests
         env:
           D_ORCHESTRATOR: ${{ needs.release.outputs.orchestrator_digest }}
@@ -411,32 +333,40 @@ jobs:
         run: |
           echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
           : > "$RUNNER_TEMP/image-digests.txt"
-          for app in orchestrator forms rule projector worker http-worker llm-worker webhook-gateway; do
+          : > "$RUNNER_TEMP/image-checksums.txt"
+          for app in ${IMAGE_APPS}; do
             var="D_$(echo "${app//-/_}" | tr '[:lower:]' '[:upper:]')"
             digest="${!var}"
             [[ "$digest" == sha256:* ]] || { echo "::error::no digest for the ${app} image"; exit 1; }
-            echo "${app} docker.io/${REGISTRY_USER}/${app}-standalone-app@${digest}" >> "$RUNNER_TEMP/image-digests.txt"
+            name="docker.io/${REGISTRY_USER}/${app}-standalone-app"
+            echo "${app} index ${name}@${digest}" >> "$RUNNER_TEMP/image-digests.txt"
+            echo "${digest#sha256:}  ${name}" >> "$RUNNER_TEMP/image-checksums.txt"
+            platforms=$(docker buildx imagetools inspect "${name}@${digest}" --raw \
+              | jq -r '.manifests[] | select(.platform.os == "linux") | "\(.platform.architecture) \(.digest)"')
+            for arch in ${IMAGE_ARCHS}; do
+              pdigest=$(awk -v a="$arch" '$1 == a { print $2 }' <<<"$platforms")
+              [[ "$pdigest" == sha256:* ]] || { echo "::error::the ${app} index has no linux/${arch} image"; exit 1; }
+              echo "${app} linux-${arch} ${name}@${pdigest}" >> "$RUNNER_TEMP/image-digests.txt"
+              echo "${pdigest#sha256:}  ${name}" >> "$RUNNER_TEMP/image-checksums.txt"
+            done
           done
-
-      - name: Log in to Docker Hub
-        # cosign pushes each signature next to its image.
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          cat "$RUNNER_TEMP/image-digests.txt"
 
       - name: Install Syft
         id: syft
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
-      - name: SBOM of each image (CycloneDX), attached to the release
+      # One SBOM per platform image: the arm64 image's packages come from the base image's arm64
+      # variant and are not the amd64 image's.
+      - name: SBOM of each image (CycloneDX, per platform), attached to the release
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/sbom"
-          while read -r app ref; do
-            "$SYFT" scan "registry:${ref}" -o "cyclonedx-json=$RUNNER_TEMP/sbom/${app}-standalone-app-${RELEASE_VERSION}.cdx.json"
+          while read -r app platform ref; do
+            [ "$platform" = index ] && continue
+            "$SYFT" scan "registry:${ref}" -o "cyclonedx-json=$RUNNER_TEMP/sbom/${app}-standalone-app-${RELEASE_VERSION}-${platform}.cdx.json"
           done < "$RUNNER_TEMP/image-digests.txt"
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/sbom/*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
 
@@ -446,55 +376,17 @@ jobs:
       - name: Sign the images (cosign, keyless)
         # Keyless: the signature is bound to this workflow's OIDC identity and logged in Rekor; the
         # signature itself is pushed next to the image on Docker Hub. Signed by digest, never by tag.
+        # --recursive signs the index and each platform image in it, so a check by tag (the index) and
+        # a check by a platform's digest both find a signature.
         run: |
-          while read -r _ ref; do
-            cosign sign --yes "$ref"
+          while read -r _ platform ref; do
+            [ "$platform" = index ] || continue
+            cosign sign --yes --recursive "$ref"
           done < "$RUNNER_TEMP/image-digests.txt"
 
-      - name: Build provenance for the orchestrator image
+      # One statement whose subjects are every index and every platform image, so `gh attestation verify`
+      # finds the provenance whether it is given the tag or a platform's digest.
+      - name: Build provenance for the images (every index and every platform image)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/orchestrator-standalone-app
-          subject-digest: ${{ needs.release.outputs.orchestrator_digest }}
-
-      - name: Build provenance for the forms image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/forms-standalone-app
-          subject-digest: ${{ needs.release.outputs.forms_digest }}
-
-      - name: Build provenance for the rule image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/rule-standalone-app
-          subject-digest: ${{ needs.release.outputs.rule_digest }}
-
-      - name: Build provenance for the projector image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/projector-standalone-app
-          subject-digest: ${{ needs.release.outputs.projector_digest }}
-
-      - name: Build provenance for the worker image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/worker-standalone-app
-          subject-digest: ${{ needs.release.outputs.worker_digest }}
-
-      - name: Build provenance for the http-worker image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/http-worker-standalone-app
-          subject-digest: ${{ needs.release.outputs.http_worker_digest }}
-
-      - name: Build provenance for the llm-worker image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/llm-worker-standalone-app
-          subject-digest: ${{ needs.release.outputs.llm_worker_digest }}
-
-      - name: Build provenance for the webhook-gateway image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/webhook-gateway-standalone-app
-          subject-digest: ${{ needs.release.outputs.webhook_gateway_digest }}
+          subject-checksums: ${{ runner.temp }}/image-checksums.txt
