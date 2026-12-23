@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.in.ui.pages;
 
+import io.mateu.workflow.application.services.TaskCallers;
+import io.mateu.workflow.security.AuthorizationContext;
 import io.mateu.workflow.application.out.FormRepository;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.application.services.TaskInbox;
@@ -105,5 +107,24 @@ class FormExecutionsVisibilityTest {
         var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
         store.save(task("bobs").status(FormExecutionStatus.ASSIGNED).userId("carol").restricted(true).build());
         assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("carol");
+    }
+
+    @Test
+    void editAndDeleteAreOfferedToATaskAdminOnly() {
+        var candidate = new TaskCallers(() -> new AuthorizationContext("carol", List.of(), List.of("finance")),
+                List.of("task-admin"));
+        var admin = new TaskCallers(() -> new AuthorizationContext("root", List.of(), List.of("task-admin")),
+                List.of("task-admin"));
+
+        var asCandidate = new FormExecutions(repository, inbox, candidate);
+        assertThat(asCandidate.canEdit()).isFalse();
+        assertThat(asCandidate.canDelete()).isFalse();
+        assertThat(asCandidate.canCreate()).isFalse();
+        assertThat(asCandidate.canView()).isTrue();
+
+        var asAdmin = new FormExecutions(repository, inbox, admin);
+        assertThat(asAdmin.canEdit()).isTrue();
+        assertThat(asAdmin.canDelete()).isTrue();
+        assertThat(asAdmin.canCreate()).isFalse();
     }
 }

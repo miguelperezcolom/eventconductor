@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
+- **The Form executions page offers Edit and Delete to task admins only** (`forms.tasks.admin-roles`), and no
+  **New**: a task is created by its process. Everybody else opens a record read-only and works the task on its own
+  page (claim, complete, release). The standalone forms app's built-in login has the role `ADMIN`; add it to
+  `forms.tasks.admin-roles` if that login should correct or delete records.
 
 ### Fixed
 

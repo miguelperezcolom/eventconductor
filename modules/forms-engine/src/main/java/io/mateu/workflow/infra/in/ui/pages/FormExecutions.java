@@ -105,6 +105,24 @@ public class FormExecutions extends AutoCrud<FormExecution> {
         return false;
     }
 
+    /**
+     * Edit and Delete are offered to a task admin only — the store refuses everybody else anyway, and a button
+     * that always answers "forbidden" is no button. Everybody else may still open a record and read it.
+     */
+    @Override
+    public boolean canEdit() {
+        return taskAdmin();
+    }
+
+    @Override
+    public boolean canDelete() {
+        return taskAdmin();
+    }
+
+    private boolean taskAdmin() {
+        return (caller != null ? caller : taskCallers.current()).admin();
+    }
+
     @ListToolbarButton(rowsSelectedRequired = true)
     public void claim(List<FormExecution> selectedRows) {
       log.info("claiming " + selectedRows.size() + " rows");
