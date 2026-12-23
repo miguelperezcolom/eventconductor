@@ -1,5 +1,6 @@
 // "Deploy to engine": which id a workflow file deploys as, and what to tell the user about the engine's answer.
 // No vscode import, so the tests load it directly.
+import { declaredKind } from "./fileKinds";
 
 /** The ids the engine's deployment API accepts. */
 export const DEFINITION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
@@ -26,6 +27,8 @@ export function deploymentId(fileName: string, text: string): string {
   }
   const base = fileName.replace(/^.*[\\/]/, "");
   const lower = base.toLowerCase();
+  const kind = declaredKind(base);
+  if (kind && kind !== "workflow") throw new Error(`'${base}' is a ${kind} file, not a workflow definition.`);
   const suffix = WORKFLOW_SUFFIXES.filter(s => lower.endsWith(s)).sort((a, b) => b.length - a.length)[0];
   const cleaned = (suffix ? base.slice(0, -suffix.length) : base).replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[-._]+/, "").slice(0, 200);
   if (!cleaned) throw new Error(`Cannot derive a definition id from '${base}': declare one with id: in the file.`);

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { isKind } from "./fileKinds";
 import * as fs from "fs";
 import * as path from "path";
 import { parse as parseYaml } from "yaml";
@@ -79,7 +80,7 @@ export function registerImplementations(context: vscode.ExtensionContext) {
       {
         choice: "contract", label: `$(file-code) Task contract + handler implementing ${contractBase}`,
         description: "recommended to share the task between embedded and remote workers",
-        detail: (existingContract ? `Uses ${vscode.workspace.asRelativePath(existingContract.uri)}. ` : `Writes tasks/${target.id}.ectask. `)
+        detail: (existingContract ? `Uses ${vscode.workspace.asRelativePath(existingContract.uri)}. ` : `Writes tasks/${target.id}.task.yaml. `)
           + (info.wired ? "This module generates the interface (generate-worker-sources is wired)."
             : "Needs the workflow-maven-plugin's generate-worker-sources goal (or the task-module-parent) to generate the interface."),
       },
@@ -139,7 +140,7 @@ export function registerImplementations(context: vscode.ExtensionContext) {
       group: existingContract?.group ?? info.group ?? (typeof definition?.id === "string" ? definition.id : "tasks"),
       basePackage: info.basePackage,
     };
-    const files = implementationFiles(options).filter(f => !(existingContract && f.path.endsWith(".ectask")));
+    const files = implementationFiles(options).filter(f => !(existingContract && isKind(f.path, "task")));
     const existing = files.filter(f => fs.existsSync(path.join(moduleRoot, f.path)));
     if (existing.length) {
       const overwrite = await vscode.window.showWarningMessage(`${existing.map(f => path.basename(f.path)).join(", ")} already exist.`,
@@ -158,10 +159,10 @@ export function registerImplementations(context: vscode.ExtensionContext) {
     }
   };
 
-  /** A `.ectask` of the workspace with this id (the highest version), if any. */
+  /** The task contract of the workspace with this id (the highest version), if any. */
   const findContract = async (id: string): Promise<{ uri: vscode.Uri; version: number; group?: string } | undefined> => {
     let best: { uri: vscode.Uri; version: number; group?: string } | undefined;
-    for (const uri of await vscode.workspace.findFiles("**/*.ectask", EXCLUDED, 500)) {
+    for (const uri of await vscode.workspace.findFiles("**/*.{task.yaml,task.yml,ectask}", EXCLUDED, 500)) {
       try {
         const contract = parseYaml(new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)));
         if (contract?.id === id && (!best || Number(contract.version) > best.version))

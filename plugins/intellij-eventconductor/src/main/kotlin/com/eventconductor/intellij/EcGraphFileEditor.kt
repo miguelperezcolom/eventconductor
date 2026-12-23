@@ -19,8 +19,6 @@ import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VfsUtilCore
-import com.intellij.psi.search.FilenameIndex
-import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
@@ -360,8 +358,7 @@ class EcGraphFileEditor(
     /** The project's own .ecconnector files; none while the index is not ready. */
     private fun projectConnectors(): List<Pair<String, String>> = try {
         runReadAction {
-            FilenameIndex.getAllFilesByExt(project, "ecconnector", GlobalSearchScope.projectScope(project))
-                .take(500).map { it.path to VfsUtilCore.loadText(it) }
+            EcFiles.ofKind(project, "connector").take(500).map { it.path to VfsUtilCore.loadText(it) }
         }
     } catch (e: Exception) {
         emptyList()

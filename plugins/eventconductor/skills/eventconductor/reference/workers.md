@@ -229,7 +229,7 @@ worker.run()
 
 ## 5. Task contracts and generated interfaces (optional)
 
-Declare `src/main/resources/tasks/charge.ectask`; the `generate-worker-sources` goal (inherit
+Declare `src/main/resources/tasks/charge.task.yaml`; the `generate-worker-sources` goal (inherit
 `io.mateu.workflow:task-module-parent`, or declare the goal) generates `ChargeV1Input/Output`, a `ChargeV1Task`
 interface and its registration; implement the interface as a `@Component`. A step uses it with `task: charge`
 (latest at import) or `task: charge@1`. The IDE plugins' *Create implementation…* on an ACTION writes either form.

@@ -16,7 +16,7 @@ Workers run embedded in the engine, consume a Kafka topic, or — in Java with `
 
 ### 1. Declare the contract
 
-A task contract is a `.ectask` file under `src/main/resources/tasks/` (or in your definitions repository, next to the workflows). It is the shape an `ACTION` step commits to when it references the task by id:
+A task contract is a `.task.yaml` file under `src/main/resources/tasks/` (or in your definitions repository, next to the workflows). It is the shape an `ACTION` step commits to when it references the task by id:
 
 ```yaml
 id: greet

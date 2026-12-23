@@ -21,7 +21,7 @@ class RuleJsonSchemaProviderFactory : JsonSchemaProviderFactory {
 class RuleSchemaProvider : JsonSchemaFileProvider {
 
     override fun isAvailable(file: VirtualFile): Boolean =
-        file.extension?.equals("ecrule", ignoreCase = true) == true
+        EcFiles.isRule(file)
 
     override fun getName(): String = "EventConductor rule"
 

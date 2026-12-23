@@ -20,7 +20,7 @@ class TaskJsonSchemaProviderFactory : JsonSchemaProviderFactory {
 class TaskSchemaProvider : JsonSchemaFileProvider {
 
     override fun isAvailable(file: VirtualFile): Boolean =
-        file.extension?.equals("ectask", ignoreCase = true) == true
+        EcFiles.isTask(file)
 
     override fun getName(): String = "EventConductor task contract"
 

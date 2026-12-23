@@ -128,6 +128,7 @@ export default defineConfig({
 						{ label: 'Scheduling and Deadlines', slug: 'guides/scheduling-and-deadlines' },
 						{ label: 'Implementing Workers', slug: 'guides/workers' },
 						{ label: 'Workers over HTTP (any language)', slug: 'guides/http-workers' },
+						{ label: 'Generating Workers', slug: 'guides/generating-workers' },
 						{ label: 'A New Worker Service', slug: 'guides/new-worker-service' },
 						{ label: 'Testing Workflows', slug: 'guides/testing-workflows' },
 						{ label: 'The Test Worker', slug: 'guides/test-worker' },

@@ -43,7 +43,7 @@ plain **YAML/JSON** with schema validation — both views edit the same file.
   Engine**, after a confirmation, through its deployment API (`PUT /workflow/api/definitions/{id}`, which needs
   `workflow.deployment.enabled`). It shows the version deployed, or each validation problem.
 - **Schema validation**: workflow files (`.ec`, `*.workflow.yaml`, `*.ec.yaml`) are validated
-  against the workflow-definition JSON schema, and `.form.yaml` (or `.ecform`) / `.ecrule` / `.ectask` against
+  against the workflow-definition JSON schema, and `.form.yaml` / `.ecrule` / `.task.yaml` against
   theirs, through *YAML* by Red Hat (installed with this extension): the schemas are contributed
   with `yamlValidation`, so no `yaml.schemas` setting is needed.
 

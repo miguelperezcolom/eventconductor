@@ -199,7 +199,7 @@ The same `Greet` class runs unchanged in a separate worker service: with `io.mat
 instead of `worker-embedded`, the same `TaskRegistration` bean is served from the Kafka task topic (see
 [Workers](/guides/workers/)).
 
-Next step: describe the task in a contract (a `.ectask` file) and let the Maven plugin generate the
+Next step: describe the task in a contract (a `.task.yaml` file) and let the Maven plugin generate the
 interface and its registration — you implement one method and nothing has to be bound by hand. See
 [Generating a worker from a task contract](/guides/workers/#generating-a-worker-from-a-task-contract).
 

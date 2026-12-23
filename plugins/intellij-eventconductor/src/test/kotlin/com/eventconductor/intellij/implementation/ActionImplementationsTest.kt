@@ -170,7 +170,7 @@ class ActionImplementationsTest {
     @Test
     fun contractAndTheHandlerOfItsGeneratedInterface() {
         val contract = options.copy(kind = Kind.CONTRACT, group = "saludos", basePackage = "com.acme.tasks")
-        assertEquals(listOf("src/main/resources/tasks/enviar.ectask", "src/main/java/taller/hola/EnviarHandler.java"),
+        assertEquals(listOf("src/main/resources/tasks/enviar.task.yaml", "src/main/java/taller/hola/EnviarHandler.java"),
             ActionImplementations.files(contract).map { it.path })
         val yaml = ActionImplementations.parseDefinition(ActionImplementations.contractYaml(contract))!!
         assertEquals("enviar", yaml["id"]); assertEquals(1, yaml["version"]); assertEquals("saludos", yaml["group"])

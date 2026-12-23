@@ -5,7 +5,7 @@ description: Defining business rules (expression rules and decision tables) in t
 
 The rule engine is the **catalog** of business rules: it stores, validates, versions and serves rule definitions — it does not execute them. Evaluation happens in the embeddable [rule runtime](/guides/rule-evaluation/), wherever your data lives.
 
-Rules can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.ecrule`, which the IDE plugins highlight and validate against the rule schema), stored in version control, and referenced by `RULE` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importRulesFromGit`, or automatically via a **GitHub webhook** (`POST /rules/webhooks/github`, HMAC-signed with `rules.git-import.webhook-secret`).
+Rules can be written in **JSON** or **YAML** (`.json`, `.yaml`, `.yml`, or `.rule.yaml` — the older `.ecrule` is read too — which the IDE plugins highlight and validate against the rule schema), stored in version control, and referenced by `RULE` steps in workflow definitions. They can be imported from Git at startup, on demand via the MCP tool `importRulesFromGit`, or automatically via a **GitHub webhook** (`POST /rules/webhooks/github`, HMAC-signed with `rules.git-import.webhook-secret`).
 
 There are two rule types:
 

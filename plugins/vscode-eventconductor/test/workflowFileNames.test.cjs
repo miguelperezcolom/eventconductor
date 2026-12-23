@@ -5,7 +5,8 @@ const manifest = require('../package.json');
 // Every place the extension recognises a workflow file must accept the same names: `*.ec.yaml` is
 // the recommended one, `.ec` and `*.workflow.yaml` (and the `.yml` twins) stay supported.
 const WORKFLOWS = ['order.ec', 'order.ec.yaml', 'order.ec.yml', 'order.workflow.yaml', 'order.workflow.yml', 'Order.EC.YAML'];
-const OTHERS = ['order.yaml', 'contact.ecform', 'contact.form.yaml', 'contact.ui.yaml', 'pricing.ecrule', 'send.ectask', 'order.ec.json', 'spec.yaml'];
+const OTHERS = ['order.yaml', 'contact.ecform', 'pricing.ecrule', 'send.ectask', 'order.ec.json', 'spec.yaml', 'contact.ui.yaml',
+  'send.task.yaml', 'contact.form.yaml', 'slack.connector.yaml', 'pricing.rule.yml'];
 
 /** The `resourceFilename =~ /.../flags` regex of a when clause. */
 function filenameRegex(when) {
@@ -42,4 +43,35 @@ test('the graph editor and the YAML schema cover the same workflow file names', 
     assert.ok(editorGlobs.some(g => g.test(name)), `graph editor: ${name}`);
     assert.ok(schemaGlobs.some(g => g.test(name)), `schema: ${name}`);
   }
+});
+
+test('fileKinds: new .yaml suffixes and old bare extensions, never mistaken for workflows', () => {
+  const { declaredKind, isWorkflowFile, preferredName } = require('../out/fileKinds.js');
+  for (const name of WORKFLOWS) assert.equal(declaredKind(name), 'workflow', name);
+  assert.equal(declaredKind('charge.task.yaml'), 'task');
+  assert.equal(declaredKind('charge.ectask'), 'task');
+  assert.equal(declaredKind('checkout.form.yml'), 'form');
+  assert.equal(declaredKind('slack.connector.yaml'), 'connector');
+  assert.equal(declaredKind('pricing.rule.yaml'), 'rule');
+  assert.equal(declaredKind('order.yaml'), undefined);
+  for (const name of ['charge.task.yaml', 'checkout.form.yaml', 'slack.connector.yaml']) assert.ok(!isWorkflowFile(name), name);
+  assert.equal(preferredName('charge', 'task'), 'charge.task.yaml');
+});
+
+test('task commands are offered for .task.yaml and the older .ectask', () => {
+  for (const menu of ['explorer/context', 'editor/context']) {
+    for (const entry of manifest.contributes.menus[menu].filter(m => /Task(Module|Service|Dependency)$/.test(m.command))) {
+      const regex = filenameRegex(entry.when);
+      for (const name of ['charge.task.yaml', 'charge.task.yml', 'charge.ectask']) assert.ok(regex.test(name), name);
+      for (const name of ['charge.yaml', 'order.ec.yaml']) assert.ok(!regex.test(name), name);
+    }
+  }
+});
+
+test('the form editor and the schemas follow the .yaml suffixes too', () => {
+  const form = manifest.contributes.customEditors.find(e => e.viewType === 'eventconductor.formEditor');
+  const patterns = form.selector.map(s => s.filenamePattern);
+  for (const p of ['*.ecform', '*.form.yaml', '*.form.yml']) assert.ok(patterns.includes(p), p);
+  const matches = manifest.contributes.yamlValidation.flatMap(v => [].concat(v.fileMatch));
+  for (const p of ['*.task.yaml', '*.form.yaml', '*.rule.yaml']) assert.ok(matches.includes(p), p);
 });

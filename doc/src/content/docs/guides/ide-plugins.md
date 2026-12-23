@@ -62,7 +62,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Data mapping** — an `HTTP_CALL` step's panel picks a connector operation and maps its inputs
   and outputs, and a TRANSFORM step's panel edits its `set` entries, with a variable picker on each
   value. The operations come from the connector pack the extension ships and the workspace's own
-  `*.ecconnector` files (a workspace file replaces a pack one with the same id and version). See
+  `*.connector.yaml` files (a workspace file replaces a pack one with the same id and version). See
   [Connectors](/guides/connectors/#in-the-graph-editor).
 - **Loops and multi-instance** — a `forEach` step is drawn as a stack of cards with what it runs
   over (`∥ rooms`, `⇣` when sequential), a `repeat` step carries a `↻ until …` chip, and a
@@ -96,7 +96,7 @@ opening a file shows the graph by default, backed by the underlying text documen
 - **Graph ↔ text** — the graph is backed by the text document, so graphical edits update the file
   and text edits refresh the graph. Use the editor title button **Show YAML/JSON side-by-side**, or
   the commands **EventConductor: Open as Text** / **Open as Graph** (Command Palette).
-- **Schema validation** — `.ec`, `.form.yaml` (and `.ecform`), `.ecrule` and `.ectask` are associated with the YAML
+- **Schema validation** — `.ec`, `.form.yaml` (and `.ecform`), `.rule.yaml` (`.ecrule`) and `.task.yaml` (`.ectask`) are associated with the YAML
   language, and their schemas are contributed to the Red Hat **YAML** extension (`yamlValidation`)
   for those extensions and for `*.workflow.yaml` / `*.ec.yaml`, so the text view gives validation
   and completion. Install the **YAML** extension by Red Hat (recommended automatically via the
@@ -174,7 +174,7 @@ handler](/reference/task-contracts/#how-a-worker-finds-the-handler)): by its `ta
 
 | Found | Shown as |
 |---|---|
-| a class implementing the `<Id>V<n>Task` interface generated from a `.ectask` | `GreetHandler · implements GreetV1Task` |
+| a class implementing the `<Id>V<n>Task` interface generated from a `.task.yaml` | `GreetHandler · implements GreetV1Task` |
 | a `TaskHandler` passed to `new TaskRegistration<>("<id>", <n>, …, handler)` — a method reference goes to the method | `EnviarSaludo · TaskHandler · Tareas.java:14`, `Registro.apuntar · …` |
 | the id as a string literal in a `case` label (`switch (paso) { case "enviar" -> … }`, a Kotlin `when`) or an `equals` / `==` — a hand-written worker; a weaker match, shown muted | `Tareas.java:46 · case "enviar"` |
 
@@ -192,7 +192,7 @@ module or folder is found too (in IntelliJ, open it in the same project, e.g. as
   module's handlers are, else the application's package) and the class name (`enviar` → `EnviarHandler`), and writes
   into `src/main/java` of the module that holds the definition (the nearest `pom.xml` / `build.gradle` upward):
   - **Task contract + handler** — *recommended to share the task between embedded and remote workers*: writes
-    `src/main/resources/tasks/<id>.ectask` (unless the contract exists) and a `@Component` implementing the generated
+    `src/main/resources/tasks/<id>.task.yaml` (unless the contract exists) and a `@Component` implementing the generated
     `<Id>V<n>Task`. The interface comes from the workflow-maven-plugin's `generate-worker-sources` goal: wired if the
     module inherits `task-module-parent` / `task-service-parent` or declares the goal, otherwise add it (the plugins
     say so).
@@ -267,7 +267,7 @@ The plugin (IntelliJ IDEA **2024.2+**) provides a **split editor** for `*.ec.yam
   deployment API. The remote engine authenticates with an API key, HTTP Basic, an OAuth2 login in the browser
   (authorization code + PKCE), OAuth2 client credentials or a pasted token (*Configure Test Engine*). See
   [Deploying Definitions over HTTP](/guides/deploying-definitions/).
-- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.ecconnector`
+- **Same graph editor** as VS Code, data mapping (the bundled pack plus the project's `*.connector.yaml`
   files, read when the editor opens), inline PROCESS bodies, `onIterationFailure`/`label` and the
   branch-cleanup flags included.
 - **Schema validation** — `*.ec.yaml` (and `.ec`, parsed as YAML, a JSON superset) is validated
@@ -281,7 +281,7 @@ removed from YAML — it keeps that in `filetypes.xml` as
 `<removed_mapping ext="ec" type="YAML" approved="true"/>` — it stripped the association again on
 every start, whatever the plugin version, and `.ec` lost highlighting and validation. Current
 versions register their own **EventConductor** file type, which that entry does not affect.
-On an older version, add `*.ec` (and `*.ecform`) back under *Settings → Editor → File Types →
+On an older version, add `*.ec` (and `*.form.yaml`) back under *Settings → Editor → File Types →
 YAML*.
 :::
 - **Theme** — the graph follows the IDE's light/dark theme.

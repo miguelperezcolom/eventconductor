@@ -455,7 +455,7 @@ forms:
 
 or, in the standalone app, `FORMS_DEFINITIONS_DIRS=/definitions/forms` (comma-separated).
 
-Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.ecform` files, and every
+Each directory is scanned recursively for `.json` / `.yaml` / `.yml` / `.form.yaml` files, and every
 file that has both `name` and `fields` is imported — so a directory holding workflow definitions
 next to forms is harmless. A `*.form.yaml` (or `.ecform`) says by its name that it is a form: without
 those two it is an error. A directory that is not there is reported as an error rather than passed
@@ -471,7 +471,7 @@ directory while authoring a form, at a repository when shipping it.
 
 ## Importing from Git
 
-The forms engine can clone one or more Git repositories at startup and import every `.json` / `.yaml` / `.yml` / `.ecform` file that contains a valid form definition (i.e. has both `name` and `fields` fields).
+The forms engine can clone one or more Git repositories at startup and import every `.json` / `.yaml` / `.yml` / `.form.yaml` file that contains a valid form definition (i.e. has both `name` and `fields` fields).
 
 ### Configuration
 

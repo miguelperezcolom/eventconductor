@@ -153,7 +153,7 @@ public class ValidateMojo extends AbstractMojo {
         List<Path> files;
         try (Stream<Path> walk = Files.walk(connectorsDirectory.toPath())) {
             files = walk.filter(Files::isRegularFile)
-                    .filter(file -> file.getFileName().toString().endsWith(ClasspathConnectors.SUFFIX)).sorted().toList();
+                    .filter(file -> ClasspathConnectors.isConnectorFile(file.getFileName().toString())).sorted().toList();
         } catch (IOException e) {
             throw new MojoExecutionException("Could not scan " + connectorsDirectory, e);
         }
@@ -186,7 +186,9 @@ public class ValidateMojo extends AbstractMojo {
             return 0;
         }
 
-        List<Path> files = listDefinitionFiles(directory.toPath());
+        // A file that says it is another kind (charge.task.yaml among the workflows…) is that kind's.
+        List<Path> files = listDefinitionFiles(directory.toPath()).stream()
+                .filter(file -> !declaresOtherKind(file, kind)).toList();
         if (files.isEmpty() && failOnMissing) {
             throw new MojoFailureException("No " + kind.name().toLowerCase()
                     + " definitions found under " + directory);
@@ -263,8 +265,19 @@ public class ValidateMojo extends AbstractMojo {
      * through {@code .yaml}/{@code .yml} anyway; they are listed so the two lists stay the same list.
      */
     private static final List<String> DEFINITION_EXTENSIONS =
-            List.of(".workflow.yaml", ".workflow.yml", ".form.yaml", ".form.yml",
-                    ".ec", ".ecform", ".ecrule", ".ectask", ".json", ".yaml", ".yml");
+            List.of(".workflow.yaml", ".workflow.yml", ".form.yaml", ".form.yml", ".task.yaml", ".task.yml",
+                    ".connector.yaml", ".connector.yml", ".rule.yaml", ".rule.yml",
+                    ".ec", ".ecform", ".ecrule", ".ectask", ".ecconnector", ".json", ".yaml", ".yml");
+
+    static boolean declaresOtherKind(Path file, SpecValidator.Kind kind) {
+        io.mateu.workflow.analysis.EcFileKinds.Kind own;
+        try {
+            own = io.mateu.workflow.analysis.EcFileKinds.Kind.valueOf(kind.name());
+        } catch (IllegalArgumentException notAFileKind) {
+            return false;
+        }
+        return io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(file.getFileName().toString(), own);
+    }
 
     static boolean isDefinitionFile(Path path) {
         String name = path.getFileName().toString().toLowerCase();

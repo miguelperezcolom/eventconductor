@@ -99,11 +99,19 @@
         "url": "./schema/ec.schema.json"
       },
       {
-        "fileMatch": "*.ecrule",
+        "fileMatch": [
+          "*.ecrule",
+          "*.rule.yaml",
+          "*.rule.yml"
+        ],
         "url": "./schema/rule.schema.json"
       },
       {
-        "fileMatch": "*.ectask",
+        "fileMatch": [
+          "*.ectask",
+          "*.task.yaml",
+          "*.task.yml"
+        ],
         "url": "./schema/task.schema.json"
       }
     ],
@@ -127,11 +135,19 @@
         "url": "./schema/form-schema.json"
       },
       {
-        "fileMatch": "*.ecrule",
+        "fileMatch": [
+          "*.ecrule",
+          "*.rule.yaml",
+          "*.rule.yml"
+        ],
         "url": "./schema/rule.schema.json"
       },
       {
-        "fileMatch": "*.ectask",
+        "fileMatch": [
+          "*.ectask",
+          "*.task.yaml",
+          "*.task.yml"
+        ],
         "url": "./schema/task.schema.json"
       },
       {
@@ -227,6 +243,10 @@
         "icon": "$(debug-alt-small)"
       },
       {
+        "command": "eventconductor.generateWorker",
+        "title": "EventConductor: Generate Worker…"
+      },
+      {
         "command": "eventconductor.runLocally",
         "title": "EventConductor: Run Workflow Locally",
         "icon": "$(run)"
@@ -295,18 +315,23 @@
       ],
       "explorer/context": [
         {
+          "command": "eventconductor.generateWorker",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
+          "group": "eventconductor@3"
+        },
+        {
           "command": "eventconductor.createTaskModule",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@1"
         },
         {
           "command": "eventconductor.createTaskService",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@2"
         },
         {
           "command": "eventconductor.addTaskDependency",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@3"
         },
         {
@@ -343,17 +368,17 @@
       "editor/context": [
         {
           "command": "eventconductor.createTaskModule",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@1"
         },
         {
           "command": "eventconductor.createTaskService",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@2"
         },
         {
           "command": "eventconductor.addTaskDependency",
-          "when": "resourceExtname == .ectask",
+          "when": "resourceFilename =~ /\\.(ectask|task\\.ya?ml)$/i",
           "group": "eventconductor@3"
         },
         {
@@ -443,6 +468,11 @@
     "configuration": {
       "title": "EventConductor",
       "properties": {
+        "eventconductor.workerGenerator.pluginVersion": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Version of `io.mateu.workflow:workflow-maven-plugin` whose `generate-worker` goal *Generate Worker…* runs (worker-codegen, the same generator IntelliJ and the console use). Empty: the latest release."
+        },
         "eventconductor.agentCatalogueUrl": {
           "type": "string",
           "default": "",

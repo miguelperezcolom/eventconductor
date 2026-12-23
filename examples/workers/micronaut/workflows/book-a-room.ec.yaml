@@ -1,0 +1,31 @@
+# Books a room with task reservar-habitacion@1, mapping exactly what the worker receives (input) and what
+# reaches the process (output). If no room is free the step fails with NO_AVAILABILITY: the guest is told and
+# offered alternatives elsewhere — nothing is cancelled on their behalf.
+id: book-a-room
+name: Book a room
+steps:
+  - id: start
+    type: START
+    name: Stay requested
+
+  - id: hold-room
+    type: ACTION
+    name: Hold the room
+    task: reservar-habitacion@1
+    topic: reservas
+    preconditionStepId: start
+    input:
+      roomType: "${roomType}"
+      checkIn: "${checkIn}"
+      checkOut: "${checkOut}"
+      guests: "${guests}"
+      extras: "${extras ?? []}"
+    output:
+      bookingReference: "reference"
+      nights: "nights"
+      amountDue: "total"
+
+  - id: done
+    type: END
+    name: Room held
+    preconditionStepId: hold-room

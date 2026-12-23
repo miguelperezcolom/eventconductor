@@ -229,10 +229,10 @@ test('handler + registration: worker-api only, the registration in a class of it
   assert.match(handlerSource({ ...OPTIONS, fields: { ...FIELDS, output: [], outputFrom: 'none' } }), /TODO: the variables this step returns[\s\S]*public record Output\(\) \{\}/);
 });
 
-test('task contract: the .ectask from the step fields, and a handler implementing the generated interface', () => {
+test('task contract: the .task.yaml from the step fields, and a handler implementing the generated interface', () => {
   const options = { ...OPTIONS, kind: 'contract', group: 'saludos', basePackage: 'com.acme.tasks' };
   const files = plain(implementationFiles(options));
-  assert.deepEqual(files.map(f => f.path), ['src/main/resources/tasks/enviar.ectask', 'src/main/java/taller/hola/EnviarHandler.java']);
+  assert.deepEqual(files.map(f => f.path), ['src/main/resources/tasks/enviar.task.yaml', 'src/main/java/taller/hola/EnviarHandler.java']);
   const contract = parseDefinition(contractYaml(options));
   assert.deepEqual(plain(contract), { id: 'enviar', version: 1, group: 'saludos', description: 'Enviar el saludo',
     input: { nombre: { type: 'string' }, veces: { type: 'integer' } }, output: { enviadoA: { type: 'string' } } });

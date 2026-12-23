@@ -1,0 +1,12 @@
+# Only the service's own settings live here; everything else has a sensible default
+# and is overridable by an environment variable.
+spring:
+  application:
+    name: rooms-spring-service
+  cloud:
+    stream:
+      kafka:
+        binder:
+          # KAFKA_BROKERS overrides the broker list; the consumer group defaults to
+          # the application name (see the worker-kafka binding defaults).
+          brokers: ${KAFKA_BROKERS:localhost:9092}

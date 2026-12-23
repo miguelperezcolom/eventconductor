@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rooms-python"
+version = "0.1.0"
+description = "Serves task reservar-habitacion@1 over the EventConductor HTTP worker API."
+requires-python = ">=3.9"
+dependencies = ["eventconductor-worker"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["reservar_habitacion"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

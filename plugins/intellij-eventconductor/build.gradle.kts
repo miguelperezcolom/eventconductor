@@ -124,11 +124,11 @@ val syncBundle by tasks.registering(Copy::class) {
 val syncConnectors by tasks.registering(Copy::class) {
     val repo = rootProject.projectDir.resolve("../..")
     val pack = repo.resolve("modules/connectors/src/main/resources/connectors")
-    from(pack) { include("*.ecconnector") }
+    from(pack) { include("*.ecconnector", "*.connector.yaml", "*.connector.yml") }
     into(layout.projectDirectory.dir("src/main/resources/connectors"))
     val index = layout.projectDirectory.file("src/main/resources/connectors/index.txt").asFile
     doLast {
-        val names = pack.listFiles()?.map { it.name }?.filter { it.endsWith(".ecconnector") }?.sorted() ?: emptyList()
+        val names = pack.listFiles()?.map { it.name }?.filter { it.endsWith(".ecconnector") || it.endsWith(".connector.yaml") || it.endsWith(".connector.yml") }?.sorted() ?: emptyList()
         index.writeText(names.joinToString("\n") + "\n")
     }
 }

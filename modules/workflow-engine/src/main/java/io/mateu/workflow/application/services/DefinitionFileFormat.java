@@ -50,9 +50,16 @@ public final class DefinitionFileFormat {
         if (name == null) return false;
         if (io.mateu.workflow.analysis.ScheduleRules.isCronFileName(name)) return false;
         if (io.mateu.workflow.analysis.EventTriggerRules.isEventFileName(name)) return false;
-        if (io.mateu.workflow.analysis.FormDrawing.isDrawing(name) || io.mateu.workflow.analysis.FormDrawing.isForm(name)) return false;
+        if (io.mateu.workflow.analysis.FormDrawing.isDrawing(name)) return false;
+        // charge.task.yaml, checkout.form.yaml, slack.connector.yaml… are YAML, but not workflows.
+        if (io.mateu.workflow.analysis.EcFileKinds.declaresOtherKind(fileName(name), io.mateu.workflow.analysis.EcFileKinds.Kind.WORKFLOW)) return false;
         var n = name.toLowerCase();
         return n.endsWith(EC_EXTENSION) || n.endsWith(".json") || n.endsWith(".yaml") || n.endsWith(".yml");
+    }
+
+    private static String fileName(String path) {
+        var slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        return slash < 0 ? path : path.substring(slash + 1);
     }
 
     /**

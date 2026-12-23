@@ -18,7 +18,7 @@ object ConnectorCatalogue {
 
     fun packSources(): List<Pair<String, String>> {
         val index = javaClass.getResourceAsStream(PACK_INDEX)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: return emptyList()
-        return index.lines().map { it.trim() }.filter { it.endsWith(".ecconnector") }.mapNotNull { name ->
+        return index.lines().map { it.trim() }.filter { EcFiles.isConnectorName(it) }.mapNotNull { name ->
             javaClass.getResourceAsStream("/connectors/$name")?.use { name to String(it.readBytes(), Charsets.UTF_8) }
         }
     }

@@ -1,5 +1,6 @@
 package com.eventconductor.intellij.implementation
 
+import com.eventconductor.intellij.EcFiles
 import com.eventconductor.intellij.implementation.ActionImplementations.CreateOptions
 import com.eventconductor.intellij.implementation.ActionImplementations.Kind
 import com.intellij.notification.NotificationGroupManager
@@ -16,8 +17,6 @@ import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.psi.search.FilenameIndex
-import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextField
@@ -80,9 +79,9 @@ object CreateImplementation {
             action.step["topic"]?.toString()?.takeIf { it.isNotBlank() })
     }
 
-    /** A `.ectask` of the project with this id (its highest version). */
+    /** The task contract of the project with this id (its highest version). */
     private fun existingContract(project: Project, id: String): ExistingContract? =
-        FilenameIndex.getAllFilesByExt(project, "ectask", GlobalSearchScope.projectScope(project)).mapNotNull { file ->
+        EcFiles.ofKind(project, "task").mapNotNull { file ->
             val contract = ActionImplementations.parseDefinition(runCatching { VfsUtilCore.loadText(file) }.getOrDefault("")) ?: return@mapNotNull null
             if (contract["id"]?.toString() != id) return@mapNotNull null
             ExistingContract(file, (contract["version"] as? Number)?.toInt() ?: 1, contract["group"]?.toString())
@@ -92,9 +91,9 @@ object CreateImplementation {
         kind, packageName, className, plan.target.id, plan.version, plan.stepId, plan.workflowId, plan.stepName, plan.fields,
         group = plan.contract?.group ?: plan.build.group ?: plan.workflowId ?: "tasks", basePackage = plan.build.basePackage)
 
-    /** The files of a create, minus the `.ectask` when the contract already exists. */
+    /** The files of a create, minus the contract when the contract already exists. */
     fun filesFor(plan: Plan, options: CreateOptions): List<ActionImplementations.NewFile> =
-        ActionImplementations.files(options).filter { !(plan.contract != null && it.path.endsWith(".ectask")) }
+        ActionImplementations.files(options).filter { !(plan.contract != null && EcFiles.isKind(it.path, "task")) }
 
     /** Writes the files under [moduleRoot] in one undoable command; returns them in order. Call on the EDT. */
     fun write(project: Project, moduleRoot: VirtualFile, files: List<ActionImplementations.NewFile>): List<VirtualFile> {
@@ -168,7 +167,7 @@ private fun startWorker(project: Project, plan: CreateImplementation.Plan, packa
 /** Kind (contract, handler + registration, or a new worker service), package and class name of a new implementation. */
 class CreateImplementationDialog(project: Project, private val plan: CreateImplementation.Plan) : DialogWrapper(project) {
 
-    private val contract = JBRadioButton("Task contract (.ectask) + handler implementing ${plan.contractInterface}")
+    private val contract = JBRadioButton("Task contract (.task.yaml) + handler implementing ${plan.contractInterface}")
     private val handler = JBRadioButton("TaskHandler + registration")
     private val worker = JBRadioButton("In a new worker service (Spring Boot, Java, Micronaut or Quarkus)")
     private val packageField = JBTextField(plan.defaultPackage, 30)
@@ -194,7 +193,7 @@ class CreateImplementationDialog(project: Project, private val plan: CreateImple
     }
 
     override fun createCenterPanel(): JComponent {
-        val contractNote = (plan.contract?.let { "Uses ${it.file.name} (version ${it.version}). " } ?: "Writes tasks/${plan.target.id}.ectask. ") +
+        val contractNote = (plan.contract?.let { "Uses ${it.file.name} (version ${it.version}). " } ?: "Writes tasks/${plan.target.id}.task.yaml. ") +
             if (plan.build.wired) "This module generates the interface (generate-worker-sources is wired)."
             else "Needs the workflow-maven-plugin's generate-worker-sources goal (or the task-module-parent) to generate the interface."
         return FormBuilder.createFormBuilder()
