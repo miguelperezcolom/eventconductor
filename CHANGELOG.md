@@ -12,7 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
 with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
 notes first: two new workflow migrations and one forms migration run on start, and how a JPA engine treats schedules
-missed while it was down has changed.
+missed while it was down has changed. It also carries security fixes; upgrading is strongly recommended. Security
+advisories: [GHSA-mcrp-9jf3-xw78](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-mcrp-9jf3-xw78)
+(the standalone apps and browser requests from other sites) and
+[GHSA-r97j-4wqq-m7f2](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-r97j-4wqq-m7f2) (long number
+texts in expressions).
 
 Highlights:
 
