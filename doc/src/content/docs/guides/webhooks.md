@@ -125,6 +125,7 @@ Nothing new on the engine's side: a trigger on the destination, in the definitio
 
 - Counter `eventconductor.webhooks.received{endpoint, outcome}` — `published`, `unauthorized`, `rejected`, `unknown`, `error`. A configured endpoint is tagged with its name; every delivery to an endpoint that is not configured is counted under `endpoint="_unknown"` (outcome `unknown`), whatever URL was called, so made-up URLs cannot grow the number of series.
 - The engine's side as for any event: **Workflow → Received events**, `eventconductor.events.received{destination, outcome}`.
+- The standalone gateway has no login of its own: besides the webhook endpoints, which check each delivery's signature, it answers `/actuator/health`, `/actuator/info` and `/actuator/prometheus` to anyone who reaches it, so a load balancer and a metrics scraper can use them. We expose them to help; whether they stay reachable is for the application or whatever sits in front of it to decide — publish only `/webhooks/**` to the senders and keep the actuator paths on the internal network, or narrow them with `management.endpoints.web.exposure.include`.
 
 ## Embedding
 
