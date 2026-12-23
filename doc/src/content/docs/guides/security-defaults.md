@@ -13,9 +13,10 @@ network; each says so.
   <p style="font-size: 0.9em; margin-top: 0.5rem;">Chapter 14 of <em>EventConductor in N minutes</em> (2:39) · English, with English and Spanish subtitles</p>
 </div>
 
-<!-- VIDEO PLACEHOLDER ch44 (secure-defaults-secrets-identity): "Secure defaults: secrets, sign-in and identity". When it is uploaded, replace this comment with the
-embed block used elsewhere in these docs (a <div> with a youtube-nocookie <iframe>, a caption with the chapter,
-its duration, and "English, with English and Spanish subtitles"); see quality/how-eventconductor-is-tested.md. -->
+<div style="max-width: 860px; margin: 1.5rem 0;">
+  <iframe src="https://www.youtube-nocookie.com/embed/b__JNjZabgc" title="EventConductor 27 · Secure defaults: secrets, sign-in, and who a process runs for" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen style="width: 100%; aspect-ratio: 16 / 9; border: 0; display: block; border-radius: 12px;"></iframe>
+  <p style="font-size: 0.9em; margin-top: 0.5rem;"><em>EventConductor deep dives</em> · 27 (2:24) · English, with English and Spanish subtitles</p>
+</div>
 
 ## Nobody anonymous: the engine's REST API
 
