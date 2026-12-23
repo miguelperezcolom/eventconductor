@@ -21,7 +21,7 @@ SaaS dependency.
 
 ### Distributed by design
 EventConductor is built from the ground up for distributed environments. Multiple orchestrator
-instances coordinate safely using PostgreSQL advisory locks and the outbox pattern, giving you
+instances coordinate safely through Kafka partition ownership and the outbox pattern, giving you
 horizontal scalability with no single point of failure. Scale from a single JVM to a
 multi-pod Kubernetes cluster without changing a line of business code.
 
@@ -438,7 +438,7 @@ The engine supports three modes controlled by two independent properties:
 | Property | Values | Default |
 |---|---|---|
 | `workflow.mode` | `kafka` \| `embedded` | `embedded` |
-| `workflow.persistence` | `jpa` \| `memory` | `memory` |
+| `workflow.persistence` | `jpa` \| `memory` \| `mongo` (embedded only) | `memory` |
 
 The defaults (`embedded` + `memory`) run entirely in-process with no external
 dependencies, so you can start small and grow into JPA and then Kafka as your
@@ -452,7 +452,7 @@ capacity figure.
 
 ### Mode 1 — Full distributed (`kafka` + `jpa`)
 
-Requires a running Kafka broker and PostgreSQL database.
+Requires a running Kafka broker and a supported database (PostgreSQL, MariaDB/MySQL or Oracle).
 
 ```properties
 workflow.mode=kafka
@@ -460,8 +460,10 @@ workflow.persistence=jpa
 ```
 
 - Domain events flow through Kafka topics (`outbox`, `upstream`, `downstream`).
-- State persisted in PostgreSQL via JPA/Hibernate.
-- Multiple orchestrator instances coordinate via PostgreSQL advisory locks.
+- State persisted in the database via JPA/Hibernate.
+- One orchestrator instance owns each process: events are keyed by process, so all of a process's events reach
+  one partition, and one consumer. An optimistic version rejects a stale write during a rebalance.
+- A database lock is used only so that background jobs (timeout scan, scheduled starts) run on one instance at a time.
 
 ### Mode 2 — Semi-embedded (`embedded` + `jpa`)
 
@@ -484,7 +486,8 @@ public class MyApplication {
 }
 ```
 
-- Events dispatched in-process via `EmbeddedOutboxRelay` (polls the outbox table every 5 s).
+- Events dispatched in-process via `EmbeddedOutboxRelay` (woken by the instance's own writes; it also
+  polls the outbox table every 500 ms, `workflow.outbox-poll-interval-ms`).
 - All state persisted via JPA/Hibernate — survives restarts.
 - Useful for single-node deployments or local development with a database.
 - Workflow definitions in `classpath:/workflows/` are automatically imported into the database at startup (`ClasspathWorkflowDefinitionImporter`).
