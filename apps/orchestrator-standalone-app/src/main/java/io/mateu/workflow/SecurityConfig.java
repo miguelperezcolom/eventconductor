@@ -70,6 +70,10 @@ public class SecurityConfig {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SecurityConfig.class);
 
+    /** Read for the trusted origins: a comma-separated value or a YAML list both bind. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.core.env.Environment environment;
+
     @Value("${eventconductor.security.enabled:true}")
     private boolean enabled;
 
@@ -144,15 +148,19 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http, Environment environment,
             ObjectProvider<HttpWorkersProperties> httpWorkers) throws Exception {
         if (!enabled) {
+            // Open to anyone, so open to any page in a browser on a machine that reaches it: the same check applies.
             return http
                 .csrf(csrf -> csrf.disable())
+                .addFilterBefore(crossSiteGuard(), org.springframework.security.web.authentication.AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .build();
         }
         http
-            // The engine is a service exposed over JSON/SSE — no browser-form
-            // login flow — so CSRF tokens would only get in the way.
+            // No CSRF tokens: the API is for machines. But a browser that signed in to the consoles with HTTP Basic
+            // sends those credentials with whatever another site makes it post, so state-changing requests a browser
+            // sends for another site are refused (Sec-Fetch-Site / Origin); machine clients send neither header.
             .csrf(csrf -> csrf.disable())
+            .addFilterBefore(crossSiteGuard(), org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Publicly readable health probes for Kubernetes / load balancers.
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
@@ -226,5 +234,20 @@ public class SecurityConfig {
             return java.util.Arrays.stream(text.split("[ ,]+")).filter(v -> !v.isBlank()).toList();
         }
         return List.of();
+    }
+
+    /**
+     * Refuses state-changing requests a browser sends for another site. Trusted: {@code
+     * eventconductor.security.trusted-origins} (whose pages may call the API from a browser) and Mateu's CORS
+     * allow-list {@code mateu.cors.allowed-origins}.
+     */
+    private io.mateu.workflow.security.browser.CrossSiteRequestGuard crossSiteGuard() {
+        var binder = org.springframework.boot.context.properties.bind.Binder.get(environment);
+        var origins = new java.util.ArrayList<String>();
+        for (var name : java.util.List.of("eventconductor.security.trusted-origins", "mateu.cors.allowed-origins")) {
+            binder.bind(name, org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+                    .ifBound(origins::addAll);
+        }
+        return new io.mateu.workflow.security.browser.CrossSiteRequestGuard(origins);
     }
 }

@@ -1,5 +1,8 @@
 package io.mateu.workflow.expression;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+
 import com.google.re2j.Pattern;
 import com.google.re2j.PatternSyntaxException;
 import org.apache.commons.jexl3.JexlArithmetic;
@@ -92,7 +95,8 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
             ExpressionBudget.weighed(left);
             ExpressionBudget.weighed(right);
         }
-        return ExpressionBudget.produced(super.add(left, right));
+        requireBoundedOperands(left, right);
+        return ExpressionBudget.produced(bounded(super.add(left, right)));
     }
 
     /**
@@ -188,13 +192,164 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
      * {@code Infinity}. A seat called {@code 12D} then equalled 12, and equalled seat {@code 12F}. None of
      * those is a number anybody wrote as one: here they are text, exactly as {@code VIP} is.
      */
-    private static final java.util.regex.Pattern DECIMAL_NOTATION =
-            java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+    static boolean isDecimalNotation(String text) {
+        // A single left-to-right pass (no regular expression): the text is a variable's value, as long as the
+        // engine's input limits allow, and a backtracking matcher took quadratic time on a long digit run.
+        int i = 0, n = text.length();
+        if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) i++;
+        int integerDigits = 0;
+        while (i < n && isDigit(text.charAt(i))) { i++; integerDigits++; }
+        int fractionDigits = 0;
+        if (i < n && text.charAt(i) == '.') {
+            i++;
+            while (i < n && isDigit(text.charAt(i))) { i++; fractionDigits++; }
+        }
+        if (integerDigits == 0 && fractionDigits == 0) return false;
+        if (i < n && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
+            i++;
+            if (i < n && (text.charAt(i) == '+' || text.charAt(i) == '-')) i++;
+            int exponentDigits = 0;
+            while (i < n && isDigit(text.charAt(i))) { i++; exponentDigits++; }
+            if (exponentDigits == 0) return false;
+        }
+        return i == n;
+    }
+
+    private static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /**
+     * The longest text read as a number: far above any amount, quantity or key, and short enough that reading it,
+     * and doing exact arithmetic with what it says, stays fast. {@code BigInteger} and {@code BigDecimal} take time
+     * that grows faster than the length of what they parse; a million-digit text took tens of seconds per operator.
+     */
+    public static final int MAX_NUMBER_TEXT = 1_000;
+
+    /** The most digits, before or after the point, a number in exact arithmetic may have. */
+    public static final int MAX_NUMBER_DIGITS = 1_000;
 
     private static void requireDecimalNotation(Object val) {
-        if (val instanceof String text && !text.isEmpty() && !DECIMAL_NOTATION.matcher(text.trim()).matches()) {
+        requireBoundedText(val);
+        if (val instanceof String text && !text.isEmpty() && !isDecimalNotation(text.trim())) {
             throw new CoercionException("Not a number: (" + text + ")");
         }
+    }
+
+    /** A text longer than {@link #MAX_NUMBER_TEXT} is not read as a number (as {@code 12D} is not). */
+    private static void requireBoundedText(Object val) {
+        if (val instanceof CharSequence text && text.length() > MAX_NUMBER_TEXT) {
+            throw new CoercionException("Not a number: a text of " + text.length() + " characters (a number is read from"
+                    + " at most " + MAX_NUMBER_TEXT + ")");
+        }
+    }
+
+    /** A number beyond {@link #MAX_NUMBER_DIGITS} digits, or a scale beyond it ({@code 1e999999999}), is refused. */
+    static Object bounded(Object value) {
+        if (value instanceof BigInteger integer) {
+            // bitLength · log10(2): an upper bound of the digits, without writing them out
+            if (integer.bitLength() > MAX_NUMBER_DIGITS * 3.33) throw outOfRange();
+        } else if (value instanceof BigDecimal decimal) {
+            long scale = decimal.scale();
+            long precision = decimal.precision();
+            if (Math.abs(scale) > MAX_NUMBER_DIGITS || precision > MAX_NUMBER_DIGITS
+                    || Math.abs(precision - scale) > MAX_NUMBER_DIGITS) {
+                throw outOfRange();
+            }
+        }
+        return value;
+    }
+
+    private static void requireBoundedOperands(Object left, Object right) {
+        bounded(left);
+        bounded(right);
+    }
+
+    private static ArithmeticException outOfRange() {
+        return new ArithmeticException("Number out of range: more than " + MAX_NUMBER_DIGITS
+                + " digits before or after the point");
+    }
+
+    @Override
+    protected BigInteger toBigInteger(boolean strict, Object val) {
+        requireBoundedText(val); // the notation as JEXL reads it (as in 2.55): only the length is new
+        return (BigInteger) bounded(super.toBigInteger(strict, val));
+    }
+
+    @Override
+    public BigInteger toBigInteger(Object val) {
+        requireBoundedText(val); // the notation as JEXL reads it (as in 2.55): only the length is new
+        return (BigInteger) bounded(super.toBigInteger(val));
+    }
+
+    @Override
+    protected BigDecimal toBigDecimal(boolean strict, Object val) {
+        requireBoundedText(val); // the notation as JEXL reads it (as in 2.55): only the length is new
+        return (BigDecimal) bounded(super.toBigDecimal(strict, val));
+    }
+
+    @Override
+    public BigDecimal toBigDecimal(Object val) {
+        requireBoundedText(val); // the notation as JEXL reads it (as in 2.55): only the length is new
+        return (BigDecimal) bounded(super.toBigDecimal(val));
+    }
+
+    @Override
+    protected double toDouble(boolean strict, Object val) {
+        requireDecimalNotation(val);
+        return super.toDouble(strict, val);
+    }
+
+    @Override
+    protected long toLong(boolean strict, Object val) {
+        requireDecimalNotation(val);
+        return super.toLong(strict, val);
+    }
+
+    @Override
+    protected int toInteger(boolean strict, Object val) {
+        requireDecimalNotation(val);
+        return super.toInteger(strict, val);
+    }
+
+    @Override
+    public Object subtract(Object left, Object right) {
+        requireBoundedOperands(left, right);
+        return bounded(super.subtract(left, right));
+    }
+
+    @Override
+    public Object multiply(Object left, Object right) {
+        requireBoundedOperands(left, right);
+        return bounded(super.multiply(left, right));
+    }
+
+    @Override
+    public Object divide(Object left, Object right) {
+        requireBoundedOperands(left, right);
+        return bounded(super.divide(left, right));
+    }
+
+    @Override
+    public Object mod(Object left, Object right) {
+        requireBoundedOperands(left, right);
+        return bounded(super.mod(left, right));
+    }
+
+    @Override
+    public Object negate(Object val) {
+        bounded(val);
+        return super.negate(val);
+    }
+
+    /** {@code <<}: a shift beyond {@link #MAX_NUMBER_DIGITS} · 3.33 bits would write out more digits than allowed. */
+    @Override
+    public Object shiftLeft(Object left, Object right) {
+        requireBoundedOperands(left, right);
+        if (left instanceof BigInteger && right instanceof Number shift && Math.abs(shift.longValue()) > MAX_NUMBER_DIGITS * 3.33) {
+            throw outOfRange();
+        }
+        return bounded(super.shiftLeft(left, right));
     }
 
     @Override

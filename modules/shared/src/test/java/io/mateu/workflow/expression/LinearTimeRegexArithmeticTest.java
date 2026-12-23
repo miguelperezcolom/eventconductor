@@ -147,4 +147,96 @@ class LinearTimeRegexArithmeticTest {
         assertThat(eval("'3' * 2")).isEqualTo(6);
         assertThat(eval("'' == 0")).isEqualTo(true);
     }
+
+    @Test
+    void decimalNotationAcceptsWhatTheFormerPatternAccepted() {
+        var former = java.util.regex.Pattern.compile("[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?");
+        for (var text : List.of("0", "12", "-12", "+12", "1.", "1.5", ".5", "-.5", "1e3", "1E-3", "1.5e+10", ".5e2",
+                "", ".", "+", "-", "e3", "1e", "1e+", "12D", "12F", "0x1p3", "NaN", "Infinity", "1..2", "1.2.3",
+                "--1", "1 2", "١٢", "1_000")) {
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(text)).as(text)
+                    .isEqualTo(former.matcher(text).matches());
+        }
+    }
+
+    @Test
+    void aLongDigitRunIsReadInLinearTime() {
+        // a variable's value may be as long as the input limits allow (1 MiB by default)
+        var digits = "1".repeat(1_048_576);
+        org.junit.jupiter.api.Assertions.assertTimeout(Duration.ofSeconds(2), () -> {
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits + "x")).isFalse();
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits)).isTrue();
+            assertThat(LinearTimeRegexArithmetic.isDecimalNotation(digits + "." + digits + "e")).isFalse();
+        });
+    }
+
+    /** The messages of a throwable and its causes: JEXL wraps what the arithmetic throws. */
+    private static String messages(Throwable e) {
+        var out = new StringBuilder();
+        for (var t = e; t != null; t = t.getCause()) out.append(t.getMessage()).append(" | ");
+        return out.toString();
+    }
+
+    private Object evalWith(String expression, Map<String, Object> vars) {
+        return jexl.createExpression(expression).evaluate(new MapContext(new java.util.HashMap<>(vars)));
+    }
+
+    @Test
+    void aVeryLongNumberTextIsNotReadAsANumberByAnyOperator() {
+        var digits = "1".repeat(1_000_000);
+        var vars = Map.<String, Object>of("x", digits, "big", new java.math.BigDecimal("12.5"),
+                "bigInt", new java.math.BigInteger("12345678901234567890123"));
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            // equality answers false, as for any text that is not that number
+            assertThat(evalWith("x == bigInt", vars)).isEqualTo(false);
+            for (var expression : List.of("x * 2", "x - 1", "x / 3", "x % 7", "x > 100", "x > big",
+                    "x + 1 > 2", "-x < 0", "x < bigInt")) {
+                assertThatThrownBy(() -> evalWith(expression, vars)).as(expression)
+                        // an ordering refuses the text as it refuses any text that is not a number ('abc' > 100)
+                        .satisfies(e -> assertThat(messages(e)).containsAnyOf(
+                                "at most " + LinearTimeRegexArithmetic.MAX_NUMBER_TEXT, "Object comparison", "Object negate"));
+            }
+        });
+    }
+
+    @Test
+    void anOrderingRefusesALongNumberTextAsItRefusesAnyText() {
+        assertThatThrownBy(() -> evalWith("x > 100", Map.of("x", "abc")))
+                .satisfies(e -> assertThat(messages(e)).contains("Object comparison"));
+    }
+
+    @Test
+    void exactArithmeticReadsUnicodeDigitsAsBefore() {
+        // as in 2.55.0: BigDecimal's own parser reads them; only the length limit is new
+        var arabicIndic = "\u0661\u0662"; // ١٢
+        assertThat(evalWith("x % big", Map.of("x", arabicIndic, "big", new java.math.BigDecimal("5"))))
+                .isEqualTo(new java.math.BigDecimal("2"));
+        assertThat(evalWith("x > big", Map.of("x", arabicIndic, "big", new java.math.BigDecimal("5")))).isEqualTo(true);
+    }
+
+    @Test
+    void numbersWithinTheLimitStillWork() {
+        var thousandDigits = "9".repeat(LinearTimeRegexArithmetic.MAX_NUMBER_TEXT);
+        assertThat(evalWith("x > 100", Map.of("x", thousandDigits))).isEqualTo(true);
+        assertThat(evalWith("x * 2", Map.of("x", "21"))).isEqualTo(42);
+        assertThat(evalWith("x * 1.5", Map.of("x", "10"))).isEqualTo(15.0);
+        assertThat(evalWith("x > big", Map.of("x", "13", "big", new java.math.BigDecimal("12.5")))).isEqualTo(true);
+    }
+
+    @Test
+    void exactArithmeticStaysWithinAThousandDigits() {
+        var n = java.math.BigInteger.TEN.pow(600);
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            // growth by repeated multiplication stops at the limit
+            // JEXL's own BigInteger precision limit may answer first
+            assertThatThrownBy(() -> evalWith("n * n", Map.of("n", n)))
+                    .satisfies(e -> assertThat(messages(e)).containsAnyOf("out of range", "precision exceeded"));
+            assertThatThrownBy(() -> evalWith("n << 100000", Map.of("n", n))).satisfies(e -> assertThat(messages(e)).contains("out of range"));
+            // a short text with a huge exponent would be written out by toPlainString
+            assertThatThrownBy(() -> evalWith("x * big", Map.of("x", "1e999999999", "big", new java.math.BigDecimal("2"))))
+                    .satisfies(e -> assertThat(messages(e)).contains("out of range"));
+        });
+        var thirtyDigits = java.math.BigInteger.TEN.pow(30);
+        assertThat(evalWith("n + 1 > n", Map.of("n", thirtyDigits))).isEqualTo(true);
+    }
 }
