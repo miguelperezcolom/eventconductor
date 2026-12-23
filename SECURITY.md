@@ -44,7 +44,7 @@ appreciated: we will credit you in the release notes unless you ask otherwise.
 How security is handled across the development lifecycle — requirements, the
 STRIDE threat model, the review checklist, CI checks, the release checklist —
 is described in the docs:
-<https://miguelperezcolom.github.io/eventconductor/guides/secure-development-lifecycle/>
+<https://eventconductor.mateu.io/guides/secure-development-lifecycle/>
 
 ## What is tested, and what that means
 
