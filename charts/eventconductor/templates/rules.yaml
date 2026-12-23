@@ -83,6 +83,10 @@ spec:
               value: {{ .Values.rules.security.enabled | quote }}
             - name: SECURITY_USER
               value: {{ .Values.rules.security.user | quote }}
+            {{- with .Values.rules.security.trustedOrigins }}
+            - name: SECURITY_TRUSTED_ORIGINS
+              value: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}
+            {{- end }}
             {{- if or .Values.rules.security.enabled .Values.rules.security.passwordSecret }}
             - name: SECURITY_PASSWORD
               valueFrom:

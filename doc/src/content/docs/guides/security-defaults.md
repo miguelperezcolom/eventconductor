@@ -43,6 +43,54 @@ The standalone apps (`apps/*-standalone-app`) run Spring Security with HTTP Basi
 `SECURITY_PASSWORD`); with `SECURITY_ENABLED=false` their filter chain permits everything, so their API is open —
 set an api key if they are reachable.
 
+## Requests a browser sends for another site
+
+A browser attaches the credentials it holds for a site — the HTTP Basic credentials an operator typed at the
+consoles' prompt, a session cookie — to the requests other sites make it send. The engine's API is for machines and
+carries no CSRF tokens, so a request is judged by the headers browsers add and pages cannot forge:
+
+- **The standalone apps** — with security on or off (`SECURITY_ENABLED=false` needs no credentials, so any page in
+  a browser that reaches the app could otherwise post to it) — refuse (`403`) a request that changes state (anything but `GET`, `HEAD`, `OPTIONS`) when the
+  browser says it comes from another site (`Sec-Fetch-Site: cross-site` or `same-site`), or — in a browser without
+  fetch metadata — when its `Origin` is not the app's own host (`Host`, or `X-Forwarded-Host` / `Forwarded: host=`
+  behind a proxy). Opening a worker task stream counts as a change. Requests that carry neither header pass: workers,
+  the IDE plugins, scripts, webhooks. The consoles' own pages pass, and Mateu's endpoints (`/mateu/**`) are left to
+  Mateu, which accepts only JSON there.
+- **Plain HTTP and reverse proxies.** Browsers send `Sec-Fetch-Site` only to HTTPS sites and `localhost`. On a
+  plain-HTTP install under another name, every browser is judged by `Origin` against the host it used — the `Host`
+  header, or `X-Forwarded-Host` / `Forwarded: host=` when a proxy rewrote `Host`. So a proxy that rewrites `Host` must
+  forward one of those (or list the public origin among the trusted origins below); over HTTPS a rewritten `Host` does
+  not matter to current browsers.
+  Behind nginx: `proxy_set_header X-Forwarded-Host $http_host;` — `$host` drops the port.
+- **The worker task stream** (`GET /workflow/api/workers/stream`, only with `workflow.workers.http.enabled=true`)
+  leases tasks when it opens, and an image or a no-cors fetch from a page sends no `Origin` over plain HTTP. A
+  browser's request there (its `User-Agent` starts with `Mozilla/`, which a page cannot change) is refused unless it
+  is provably same-origin (`Sec-Fetch-Site: same-origin`) or comes from a trusted origin. `HEAD` on it answers `405`.
+  Worker clients send their own `User-Agent` (Java's and Python's HTTP clients, curl, Node, Go, OkHttp…); a worker
+  you wrote yourself must not send one that starts with `Mozilla/`.
+- **A browser page on another origin that must call the API** (an operations portal, a gateway serving its own UI):
+  list its origin in `eventconductor.security.trusted-origins` (`SECURITY_TRUSTED_ORIGINS`, Helm
+  `<component>.security.trustedOrigins`). Origins in `mateu.cors.allowed-origins` are trusted too.
+  A trusted origin passes this check only: to read the answers, its page also needs the API to send CORS headers for
+  that origin (a gateway that serves the page and proxies the API under its own origin needs neither).
+- **An application that embeds the engine** keeps whatever its own Spring Security does. With CSRF protection on
+  (Spring Security's default for browser sessions), nothing changes. If it turns CSRF off for the engine's paths
+  (so that machine clients can post) while browsers sign in with a cookie or HTTP Basic, set
+  `workflow.security.cross-site-guard.enabled=true`: the same check then guards `/workflow/api/**`,
+  `/workflow/internal/**`, `/forms/api/**` and `/rules/api/**`. Or add the filter to your own chain:
+
+  ```java
+  http.csrf(csrf -> csrf.ignoringRequestMatchers("/workflow/api/**"))
+      .addFilterBefore(new io.mateu.workflow.security.browser.CrossSiteRequestGuard(List.of()),
+              org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class);
+  ```
+
+- **`workflow.message-api.allow-anonymous=true`** (a laptop) turns the check on by itself: an API that needs no
+  credentials could otherwise be called by any page open in a browser on that machine.
+
+An engine API key (`workflow.message-api.api-key`) is also out of a page's reach — a page cannot make the browser send
+`X-Api-Key` without a CORS preflight — but it does not cover the forms task inbox or the consoles.
+
 ## Nobody anonymous: the consoles and MCP
 
 The admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`, and any Mateu UI of the application that

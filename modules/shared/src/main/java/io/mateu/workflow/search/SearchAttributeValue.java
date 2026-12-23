@@ -82,8 +82,12 @@ public record SearchAttributeValue(String name, SearchAttributeType type, String
         if (raw instanceof Number n) {
             value = n.doubleValue();
         } else {
+            var text = String.valueOf(raw).strip();
+            if (text.length() > io.mateu.workflow.expression.LinearTimeRegexArithmetic.MAX_NUMBER_TEXT) {
+                return Optional.empty(); // not read: parsing takes time that grows faster than the text
+            }
             try {
-                value = new BigDecimal(String.valueOf(raw).strip()).doubleValue();
+                value = new BigDecimal(text).doubleValue();
             } catch (NumberFormatException notANumber) {
                 return Optional.empty();
             }

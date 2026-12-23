@@ -7,10 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Generate a worker from a task contract or from a step.** `worker-codegen` turns one `.task.yaml` into a whole worker project — typed input and output, a handler interface with the contract's business errors, the wiring, a starter handler, a test and a README on running it against the local engine — in nine targets: Spring Boot task module and task service, plain Java over the HTTP worker API, Quarkus and Micronaut (HTTP worker API, no extension), a plain handler for an embedded engine (found by `ServiceLoader` through worker-api's new `TaskRegistrationProvider`), plain Java on kafka-clients (manual commits, refused replies redelivered, redeliveries answered without running the handler twice), Python and TypeScript. Generated files are rewritten on each run; starter files (the handler, its test, the build file) are kept. From an `ACTION` step that has no contract, the contract is drafted from its `input`/`output` mappings and `task:` is inserted on the step, nothing else touched. In IntelliJ (*Generate Worker…* and an Alt+Enter intention on the step; for an HTTP target it offers to serve the topic on the local engine and start it), VS Code (a CodeLens on every `ACTION` step, running the goal) and the Maven goal `eventconductor:generate-worker`. Python workers use the existing `sdks/python` client; TypeScript workers a new dependency-free client, `sdks/typescript/eventconductor-worker` (not yet on npm). `examples/workers` has one project per target from one contract, with business logic and tests, built in CI with a regeneration drift check. Guide: *Generating Workers*.
+- **Kind suffixes for the other definition files:** task contracts `*.task.yaml`, forms `*.form.yaml`, connectors `*.connector.yaml` (and `.yml`), so every editor reads them as YAML. The bare `.ectask`, `.ecform` and `.ecconnector` keep working everywhere. A file that declares a kind is never read as another one — a contract is never imported as a workflow — in the engine's directory and classpath imports, the Maven plugin, and both IDE plugins (`EcFileKinds`). Generators, the bundled connector pack and the examples now use the new names.
+
+## [2.56.0] - 2026-12-23
+
 A feature release for long-running business processes. Upgrading is recommended for everyone who runs schedules
 with `workflow.persistence=jpa`, waits for messages that can arrive early, or keeps per-key locks. Read the upgrade
-notes first: two new workflow migrations run on start, and how a JPA engine treats schedules missed while it was down
-has changed.
+notes first: two new workflow migrations and one forms migration run on start, and how a JPA engine treats schedules
+missed while it was down has changed.
 
 Highlights:
 
@@ -24,6 +31,19 @@ Highlights:
 
 ### Upgrade notes
 
+- **The standalone apps only accept state-changing browser requests from their own or trusted origins** (`403`
+  otherwise), with `SECURITY_ENABLED` on or off. Workers, the IDE plugins, scripts and webhooks are not affected, nor
+  are the consoles' own pages. A page served from another origin that calls an app's API from the browser (an
+  operations portal, a gateway with its own UI) has to be listed in `eventconductor.security.trusted-origins`
+  (`SECURITY_TRUSTED_ORIGINS`, Helm `<component>.security.trustedOrigins`); origins in `mateu.cors.allowed-origins`
+  are trusted already. On a plain-HTTP install, a proxy that rewrites `Host` has to forward `X-Forwarded-Host` (or
+  `Forwarded: host=`). An embedded application with `workflow.message-api.allow-anonymous=true` gets the same rule on
+  the engine's API paths. A worker of your own that opens the task stream must not send a `User-Agent` starting with
+  `Mozilla/`, and the stream no longer answers `HEAD` (`405`).
+- **One new forms migration: `V15`** adds a nullable `layout` column to `form_entity` (how a form is drawn, from the
+  `.ui.yaml` next to it). No downtime; existing rows keep `NULL`. Forms: a `*.form.yaml` or `.ecform` without `name`
+  and `fields` is now an import error instead of being skipped, and `x.form.yaml` without an `id` is imported as `x`
+  (it used to be `x.form`).
 - **Two new workflow migrations: `V69` and `V70`.** `V69` creates `buffered_message`, the store of the
   `WAIT_FOR_MESSAGE` buffer. `V70` creates `cron_state`, which keeps what each schedule fired last, and adds three
   nullable columns to `cron_schedule`: `misfire`, `misfire_grace` and `overlap_policy`. Both only add tables, indexes
@@ -33,18 +53,23 @@ Highlights:
   manage the schema yourself, apply your database's `V69` and `V70` before you start 2.56.0 (on Oracle, which runs
   with `ddl-auto: none`, nothing else creates them). Without them, no schedule starts a process on JPA (the cron scan
   logs an error every 10 seconds) and a buffered message cannot be kept. MongoDB needs nothing: its collections are
-  created on first use. The forms, rules, credentials, polling and process-index schemas do not change.
+  created on first use. Apart from the forms `V15` above, the forms, rules, credentials, polling and process-index
+  schemas do not change.
 - **Schedules missed while no node ran are caught up once.** After a restart, a JPA engine now starts the latest
   occurrence that fell due while it was down, where it used to skip them all. A MongoDB engine starts that one
   occurrence too, where it used to start every one it missed. Declare `misfire: skip` on a schedule (or a `cron.yaml`
   entry) to keep the old JPA behaviour, or `misfire: fireAll` for the old MongoDB one. See *Changed*.
+- **A number is read from at most 1,000 characters, and exact arithmetic stays within 1,000 digits.** In expressions,
+  rules and templates, a text longer than that compared with a number, or used in arithmetic (`-`, `*`, `/`,
+  `%`, `<<`, comparisons with a `BigDecimal` or `BigInteger`), is refused as any text that is not a number is
+  (`Not a number: …, at most 1000`); a result or a value beyond 1,000 digits before or after the point
+  (`1e999999999`) is refused with `Number out of range`. Search attributes do not read such a text as a number.
+  Far above any amount, quantity or key; new in this release.
 - **Everything else is opt-in.** The buffer, `retryPolicy`, `itemKey`/`replan`, `holdOnError`, `overlap` and the
   lifecycle events change nothing until a definition or a property asks for them.
 
 ### Added
 
-- **Generate a worker from a task contract or from a step.** `worker-codegen` turns one `.task.yaml` into a whole worker project — typed input and output, a handler interface with the contract's business errors, the wiring, a starter handler, a test and a README on running it against the local engine — in nine targets: Spring Boot task module and task service, plain Java over the HTTP worker API, Quarkus and Micronaut (HTTP worker API, no extension), a plain handler for an embedded engine (found by `ServiceLoader` through worker-api's new `TaskRegistrationProvider`), plain Java on kafka-clients (manual commits, refused replies redelivered, redeliveries answered without running the handler twice), Python and TypeScript. Generated files are rewritten on each run; starter files (the handler, its test, the build file) are kept. From an `ACTION` step that has no contract, the contract is drafted from its `input`/`output` mappings and `task:` is inserted on the step, nothing else touched. In IntelliJ (*Generate Worker…* and an Alt+Enter intention on the step; for an HTTP target it offers to serve the topic on the local engine and start it), VS Code (a CodeLens on every `ACTION` step, running the goal) and the Maven goal `eventconductor:generate-worker`. Python workers use the existing `sdks/python` client; TypeScript workers a new dependency-free client, `sdks/typescript/eventconductor-worker` (not yet on npm). `examples/workers` has one project per target from one contract, with business logic and tests, built in CI with a regeneration drift check. Guide: *Generating Workers*.
-- **Kind suffixes for the other definition files:** task contracts `*.task.yaml`, forms `*.form.yaml`, connectors `*.connector.yaml` (and `.yml`), so every editor reads them as YAML. The bare `.ectask`, `.ecform` and `.ecconnector` keep working everywhere. A file that declares a kind is never read as another one — a contract is never imported as a workflow — in the engine's directory and classpath imports, the Maven plugin, and both IDE plugins (`EcFileKinds`). Generators, the bundled connector pack and the examples now use the new names.
 - **A form is a `*.form.yaml`, and can be drawn with Mateu.** The IDE plugins open `*.form.yaml` in the form editor and
   validate it, as they do `.ecform`, which is still read. The file only defines the form. How it looks goes in a
   `.ui.yaml` with the same name next to it, a Mateu page that arranges the form's fields in columns, cards, tabs or
@@ -94,6 +119,12 @@ Highlights:
 
 ### Changed
 
+- **The standalone apps (orchestrator, forms, rules) only accept state-changing browser requests from their own or
+  trusted origins**, judged by `Sec-Fetch-Site`, else `Origin`. New `eventconductor.security.trusted-origins` (a
+  comma-separated value or a YAML list); an embedded engine can apply the same rule with
+  `workflow.security.cross-site-guard.enabled=true` (on by itself with `allow-anonymous`). See *Security defaults →
+  Requests a browser sends for another site*.
+- **Workflow runner: the debug port answers only a debug client.**
 - **Cron: occurrences missed while no node ran are caught up once, not dropped (JPA) or all replayed (MongoDB).**
   Before, a JPA engine skipped what fell due while it was down and a MongoDB one started every missed occurrence.
   Both now follow the schedule's `misfire`, `fireOnce` by default: declare `misfire: skip` for the old JPA behaviour,
@@ -110,6 +141,16 @@ Highlights:
 
 ### Fixed
 
+- **Expressions and rules: comparing text with a number reads the text in linear time**, and arithmetic with long
+  number texts no longer takes seconds per operator (see the upgrade notes for the new 1,000-character limit).
+- **Incidents: a very long error message no longer breaks the incident list**; a credential's host list refuses
+  overlong names up front.
+- **The graph keeps a usable canvas beside the step properties in a narrow pane.** In a narrow editor split (an IntelliJ
+  pane of ~570px) the palette and the properties panel squeezed the canvas to nothing after a palette drop; the panel
+  now docks only while the canvas keeps its minimum width, and floats over it otherwise. IntelliJ, the VS Code webview
+  and the console share the fix.
+- **IntelliJ: one click on Run locally starts one run.** A repeated start is
+  dropped (a second start of the same definition within 3 s).
 - **A schedule skips its missed occurrences in one jump, not one at a time.** A schedule that missed many
   occurrences (an every-second one after a day without scans, or after the engine clock moved) kept the cron
   scheduler's only thread busy stepping through each of them — minutes after a long gap — and no other schedule

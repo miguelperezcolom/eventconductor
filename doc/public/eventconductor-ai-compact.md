@@ -6,7 +6,7 @@ the engine schedules steps, enforces retries/timeouts/deadlines and runs compens
 logic to **workers** (or to built-in steps: HTTP_CALL, LLM_CALL, PUBLISH_EVENT…). The same
 definitions run in one JVM with no dependencies or on a Kafka + PostgreSQL cluster.
 
-Artifacts: `io.mateu.workflow:*`, one version for all (2.55.0 at the time of writing; if Central does not
+Artifacts: `io.mateu.workflow:*`, one version for all (2.56.0 at the time of writing; if Central does not
 serve it yet, use the newest `<release>` of `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`).
 Spring Boot 4.2, Java 21. Full reference: `eventconductor-ai-full.md`. Examples of every pattern:
 `plugins/eventconductor/skills/eventconductor/reference/patterns.md` in the repo (the Claude Code plugin:
@@ -18,7 +18,7 @@ Spring Boot 4.2, Java 21. Full reference: `eventconductor-ai-full.md`. Examples 
 
 ```xml
 <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.2.0</version></parent>
-<properties><java.version>21</java.version><eventconductor.version>2.55.0</eventconductor.version></properties>
+<properties><java.version>21</java.version><eventconductor.version>2.56.0</eventconductor.version></properties>
 <dependencies>
   <dependency><groupId>io.mateu.workflow</groupId><artifactId>workflow-engine</artifactId><version>${eventconductor.version}</version></dependency>
   <dependency><groupId>io.mateu.workflow</groupId><artifactId>worker-embedded</artifactId><version>${eventconductor.version}</version></dependency>
@@ -343,7 +343,9 @@ class BookingSagaTest {
 - `/workflow/api/**`: `X-Api-Key` = `workflow.message-api.api-key`, or a Spring Security chain, or
   `workflow.message-api.allow-anonymous=true`; else 401. Consoles (admin UI, MCP, rule reads): Spring Security or
   `allow-anonymous`; else 403. `workflow.ui.enabled=false` unmounts the UI; `@EnableWorkflowUi` for embedded apps
-  mounting it. Standalone apps: HTTP Basic, set `SECURITY_PASSWORD`.
+  mounting it. Standalone apps: HTTP Basic, set `SECURITY_PASSWORD`; they refuse state-changing requests a browser
+  sends for another site (trust a page's origin with `SECURITY_TRUSTED_ORIGINS`); embedded apps with CSRF off for the
+  engine's paths: `workflow.security.cross-site-guard.enabled=true`.
 - Stored credentials (module `integration-credentials`): `auth: { credential: NAME }` names a credential created at runtime (REST `/workflow/api/credentials`), encrypted, host-bound; never write secret values in a definition. `oauth2-authorization-code` credentials come from a person's consent (`POST /workflow/api/oauth2/authorizations` → open `authorizationUrl`); the engine refreshes them, and one that needs re-authorisation fails its steps final with `HTTP_CREDENTIAL` (`POST /workflow/api/credentials/{name}/reauthorize`, then retry).
 - Connectors (module `integration-connectors`): `http: { operation: slack/chat.postMessage, auth: { credential: NAME }, input: {...} }` names a typed operation of an `.connector.yaml` file (classpath `connectors/**`, `workflow.connectors.directories`); expanded on import into a plain HTTP_CALL pinned to `slack@1` — don't also set method/url/path/query/headers/body. `output: { var: <output name> }`. MCP `listConnectors`, `describeConnectorOperation`. Any HTTP_CALL: `errorWhen` (JEXL over `{status, headers, body}` failing a 2xx, code `HTTP_ERROR`) and named `errors: { name: { when, retryable } }` (the name is the error code). Generate an editable `.connector.yaml` from OpenAPI 3.x: `mvn io.mateu.workflow:workflow-maven-plugin:generate-connector -Deventconductor.connector.spec=openapi.yaml -Deventconductor.connector.id=acme -Deventconductor.connector.operations=a,b` (or the `connector-generator-*-cli.jar`).
 - Connector pack (module `connectors`): `slack`, `microsoft-teams`, `google-sheets`, `gmail`, `jira`, `github`, `stripe` — e.g. `stripe/paymentIntents.create`, `jira/issues.create`, `google-sheets/values.append`; operations, inputs and errors in guides/connector-pack.

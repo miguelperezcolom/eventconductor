@@ -145,4 +145,12 @@ class IncidentServiceTest {
         return new FailedStep(processId, "bk-" + processId, definition, step, "se-" + processId + "-" + step,
                 StepExecutionStatus.ERROR, LocalDateTime.of(2026, 10, 1, 0, minute), error);
     }
+
+    @Test
+    void aVeryLongFirstLineStillHasAFamily() {
+        var message = "Bad version " + "1.".repeat(20_000) + "1";
+        var family = IncidentService.family(message);
+        assertThat(family).startsWith("Bad version #");
+        assertThat(family.length()).isLessThanOrEqualTo(IncidentService.MAX_FAMILY_LENGTH + 1);
+    }
 }

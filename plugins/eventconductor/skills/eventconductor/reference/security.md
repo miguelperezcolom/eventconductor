@@ -42,6 +42,10 @@ Standalone apps (`apps/*-standalone-app`) run Spring Security with HTTP Basic:
 blank a random one is generated and never printed (nobody can log in). `apps/docker-compose.yml`
 uses `changeme` unless exported. A standalone app with `SECURITY_ENABLED=false` has a permit-all chain,
 so its API is open — set an api key if reachable.
+They refuse (403) state-changing requests a browser sends for another site (`Sec-Fetch-Site`, else `Origin`);
+workers, plugins and scripts send neither header. A page on another origin that must call the API:
+`SECURITY_TRUSTED_ORIGINS`. An embedded app that turns CSRF off for the engine's paths while browsers sign in:
+`workflow.security.cross-site-guard.enabled=true` (on by itself with `allow-anonymous=true`).
 
 Local dev, embedded, no Spring Security:
 ```properties

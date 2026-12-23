@@ -91,6 +91,10 @@ spec:
               value: {{ .Values.orchestrator.security.enabled | quote }}
             - name: SECURITY_USER
               value: {{ .Values.orchestrator.security.user | quote }}
+            {{- with .Values.orchestrator.security.trustedOrigins }}
+            - name: SECURITY_TRUSTED_ORIGINS
+              value: {{ if kindIs "slice" . }}{{ join "," . | quote }}{{ else }}{{ . | quote }}{{ end }}
+            {{- end }}
             {{- if or .Values.orchestrator.security.enabled .Values.orchestrator.security.passwordSecret }}
             - name: SECURITY_PASSWORD
               valueFrom:

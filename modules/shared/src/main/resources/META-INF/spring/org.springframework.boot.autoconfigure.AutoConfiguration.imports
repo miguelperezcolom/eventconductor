@@ -3,3 +3,4 @@ io.mateu.workflow.crypto.VariableEncryptionAutoConfiguration
 io.mateu.workflow.kafka.TaskConsumerRedelivery$AutoConfig
 io.mateu.workflow.security.headers.SecurityHeadersAutoConfiguration
 io.mateu.workflow.security.signing.ProducerSigningAutoConfiguration
+io.mateu.workflow.security.browser.CrossSiteRequestGuardAutoConfiguration

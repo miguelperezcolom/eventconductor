@@ -683,6 +683,12 @@ public final class TemplateFunctions {
             return new BigDecimal(n.toString());
         }
         if (value instanceof CharSequence text) {
+            if (text.length() > io.mateu.workflow.expression.LinearTimeRegexArithmetic.MAX_NUMBER_TEXT) {
+                // parsing alone takes time that grows faster than the text
+                throw new IllegalArgumentException(function + ": a text of " + text.length() + " characters is not read"
+                        + " as a number (at most " + io.mateu.workflow.expression.LinearTimeRegexArithmetic.MAX_NUMBER_TEXT
+                        + ")");
+            }
             try {
                 return bounded(new BigDecimal(text.toString().strip()), function);
             } catch (NumberFormatException e) {

@@ -52,6 +52,9 @@ public class IncidentService {
 
     static final int MAX_FAMILY_LENGTH = 160;
 
+    /** What of a message's first line the family is read from. */
+    static final int MAX_FAMILY_INPUT = 2_000;
+
     private static final Pattern UUID = Pattern.compile(
             "\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b");
     private static final Pattern LONG_HEX = Pattern.compile("\\b(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{12,}\\b");
@@ -289,6 +292,11 @@ public class IncidentService {
         var newline = text.indexOf('\n');
         if (newline >= 0) {
             text = text.substring(0, newline).strip();
+        }
+        if (text.length() > MAX_FAMILY_INPUT) {
+            // The family keeps 160 characters; the patterns below recurse per repetition, and a long first line
+            // (a worker's message can carry its input) overflowed the stack of whoever listed the incidents.
+            text = text.substring(0, MAX_FAMILY_INPUT);
         }
         text = UUID.matcher(text).replaceAll("<id>");
         text = LONG_HEX.matcher(text).replaceAll("<id>");

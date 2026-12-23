@@ -242,4 +242,11 @@ class CredentialServiceTest {
 
         assertThat(otherNode.access("graph").token()).isEqualTo("for-eve-x");
     }
+
+    @Test
+    void anOverlongHostIsRefusedLikeAnyOtherBadOne() {
+        assertThatThrownBy(() -> CredentialService.hosts(List.of("aa.".repeat(5_000) + "a")))
+                .isInstanceOf(CredentialException.Invalid.class);
+        assertThat(CredentialService.hosts(List.of("a".repeat(63) + ".example.com"))).hasSize(1);
+    }
 }
