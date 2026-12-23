@@ -100,10 +100,26 @@ check "Run locally runs the workflow to its end" "$(grep -qi 'status: "COMPLETED
 check "one click, one run" "$(printf '%s\n' $runs | grep -c . || true)" 1
 
 # 3. Text -> graph: the END step renamed in the YAML (line 11, "  - id: end") is renamed in the graph.
+#    The caret moves to 11:9 only once Go to Line has closed, after its Return: on a loaded runner a shift+End
+#    sent before that selected nothing, and "finish" landed next to "end" (#973). So: wait for the dialog to go,
+#    check the edit in the saved file, and undo and retry when it did not land.
+line11() { sed -n 11p "$WF"; }
 read -r X Y < <(text_editor); click "$X" "$Y"
-x xdotool key ctrl+g; x xdotool search --sync --onlyvisible --name 'Go to Line' > /dev/null
-x xdotool key ctrl+a; x xdotool type --delay 30 '11:9'; x xdotool key Return; sleep 1
-x xdotool key shift+End; x xdotool type --delay 30 finish
+for attempt in 1 2 3; do
+  x xdotool key ctrl+g; x xdotool search --sync --onlyvisible --name 'Go to Line' > /dev/null
+  x xdotool key ctrl+a; x xdotool type --delay 30 '11:9'; x xdotool key Return
+  for _ in $(seq 1 40); do x xdotool search --onlyvisible --name 'Go to Line' > /dev/null 2>&1 || break; sleep 0.25; done
+  sleep 1
+  x xdotool key shift+End; sleep 0.5; x xdotool type --delay 30 finish; sleep 0.5
+  x xdotool key ctrl+s; sleep 1
+  [ "$(line11)" = "  - id: finish" ] && break
+  echo "note  attempt $attempt left line 11 as '$(line11)': undoing it and trying again"
+  for _ in $(seq 1 12); do
+    [ "$(line11)" = "  - id: end" ] && break
+    x xdotool key ctrl+z; sleep 0.3; x xdotool key ctrl+s; sleep 0.5
+  done
+done
+check "the YAML edit is in the file" "$(line11)" "  - id: finish"
 check "an edit of the YAML redraws the graph" "$(poll 'finish start wait' 15 nodes)" "finish start wait"
 shot 3-yaml-edited
 
