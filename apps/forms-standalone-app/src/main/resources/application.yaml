@@ -45,6 +45,9 @@ eventconductor:
     enabled: ${SECURITY_ENABLED:true}
     user: ${SECURITY_USER:admin}
     password: ${SECURITY_PASSWORD:}
+    # Origins whose pages may call the API from a browser (comma-separated). Requests a browser sends for any
+    # other site are refused; machine clients are not affected.
+    trusted-origins: ${SECURITY_TRUSTED_ORIGINS:}
 
 app:
   features:

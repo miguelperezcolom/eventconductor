@@ -403,7 +403,8 @@ public class CredentialService {
         var out = new ArrayList<String>();
         for (var host : hosts) {
             var trimmed = host == null ? "" : host.strip().toLowerCase();
-            if (trimmed.equals("*") || !HOST.matcher(trimmed).matches()) {
+            // 253 is the longest DNS name; the length check also keeps the pattern from recursing deep
+            if (trimmed.equals("*") || trimmed.length() > 255 || !HOST.matcher(trimmed).matches()) {
                 throw new CredentialException.Invalid("'" + host + "' is not a host name or a *.suffix pattern.");
             }
             out.add(trimmed);

@@ -41,6 +41,11 @@ final class Dap {
                 }
                 continue;
             }
+            if (looksLikeHttp(line)) {
+                // A web page can make the browser connect to a local port and send an HTTP request; the debugger
+                // speaks DAP only, so a request line or a browser header ends the connection.
+                throw new IOException("Not a DAP client (an HTTP request reached the debug port)");
+            }
             var colon = line.indexOf(':');
             if (colon > 0 && line.substring(0, colon).trim().equalsIgnoreCase("Content-Length")) {
                 length = Integer.parseInt(line.substring(colon + 1).trim());
@@ -51,6 +56,16 @@ final class Dap {
             throw new EOFException("DAP message cut short");
         }
         return Json.JSON.readTree(body);
+    }
+
+    /** An HTTP request line ({@code POST / HTTP/1.1}) or a header only browsers send. */
+    static boolean looksLikeHttp(String line) {
+        if (line.matches("[A-Z]{3,8} \\S+ HTTP/\\d(\\.\\d)?")) return true;
+        var colon = line.indexOf(':');
+        if (colon <= 0) return false;
+        var name = line.substring(0, colon).trim().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("host") || name.equals("origin") || name.equals("referer") || name.startsWith("sec-fetch-")
+                || name.equals("user-agent");
     }
 
     private String header() throws IOException {

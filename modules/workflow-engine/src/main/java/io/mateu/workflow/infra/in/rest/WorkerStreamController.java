@@ -124,6 +124,16 @@ public class WorkerStreamController {
         return emitter;
     }
 
+    /**
+     * {@code HEAD} would run {@link #stream} (Spring serves HEAD with the GET handler) and lease tasks into a response
+     * nobody reads; a stream is opened with GET only.
+     */
+    @org.springframework.web.bind.annotation.RequestMapping(value = "/stream",
+            method = org.springframework.web.bind.annotation.RequestMethod.HEAD)
+    public ResponseEntity<Void> noHead() {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).header("Allow", "GET").build();
+    }
+
     @ExceptionHandler(HttpTaskException.class)
     ResponseEntity<ProblemDetail> onRefused(HttpTaskException e) {
         var status = e.reason() == HttpTaskException.Reason.OVERLOADED ? HttpStatus.TOO_MANY_REQUESTS

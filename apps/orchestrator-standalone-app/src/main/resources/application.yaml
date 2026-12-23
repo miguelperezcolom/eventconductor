@@ -48,6 +48,9 @@ eventconductor:
     # If left blank, a random password is generated at startup and NOT shown
     # (nobody can log in): set SECURITY_PASSWORD.
     password: ${SECURITY_PASSWORD:}
+    # Origins whose pages may call the API from a browser (comma-separated). Requests a browser sends for any
+    # other site are refused; machine clients are not affected.
+    trusted-origins: ${SECURITY_TRUSTED_ORIGINS:}
 
 app:
   features:
