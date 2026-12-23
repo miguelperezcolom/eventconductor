@@ -20,6 +20,8 @@
     </description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: its tests start database containers (Testcontainers). -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <!-- Coverage floor for this module, just under what it measures today (64.0% per-module).
              The gap is the JPA adapter and its entity, which are exercised by the e2e module
              (ProcessIndexProjectionJpaE2eTest) rather than here — a persistence unit is not something

@@ -22,6 +22,9 @@
     </description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): its tests read these files outside the module, so they are part of
+             its cache key (a change there runs its tests again). -->
+        <maven.build.cache.input.1>../../doc/src/content/docs/guides/connector-pack.md</maven.build.cache.input.1>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- Resources only: there is no code to measure. -->
         <jacoco.skip>true</jacoco.skip>

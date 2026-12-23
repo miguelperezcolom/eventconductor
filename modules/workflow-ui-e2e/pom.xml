@@ -15,6 +15,8 @@
     <description>Browser end-to-end tests for the workflow engine's UI</description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: it drives a real browser against a running app. -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <playwright.version>1.65.2</playwright.version>
         <!-- No production code lives here; the module is tests. -->
         <jacoco.skip>true</jacoco.skip>

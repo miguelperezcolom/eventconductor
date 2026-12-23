@@ -22,6 +22,8 @@
     </description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: its tests start a MongoDB container (Testcontainers). -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <jacoco.line.minimum>0.80</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>

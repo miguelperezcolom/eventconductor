@@ -16,6 +16,8 @@
         via Testcontainers. Only built under the dist-e2e Maven profile.</description>
 
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): never cached, always runs: it runs the distributed stack in containers. -->
+        <maven.build.cache.enabled>false</maven.build.cache.enabled>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.deploy.skip>true</maven.deploy.skip>
         <maven.javadoc.skip>true</maven.javadoc.skip>

@@ -24,6 +24,9 @@
       takes it without weight, and its output is a deterministic function of its input.
     -->
     <properties>
+        <!-- Test-result cache (TEST-CACHE.md): its tests read these files outside the module, so they are part of
+             its cache key (a change there runs its tests again). -->
+        <maven.build.cache.input.1>../integration-connectors/src/main/resources/connector-schema.json</maven.build.cache.input.1>
         <!-- Just under what it measures today (95%). Raise it when the module improves; never lower it. -->
         <jacoco.line.minimum>0.93</jacoco.line.minimum>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
