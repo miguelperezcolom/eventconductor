@@ -19,11 +19,16 @@ before running it:
   jars published to Maven Central and attached to the release. It states which workflow run, commit and
   tag built the artifact.
 - **SBOMs.** CycloneDX SBOMs attached to the GitHub Release: one for the Maven artifacts
-  (`eventconductor-<version>-maven.cdx.json`, every module's runtime dependencies) and one per image
-  (`<app>-standalone-app-<version>.cdx.json`).
+  (`eventconductor-<version>-maven.cdx.json`, every module's runtime dependencies) and one per image and
+  platform (`<app>-standalone-app-<version>-linux-amd64.cdx.json` and `…-linux-arm64.cdx.json`; releases
+  up to 2.56 have one per image, `<app>-standalone-app-<version>.cdx.json`).
 
 The images are `docker.io/miguelperezcolom/<app>-standalone-app` for `orchestrator`, `forms`, `rule`,
-`projector`, `worker`, `http-worker`, `llm-worker` and `webhook-gateway`.
+`projector`, `worker`, `http-worker`, `llm-worker` and `webhook-gateway`. From 2.57 each is published for
+`linux/amd64` and `linux/arm64`: the `<version>` and `latest` tags are a multi-platform index and `docker pull`
+picks your machine's platform. The single-platform images are also tagged `<version>-amd64` and
+`<version>-arm64`. The index and each platform image are signed and covered by the build provenance, so the
+checks below pass whether you give them the tag or a platform's digest.
 
 ## Verify an image signature
 
@@ -36,6 +41,8 @@ cosign verify "docker.io/miguelperezcolom/orchestrator-standalone-app:$VERSION" 
 
 cosign prints the verified signature payload, which names the image digest. Pin that digest in your
 deployment (`image: …@sha256:…`) so what runs is what was verified. A tag can be moved; a digest cannot.
+The tag's digest is the multi-platform index; pinning it keeps every platform. To check the image of one
+platform, give cosign its digest (`docker buildx imagetools inspect <image>:$VERSION` lists them).
 
 In Kubernetes, an admission policy can enforce the same check on every pod. Sigstore's policy-controller
 and Kyverno's `verifyImages` both accept the issuer and identity above.
@@ -69,7 +76,7 @@ next to the release jars are what the IDE plugins check before they start one.
 ```bash
 gh release download "v$VERSION" --repo miguelperezcolom/eventconductor --pattern "*.cdx.json"
 # e.g. scan for known vulnerabilities without pulling the image
-trivy sbom "orchestrator-standalone-app-$VERSION.cdx.json"
+trivy sbom "orchestrator-standalone-app-$VERSION-linux-amd64.cdx.json"
 ```
 
 The SBOMs list what was resolved when the release was built. Feed them to your dependency-tracking tool
