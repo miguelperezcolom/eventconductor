@@ -2,7 +2,7 @@ name: Workflow lint
 
 # Lints the GitHub Actions workflows: actionlint (syntax, expressions, action inputs, runner labels;
 # shellcheck is not enabled yet) and a check that every workflow declares a top-level `permissions:`
-# block. Part of the secure development lifecycle (least privilege in CI).
+# block, and the release workflow's invariants (.github/scripts/test_*.py). Part of the secure development lifecycle (least privilege in CI).
 
 on:
   pull_request:
@@ -10,12 +10,14 @@ on:
       - '.github/workflows/**'
       - '.github/actions/**'
       - '.github/scripts/check-workflow-permissions.sh'
+      - '.github/scripts/test_*.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/**'
       - '.github/actions/**'
       - '.github/scripts/check-workflow-permissions.sh'
+      - '.github/scripts/test_*.py'
   workflow_dispatch:
 
 permissions:
@@ -41,6 +43,8 @@ jobs:
       - uses: ./.github/actions/self-hosted-setup
       - name: Top-level permissions in every workflow
         run: .github/scripts/check-workflow-permissions.sh
+      - name: Release workflow invariants (SHA256SUMS written after every asset)
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - name: actionlint
         run: |
           curl -sSfL -o "$RUNNER_TEMP/actionlint.tgz" \

@@ -71,6 +71,20 @@ the release workflow, and not another workflow of the repository, built the arti
 The jars on Maven Central are also signed with the project's GPG key, as Central requires. The `.sha256` files
 next to the release jars are what the IDE plugins check before they start one.
 
+## Check the files on the release (SHA256SUMS)
+
+From 2.57, every release carries a `SHA256SUMS` file listing the SHA-256 of each file attached to it (the jars,
+their `.sha256` files and the SBOMs). It is written by the release workflow once every other file is attached.
+Download it next to the files you want and check them:
+
+```bash
+gh release download "v$VERSION" --repo miguelperezcolom/eventconductor --pattern SHA256SUMS --pattern "eventconductor-runner-*"
+sha256sum --check --ignore-missing SHA256SUMS
+# macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+A checksum proves the file is the one on the release; the build provenance above proves who built it.
+
 ## Use the SBOMs
 
 ```bash
