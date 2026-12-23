@@ -19,3 +19,7 @@ jar → 2 attestations, build-and-publish.yml@refs/tags/v2.55.0; trivy sbom of t
 
 Note for the docs (not said in the video): the `.sha256` files hold only the hash, so `shasum -c` needs the file name added (as
 `live.mjs` does); `gh attestation verify` prints its readable report only to a terminal, hence `--format json`.
+
+Corrected 2026-12-22 (review): every terminal now runs in its own empty `mkdtemp` directory and shows exactly the command
+that ran — `gh release download` carries `--repo miguelperezcolom/eventconductor`, and the checksum scene downloads both
+the jar and its `.sha256` before checking. The digest scene shows the full `cosign verify … | jq` pipeline.

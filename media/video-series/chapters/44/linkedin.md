@@ -8,7 +8,7 @@ Three things an EventConductor engine refuses until you say otherwise:
 2. Secrets in definitions. A pasted token fails at load; a ${secret:} reference resolves only from the operator's list, and a credential is bound to hosts.
 3. Stored tokens. A process records who it runs for — an identity, never a token — and a step calls other services as that user through an RFC 8693 token exchange.
 
-All of it run for real in the new video, with the released 2.55.0 runner: <link>
+In the new video (2:25) the two secrets examples run for real on the released 2.55.0 runner; the rest is explained from the docs and a real definition: <link>
 
 #EventConductor #SecureByDefault #AppSec #OAuth #Java #OpenSource
 
@@ -20,6 +20,6 @@ Tres cosas que un motor de EventConductor rechaza hasta que tú digas lo contrar
 2. Secretos en las definiciones. Un token pegado falla al cargar; una referencia ${secret:} solo se resuelve desde la lista del operador, y una credencial está ligada a hosts.
 3. Tokens guardados. Un proceso guarda para quién corre — una identidad, nunca un token — y un paso llama a otros servicios como ese usuario mediante un intercambio de tokens RFC 8693.
 
-Todo ejecutado de verdad en el vídeo nuevo, con el runner 2.55.0 publicado: <link>
+En el vídeo nuevo (2:25), los dos ejemplos de secretos se ejecutan de verdad con el runner 2.55.0 publicado; el resto se explica con la documentación y una definición real: <link>
 
 #EventConductor #SeguroPorDefecto #AppSec #OAuth #Java #OpenSource

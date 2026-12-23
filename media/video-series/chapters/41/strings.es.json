@@ -53,7 +53,7 @@
     [
       "Revisión de dependencias",
       "cada PR",
-      "una dependencia nueva con un aviso **alto**, o una licencia fuera de la lista, se rechaza",
+      "una dependencia nueva con un aviso **alto**, o una licencia fuera de la lista, se señala",
       "c0"
     ],
     [
@@ -80,7 +80,7 @@
     [
       "Preparar",
       "PO",
-      "política, modelo de amenazas, lista ✓ · siguiente: **notas de seguridad para agentes**",
+      "política, modelo de amenazas, lista, **AGENTS.md** para agentes ✓",
       "c1"
     ],
     [
@@ -92,13 +92,13 @@
     [
       "Producir",
       "PW",
-      "CodeQL, tests adversarios, caos ✓ · siguiente: **más análisis estático, fuzzing del parser de definiciones, DAST activo**",
+      "CodeQL, tests adversarios, caos, Semgrep + SpotBugs (informativos) ✓ · siguiente: **que bloqueen, fuzzing del parser, DAST activo**",
       "c2"
     ],
     [
       "Responder",
       "RV",
-      "informes privados, CVSS, avisos ✓ · siguiente: **un procedimiento de incidentes escrito**",
+      "informes privados, CVSS, avisos ✓ · siguiente: **el procedimiento de incidentes, público**",
       "c3"
     ]
   ]

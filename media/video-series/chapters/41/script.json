@@ -185,12 +185,12 @@
    },
    "narration": {
     "en": [
-     "Every pull request also gets a dependency review: a new dependency with a high-severity advisory, or a licence outside the list, is refused.",
+     "Every pull request also gets a dependency review: a new dependency with a high-severity advisory, or a licence outside the list, is flagged on every pull request.",
      "Every week, OWASP ZAP scans the running series app, and OpenSSF Scorecard checks the repository itself.",
      "And all the time, Dependabot watches what we depend on, and secret scanning stops a credential before it is pushed."
     ],
     "es": [
-     "Cada pull request pasa además una revisión de dependencias: una dependencia nueva con un aviso de gravedad alta, o una licencia fuera de la lista, se rechaza.",
+     "Cada pull request pasa además una revisión de dependencias: una dependencia nueva con un aviso de gravedad alta, o una licencia fuera de la lista, se señala en cada pull request.",
      "Cada semana, OWASP ZAP analiza la app de la serie en marcha, y OpenSSF Scorecard revisa el propio repositorio.",
      "Y en todo momento, Dependabot vigila de qué dependemos, y el escaneo de secretos para una credencial antes de que se suba."
     ]
@@ -209,15 +209,15 @@
    "narration": {
     "en": [
      "How does this compare with a standard? We map it against NIST's Secure Software Development Framework, and we say what is still missing.",
-     "Preparing and protecting are in place: the policy, the threat model, and releases that are signed, with provenance and SBOMs. Next: security notes for the coding agents that help write the code.",
-     "Producing well-secured code: CodeQL, adversarial tests and the chaos campaign today. Next: more static analysis, fuzzing the definition parser, and an active DAST scan.",
-     "Responding: private reports, CVSS and advisories today. Next: a written runbook for incidents."
+     "Preparing and protecting are in place: the policy, the threat model, and releases that are signed, with provenance and SBOMs. The coding agents that help write the code get the same security rules.",
+     "Producing well-secured code: CodeQL, adversarial tests and the chaos campaign today, plus Semgrep on every pull request and SpotBugs with FindSecBugs every week, both report-only for now. Next: making them gate, fuzzing the definition parser, and an active DAST scan.",
+     "Responding: private reports, CVSS and advisories today. Next: publishing the incident runbook on the security page."
     ],
     "es": [
      "¿Cómo se compara esto con un estándar? Lo medimos contra el marco de desarrollo seguro del NIST, y decimos lo que todavía falta.",
-     "Preparar y proteger están en su sitio: la política, el modelo de amenazas, y releases firmadas, con procedencia y SBOM. Lo siguiente: notas de seguridad para los agentes que ayudan a escribir el código.",
-     "Producir código seguro: hoy, CodeQL, tests adversarios y la campaña de caos. Lo siguiente: más análisis estático, fuzzing del parser de definiciones y un análisis DAST activo.",
-     "Responder: hoy, informes privados, CVSS y avisos. Lo siguiente: un procedimiento escrito para incidentes."
+     "Preparar y proteger están en su sitio: la política, el modelo de amenazas, y releases firmadas, con procedencia y SBOM. Los agentes que ayudan a escribir el código reciben las mismas reglas de seguridad.",
+     "Producir código seguro: hoy, CodeQL, tests adversarios y la campaña de caos, además de Semgrep en cada pull request y SpotBugs con FindSecBugs cada semana, de momento solo informativos. Lo siguiente: que bloqueen, fuzzing del parser de definiciones y un análisis DAST activo.",
+     "Responder: hoy, informes privados, CVSS y avisos. Lo siguiente: publicar el procedimiento de incidentes en la página de seguridad."
     ]
    }
   },

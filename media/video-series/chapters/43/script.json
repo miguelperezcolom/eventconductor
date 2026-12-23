@@ -18,8 +18,8 @@
   "es": "Verificar una release: firmas, SBOM, procedencia"
  },
  "hook": {
-  "en": "Before you run an image or a jar, check that it is the one our release workflow built. It takes three commands.",
-  "es": "Antes de ejecutar una imagen o un jar, comprueba que es la que construyó nuestro flujo de release. Son tres comandos."
+  "en": "Before you run an image or a jar, check that it is the one our release workflow built. It takes five commands.",
+  "es": "Antes de ejecutar una imagen o un jar, comprueba que es la que construyó nuestro flujo de release. Son cinco comandos."
  },
  "about": {
   "en": "EventConductor security, 3: verifying a release, for real, on 2.55.0. What each release carries (GPG signatures on Maven Central, cosign keyless signatures on every image, SLSA build provenance for images and jars, CycloneDX SBOMs on the GitHub Release); cosign verify on the orchestrator image and pinning its digest; gh attestation verify on the local runner jar; a Trivy scan of the image's SBOM without pulling it; and the checksum the IDE plugins check.",
@@ -239,10 +239,10 @@
    "extra": 1,
    "narration": {
     "en": [
-     "And the checksum next to the jar is what the IDE plugins check before they start it."
+     "Last, the checksum: download it with the jar. The file holds only the hash, so pair it with the file name, and shasum checks it. The IDE plugins check the same hash before they start the runner."
     ],
     "es": [
-     "Y el checksum que va junto al jar es lo que comprueban los plugins del IDE antes de arrancarlo."
+     "Por último, el checksum: descárgalo junto al jar. El fichero solo lleva el hash, así que se empareja con el nombre del fichero y shasum lo comprueba. Los plugins del IDE comprueban ese mismo hash antes de arrancar el runner."
     ]
    }
   },
