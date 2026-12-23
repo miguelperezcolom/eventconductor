@@ -31,4 +31,17 @@ runs:
         echo "$home/bin" >> "$GITHUB_PATH"
         # MAVEN_OPTS, not MAVEN_ARGS: some workflows set MAVEN_ARGS in their own env, which would win
         echo "MAVEN_OPTS=${MAVEN_OPTS:-} -Dmaven.repo.local=$HOME/.m2/repository-$RUNNER_NAME" >> "$GITHUB_ENV"
+        # for scripts that look jars up in the local repository themselves (mateu's conformance/matrix/run.sh)
+        echo "MAVEN_REPO=$HOME/.m2/repository-$RUNNER_NAME" >> "$GITHUB_ENV"
         echo "DOTNET_INSTALL_DIR=$HOME/.dotnet-$RUNNER_NAME" >> "$GITHUB_ENV"
+        # All runners on the VM share one user: give each its own npm/pip caches and Playwright browsers,
+        # so parallel jobs never extract into the same directory.
+        echo "npm_config_cache=$HOME/.npm-$RUNNER_NAME" >> "$GITHUB_ENV"
+        echo "PIP_CACHE_DIR=$HOME/.cache/pip-$RUNNER_NAME" >> "$GITHUB_ENV"
+        echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright-$RUNNER_NAME" >> "$GITHUB_ENV"
+        # and its own Docker client config: docker/login-action logs out in its post step
+        echo "DOCKER_CONFIG=$HOME/.docker-$RUNNER_NAME" >> "$GITHUB_ENV"
+        # Gradle: its own user home per runner, whose mavenLocal() is this runner's Maven repository
+        gh_home="$HOME/.gradle-$RUNNER_NAME"; mkdir -p "$gh_home"
+        echo "systemProp.maven.repo.local=$HOME/.m2/repository-$RUNNER_NAME" > "$gh_home/gradle.properties"
+        echo "GRADLE_USER_HOME=$gh_home" >> "$GITHUB_ENV"

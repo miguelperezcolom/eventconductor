@@ -36,7 +36,7 @@ jobs:
     #   - https://gh.io/supported-runners-and-hardware-resources
     #   - https://gh.io/using-larger-runners (GitHub.com only)
     # Consider using larger runners or machines with greater resources for possible analysis time improvements.
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
+    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || (vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]')) || 'ubuntu-latest' }}
     permissions:
       # required for all workflows
       security-events: write
@@ -94,6 +94,8 @@ jobs:
       if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
+        # self-hosted: CodeQL sizes itself from the host's memory, not the runner's MemoryMax
+        ram: ${{ runner.environment == 'self-hosted' && '4096' || '' }}
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}
         # Exclude generated/vendored front-end bundles from analysis: workflow-graph.js is a
@@ -129,4 +131,6 @@ jobs:
       if: steps.changes.outputs.code != 'false'
       uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
+        # self-hosted: CodeQL sizes itself from the host's memory, not the runner's MemoryMax
+        ram: ${{ runner.environment == 'self-hosted' && '4096' || '' }}
         category: "/language:${{matrix.language}}"
