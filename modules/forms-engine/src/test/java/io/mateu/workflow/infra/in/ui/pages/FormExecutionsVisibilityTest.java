@@ -127,4 +127,24 @@ class FormExecutionsVisibilityTest {
         assertThat(asAdmin.canDelete()).isTrue();
         assertThat(asAdmin.canCreate()).isFalse();
     }
+
+    @Test
+    void aTaskAdminsCorrectionNeverPointsTheTaskAtAnotherStep() {
+        repository.save(task("answer").status(FormExecutionStatus.PENDING).processId("p-1").stepId("approve")
+                .stepExecutionId("se-1").namespace("sales").attempt(2).build());
+        var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
+
+        store.save(task("answer").status(FormExecutionStatus.ASSIGNED).userId("carol").formId("other-form")
+                .processId("p-2").stepId("pay").stepExecutionId("se-other").namespace("finance").attempt(9).build());
+
+        var saved = repository.findById("answer").orElseThrow();
+        assertThat(saved.userId()).isEqualTo("carol");
+        assertThat(saved.status()).isEqualTo(FormExecutionStatus.ASSIGNED);
+        assertThat(saved.formId()).isEqualTo("review");
+        assertThat(saved.processId()).isEqualTo("p-1");
+        assertThat(saved.stepId()).isEqualTo("approve");
+        assertThat(saved.stepExecutionId()).isEqualTo("se-1");
+        assertThat(saved.namespace()).isEqualTo("sales");
+        assertThat(saved.attempt()).isEqualTo(2);
+    }
 }

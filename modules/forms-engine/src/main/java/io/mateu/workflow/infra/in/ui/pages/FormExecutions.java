@@ -76,7 +76,16 @@ public class FormExecutions extends AutoCrud<FormExecution> {
             if (!caller.admin()) {
                 throw new TaskActionRefusedException("Only a task admin changes a task's record", true);
             }
-            return repository.save(task);
+            // Which process step the task answers, and on which form and namespace, is the process's to say, not
+            // the record's: kept as stored, so a correction can never point the task's answer at another step.
+            var original = stored.get();
+            return repository.save(task
+                    .withFormId(original.formId())
+                    .withProcessId(original.processId())
+                    .withStepId(original.stepId())
+                    .withStepExecutionId(original.stepExecutionId())
+                    .withNamespace(original.namespace())
+                    .withAttempt(original.attempt()));
         }
 
         @Override
