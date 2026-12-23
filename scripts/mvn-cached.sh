@@ -26,7 +26,7 @@ mvn_cmd=${MVN:-mvn}
 sanitize() { tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n'; }
 jdk=$(java -XshowSettings:properties -version 2>&1 \
   | sed -n -e 's/^ *java\.vm\.vendor = //p' -e 's/^ *java\.runtime\.version = //p' | paste -sd- - | sanitize)
-mvn_version=$("$mvn_cmd" -v -q 2>/dev/null | sed -n 's/^Apache Maven \([^ ]*\).*/\1/p' | head -1 | sanitize)
+mvn_version=$("$mvn_cmd" -v 2>/dev/null | sed -n 's/^Apache Maven \([^ ]*\).*/\1/p' | head -1 | sanitize)
 partition="$(uname -s | sanitize)-$(uname -m | sanitize)-${jdk:-unknown-jdk}-mvn${mvn_version:-unknown}"
 
 cache_dir=${TEST_CACHE_DIR:-$HOME/.m2/build-cache/eventconductor}
