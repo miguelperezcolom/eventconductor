@@ -68,6 +68,12 @@ These modules set `<maven.build.cache.enabled>false</maven.build.cache.enabled>`
 A new test that starts a container or reads a file outside its module must do the same: declare the files with
 `maven.build.cache.input.N`, or put its module on this list. The nightly is there to catch the cases nobody noticed.
 
+**Not done, on purpose: keying the container modules.** They could be made cacheable by putting each image's digest
+(resolved at build time, not its tag) and every repository file their tests read into their key. It was weighed and
+deferred: of the last 50 merged PRs only 7 touched nothing but non-engine modules, so the saving would be small next
+to the risk of a key that misses an input. Revisit it if that share grows; the rule above (all tests, uncached, for a
+release) does not change either way.
+
 ## Use it locally
 
 ```bash
