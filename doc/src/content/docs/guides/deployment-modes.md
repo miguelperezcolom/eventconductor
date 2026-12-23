@@ -367,6 +367,15 @@ the same rules over the REST API (`rules.source=rest`), which is behind the app'
 | `*.security.passwordSecret` | `""` | Secret with the app's admin `SECURITY_PASSWORD`; blank uses the generated `<release>-eventconductor-admin` |
 | `rules.grpcEnabled` | `false` | The rule catalog's plaintext gRPC read API (see above) |
 | `networkPolicy.enabled` | `false` | NetworkPolicies limiting ingress to the apps to pods of the release (or `networkPolicy.ingressFromPodSelector`) |
+| `startupProbe.periodSeconds` × `startupProbe.failureThreshold` | `10` × `30` | Time an app that binds Kafka consumers (orchestrator, forms, rules, the workers) may take to start before the liveness probe takes over: 5 minutes. Override per app under its own key (`orchestrator.startupProbe.failureThreshold`); `startupProbe.enabled=false` drops it. See below |
+
+**Startup probe.** Each Kafka consumer binding waits for the broker before the web server starts. With
+the broker up, the orchestrator starts in about 30 s at two CPUs and 55 s at the chart's one; with the
+broker refusing connections, about 100 s and 120 s. A container restarted while the broker is away
+(after an OOM kill, a crash, a node problem) would therefore still be starting when the liveness probe
+gives up, and the kubelet would kill it, over and over, for as long as the broker is away. The
+startup probe gives every app that binds consumers up to 5 minutes; the liveness probe only starts
+once it has passed.
 
 ### Optional components: workers and webhook gateway
 

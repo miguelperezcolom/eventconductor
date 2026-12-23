@@ -117,6 +117,7 @@ spec:
               port: {{ .Values.rules.port }}
             initialDelaySeconds: 60
             periodSeconds: 20
+          {{- include "eventconductor.startupProbe" (dict "root" $ "v" .Values.rules) | nindent 10 }}
       volumes:
         - name: tmp
           emptyDir: {}

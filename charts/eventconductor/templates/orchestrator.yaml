@@ -145,6 +145,7 @@ spec:
               port: {{ .Values.orchestrator.port }}
             initialDelaySeconds: 60
             periodSeconds: 20
+          {{- include "eventconductor.startupProbe" (dict "root" $ "v" .Values.orchestrator) | nindent 10 }}
       volumes:
         - name: tmp
           emptyDir: {}

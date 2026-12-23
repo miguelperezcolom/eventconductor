@@ -154,6 +154,21 @@ spec:
             initialDelaySeconds: 90
             periodSeconds: 20
             failureThreshold: 6
+          {{- if and $svc.kafka $root.Values.startupProbe.enabled }}
+          # A Kafka consumer binding waits for the broker before the web server starts: a service
+          # restarted while the broker is away is slow to start, not dead. Liveness waits for this.
+          startupProbe:
+            {{- if $svc.healthPath }}
+            httpGet:
+              path: {{ $svc.healthPath }}
+              port: {{ $svc.port }}
+            {{- else }}
+            tcpSocket:
+              port: {{ $svc.port }}
+            {{- end }}
+            periodSeconds: {{ $root.Values.startupProbe.periodSeconds }}
+            failureThreshold: {{ $root.Values.startupProbe.failureThreshold }}
+          {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}

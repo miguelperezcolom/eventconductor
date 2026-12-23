@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Helm chart: a startup probe for every app that binds Kafka consumers** (orchestrator, forms, rules, test/HTTP/LLM workers; also the demo chart's Kafka services). Each consumer binding waits for the broker before the web server starts, so a container restarted while the broker refused connections took about 2 minutes to start at the chart's one CPU (2.56.0: 53 s with the broker up, 122 s refusing), past the liveness probe's budget: the kubelet killed it mid-start, again and again, for as long as the broker was away. The startup probe allows 5 minutes (`startupProbe.periodSeconds` × `failureThreshold`, overridable per app, e.g. `orchestrator.startupProbe`); the liveness probe takes over once it passes. The published Kubernetes examples (test worker guide, benchmark manifests) carry the same probe.
+
 - **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no
   longer matched the volume, and the Redpanda healthcheck never matched `rpk`'s padded output, so the documented stack
   never came up. PostgreSQL is pinned to 17 and Redpanda to v24.1.7 (one core, 1 GB), the healthcheck reads the padded
