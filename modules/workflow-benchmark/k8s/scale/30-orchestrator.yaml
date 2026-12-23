@@ -61,6 +61,13 @@ spec:
             seccompProfile: { type: RuntimeDefault }
             readOnlyRootFilesystem: true
           ports: [{ containerPort: 8080 }]
+          # Up to 5 minutes to start before liveness takes over: each Kafka binding waits for the broker
+          # before the web server starts, and a container restarted while the broker refuses would be
+          # killed by liveness mid-start, again and again (as shard.yaml found under load).
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 30
           readinessProbe:
             httpGet: { path: /actuator/health/readiness, port: 8080 }
             initialDelaySeconds: 20

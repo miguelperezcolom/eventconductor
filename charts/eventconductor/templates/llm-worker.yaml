@@ -1,5 +1,5 @@
 {{- if .Values.llmWorker.enabled }}
-{{- $ctx := dict "root" . "name" "llm-worker" "v" .Values.llmWorker "postgres" false }}
+{{- $ctx := dict "root" . "name" "llm-worker" "v" .Values.llmWorker "kafkaBindings" true "postgres" false }}
 ## ── LLM worker Deployment ────────────────────────────────────────────────────
 # No Service: it only consumes from Redpanda and calls out. Scrape it by pod (port {{ .Values.llmWorker.port }}, /actuator/prometheus).
 apiVersion: apps/v1

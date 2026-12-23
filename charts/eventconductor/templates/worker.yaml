@@ -1,5 +1,5 @@
 {{- if .Values.worker.enabled }}
-{{- $ctx := dict "root" . "name" "worker" "v" .Values.worker "postgres" (eq .Values.worker.persistence "jpa") }}
+{{- $ctx := dict "root" . "name" "worker" "v" .Values.worker "kafkaBindings" true "postgres" (eq .Values.worker.persistence "jpa") }}
 ## ── Test worker Deployment ───────────────────────────────────────────────────
 apiVersion: apps/v1
 kind: Deployment
