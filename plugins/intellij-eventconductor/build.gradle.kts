@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.eventconductor"
-version = "0.10.0"
+version = "0.10.1"
 
 repositories {
     // The worker archetype from ~/.m2 (or -Dmaven.repo.local, which mavenLocal() below reads too) as a plain jar: its pom's packaging (maven-archetype) has Gradle look for a
