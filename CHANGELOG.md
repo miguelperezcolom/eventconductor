@@ -48,11 +48,18 @@ Highlights:
   manage the schema yourself, apply your database's `V69` and `V70` before you start 2.56.0 (on Oracle, which runs
   with `ddl-auto: none`, nothing else creates them). Without them, no schedule starts a process on JPA (the cron scan
   logs an error every 10 seconds) and a buffered message cannot be kept. MongoDB needs nothing: its collections are
-  created on first use. The forms, rules, credentials, polling and process-index schemas do not change.
+  created on first use. Apart from the forms `V15` above, the forms, rules, credentials, polling and process-index
+  schemas do not change.
 - **Schedules missed while no node ran are caught up once.** After a restart, a JPA engine now starts the latest
   occurrence that fell due while it was down, where it used to skip them all. A MongoDB engine starts that one
   occurrence too, where it used to start every one it missed. Declare `misfire: skip` on a schedule (or a `cron.yaml`
   entry) to keep the old JPA behaviour, or `misfire: fireAll` for the old MongoDB one. See *Changed*.
+- **A number is read from at most 1,000 characters, and exact arithmetic stays within 1,000 digits.** In expressions,
+  rules and templates, a text longer than that compared with a number, or used in arithmetic (`-`, `*`, `/`,
+  `%`, `<<`, comparisons with a `BigDecimal` or `BigInteger`), is refused as any text that is not a number is
+  (`Not a number: …, at most 1000`); a result or a value beyond 1,000 digits before or after the point
+  (`1e999999999`) is refused with `Number out of range`. Search attributes do not read such a text as a number.
+  Far above any amount, quantity or key; new in this release.
 - **Everything else is opt-in.** The buffer, `retryPolicy`, `itemKey`/`replan`, `holdOnError`, `overlap` and the
   lifecycle events change nothing until a definition or a property asks for them.
 
@@ -129,7 +136,8 @@ Highlights:
 
 ### Fixed
 
-- **Expressions and rules: comparing text with a number reads the text in linear time.**
+- **Expressions and rules: comparing text with a number reads the text in linear time**, and arithmetic with long
+  number texts no longer takes seconds per operator (see the upgrade notes for the new 1,000-character limit).
 - **Incidents: a very long error message no longer breaks the incident list**; a credential's host list refuses
   overlong names up front.
 - **The graph keeps a usable canvas beside the step properties in a narrow pane.** In a narrow editor split (an IntelliJ

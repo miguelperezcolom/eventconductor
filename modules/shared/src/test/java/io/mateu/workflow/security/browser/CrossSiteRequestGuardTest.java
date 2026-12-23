@@ -88,6 +88,7 @@ class CrossSiteRequestGuardTest {
 
     MockHttpServletRequest crossSite(String method, String uri) {
         var request = new MockHttpServletRequest(method, uri);
+        request.setServletPath(uri.replaceAll(";[^/]*", "")); // as a container resolves it under the default mapping
         request.addHeader("Host", "engine:8080");
         request.addHeader("Sec-Fetch-Site", "cross-site");
         request.addHeader("Origin", "https://evil.example");
@@ -184,5 +185,111 @@ class CrossSiteRequestGuardTest {
         assertThat(CrossSiteRequestGuard.normalizedOrigin("https://[::1]:8443")).isEqualTo("https://[::1]:8443");
         assertThat(CrossSiteRequestGuard.normalizedOrigin("https://user@host")).isNull();
         assertThat(CrossSiteRequestGuard.normalizedOrigin("https://host/path")).isNull();
+    }
+
+    /** A request to {@code path} under a context path and a prefix-mapped dispatcher ({@code spring.mvc.servlet.path}). */
+    static MockHttpServletRequest mapped(String method, String context, String servletPath, String path, String userAgent) {
+        var request = new MockHttpServletRequest(method, context + servletPath + path);
+        request.setContextPath(context);
+        if (!servletPath.isEmpty()) {
+            request.setServletPath(servletPath);
+            request.setPathInfo(path);
+        } else {
+            request.setServletPath(path);
+        }
+        request.addHeader("Host", "engine:8080");
+        if (userAgent != null) request.addHeader("User-Agent", userAgent);
+        return request;
+    }
+
+    @Test
+    void contextAndServletPathsAreTakenOffBeforeTheEnginesPathsAreRecognised() throws Exception {
+        var embedded = new CrossSiteRequestGuard(List.of(), true);
+        for (var context : List.of("", "/ctx")) {
+            for (var servletPath : List.of("", "/api")) {
+                var label = "context '" + context + "', servlet path '" + servletPath + "'";
+                // the embedded guard judges the engine's paths, under any mapping
+                var post = mapped("POST", context, servletPath, "/workflow/api/processes/p1/cancel", null);
+                post.addHeader("Sec-Fetch-Site", "cross-site");
+                var response = new MockHttpServletResponse();
+                embedded.doFilter(post, response, new MockFilterChain());
+                assertThat(response.getStatus()).as(label).isEqualTo(403);
+                // …and leaves the application's own paths alone
+                var own = mapped("POST", context, servletPath, "/orders/1/cancel", null);
+                own.addHeader("Sec-Fetch-Site", "cross-site");
+                var ownResponse = new MockHttpServletResponse();
+                embedded.doFilter(own, ownResponse, new MockFilterChain());
+                assertThat(ownResponse.getStatus()).as(label).isEqualTo(200);
+                // the worker-stream rule finds the stream under any mapping
+                assertThat(status(mapped("GET", context, servletPath, "/workflow/api/workers/stream", CHROME))).as(label).isEqualTo(403);
+                assertThat(status(mapped("GET", context, servletPath, "/workflow/api/workers/stream", "curl/8.7.1"))).as(label).isEqualTo(200);
+            }
+        }
+    }
+
+    @Test
+    void aTrustedOriginWithATrailingSlashIsTrusted() {
+        var trusting = new CrossSiteRequestGuard(List.of("https://ops.example.com/", "https://shell.example.com///",
+                "https://ops.example.com/path", "not an origin", ""));
+        assertThat(trusting.refuses("POST", "cross-site", "https://ops.example.com", "e", null)).isFalse();
+        assertThat(trusting.refuses("POST", "cross-site", "https://shell.example.com", "e", null)).isFalse();
+        assertThat(trusting.refuses("POST", "cross-site", "https://evil.example", "e", null)).isTrue();
+    }
+
+    /** A cross-site POST whose raw URI is {@code rawUri}, resolved by the container to {@code servletPath + pathInfo}. */
+    static MockHttpServletRequest raw(String rawUri, String context, String servletPath, String pathInfo) {
+        var request = new MockHttpServletRequest("POST", rawUri);
+        request.setContextPath(context);
+        request.setServletPath(servletPath);
+        request.setPathInfo(pathInfo);
+        request.addHeader("Host", "engine:8080");
+        request.addHeader("Sec-Fetch-Site", "cross-site");
+        return request;
+    }
+
+    @Test
+    void aPathThatIsNotPlainIsJudgedAsAnEnginePath() throws Exception {
+        var embedded = new CrossSiteRequestGuard(List.of(), true);
+        var engine = "/workflow/api/processes/0/cancel";
+        for (var request : List.of(
+                raw("/app;a=b" + engine, "/app", engine, null),
+                raw("/app;" + engine, "/app", engine, null),
+                raw("/%61pp;x" + engine, "/app", engine, null),
+                raw("/app;a=b/svc" + engine, "/app", "/svc", engine),
+                raw("/app/svc;a=b" + engine, "/app", "/svc", engine),
+                raw("/svc;a=b" + engine, "", "/svc", engine),
+                raw("/app/svc/workflow;a=b/api/processes/0/cancel", "/app", "/svc", engine),
+                raw("/app/svc/%77orkflow/api/processes/0/cancel", "/app", "/svc", engine),
+                raw("/app/%73vc" + engine, "/app", "/svc", engine),
+                raw("/app//svc" + engine, "/app", "/svc", engine),
+                raw("//" + engine.substring(1), "", engine, null),
+                raw("/x/../workflow/api/processes/0/cancel", "", engine, null),
+                raw("/workflow/%2e/api/processes/0/cancel", "", engine, null),
+                raw("/workflow/api%2fprocesses/0/cancel", "", engine, null))) {
+            var response = new MockHttpServletResponse();
+            embedded.doFilter(request, response, new MockFilterChain());
+            assertThat(response.getStatus()).as(request.getRequestURI()).isEqualTo(403);
+        }
+        // the app's own plain paths are left alone, and a plain engine call that is not cross-site passes
+        var own = raw("/app/orders/1/cancel", "/app", "/orders/1/cancel", null);
+        var ownResponse = new MockHttpServletResponse();
+        embedded.doFilter(own, ownResponse, new MockFilterChain());
+        assertThat(ownResponse.getStatus()).isEqualTo(200);
+        var honest = new MockHttpServletRequest("POST", "/app;a=b" + engine);
+        honest.setContextPath("/app");
+        honest.setServletPath(engine);
+        var honestResponse = new MockHttpServletResponse();
+        embedded.doFilter(honest, honestResponse, new MockFilterChain());
+        assertThat(honestResponse.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void mateusExemptionNeedsAPlainPath() throws Exception {
+        var mateu = raw("/_workflow/mateu/v3/sync/home", "", "/_workflow/mateu/v3/sync/home", null);
+        assertThat(status(mateu)).isEqualTo(200);
+        var dressed = raw("/workflow/api/processes/0/cancel;x=/mateu/v3/", "", "/workflow/api/processes/0/cancel", null);
+        assertThat(status(dressed)).isEqualTo(403);
+        var semicolon = raw("/_workflow/mateu/v3/sync;x=1/home", "", "/_workflow/mateu/v3/sync/home", null);
+        assertThat(status(semicolon)).isEqualTo(403); // not plain: judged, and cross-site
     }
 }

@@ -32,13 +32,13 @@ import org.springframework.core.env.Environment;
 @Conditional(CrossSiteRequestGuardAutoConfiguration.Wanted.class)
 public class CrossSiteRequestGuardAutoConfiguration {
 
-    static final String[] ENGINE_PATHS = {"/workflow/api/*", "/workflow/internal/*", "/forms/api/*", "/rules/api/*"};
-
     @Bean
     FilterRegistrationBean<CrossSiteRequestGuard> eventConductorCrossSiteRequestGuard(Environment environment) {
-        var registration = new FilterRegistrationBean<>(new CrossSiteRequestGuard(trustedOrigins(environment)));
+        // on every path: the guard itself picks the engine's paths once the context and servlet paths are taken off
+        // (a pattern here would see them, and miss /api/workflow/api/… under spring.mvc.servlet.path=/api)
+        var registration = new FilterRegistrationBean<>(new CrossSiteRequestGuard(trustedOrigins(environment), true));
         registration.setName("eventConductorCrossSiteRequestGuard");
-        registration.addUrlPatterns(ENGINE_PATHS);
+        registration.addUrlPatterns("/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
         return registration;
     }

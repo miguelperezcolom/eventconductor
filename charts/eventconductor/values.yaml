@@ -120,7 +120,7 @@ orchestrator:
     # deployment docs). Set it explicitly for GitOps tools that render without
     # cluster access, where the generated password would change on every sync.
     passwordSecret: ""
-    # Origins (https://ops.example.com, comma-separated) whose pages may call this app's API from a browser.
+    # Origins (https://ops.example.com) whose pages may call this app's API from a browser: a comma-separated string or a list.
     # Requests a browser sends for any other site are refused; workers, plugins and scripts are not affected.
     trustedOrigins: ""
   resources:
@@ -153,7 +153,7 @@ forms:
     enabled: true
     user: admin
     passwordSecret: ""
-    # Origins (https://ops.example.com, comma-separated) whose pages may call this app's API from a browser.
+    # Origins (https://ops.example.com) whose pages may call this app's API from a browser: a comma-separated string or a list.
     # Requests a browser sends for any other site are refused; workers, plugins and scripts are not affected.
     trustedOrigins: ""
   resources:
@@ -192,7 +192,7 @@ rules:
     enabled: true
     user: admin
     passwordSecret: ""
-    # Origins (https://ops.example.com, comma-separated) whose pages may call this app's API from a browser.
+    # Origins (https://ops.example.com) whose pages may call this app's API from a browser: a comma-separated string or a list.
     # Requests a browser sends for any other site are refused; workers, plugins and scripts are not affected.
     trustedOrigins: ""
   resources:
