@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.in.rest;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.infra.config.MessageApiProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -12,6 +14,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /** Who may call the engine's REST API: a key, the application's own security, or an explicit opt-in. */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class EngineApiAccessTest {
 
     /** Stands in for Spring Security's SecurityFilterChain, which the engine does not depend on. */

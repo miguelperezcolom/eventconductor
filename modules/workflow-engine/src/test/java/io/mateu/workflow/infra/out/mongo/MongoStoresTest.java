@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -40,6 +42,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The Mongo stores the end-to-end suite drives only indirectly, held here to the rules of their memory
  * twins: uniqueness, ordering, first-write-wins, cancel-beats-progress, FIFO lock hand-over, rollback.
  */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 @Execution(ExecutionMode.CONCURRENT)
 @ResourceLock("db-mongo")
 class MongoStoresTest {

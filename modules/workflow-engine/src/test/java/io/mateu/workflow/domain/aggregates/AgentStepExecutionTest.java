@@ -1,5 +1,7 @@
 package io.mateu.workflow.domain.aggregates;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
 import io.mateu.workflow.template.Templates;
@@ -7,7 +9,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class AgentStepExecutionTest {
     private Step step() {
         return new Step("assess", "synthetic", StepType.AGENT, "Assess", null, null, null, null,

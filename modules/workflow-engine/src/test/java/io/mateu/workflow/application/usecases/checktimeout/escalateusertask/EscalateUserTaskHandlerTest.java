@@ -1,5 +1,7 @@
 package io.mateu.workflow.application.usecases.checktimeout.escalateusertask;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.ProcessRepository;
@@ -35,6 +37,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** The escalations that came due, fired once each, recorded, announced, and routed when they say so. */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class EscalateUserTaskHandlerTest {
 
     static final Instant T0 = Instant.parse("2026-10-19T08:00:00Z");

@@ -1,5 +1,7 @@
 package io.mateu.workflow.application.ratelimit;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.application.out.WorkflowMetrics;
 import io.mateu.workflow.infra.config.WorkerRateLimitProperties;
 import io.mateu.workflow.infra.out.memory.InMemoryRateLimitStore;
@@ -19,7 +21,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class DispatchRateLimiterTest {
 
     static final Instant T0 = Instant.parse("2026-10-19T10:00:00Z");

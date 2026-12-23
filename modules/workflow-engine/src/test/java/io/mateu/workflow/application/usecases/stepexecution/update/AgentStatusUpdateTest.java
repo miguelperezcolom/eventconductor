@@ -1,5 +1,7 @@
 package io.mateu.workflow.application.usecases.stepexecution.update;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.application.out.*;
 import io.mateu.workflow.application.services.MessageSubscriptionService;
@@ -16,7 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class AgentStatusUpdateTest {
     private final StepExecutionRepository steps = mock(StepExecutionRepository.class);
     private final ProcessRepository processes = mock(ProcessRepository.class);

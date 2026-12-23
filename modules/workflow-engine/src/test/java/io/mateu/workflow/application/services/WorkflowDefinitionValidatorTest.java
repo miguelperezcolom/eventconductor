@@ -1,5 +1,7 @@
 package io.mateu.workflow.application.services;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepType;
@@ -12,7 +14,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class WorkflowDefinitionValidatorTest {
 
     private WorkflowDefinitionValidator validator;

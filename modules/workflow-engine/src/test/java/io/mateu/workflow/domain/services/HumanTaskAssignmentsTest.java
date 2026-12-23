@@ -1,5 +1,7 @@
 package io.mateu.workflow.domain.services;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.Step;
@@ -20,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** A USER_TASK's assignment rendered from the process — what the forms engine receives. */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 class HumanTaskAssignmentsTest {
 
     static final Instant NOW = Instant.parse("2026-10-19T08:00:00Z");

@@ -1,5 +1,7 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import org.junit.jupiter.api.parallel.Isolated;
+
 import io.mateu.workflow.application.flowcontrol.FlowControlStore;
 import io.mateu.workflow.application.ratelimit.RateLimitStore;
 import io.mateu.workflow.time.EngineClock;
@@ -22,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The V56 tables' JDBC stores — flow control, worker rate limits, business-key holders — over the real
  * migrations (V56 and the V56.1 Java migration that drops the UNIQUE on process_entity.business_key).
  */
+// Changes JVM-wide state (the engine clock, system properties or logging), so it runs with no other test class.
+@Isolated
 abstract class FlowControlStoresContract {
 
     static final LocalDateTime T0 = LocalDateTime.of(2026, 10, 19, 10, 0);
