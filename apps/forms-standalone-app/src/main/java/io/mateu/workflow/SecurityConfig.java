@@ -79,9 +79,27 @@ public class SecurityConfig {
             .addFilterBefore(crossSiteGuard(), org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
+                // The git-import webhook, when it has a secret of its own: a git provider cannot answer a Basic
+                // challenge, and the endpoint checks the signature (or token) itself. Without a secret it stays
+                // behind the chain, where a provider has to send Basic credentials in the payload URL.
+                .requestMatchers(request -> gitWebhookSigned() && isWebhookPost(request)).permitAll()
                 .anyRequest().authenticated())
             .httpBasic(httpBasic -> {})
             .build();
+    }
+
+    /** Whether {@code forms.git-import.webhook-secret} is set: only then is the git-import webhook let past Basic. */
+    boolean gitWebhookSigned() {
+        var secret = environment.getProperty("forms.git-import.webhook-secret");
+        return secret != null && !secret.isBlank();
+    }
+
+    /** A {@code POST /forms/webhooks/<provider>}: one path segment after the prefix, nothing else. */
+    static boolean isWebhookPost(jakarta.servlet.http.HttpServletRequest request) {
+        if (!"POST".equals(request.getMethod())) return false;
+        var path = request.getRequestURI().substring(request.getContextPath().length());
+        if (!path.startsWith("/forms/webhooks/")) return false;
+        return path.substring("/forms/webhooks/".length()).matches("[A-Za-z0-9_-]+");
     }
 
     /**

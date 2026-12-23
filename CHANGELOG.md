@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Image SBOMs are per platform**: `<app>-standalone-app-<version>-linux-amd64.cdx.json` and `…-linux-arm64.cdx.json` replace `<app>-standalone-app-<version>.cdx.json`.
 
+### Changed
+
+- **The git-import webhook on the standalone apps no longer needs HTTP Basic once it has a secret.** With `workflow.git-import.webhook-secret` (or `tasks.`, `forms.`, `rules.git-import.webhook-secret`) set, `POST /workflow/webhooks/{provider}` (and `/forms/webhooks/…`, `/rules/webhooks/…`) passes the chain without credentials and the endpoint's signature or token check decides (`401` otherwise). A git provider no longer has to carry a console password in its payload URL. Without a secret, nothing changes: the webhook stays behind Basic.
+
 ### Fixed
 
 - **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no

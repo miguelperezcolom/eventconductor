@@ -63,6 +63,10 @@ import java.util.UUID;
  * {@code workflow.workers.http.api-keys}: HTTP workers authenticate with that key alone, and the chain would
  * otherwise answer 401 before the engine could check it. A worker request without such a key is authenticated
  * by the chain like any other.
+ *
+ * The git-import webhook ({@code POST /workflow/webhooks/{provider}}) is let through when a webhook secret is set
+ * ({@code workflow.git-import.webhook-secret} or {@code tasks.git-import.webhook-secret}): the endpoint then refuses
+ * anything not signed with it (401). Without a secret it stays behind HTTP Basic.
  */
 @Configuration
 @ConfigurationProperties(prefix = "eventconductor.security")
@@ -173,6 +177,10 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.DELETE, "/workflow/api/definitions/*").permitAll()
                 // HTTP workers with a worker key: the engine checks the key and the key opens nothing else.
                 .requestMatchers(request -> carriesWorkerKey(request, httpWorkers.getIfAvailable())).permitAll()
+                // The git-import webhook, when it has a secret of its own: a git provider cannot answer a Basic
+                // challenge, and the endpoint checks the signature (or token) itself. Without a secret it stays
+                // behind the chain, where a provider has to send Basic credentials in the payload URL.
+                .requestMatchers(request -> gitWebhookSigned(environment) && isWebhookPost(request, "/workflow/webhooks/")).permitAll()
                 .anyRequest().authenticated())
             .httpBasic(httpBasic -> {});
         if (jwtConfigured(environment)) {
@@ -193,6 +201,24 @@ public class SecurityConfig {
         var path = request.getRequestURI().substring(request.getContextPath().length());
         return path.startsWith("/workflow/api/workers/")
                 && httpWorkers.workerCredential(request.getHeader("X-Api-Key")) != null;
+    }
+
+    /**
+     * Whether the git-import webhook checks a signature of its own: {@code workflow.git-import.webhook-secret}, or
+     * {@code tasks.git-import.webhook-secret}, which the endpoint falls back to. Only then is it let past Basic.
+     */
+    static boolean gitWebhookSigned(Environment environment) {
+        return hasText(environment.getProperty("workflow.git-import.webhook-secret"))
+            || hasText(environment.getProperty("tasks.git-import.webhook-secret"));
+    }
+
+    /** A {@code POST <prefix><provider>}: one path segment after the prefix, nothing else. */
+    static boolean isWebhookPost(HttpServletRequest request, String prefix) {
+        if (!"POST".equals(request.getMethod())) return false;
+        var path = request.getRequestURI().substring(request.getContextPath().length());
+        if (!path.startsWith(prefix)) return false;
+        var provider = path.substring(prefix.length());
+        return provider.matches("[A-Za-z0-9_-]+");
     }
 
     static boolean jwtConfigured(Environment environment) {
