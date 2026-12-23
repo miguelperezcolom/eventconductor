@@ -9,6 +9,7 @@ import io.mateu.uidl.interfaces.CrudStore;
 import io.mateu.uidl.interfaces.HttpRequest;
 import io.mateu.workflow.application.out.FormExecutionRepository;
 import io.mateu.workflow.application.services.TaskCallers;
+import io.mateu.workflow.application.services.TaskActionRefusedException;
 import io.mateu.workflow.application.services.TaskInbox;
 import io.mateu.workflow.application.services.TaskNotFoundException;
 import io.mateu.workflow.domain.TaskCaller;
@@ -56,11 +57,24 @@ public class FormExecutions extends AutoCrud<FormExecution> {
             return repository.findById(id).filter(task -> taskInbox.sees(task, caller));
         }
 
+        /**
+         * Only a task admin changes a task's record here, and only one that exists. Everybody else works on a task
+         * through its own page — claim, complete, release — whose rules this raw record would bypass: a candidate
+         * could otherwise rewrite who holds it, its status or its answers, and nothing would tell the process.
+         * A task is created by its process, never by hand.
+         */
         @Override
         public String save(FormExecution task) {
-            // A task that exists and is not theirs to see is not theirs to overwrite either.
-            if (task.id() != null && repository.findById(task.id()).filter(stored -> !taskInbox.sees(stored, caller)).isPresent()) {
+            var stored = task.id() == null ? Optional.<FormExecution>empty() : repository.findById(task.id());
+            if (stored.isEmpty()) {
+                throw new UnsupportedOperationException("A task is created by its process, not by hand");
+            }
+            if (!taskInbox.sees(stored.get(), caller)) {
+                // Not theirs to see is not theirs to overwrite either.
                 throw new TaskNotFoundException(task.id());
+            }
+            if (!caller.admin()) {
+                throw new TaskActionRefusedException("Only a task admin changes a task's record", true);
             }
             return repository.save(task);
         }
@@ -70,10 +84,25 @@ public class FormExecutions extends AutoCrud<FormExecution> {
             return repository.findAll().stream().filter(task -> taskInbox.sees(task, caller)).toList();
         }
 
+        /**
+         * Only a task admin deletes a task: a pending one deleted leaves its process waiting for an answer that will
+         * never come. A candidate claims, completes or releases it instead.
+         */
         @Override
         public void deleteAllById(List<String> ids) {
-            repository.deleteAllById(ids.stream().filter(id -> findById(id).isPresent()).toList());
+            if (!caller.admin()) {
+                throw new TaskActionRefusedException("Only a task admin deletes a task", true);
+            }
+            var deleted = ids.stream().filter(id -> findById(id).isPresent()).toList();
+            log.warn("task admin {} deleted tasks {}", caller.subject(), deleted);
+            repository.deleteAllById(deleted);
         }
+    }
+
+    /** A task is created by its process: no "New" button. */
+    @Override
+    public boolean canCreate() {
+        return false;
     }
 
     @ListToolbarButton(rowsSelectedRequired = true)
