@@ -56,9 +56,36 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
 
     /** @param trustedOrigins origins ({@code https://ops.example.com}) whose pages may call the API from a browser */
     public CrossSiteRequestGuard(Collection<String> trustedOrigins) {
-        this.trustedOrigins = trustedOrigins == null ? Set.of() : trustedOrigins.stream()
-                .map(CrossSiteRequestGuard::normalizedOrigin).filter(o -> o != null)
-                .collect(Collectors.toUnmodifiableSet());
+        this(trustedOrigins, false);
+    }
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CrossSiteRequestGuard.class);
+
+    private final boolean enginePathsOnly;
+
+    /**
+     * @param trustedOrigins  origins whose pages may call the API from a browser; a trailing {@code /} is ignored, and an
+     *                        entry that is not an origin is left out with a warning
+     * @param enginePathsOnly judge only the engine's own API paths (an application that embeds the engine)
+     */
+    public CrossSiteRequestGuard(Collection<String> trustedOrigins, boolean enginePathsOnly) {
+        this.enginePathsOnly = enginePathsOnly;
+        var origins = new java.util.LinkedHashSet<String>();
+        if (trustedOrigins != null) {
+            for (var entry : trustedOrigins) {
+                if (entry == null || entry.isBlank()) continue;
+                var trimmed = entry.trim();
+                while (trimmed.endsWith("/") && !trimmed.endsWith("://")) trimmed = trimmed.substring(0, trimmed.length() - 1);
+                var origin = normalizedOrigin(trimmed);
+                if (origin == null) {
+                    log.warn("EventConductor: trusted origin '{}' ignored: an origin is scheme://host[:port] (http or https),"
+                            + " with no path, query or user", entry);
+                } else {
+                    origins.add(origin);
+                }
+            }
+        }
+        this.trustedOrigins = Set.copyOf(origins);
     }
 
     /** The engine's own API: never handed to Mateu's rules, whatever the rest of the path says. */
@@ -67,18 +94,78 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        var path = pathOf(request);
-        if (ENGINE_PATHS.stream().anyMatch(path::startsWith)) return false;
-        return path.startsWith("/mateu/") || path.contains("/mateu/v3/") || path.endsWith("/mateu/mcp");
+        if (concernsEnginePath(request)) return false;
+        if (enginePathsOnly) return true;
+        // Mateu's endpoints are left to Mateu — only when the path reads the same in every way, and plainly
+        var container = containerPath(request);
+        var clean = !suspicious(request.getRequestURI());
+        return clean && (container.startsWith("/mateu/") || container.contains("/mateu/v3/") || container.endsWith("/mateu/mcp"));
     }
 
-    /** The path as the handler mapping sees it: decoded, without {@code ;} parameters, within the application. */
+    /**
+     * Whether a request may reach one of the engine's paths. Read three ways — as the container resolved it
+     * ({@code servletPath + pathInfo}), as Spring's handler mapping reads it, and from the raw URI decoded with every
+     * {@code ;} parameter taken out — and a path that is not plain ({@code ;}, an encoded slash, backslash or
+     * percent, dot segments, doubled slashes) counts as one too. Over-including costs an honest caller nothing: the
+     * check only ever refuses a request a browser sends for another site.
+     */
+    static boolean concernsEnginePath(HttpServletRequest request) {
+        if (suspicious(request.getRequestURI())) return true;
+        for (var path : java.util.List.of(containerPath(request), pathOf(request), rawPath(request))) {
+            if (ENGINE_PATHS.stream().anyMatch(prefix -> path.startsWith(prefix) || path.contains(prefix))) return true;
+        }
+        return false;
+    }
+
+    /** What the container resolved: {@code servletPath + pathInfo}, decoded and normalised by it. */
+    static String containerPath(HttpServletRequest request) {
+        var servletPath = request.getServletPath() == null ? "" : request.getServletPath();
+        var pathInfo = request.getPathInfo() == null ? "" : request.getPathInfo();
+        return servletPath + pathInfo;
+    }
+
+    /** The raw URI, percent-decoded, with every {@code ;…} segment parameter taken out and slashes collapsed. */
+    static String rawPath(HttpServletRequest request) {
+        var uri = request.getRequestURI() == null ? "" : request.getRequestURI();
+        var noParams = uri.replaceAll(";[^/]*", "");
+        try {
+            noParams = java.net.URLDecoder.decode(noParams.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException unreadable) {
+            return "/workflow/api/"; // cannot be read cleanly: treated as an engine path
+        }
+        return noParams.replaceAll("/{2,}", "/");
+    }
+
+    /** A raw URI that is not plain: {@code ;}, {@code %2f}, {@code %5c}, {@code %25}, {@code %2e}, a backslash, {@code //}, dot segments. */
+    static boolean suspicious(String uri) {
+        if (uri == null) return true;
+        var lower = uri.toLowerCase(Locale.ROOT);
+        return lower.indexOf(';') >= 0 || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%25")
+                || lower.contains("%2e") || lower.contains("%3b") || lower.indexOf('\\') >= 0 || lower.contains("//")
+                || lower.contains("/./") || lower.contains("/../") || lower.endsWith("/.") || lower.endsWith("/..");
+    }
+
+    /**
+     * The path as the handler mapping sees it: decoded, without {@code ;} parameters, within the application and —
+     * when the dispatcher is mapped to a prefix ({@code spring.mvc.servlet.path}) — within that mapping.
+     */
     static String pathOf(HttpServletRequest request) {
         var helper = new org.springframework.web.util.UrlPathHelper();
         helper.setRemoveSemicolonContent(true);
         helper.setUrlDecode(true);
-        var path = helper.getPathWithinApplication(request);
-        return path == null ? "" : path.replaceAll("/{2,}", "/");
+        String path;
+        try {
+            path = helper.getPathWithinApplication(request);
+        } catch (RuntimeException unreadable) {
+            return "/workflow/api/";
+        }
+        if (path == null) return "";
+        var servletPath = request.getServletPath();
+        if (request.getPathInfo() != null && servletPath != null && !servletPath.isEmpty() && path.startsWith(servletPath)) {
+            path = path.substring(servletPath.length()); // a prefix mapping: /api/* serves /api/workflow/api/…
+            if (!path.startsWith("/")) path = "/" + path;
+        }
+        return path.replaceAll("/{2,}", "/");
     }
 
     @Override
@@ -86,7 +173,9 @@ public class CrossSiteRequestGuard extends OncePerRequestFilter {
             throws ServletException, IOException {
         var method = request.getMethod();
         boolean stateChangingGet = ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
-                && STATE_CHANGING_GETS.stream().anyMatch(pathOf(request)::startsWith);
+                && (STATE_CHANGING_GETS.stream().anyMatch(stream -> java.util.stream.Stream.of(containerPath(request),
+                        pathOf(request), rawPath(request)).anyMatch(path -> path.startsWith(stream) || path.contains(stream)))
+                    || (suspicious(request.getRequestURI()) && rawPath(request).contains("/stream")));
         if (stateChangingGet) {
             method = "POST"; // judged as what it does (Spring serves HEAD with the GET handler)
         }

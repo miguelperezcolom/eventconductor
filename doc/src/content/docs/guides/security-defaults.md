@@ -61,6 +61,7 @@ carries no CSRF tokens, so a request is judged by the headers browsers add and p
   header, or `X-Forwarded-Host` / `Forwarded: host=` when a proxy rewrote `Host`. So a proxy that rewrites `Host` must
   forward one of those (or list the public origin among the trusted origins below); over HTTPS a rewritten `Host` does
   not matter to current browsers.
+  Behind nginx: `proxy_set_header X-Forwarded-Host $http_host;` — `$host` drops the port.
 - **The worker task stream** (`GET /workflow/api/workers/stream`, only with `workflow.workers.http.enabled=true`)
   leases tasks when it opens, and an image or a no-cors fetch from a page sends no `Origin` over plain HTTP. A
   browser's request there (its `User-Agent` starts with `Mozilla/`, which a page cannot change) is refused unless it

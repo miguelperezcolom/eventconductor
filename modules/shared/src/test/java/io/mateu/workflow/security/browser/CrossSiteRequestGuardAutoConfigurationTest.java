@@ -22,8 +22,8 @@ class CrossSiteRequestGuardAutoConfigurationTest {
         runner.withPropertyValues("workflow.message-api.allow-anonymous=true").run(context -> {
             FilterRegistrationBean<?> registration = context.getBean("eventConductorCrossSiteRequestGuard",
                     FilterRegistrationBean.class);
-            assertThat(registration.getUrlPatterns()).containsExactlyInAnyOrder(
-                    "/workflow/api/*", "/workflow/internal/*", "/forms/api/*", "/rules/api/*");
+            // every path: the guard picks the engine's own once the context and servlet paths are off
+            assertThat(registration.getUrlPatterns()).containsExactly("/*");
         });
     }
 

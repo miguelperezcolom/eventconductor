@@ -716,6 +716,14 @@ An expression that breaks one of these does not evaluate, and a step whose guard
 **does not run**. Failing closed is deliberate: a guard nobody could evaluate is not a guard that
 passes.
 
+#### Numbers in expressions
+
+A text is read as a number from **at most 1,000 characters**, and exact arithmetic (`BigInteger`, `BigDecimal`)
+keeps **at most 1,000 digits** before or after the point. A longer text compared with a number or used in arithmetic
+is refused as any text that is not a number is (`Not a number: … at most 1000`), and a result beyond the limit — or a
+value like `1e999999999` — with `Number out of range`. Both are far above any amount, quantity or key, and keep each
+operator fast whatever a worker or an event wrote.
+
 #### Regular expressions
 
 The `=~` and `!~` operators match on [RE2](https://github.com/google/re2j), not on
