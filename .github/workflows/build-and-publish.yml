@@ -390,3 +390,56 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/image-checksums.txt
+
+  checksums:
+    # SHA256SUMS over every file attached to the release, written once all of them are there: the jobs above
+    # attach the jars (release) and the SBOMs (release, supply-chain). Every asset the workflow attaches is
+    # required by name, so a release missing one fails here rather than publishing a list without it; anything
+    # else on the release (attached by hand) is listed too. No checkout and no build: downloads, sha256sum and
+    # one upload. Pinned by .github/scripts/test_release_workflow.py.
+    needs: [release, supply-chain]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # attach SHA256SUMS to the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Write SHA256SUMS over the release's assets
+        run: |
+          set -euo pipefail
+          RELEASE_VERSION="${RELEASE_TAG#v}"
+          expected=(
+            "eventconductor-dev-engine-${RELEASE_VERSION}.jar"
+            "eventconductor-dev-engine-${RELEASE_VERSION}.jar.sha256"
+            "eventconductor-runner-${RELEASE_VERSION}.jar"
+            "eventconductor-runner-${RELEASE_VERSION}.jar.sha256"
+            "eventconductor-${RELEASE_VERSION}-maven.cdx.json"
+          )
+          for app in ${IMAGE_APPS}; do
+            for arch in ${IMAGE_ARCHS}; do
+              expected+=("${app}-standalone-app-${RELEASE_VERSION}-linux-${arch}.cdx.json")
+            done
+          done
+          mkdir -p "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP/assets"
+          assets=()
+          while IFS= read -r name; do assets+=("$name"); done < <(gh release view "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name | select(. != "SHA256SUMS")' | sort)
+          for name in "${expected[@]}"; do
+            printf '%s\n' "${assets[@]}" | grep -qxF -- "$name" || { echo "::error::${name} is not on the release"; exit 1; }
+          done
+          for name in "${assets[@]}"; do
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --clobber
+          done
+          sha256sum -- "${assets[@]}" > "$RUNNER_TEMP/SHA256SUMS"
+          sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS"
+          # The plugins' own .sha256 files and SHA256SUMS agree.
+          for jar in "eventconductor-dev-engine-${RELEASE_VERSION}.jar" "eventconductor-runner-${RELEASE_VERSION}.jar"; do
+            [ "$(cut -d' ' -f1 < "${jar}.sha256")" = "$(sha256sum "$jar" | cut -d' ' -f1)" ] \
+              || { echo "::error::${jar}.sha256 does not match ${jar}"; exit 1; }
+          done
+          echo "SHA256SUMS lists ${#assets[@]} assets"; cat "$RUNNER_TEMP/SHA256SUMS"
+
+      - name: Attach SHA256SUMS to the release
+        run: gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/SHA256SUMS" --clobber --repo "$GITHUB_REPOSITORY"
