@@ -26,6 +26,27 @@ public final class StepExecutions {
         return executions.stream().filter(StepExecutions::isCurrent).toList();
     }
 
+    /**
+     * What one run of a compensation over several units sees laid over the process: for a forEach
+     * iteration, its item and index and everything it reported (the reservation id to release); for a
+     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass.
+     */
+    public static java.util.Map<String, String> compensationScope(StepExecution unit) {
+        var scope = new java.util.LinkedHashMap<String, String>();
+        if (unit.isIteration()) {
+            scope.putAll(unit.scope());
+            scope.putAll(unit.output());
+        } else {
+            // What an ordinary run reported went to the process variables, which describe the last pass
+            // by now; the run of a compensable step keeps its own report too (see
+            // StepExecution#keepOutputForCompensation, #completeAfterCancellation), and that is what its
+            // compensation needs (the booking id to cancel). Empty for a run that reported nothing.
+            scope.putAll(unit.output());
+            scope.put("iteration", String.valueOf(unit.getIteration() + 1));
+        }
+        return scope;
+    }
+
     /** The live (not superseded) iterations of a container, in item order. */
     public static List<StepExecution> iterationsOf(StepExecution container, List<StepExecution> executions) {
         return executions.stream()

@@ -281,6 +281,74 @@ public class WorkflowOrchestrationService {
      * started is cancelled, what is at a worker is sent a cancellation, and the container ends
      * CANCELLED — the saga then compensates the iterations that did complete.
      */
+    /**
+     * Adds the iterations a container is missing — the indices below its total that no live iteration holds — rebuilt
+     * as they were first written: a compensation's from the units it recorded, a forEach's from its items. Nothing
+     * when they cannot be rebuilt exactly (a compensation that recorded no units, a list that changed size since).
+     */
+    private void addMissingIterations(StepExecution container, List<StepExecution> iterations, int total, Pass pass,
+                                      Map<String, Step> cache) {
+        var present = new java.util.HashSet<Integer>();
+        iterations.forEach(iteration -> present.add(iteration.getItemIndex()));
+        var added = new ArrayList<StepExecution>();
+        if (container.compensatedStepId() != null) {
+            var unitIds = container.compensatedUnitIdsInOrder();
+            if (unitIds == null || unitIds.size() != total) {
+                log.warn("Compensation {} of process {} has {} of its {} runs and did not record which units it undoes;"
+                        + " the missing runs cannot be rebuilt.", container.getId(), container.getProcessId(),
+                        iterations.size(), total);
+                return;
+            }
+            var byId = new HashMap<String, StepExecution>();
+            pass.working.forEach(execution -> byId.put(execution.getId(), execution));
+            for (int i = 0; i < total; i++) {
+                if (present.contains(i)) {
+                    continue;
+                }
+                var unit = byId.get(unitIds.get(i));
+                if (unit == null) {
+                    return;
+                }
+                added.add(StepExecution.iterationOf(container, container.getStepJson(), i,
+                        StepExecutions.compensationScope(unit), unit.getItemLabel()));
+            }
+        } else {
+            var forEach = getStep(container, cache).forEach();
+            if (forEach == null) {
+                return;
+            }
+            List<Object> items;
+            try {
+                items = MultiInstance.items(forEach, pass.process);
+            } catch (MultiInstance.ItemsException e) {
+                return;
+            }
+            if (items.size() != total) {
+                log.warn("forEach container {} of process {} has {} of its {} iterations, and its list now has {} items;"
+                        + " the missing iterations cannot be rebuilt.", container.getId(), container.getProcessId(),
+                        iterations.size(), total, items.size());
+                return;
+            }
+            for (int i = 0; i < total; i++) {
+                if (present.contains(i)) {
+                    continue;
+                }
+                var scope = MultiInstance.scopeFor(forEach, items.get(i), i);
+                added.add(StepExecution.iterationOf(container, container.getStepJson(), i, scope,
+                        labelOf(container, forEach, pass.process, scope, i)));
+            }
+        }
+        if (added.isEmpty()) {
+            return;
+        }
+        added.forEach(pass::create);
+        container.logInfo("Step " + container.getStepId() + ": " + added.size() + " of its " + total
+                + " runs were never stored (the database went away while they were written); added now.");
+        pass.save(container);
+        log.warn("Process {}: container {} of step {} had {} of its {} runs; added the {} missing.",
+                container.getProcessId(), container.getId(), container.getStepId(), iterations.size(), total, added.size());
+    }
+
     private void advanceContainer(StepExecution container, Pass pass, boolean processFailed, Map<String, Step> cache) {
         int total = container.totalIterations();
         if (total < 0) {
@@ -288,8 +356,12 @@ public class WorkflowOrchestrationService {
         }
         var iterations = StepExecutions.iterationsOf(container, pass.working);
         if (iterations.size() < total) {
-            // Not all of them are visible to this pass yet — a step-over re-entered while the pass that
-            // materialised them is still saving. That pass's follow-up will see them all.
+            // The container was stored and some of its iterations were not: where nothing makes those writes one
+            // (MongoDB), the database went away between them, and nothing else would ever add the rest. This pass
+            // holds the process lock, and every writer of a container and its iterations writes them under it, so
+            // what is missing now is missing for good: add it, never an index that is there. The follow-up pass
+            // starts them.
+            addMissingIterations(container, iterations, total, pass, cache);
             return;
         }
         var step = getStep(container, cache);

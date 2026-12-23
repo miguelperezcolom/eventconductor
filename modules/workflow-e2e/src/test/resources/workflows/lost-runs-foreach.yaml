@@ -1,0 +1,10 @@
+# A forEach over the rooms. Used to show that a forEach whose iterations were only partly stored (the database went
+# away) adds the missing ones and never runs one twice.
+id: lost-runs-foreach
+name: Visit every room
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: visit, type: ACTION, name: Visit a room, topic: work, retries: 0, preconditionStepId: start,
+      forEach: { items: rooms, as: room } }
+  - { id: end, type: END, name: End, preconditionStepId: visit }

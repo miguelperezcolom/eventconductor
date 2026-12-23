@@ -1,0 +1,12 @@
+# A saga whose rollback undoes a forEach: cancel-room runs once per room booked. Used to show that a rollback whose
+# runs were only partly stored (the database went away) adds the missing ones and never runs one twice.
+id: lost-runs-saga
+name: Book every room, then pay
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: book-room, type: ACTION, name: Book a room, topic: work, retries: 0, preconditionStepId: start,
+      compensable: true, compensationStepId: cancel-room, forEach: { items: rooms, as: room } }
+  - { id: pay, type: ACTION, name: Pay, topic: work, retries: 0, preconditionStepId: book-room }
+  - { id: end, type: END, name: End, preconditionStepId: pay }
+  - { id: cancel-room, type: ACTION, name: Cancel a room, topic: work, retries: 0 }

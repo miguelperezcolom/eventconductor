@@ -247,17 +247,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 return true;
             }
             var units = plan.units();
-            var run = plan.compensation();
-            if (plan.runsAgain()) {
-                run.supersede(null);
-                stepExecutionRepository.save(run);
-                run = StepExecution.nextPassOf(run);
-            }
-            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
-            stepExecutionRepository.save(run);
-            for (int i = 0; i < units.size(); i++) {
-                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i, compensationScope(units.get(i)),
-                        units.get(i).getItemLabel()));
+            var run = startCompensationRun(process, plan.compensation(), plan.runsAgain(), units, null);
+            if (run == null) {
+                continue;
             }
             log.info("Process {}: group '{}' failed; compensating {} run(s) of step {}.",
                     processId, plan.groupId(), units.size(), units.get(0).getStepId());
@@ -316,18 +308,10 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             }
             var cleanup = plan.cleanup();
             var units = cleanup.units();
-            var run = cleanup.compensation();
-            if (cleanup.runsAgain()) {
-                run.supersede(null);
-                stepExecutionRepository.save(run);
-                run = StepExecution.nextPassOf(run);
-            }
-            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
-            run.markCleanup(cleanup.reason());
-            stepExecutionRepository.save(run);
-            for (int i = 0; i < units.size(); i++) {
-                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i, compensationScope(units.get(i)),
-                        units.get(i).getItemLabel()));
+            var run = startCompensationRun(process, cleanup.compensation(), cleanup.runsAgain(), units,
+                    started -> started.markCleanup(cleanup.reason()));
+            if (run == null) {
+                continue;
             }
             log.info("Process {}: compensating {} run(s) of step {} left by an abandoned branch ({}).",
                     process.getId(), units.size(), units.get(0).getStepId(), cleanup.reason());
@@ -379,16 +363,13 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                     // Several completed runs to undo — a forEach's iterations, a loop's passes: the
                     // compensation runs once per run, newest first, each seeing the run it undoes
                     // (its item and index, and what it reported). The step-over below starts the first.
-                    var units = decision.units();
-                    compensation.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
-                    for (int i = 0; i < units.size(); i++) {
-                        stepExecutionRepository.save(io.mateu.workflow.domain.aggregates.StepExecution.iterationOf(
-                                compensation, compensation.getStepJson(), i, compensationScope(units.get(i)), units.get(i).getItemLabel()));
+                    if (startCompensationRun(process, compensation, false, decision.units(), null) == null) {
+                        return;
                     }
                 } else {
                     compensation.start(process);
+                    stepExecutionRepository.save(compensation);
                 }
-                stepExecutionRepository.save(compensation);
                 workflowMetrics.compensationTriggered(compensation.getWorkflowDefinitionId());
             }
             case RUN_AGAIN -> runCompensationAgain(process, decision);
@@ -419,16 +400,10 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
      * COMPENSATED (or COMPENSATION_FAILED) as any rollback ends.
      */
     private void runCompensationAgain(Process process, CompensationService.Decision decision) {
-        var previous = decision.next();
         var units = decision.units();
-        previous.supersede(null);
-        stepExecutionRepository.save(previous);
-        var again = io.mateu.workflow.domain.aggregates.StepExecution.nextPassOf(previous);
-        again.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
-        stepExecutionRepository.save(again);
-        for (int i = 0; i < units.size(); i++) {
-            stepExecutionRepository.save(io.mateu.workflow.domain.aggregates.StepExecution.iterationOf(
-                    again, again.getStepJson(), i, compensationScope(units.get(i)), units.get(i).getItemLabel()));
+        var again = startCompensationRun(process, decision.next(), true, units, null);
+        if (again == null) {
+            return;
         }
         if (ProcessStatus.COMPENSATED.equals(process.getStatus())
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
@@ -527,24 +502,60 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     }
 
     /**
-     * What one run of a compensation over several units sees laid over the process: for a forEach
-     * iteration, its item and index and everything it reported (the reservation id to release); for a
-     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass.
+     * The per-process lock. Not a constructor dependency, so hand-built handlers (tests) still compile; absent, the
+     * writes below run without it, as before.
      */
-    private static java.util.Map<String, String> compensationScope(StepExecution unit) {
-        var scope = new java.util.LinkedHashMap<String, String>();
-        if (unit.isIteration()) {
-            scope.putAll(unit.scope());
-            scope.putAll(unit.output());
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.ProcessLockService processLockService;
+
+    /**
+     * Starts a compensation run over {@code units}: the container (a new pass of {@code compensation} when
+     * {@code runsAgain}, which supersedes it) and then one iteration per unit, all under the process lock and as one
+     * batch of writes. Under the lock, a step-over never sees the container without its iterations unless a write
+     * failed; then it adds the missing ones (see {@code WorkflowOrchestrationService#addMissingIterations}), and the
+     * container goes first so that a failure always leaves that case, never iterations of a run that was not stored.
+     * With JPA the lock is a transaction, and the writes land together or not at all.
+     *
+     * @return the started run; null when {@code compensation} changed since it was decided (another delivery started
+     * it), and nothing was written
+     */
+    private StepExecution startCompensationRun(io.mateu.workflow.domain.aggregates.Process process,
+                                               StepExecution compensation, boolean runsAgain, List<StepExecution> units,
+                                               java.util.function.Consumer<StepExecution> mark) {
+        var started = new StepExecution[1];
+        Runnable writes = () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> {
+            var stored = stepExecutionRepository.findById(compensation.getId()).orElse(null);
+            if (stored != null && (stored.isSuperseded() || stored.getStatus() != compensation.getStatus())) {
+                return;
+            }
+            var run = compensation;
+            if (runsAgain) {
+                run.supersede(null);
+                stepExecutionRepository.save(run);
+                run = StepExecution.nextPassOf(run);
+            }
+            run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
+            if (mark != null) {
+                mark.accept(run);
+            }
+            stepExecutionRepository.save(run);
+            for (int i = 0; i < units.size(); i++) {
+                stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i,
+                        compensationScope(units.get(i)), units.get(i).getItemLabel()));
+            }
+            started[0] = run;
+        });
+        if (processLockService == null) {
+            writes.run();
         } else {
-            // What an ordinary run reported went to the process variables, which describe the last pass
-            // by now; the run of a compensable step keeps its own report too (see
-            // StepExecution#keepOutputForCompensation, #completeAfterCancellation), and that is what its
-            // compensation needs (the booking id to cancel). Empty for a run that reported nothing.
-            scope.putAll(unit.output());
-            scope.put("iteration", String.valueOf(unit.getIteration() + 1));
+            io.mateu.workflow.application.out.ProcessLockService.runExclusivelyOrThrow(processLockService, process.getId(), writes);
         }
-        return scope;
+        return started[0];
+    }
+
+    /** See {@link io.mateu.workflow.domain.services.StepExecutions#compensationScope}. */
+    private static java.util.Map<String, String> compensationScope(StepExecution unit) {
+        return io.mateu.workflow.domain.services.StepExecutions.compensationScope(unit);
     }
 
     /**
