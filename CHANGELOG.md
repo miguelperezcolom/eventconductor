@@ -5,12 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.56.1] - 2026-12-24
 
 ### Changed
 
 - **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
-- **Mateu 3.3.1** (from 3.3.0), in the libraries, the standalone apps, the examples and the testbench.
+- **Mateu 3.3.2** (from 3.3.0), in the libraries, the standalone apps, the examples and the testbench.
 - **The Form executions page offers Edit and Delete to task admins only** (`forms.tasks.admin-roles`), and no
   **New**: a task is created by its process. Everybody else opens a record read-only and works the task on its own
   page (claim, complete, release). The standalone forms app's built-in login now holds the task admin roles
