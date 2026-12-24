@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.56.1] - 2026-12-24
 
+A security release; upgrading is strongly recommended. Security advisory:
+[GHSA-g34m-2f77-whr2](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-g34m-2f77-whr2)
+(who may change or delete a user task's record on the Form executions page).
+
 ### Changed
 
 - **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
