@@ -51,6 +51,18 @@ public record TaskStatusChanged(String taskExecutionId, TaskStatus status, List<
     }
 
     /** This report, naming the person who did the work. */
+    /**
+     * The {@code workerId} the forms engine answers a USER_TASK with: a person's answer through a form. The engine
+     * takes such an answer only for a step that is a USER_TASK, so a forms engine can never answer any other step.
+     */
+    public static final String FORMS_ENGINE = "eventconductor-forms";
+
+    /** The same answer, marked as the forms engine's ({@link #FORMS_ENGINE}). */
+    public TaskStatusChanged fromFormsEngine() {
+        return new TaskStatusChanged(taskExecutionId, status, variables, processId, nonRetryable, attempt, invocationId,
+                reviewResolved, stateSequence, FORMS_ENGINE, actor);
+    }
+
     public TaskStatusChanged withActor(String actor) {
         return new TaskStatusChanged(taskExecutionId, status, variables, processId, nonRetryable, attempt, invocationId,
                 reviewResolved, stateSequence, workerId, actor);

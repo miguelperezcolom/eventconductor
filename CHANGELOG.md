@@ -17,16 +17,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Image SBOMs are per platform**: `<app>-standalone-app-<version>-linux-amd64.cdx.json` and `…-linux-arm64.cdx.json` replace `<app>-standalone-app-<version>.cdx.json`.
-
-### Changed
-
 - **The git-import webhook on the standalone apps no longer needs HTTP Basic once it has a secret.** With `workflow.git-import.webhook-secret` (or `tasks.`, `forms.`, `rules.git-import.webhook-secret`) set, `POST /workflow/webhooks/{provider}` (and `/forms/webhooks/…`, `/rules/webhooks/…`) passes the chain without credentials and the endpoint's signature or token check decides (`401` otherwise). A git provider no longer has to carry a console password in its payload URL. Without a secret, nothing changes: the webhook stays behind Basic.
 
 ### Fixed
 
 - **MongoDB: a task's dispatch is no longer lost when the database is unreachable for a moment.** The HTTP worker queue talks to the MongoDB driver directly, and the driver's own failures for a database it cannot reach (a broken or refused socket, no server within the selection timeout) were taken as defects: the event that dispatched the task was parked, the task never queued, and the process stayed `RUNNING` for good. They are retried now, as their Spring-translated forms always were. Found by the chaos nightly (#983).
 - **A compensation or a forEach whose runs were only partly stored no longer leaves the process `RUNNING` for good.** When the database went away between storing a container (a step group's compensation, a saga rollback over a forEach or a loop, the cleanup of a branch an XOR join abandoned, a forEach) and storing its runs, nothing added the missing runs: the process waited for them forever. The next delivery of any event of the process now adds them, rebuilt as they were first written, and never one that is there. A compensation's container and its runs are written under the process lock, so with JPA they land together or not at all, and a step-over never sees a container half-written by a live writer; a saga rollback over several runs no longer stores a stray extra run when its first write is retried. Found by the chaos nightly (#983).
-- **Helm chart: a startup probe for every app that binds Kafka consumers** (orchestrator, forms, rules, test/HTTP/LLM workers; also the demo chart's Kafka services). Each consumer binding waits for the broker before the web server starts, so a container restarted while the broker refused connections took about 2 minutes to start at the chart's one CPU (2.56.0: 53 s with the broker up, 122 s refusing), past the liveness probe's budget: the kubelet killed it mid-start, again and again, for as long as the broker was away. The startup probe allows 5 minutes (`startupProbe.periodSeconds` × `failureThreshold`, overridable per app, e.g. `orchestrator.startupProbe`); the liveness probe takes over once it passes. The published Kubernetes examples (test worker guide, benchmark manifests) carry the same probe.
+
+## [2.56.1] - 2026-12-24
+
+### Changed
+
+- **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
+- **Mateu 3.3.2** (from 3.3.0), in the libraries, the standalone apps, the examples and the testbench.
+- **The Form executions page offers Edit and Delete to task admins only** (`forms.tasks.admin-roles`), and no
+  **New**: a task is created by its process. Everybody else opens a record read-only and works the task on its own
+  page (claim, complete, release). The standalone forms app's built-in login now holds the task admin roles
+  itself, so it still corrects and deletes records; a user a gateway forwards keeps only the roles their token names.
+- **The engine takes the forms engine's answers for USER_TASK steps only**: the forms engine marks its answers
+  (`workerId` `eventconductor-forms`), and an answer so marked for any other kind of step is ignored and logged. A task
+  admin's correction of a task record keeps which step, form and namespace the task answers.
+
+### Fixed
+
+- **Helm chart: a startup probe for every app that binds Kafka consumers** (orchestrator, forms, rules, test/HTTP/LLM
+  workers; also the demo chart's Kafka services). An orchestrator whose container restarted while Kafka was down could
+  be killed again before it finished starting: with the broker refusing connections it took about 2 minutes to start
+  at the chart's one CPU, past the liveness probe's budget. A new pod was not affected, since its init container waits
+  for Kafka. The startup probe allows 5 minutes (`startupProbe.periodSeconds` × `failureThreshold`, overridable per
+  app, e.g. `orchestrator.startupProbe`); the liveness probe takes over once it passes.
 
 - **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no
   longer matched the volume, and the Redpanda healthcheck never matched `rpk`'s padded output, so the documented stack

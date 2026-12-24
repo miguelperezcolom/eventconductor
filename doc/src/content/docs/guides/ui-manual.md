@@ -342,8 +342,9 @@ Form executions are instances of a form linked to a specific process and step â€
 | Button | Description |
 |--------|-------------|
 | **Claim** | Assign a pending task to the current user |
-| **New** | Create a form execution manually |
-| **Delete** | Delete selected executions |
+| **Delete** | Delete the selected executions â€” task admins only |
+
+Only a task admin (`forms.tasks.admin-roles`) edits or deletes an execution's record here; everybody else opens it read-only and works the task on its own page (claim, complete, release). There is no **New**: a task is created by its process. The standalone forms app's built-in login holds the task admin roles, so its operator corrects and deletes records; a user forwarded by a gateway has only the roles their token names.
 
 **Execution statuses:**
 

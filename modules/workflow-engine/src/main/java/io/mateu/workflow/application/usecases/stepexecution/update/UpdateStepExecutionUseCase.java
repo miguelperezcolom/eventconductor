@@ -209,6 +209,23 @@ public class UpdateStepExecutionUseCase {
         }
     }
 
+    /**
+     * Whether {@code command} is the forms engine's answer ({@link
+     * io.mateu.workflow.dtos.events.integration.TaskStatusChanged#FORMS_ENGINE}) to a step that is not a USER_TASK: a
+     * person's answer through a form is never taken for any other step, whatever the task's record named.
+     */
+    static boolean isFormsAnswerForAnotherKindOfStep(UpdateStepExecutionCommand command, StepExecution execution) {
+        if (!io.mateu.workflow.dtos.events.integration.TaskStatusChanged.FORMS_ENGINE.equals(command.workerId())) {
+            return false;
+        }
+        try {
+            return !io.mateu.workflow.domain.aggregates.StepType.USER_TASK.equals(io.mateu.core.infra.JsonSerializer
+                    .pojoFromJson(execution.getStepJson(), io.mateu.workflow.domain.aggregates.Step.class).type());
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
     private void doUpdate(UpdateStepExecutionCommand command, boolean reply) {
         var stepExecutionId = command.stepId();
         var execution = repository.findById(command.stepId())
@@ -216,6 +233,11 @@ public class UpdateStepExecutionUseCase {
         if (execution.getInvocationId() != null
                 && !java.util.Objects.equals(execution.getInvocationId(), command.invocationId())) {
             log.warn("Ignoring stale or uncorrelated agent update for {}", execution.id());
+            return;
+        }
+        if (isFormsAnswerForAnotherKindOfStep(command, execution)) {
+            log.warn("Ignoring an answer from the forms engine for step execution {} of process {}: it is not a"
+                    + " USER_TASK, and the forms engine answers only those", execution.id(), execution.getProcessId());
             return;
         }
         // Model usage the reply reports (__usage) is accounted for and taken off the reply here, before any of

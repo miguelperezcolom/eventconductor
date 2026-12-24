@@ -490,4 +490,48 @@ class UpdateStepExecutionUseCaseTest {
         });
         assertThat(lines.getAllValues()).noneSatisfy(line -> assertThat(MessageType.isError(line.getMessageType())).isTrue());
     }
+
+    // --- a forms engine answers only USER_TASK steps (2.56.1) ---
+
+    private static StepExecution waiting(StepType type) {
+        Step step = new Step("s1", "wd-1", type, "Step", null, null, null, null, false, "t", null, null,
+                null, null, 0, null, null, null, null, 0, 0, false, null, 0, null);
+        return StepExecution.builder()
+                .id("se-1").processId("p-1").workflowDefinitionId("wd-1").stepId("s1")
+                .stepJson(io.mateu.core.infra.JsonSerializer.toJson(step))
+                .status(StepExecutionStatus.RUNNING).build();
+    }
+
+    private static UpdateStepExecutionCommand answer(String workerId) {
+        return new UpdateStepExecutionCommand("se-1", List.of(), null, StepExecutionStatus.COMPLETED, false, 1, null,
+                false, null, workerId, "user:carol");
+    }
+
+    @Test
+    void theFormsEnginesAnswerIsTakenForAUserTaskOnly() {
+        var forms = io.mateu.workflow.dtos.events.integration.TaskStatusChanged.FORMS_ENGINE;
+        assertThat(UpdateStepExecutionUseCase.isFormsAnswerForAnotherKindOfStep(answer(forms), waiting(StepType.USER_TASK)))
+                .isFalse();
+        assertThat(UpdateStepExecutionUseCase.isFormsAnswerForAnotherKindOfStep(answer(forms), waiting(StepType.ACTION)))
+                .isTrue();
+        assertThat(UpdateStepExecutionUseCase.isFormsAnswerForAnotherKindOfStep(answer(forms), waiting(StepType.RULE)))
+                .isTrue();
+        // Any other worker's answer is not this rule's business.
+        assertThat(UpdateStepExecutionUseCase.isFormsAnswerForAnotherKindOfStep(answer(null), waiting(StepType.ACTION)))
+                .isFalse();
+        assertThat(UpdateStepExecutionUseCase.isFormsAnswerForAnotherKindOfStep(answer("worker-7"), waiting(StepType.ACTION)))
+                .isFalse();
+    }
+
+    @Test
+    void aFormsAnswerForAnActionStepChangesNothing() {
+        var se = waiting(StepType.ACTION);
+        when(repository.findById("se-1")).thenReturn(Optional.of(se));
+        when(processLockService.runExclusively(eq("p-1"), any())).thenAnswer(RunsTheAction.granted());
+
+        useCase.handleReply(answer(io.mateu.workflow.dtos.events.integration.TaskStatusChanged.FORMS_ENGINE), "p-1");
+
+        assertThat(se.getStatus()).isEqualTo(StepExecutionStatus.RUNNING);
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).save(any());
+    }
 }
