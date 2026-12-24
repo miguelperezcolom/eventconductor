@@ -120,6 +120,39 @@ jobs:
             echo full=false >> "$GITHUB_OUTPUT"
           fi
 
+      # On GitHub's runners only, and only when the pom.xml files differ from main's: download once for the whole
+      # run what main's shared Maven repository lacks, and share it with this run's other jobs (and later runs with
+      # the same pom.xml files) as maven-delta-v1-<hash>. Otherwise every job asks Maven Central for the same new
+      # artifacts from GitHub's shared addresses, which Central answers with 429 and 403 (.github/scripts/maven-deps.sh).
+      # Here, in "Detect changes", because every Maven job already waits for it: if the download fails, they do not
+      # start. Our own runners skip it: they go through the VM's caching proxy (.github/actions/maven).
+      # A cache entry saved by a pull request is readable by that pull request alone (GitHub scopes it to the pull
+      # request's ref), so nothing saved here reaches main or a release; and releases restore nothing.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: runner.environment != 'self-hosted'
+        with:
+          persist-credentials: false
+      - name: Set up JDK 21
+        if: runner.environment != 'self-hosted'
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: 21
+          distribution: zulu
+      - name: Maven downloads
+        id: maven
+        if: runner.environment != 'self-hosted'
+        uses: ./.github/actions/maven
+      - name: Download once what this run's Maven jobs need
+        id: deps
+        if: runner.environment != 'self-hosted' && steps.maven.outputs.hit != 'true' && steps.maven.outputs.delta-hit != 'true'
+        run: .github/scripts/maven-deps.sh
+      - name: Share it with the run's other jobs
+        if: steps.deps.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/delta
+          key: maven-delta-v1-${{ hashFiles('**/pom.xml') }}
+
   build:
     name: Build & test
     needs: changes

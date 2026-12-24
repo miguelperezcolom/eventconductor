@@ -96,6 +96,18 @@ CI therefore asks it for as little as possible, with nothing of our own to keep 
 2. **Google's mirror of Maven Central first**, and Central for what the mirror does not have yet, such as a release of
    an hour ago.
 3. **Retries.** A 429 is waited out, up to 8 times, instead of failing the job.
+4. **One download per run, not per job.** When a pull request's `pom.xml` files differ from `main`'s (a dependency
+   bump, a Mateu of an hour ago), *Detect changes* downloads the difference once (`.github/scripts/maven-deps.sh`) and
+   saves it as `maven-delta-v1-<hash>`; every Maven job restores it after the shared repository. GitHub lets that
+   entry be read by the same pull request alone. Central answers 403 to an address it blocks: retrying does not help,
+   so that one download is tried once more after three minutes and otherwise fails with a message saying so. Re-run
+   it: it will most likely get another address.
+5. **Our own runners** (below) restore none of this and are given no settings of their own: the Maven they install
+   sends Central to the VM's caching proxy (Google's mirror first, Central paced, one download per artifact, and
+   nothing more to Central once it answers 403 or 429).
+
+Releases (`build-and-publish.yml`, the `publish-*` workflows) pass `restore: false`: they download their own
+dependencies and never take them from a cache.
 
 What to do about it:
 

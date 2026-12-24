@@ -40,6 +40,8 @@ jobs:
 
       - name: Maven downloads
         uses: ./.github/actions/maven
+        with:
+          restore: 'false'   # a release downloads its own dependencies, never from a cache
 
       # Built here rather than inside the image: Maven caching works, and the jar is bytecode, so
       # the same one serves whatever architecture the image targets.

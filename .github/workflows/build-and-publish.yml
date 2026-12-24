@@ -96,6 +96,8 @@ jobs:
 
       - name: Maven downloads
         uses: ./.github/actions/maven
+        with:
+          restore: 'false'   # a release downloads its own dependencies, never from a cache
 
       - name: Pin Maven 3.9
         # The runner image ships Maven 3.10, whose resolver writes maven-metadata-local.xml,

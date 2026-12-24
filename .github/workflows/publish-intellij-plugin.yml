@@ -33,6 +33,8 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - uses: ./.github/actions/maven
+        with:
+          restore: 'false'   # a release downloads its own dependencies, never from a cache
       # build.gradle.kts resolves io.mateu.workflow:worker-codegen:1.0-SNAPSHOT from mavenLocal():
       # the task-worker generator is built from this repo's Maven reactor, never published as a
       # SNAPSHOT. Install it (and the reactor poms it needs) before Gradle looks for it.
