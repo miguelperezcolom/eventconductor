@@ -1,16 +1,26 @@
 # What every job that runs Maven does after setup-java, so that it hardly asks Maven Central for anything:
 #
-#  - restores ~/.m2/repository as warm-maven-cache.yml left it on main. RESTORE ONLY: GitHub lets a pull request's entry
-#    be read by that pull request alone, and with setup-java's `cache: maven` those filled the 10 GB quota and evicted
-#    the shared ones. It also kept whatever the first job to finish had downloaded, a third of what the others need. A
-#    pull request that changes a pom.xml starts from main's latest entry and downloads the difference;
-#  - downloads that difference from Google's mirror first (settings.xml);
+#  - on our own runners: nothing to restore and no settings of its own. Each runner keeps a repository of its own
+#    (self-hosted-setup), and the Maven those runners install has global settings that send Central to the VM's
+#    shared caching proxy (ci-runners maven-proxy.sh): Google's mirror first, Central second, paced, one download
+#    per artifact, and nothing more to Central once it answers 403 or 429. Passing -gs here would replace those
+#    settings and send every runner to Central on its own, which is how Central came to block a VM's address;
+#  - on GitHub's runners: restores ~/.m2/repository as warm-maven-cache.yml left it on main. RESTORE ONLY: GitHub
+#    lets a pull request's entry be read by that pull request alone, and with setup-java's `cache: maven` those
+#    filled the 10 GB quota and evicted the shared ones. Then, if this checkout's pom.xml files differ from main's,
+#    the difference that the ci.yml job `maven-deps` downloaded once for the whole run (maven-delta-v1-<hash>);
+#  - downloads whatever is still missing from Google's mirror first (settings.xml), Central second;
 #  - waits and retries when a server answers 429. Maven 3.10 renamed those options and ignores the old names, without a
 #    word; the runners have 3.10 and the release pins 3.9, so both are given.
 #
+# A release passes `restore: false`: it downloads its own dependencies and never takes them from a cache.
 # CONTRIBUTING.md, "What CI downloads from Maven", explains it to people. MAVEN_ARGS is read by `mvn` since 3.9. The key must stay the one warm-maven-cache.yml saves under.
 name: Maven downloads
 description: Shared local repository, a mirror before Maven Central, and retries
+inputs:
+  restore:
+    description: "'false' in releases: restore nothing, download every dependency"
+    default: 'true'
 outputs:
   key:
     description: The cache key of this checkout's pom.xml files
@@ -18,22 +28,41 @@ outputs:
   hit:
     description: Whether main already has an entry for exactly these pom.xml files
     value: ${{ steps.restore.outputs.cache-hit }}
+  delta-hit:
+    description: Whether maven-deps already shared the difference for exactly these pom.xml files
+    value: ${{ steps.delta.outputs.cache-hit }}
 runs:
   using: composite
   steps:
     - id: key
       shell: bash
       env:
-        KEY: maven-repo-v1-${{ hashFiles('**/pom.xml') }}
+        HASH: ${{ hashFiles('**/pom.xml') }}
+        OWN_RUNNER: ${{ runner.environment == 'self-hosted' }}
       run: |
-        echo "key=$KEY" >> "$GITHUB_OUTPUT"
-        echo "MAVEN_ARGS=-gs $GITHUB_WORKSPACE/.github/actions/maven/settings.xml" \
-          -Daether.{connector,transport}.http.retryHandler.{count=8,interval=5000,intervalMax=60000} >> "$GITHUB_ENV"
-    # a self-hosted runner keeps a repository of its own between runs (self-hosted-setup)
+        echo "key=maven-repo-v1-$HASH" >> "$GITHUB_OUTPUT"
+        echo "delta=maven-delta-v1-$HASH" >> "$GITHUB_OUTPUT"
+        retries=$(echo -Daether.{connector,transport}.http.retryHandler.{count=8,interval=5000,intervalMax=60000})
+        if [ "$OWN_RUNNER" = true ]; then
+          # the VM's global settings (the proxy) stay in force
+          echo "MAVEN_ARGS=$retries" >> "$GITHUB_ENV"
+        else
+          echo "MAVEN_ARGS=-gs $GITHUB_WORKSPACE/.github/actions/maven/settings.xml $retries" >> "$GITHUB_ENV"
+        fi
     - id: restore
-      if: runner.environment != 'self-hosted'
+      if: runner.environment != 'self-hosted' && inputs.restore == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.m2/repository
         key: ${{ steps.key.outputs.key }}
         restore-keys: maven-repo-v1-
+    # what maven-deps downloaded for these pom.xml files, on top of main's entry; exact key only
+    - id: delta
+      if: runner.environment != 'self-hosted' && inputs.restore == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/delta
+        key: ${{ steps.key.outputs.delta }}
+    - if: steps.delta.outputs.cache-hit == 'true'
+      shell: bash
+      run: cp -a ~/.m2/delta/. ~/.m2/repository/ && rm -rf ~/.m2/delta
