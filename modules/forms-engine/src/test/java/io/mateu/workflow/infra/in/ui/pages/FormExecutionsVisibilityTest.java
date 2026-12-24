@@ -1,8 +1,11 @@
 package io.mateu.workflow.infra.in.ui.pages;
 
+import io.mateu.workflow.application.services.TaskCallers;
+import io.mateu.workflow.security.AuthorizationContext;
 import io.mateu.workflow.application.out.FormRepository;
 import io.mateu.workflow.application.services.TaskAuthorization;
 import io.mateu.workflow.application.services.TaskInbox;
+import io.mateu.workflow.application.services.TaskActionRefusedException;
 import io.mateu.workflow.application.services.TaskNotFoundException;
 import io.mateu.workflow.domain.FormExecution;
 import io.mateu.workflow.domain.FormExecutionStatus;
@@ -53,16 +56,95 @@ class FormExecutionsVisibilityTest {
     }
 
     @Test
-    void anyoneElseGetsOnlyTheTasksTheyMaySeeAndCannotChangeTheOthers() {
+    void anyoneElseGetsOnlyTheTasksTheyMaySeeAndChangesNone() {
         var store = new FormExecutions.VisibleTasks(repository, inbox, EVE);
 
         assertThat(store.findAll()).extracting(FormExecution::id).containsExactly("open");
         assertThat(store.findById("bobs")).isEmpty();
         assertThatThrownBy(() -> store.save(task("bobs").status(FormExecutionStatus.ASSIGNED).userId("eve").build()))
                 .isInstanceOf(TaskNotFoundException.class);
-        store.deleteAllById(List.of("bobs", "open"));
+        // A task they may see, even one offered to them, is still not theirs to rewrite or delete: they claim,
+        // complete or release it on its own page.
+        assertThatThrownBy(() -> store.save(task("open").status(FormExecutionStatus.ASSIGNED).userId("eve").build()))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThatThrownBy(() -> store.deleteAllById(List.of("bobs", "open")))
+                .isInstanceOf(TaskActionRefusedException.class);
 
         assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("bob");
-        assertThat(repository.findById("open")).isEmpty();
+        assertThat(repository.findById("open")).get().extracting(FormExecution::userId).isNull();
+    }
+
+    @Test
+    void aCandidateOrTheAssigneeCannotDeleteAPendingTask() {
+        repository.save(task("offered").status(FormExecutionStatus.PENDING).restricted(true)
+                .candidateGroups(List.of("finance")).build());
+        var candidate = TaskCaller.of("carol", List.of("finance"), false);
+        var assignee = TaskCaller.of("bob", List.of(), false);
+
+        assertThat(new FormExecutions.VisibleTasks(repository, inbox, candidate).findById("offered")).isPresent();
+        assertThatThrownBy(() -> new FormExecutions.VisibleTasks(repository, inbox, candidate).deleteAllById(List.of("offered")))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThatThrownBy(() -> new FormExecutions.VisibleTasks(repository, inbox, assignee).deleteAllById(List.of("bobs")))
+                .isInstanceOf(TaskActionRefusedException.class);
+        assertThat(repository.findById("offered")).isPresent();
+        assertThat(repository.findById("bobs")).isPresent();
+    }
+
+    @Test
+    void nobodyCreatesATaskByHandNotEvenAnAdmin() {
+        for (var caller : List.of(EVE, ADMIN)) {
+            var store = new FormExecutions.VisibleTasks(repository, inbox, caller);
+            assertThatThrownBy(() -> store.save(FormExecution.builder().formId("review").status(FormExecutionStatus.PENDING).build()))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(() -> store.save(task("forged").status(FormExecutionStatus.PENDING).build()))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+        assertThat(repository.findById("forged")).isEmpty();
+    }
+
+    @Test
+    void aTaskAdminMayStillCorrectATaskRecord() {
+        var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
+        store.save(task("bobs").status(FormExecutionStatus.ASSIGNED).userId("carol").restricted(true).build());
+        assertThat(repository.findById("bobs")).get().extracting(FormExecution::userId).isEqualTo("carol");
+    }
+
+    @Test
+    void editAndDeleteAreOfferedToATaskAdminOnly() {
+        var candidate = new TaskCallers(() -> new AuthorizationContext("carol", List.of(), List.of("finance")),
+                List.of("task-admin"));
+        var admin = new TaskCallers(() -> new AuthorizationContext("root", List.of(), List.of("task-admin")),
+                List.of("task-admin"));
+
+        var asCandidate = new FormExecutions(repository, inbox, candidate);
+        assertThat(asCandidate.canEdit()).isFalse();
+        assertThat(asCandidate.canDelete()).isFalse();
+        assertThat(asCandidate.canCreate()).isFalse();
+        assertThat(asCandidate.canView()).isTrue();
+
+        var asAdmin = new FormExecutions(repository, inbox, admin);
+        assertThat(asAdmin.canEdit()).isTrue();
+        assertThat(asAdmin.canDelete()).isTrue();
+        assertThat(asAdmin.canCreate()).isFalse();
+    }
+
+    @Test
+    void aTaskAdminsCorrectionNeverPointsTheTaskAtAnotherStep() {
+        repository.save(task("answer").status(FormExecutionStatus.PENDING).processId("p-1").stepId("approve")
+                .stepExecutionId("se-1").namespace("sales").attempt(2).build());
+        var store = new FormExecutions.VisibleTasks(repository, inbox, ADMIN);
+
+        store.save(task("answer").status(FormExecutionStatus.ASSIGNED).userId("carol").formId("other-form")
+                .processId("p-2").stepId("pay").stepExecutionId("se-other").namespace("finance").attempt(9).build());
+
+        var saved = repository.findById("answer").orElseThrow();
+        assertThat(saved.userId()).isEqualTo("carol");
+        assertThat(saved.status()).isEqualTo(FormExecutionStatus.ASSIGNED);
+        assertThat(saved.formId()).isEqualTo("review");
+        assertThat(saved.processId()).isEqualTo("p-1");
+        assertThat(saved.stepId()).isEqualTo("approve");
+        assertThat(saved.stepExecutionId()).isEqualTo("se-1");
+        assertThat(saved.namespace()).isEqualTo("sales");
+        assertThat(saved.attempt()).isEqualTo(2);
     }
 }

@@ -268,14 +268,14 @@ docker compose up -d
 | `forms` | 8106 | `forms-standalone-app` |
 | `worker` | 8107 | `worker-standalone-app` — the [test worker](/guides/test-worker/); UI at `/_worker` |
 
-The UIs log in as `admin` with the password in `SECURITY_PASSWORD` — `changeme` unless you set
-it, a local-only default. (Without a password the apps generate one and, since 2.28.0, do not show
+The ports are published on `127.0.0.1` only: the stack is for one machine. The UIs log in as `admin` with the
+password in `SECURITY_PASSWORD` — `changeme` unless you set it, a local-only default. (Without a password the apps generate one and, since 2.28.0, do not show
 it: nobody could log in.)
 
-To override values (e.g. a different image tag):
+To override values (e.g. a release of the apps other than the latest, with `EVENTCONDUCTOR_VERSION`):
 
 ```shell
-SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
+EVENTCONDUCTOR_VERSION=2.56.1 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
 # or
 docker compose up -d --env-file .env.prod
 ```

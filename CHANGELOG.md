@@ -5,7 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.56.1] - 2026-12-24
+
+### Changed
+
+- **Spring Boot 4.2.1** (from 4.2.0), in the libraries and in the standalone apps.
+- **Mateu 3.3.2** (from 3.3.0), in the libraries, the standalone apps, the examples and the testbench.
+- **The Form executions page offers Edit and Delete to task admins only** (`forms.tasks.admin-roles`), and no
+  **New**: a task is created by its process. Everybody else opens a record read-only and works the task on its own
+  page (claim, complete, release). The standalone forms app's built-in login now holds the task admin roles
+  itself, so it still corrects and deletes records; a user a gateway forwards keeps only the roles their token names.
+- **The engine takes the forms engine's answers for USER_TASK steps only**: the forms engine marks its answers
+  (`workerId` `eventconductor-forms`), and an answer so marked for any other kind of step is ignored and logged. A task
+  admin's correction of a task record keeps which step, form and namespace the task answers.
+
+### Fixed
+
+- **Helm chart: a startup probe for every app that binds Kafka consumers** (orchestrator, forms, rules, test/HTTP/LLM
+  workers; also the demo chart's Kafka services). An orchestrator whose container restarted while Kafka was down could
+  be killed again before it finished starting: with the broker refusing connections it took about 2 minutes to start
+  at the chart's one CPU, past the liveness probe's budget. A new pod was not affected, since its init container waits
+  for Kafka. The startup probe allows 5 minutes (`startupProbe.periodSeconds` × `failureThreshold`, overridable per
+  app, e.g. `orchestrator.startupProbe`); the liveness probe takes over once it passes.
+
+- **`apps/docker-compose.yml` starts again.** `postgres:latest` had become PostgreSQL 18, whose data directory no
+  longer matched the volume, and the Redpanda healthcheck never matched `rpk`'s padded output, so the documented stack
+  never came up. PostgreSQL is pinned to 17 and Redpanda to v24.1.7 (one core, 1 GB), the healthcheck reads the padded
+  value, the ports are published on `127.0.0.1` only, and `EVENTCONDUCTOR_VERSION` picks the apps' image tag. The same
+  pins and loopback ports in `.dev/docker-compose.yml`. A CI smoke test (`compose-smoke.yml`) starts the stack as the
+  docs say, on every change to it and weekly.
 
 ## [2.56.0] - 2026-12-23
 

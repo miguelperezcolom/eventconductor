@@ -1,5 +1,5 @@
 {{- if .Values.httpWorker.enabled }}
-{{- $ctx := dict "root" . "name" "http-worker" "v" .Values.httpWorker "postgres" false }}
+{{- $ctx := dict "root" . "name" "http-worker" "v" .Values.httpWorker "kafkaBindings" true "postgres" false }}
 ## ── HTTP worker Deployment ───────────────────────────────────────────────────
 # No Service: it only consumes from Redpanda and calls out. Scrape it by pod (port {{ .Values.httpWorker.port }}, /actuator/prometheus).
 apiVersion: apps/v1

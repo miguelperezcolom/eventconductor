@@ -58,6 +58,33 @@ livenessProbe:
     port: {{ .v.port }}
   initialDelaySeconds: 60
   periodSeconds: 20
+{{- if .kafkaBindings }}
+{{ include "eventconductor.startupProbe" . }}
+{{- end }}
+{{- end }}
+
+{{/*
+The startup probe of an application that binds Kafka consumers. Takes a dict: root, v (its values).
+Each binding waits for the broker on the main thread before the web server starts, so with the broker
+refusing connections the start goes from ~30 s to ~2 min at one CPU — past the liveness probe's
+budget, and the kubelet kills a container that was only waiting, again and again, for as long as the
+broker is away. Until the startup probe succeeds the liveness probe does not run. The component's own
+startupProbe values, when given, override the chart-wide ones.
+*/}}
+{{- define "eventconductor.startupProbe" -}}
+{{- $g := .root.Values.startupProbe -}}
+{{- $o := default (dict) .v.startupProbe -}}
+{{- /* hasKey, not merge: merge would let the chart-wide true win over a component's false. */ -}}
+{{- $enabled := ternary $o.enabled $g.enabled (hasKey $o "enabled") -}}
+{{- if $enabled -}}
+startupProbe:
+  httpGet:
+    path: /actuator/health/liveness
+    port: {{ .v.port }}
+  periodSeconds: {{ $o.periodSeconds | default $g.periodSeconds }}
+  timeoutSeconds: {{ $o.timeoutSeconds | default $g.timeoutSeconds }}
+  failureThreshold: {{ $o.failureThreshold | default $g.failureThreshold }}
+{{- end -}}
 {{- end }}
 
 {{/* Env common to all of them: port, broker, probe groups, tmpdir. */}}

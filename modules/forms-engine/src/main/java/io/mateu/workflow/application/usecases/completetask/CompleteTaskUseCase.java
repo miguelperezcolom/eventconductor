@@ -125,7 +125,7 @@ public class CompleteTaskUseCase {
                 execution.processId(), false,
                 // The dispatch this task was opened for: an answer to a task its step has moved on from is not
                 // taken for the one the step waits for now.
-                execution.attempt()).withActor(actorOf(completedBy)));
+                execution.attempt()).withActor(actorOf(completedBy)).fromFormsEngine());
 
         // Written over the task as it is stored now, and only while it is still open: an escalation or a
         // release that came in since it was read is kept (not overwritten with what was read), and a task
