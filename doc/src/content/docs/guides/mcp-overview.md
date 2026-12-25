@@ -51,6 +51,8 @@ The process tools have REST twins on the same application services — start, re
 | `updateProcess` / `updateWithStart` / `listProcessUpdates` | Apply a declared update to a running process (by id or business key) and get its result or why not; the same, starting the process when the key has none; a process's updates ([guide](/guides/updating-running-processes/)) |
 | `getWorkflowAnalytics` | Per-definition analytics: counts by status, rates, throughput per day, avg/p95 durations, bottleneck step ([guide](/guides/analytics/)) |
 | `findBottleneck` | Where processes get stuck: slowest step, steps with waiting instances, steps with failures |
+| `listStepTypes` / `describeStepType` | The step types a definition can use, with an example; the fields of one type, from the definition schema (`COMMON`: the fields any step can have) |
+| `validateWorkflow` | Whether the engine would accept a definition (YAML or JSON), and why not — the checks of an import, storing nothing ([below](#letting-a-model-write-a-workflow)) |
 | `importWorkflowDefinitionsFromGit` | Pull and upsert workflow JSON files from Git |
 | `listRunsOfBusinessKey` | Every run that has had a business key, oldest first — a `CONTINUE_AS_NEW` chain (linked by `continuedFrom`/`continuedAs`) or the runs a `businessKeyPolicy` let reuse it |
 | `listWorkflowDefinitions` | The definitions (id, name, status, whether they accept new instances) — what a schedule can start |
@@ -64,6 +66,17 @@ The process tools have REST twins on the same application services — start, re
 | `listReceivedEvents` | The latest received domain events and what each did: started a process, delivered a message, or the error |
 | `publishInboundEvent` | Inject a domain event on a destination (for tests and systems without Kafka); returns what it started and delivered |
 | `exportScheduleYaml` | The schedule's `cron.yaml` entry, id included, to promote it to git ([lifecycle](/guides/starting-a-process/#managing-schedules-from-the-ui-the-rest-api-and-mcp)) |
+
+### Letting a model write a workflow
+
+Ask for a workflow in your own words. The model finds the step types with `listStepTypes`, reads the ones it needs with
+`describeStepType`, writes the definition and corrects it with `validateWorkflow` until the engine would accept it.
+
+> *"Write a workflow for expense approval: over 1,000 a manager reviews it, and the employee is told either way."*
+
+**A person publishes it.** None of these tools stores or starts anything: review the YAML and commit it to the
+repository your engine imports, as `<id>.ec.yaml`. Valid means that the engine accepts it, not that it does what you
+meant: read it, and check that its forms, rules and workers exist.
 
 ### Forms engine (`forms-engine`, port 8106)
 
