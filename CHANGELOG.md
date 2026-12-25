@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.57.0] - 2026-12-25
+
+A security release for applications that embed the engine and whose Spring Security covers only some paths. Security
+advisory: [GHSA-3vph-rx26-2w6f](https://github.com/miguelperezcolom/eventconductor/security/advisories/GHSA-3vph-rx26-2w6f).
+
 ### Security
 
 - **A Spring Security filter chain protects the engine only where it matches.** In an application that embeds the engine with no `workflow.message-api.api-key`, any `SecurityFilterChain` bean counted as protection for the REST API, the consoles, MCP, `GET /rules`, the connector catalogue and unsigned git-import webhooks. A chain limited to other paths (`securityMatcher("/private/**")`) never sees those requests, so they were answered to anybody who could reach the port. Now a request comes in through this rule only when one of the application's chains matches it; otherwise the API and unsigned webhooks answer `401` and the consoles `403`, as without Spring Security. **Who has to act:** an embedded application whose chains all have a `securityMatcher` that leaves the engine's paths out: add a chain that covers them, or an API key. A chain without a matcher, and the standalone apps, are unaffected. See *Secure by default*.

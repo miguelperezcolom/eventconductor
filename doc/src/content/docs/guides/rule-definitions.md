@@ -98,7 +98,7 @@ Definitions are validated on save against the JSON schema (`rule-schema.json`) p
 - On every save/delete in Kafka mode the catalog emits `RulePublished` / `RuleDeleted` on the `rules` destination, so remote runtimes refresh their caches instantly.
 
 :::caution[Known issue in Kafka mode]
-In Kafka mode, deleting or publishing a rule from the rules screens fails: the screen says "Something went wrong" and nothing changes, so the rule is neither deleted nor published. Earlier versions behave the same. Memory and embedded modes are not affected. There is no workaround yet; the fix comes in 2.56.2.
+In Kafka mode, deleting or publishing a rule from the rules screens fails: the screen says "Something went wrong" and nothing changes, so the rule is neither deleted nor published. Earlier versions behave the same. Memory and embedded modes are not affected. There is no workaround yet; a fix is planned.
 :::
 
 ## Importing from a directory

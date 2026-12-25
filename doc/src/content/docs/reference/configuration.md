@@ -1043,7 +1043,7 @@ Calling it from outside: send `X-Api-Key` when the engine has a key; against the
 
 Otherwise it answers `403`, with a page (or a JSON body) that tells the operator what to do. Since 2.28.0: before, an application without Spring Security served them to anyone who could reach the port. The check is made on the handler Spring MVC resolved for the request, not on its path, so no spelling of a URL (encoded characters, `;parameters`, a UI mounted at the application's root) gets past it; the application's own endpoints, the actuator and static resources are not touched, and an application without a console (a worker with Mateu pages of its own) keeps its UIs as they were. The startup line of the engine says how the API and the consoles are protected.
 
-**Browser security headers** (`workflow.security.headers.*`, since the next release). Every servlet application that carries an EventConductor module — the engine, the consoles, the forms app — adds these headers to each response, unless the application already set the header itself:
+**Browser security headers** (`workflow.security.headers.*`, since 2.53.0). Every servlet application that carries an EventConductor module — the engine, the consoles, the forms app — adds these headers to each response, unless the application already set the header itself:
 
 | Property | Default | Header |
 |---|---|---|
