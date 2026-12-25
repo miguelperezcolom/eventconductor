@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.2] - 2026-12-25
+
 ### Fixed
 
 - **MongoDB without a replica set: a write the engine has confirmed is no longer lost when the database is killed.** The engine asked for `w: majority, j: true`, and a standalone MongoDB confirms that before its journal is written. Killed in that moment, it could lose, for example, one step of a process that was being created; the process then ended `COMPLETED` without running it. On a standalone server the engine now writes with `w: 1, j: true`, which does wait for the journal. Replica sets and sharded clusters keep `w: majority, j: true`. If your connection string sets `w=majority` for a standalone server, remove it.

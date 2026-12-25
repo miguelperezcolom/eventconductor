@@ -178,7 +178,7 @@ there. Not carried over HTTP: the trace context, variables reported with a failu
 `examples/remote-worker` in the repo. (`transport`: since 2.50 use `delivery=polling|sse|grpc`.)
 
 **A new worker service (2.51):** `mvn archetype:generate -DarchetypeGroupId=io.mateu.workflow
--DarchetypeArtifactId=worker-archetype -DarchetypeVersion=2.58.1 -Dframework=spring-boot|java|micronaut|quarkus
+-DarchetypeArtifactId=worker-archetype -DarchetypeVersion=2.58.2 -Dframework=spring-boot|java|micronaut|quarkus
 -Dtopic=greetings` (optionally `-DstepId -DstepVersion -Dhandler`), or *New → EventConductor Worker* in the IDE
 plugins. Without Spring, `RemoteWorkers.builder().config(map).registrations(list).build()` builds the same worker
 (`config` takes `eventconductor.worker.remote.*` keys, camelCase or environment-variable style). `worker-remote`

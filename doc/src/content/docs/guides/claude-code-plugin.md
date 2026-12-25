@@ -33,7 +33,7 @@ script, say): `claude plugin marketplace add miguelperezcolom/eventconductor` an
 Invoke a skill by hand with `/eventconductor:eventconductor-scaffold`, `/eventconductor:eventconductor-run` or
 `/eventconductor:eventconductor`; otherwise Claude picks them up from what you ask.
 
-**Updates.** The plugin's version is the engine release it describes (`2.58.1` today). `/plugin marketplace update
+**Updates.** The plugin's version is the engine release it describes (`2.58.2` today). `/plugin marketplace update
 eventconductor` fetches a newer one; the skills then describe that release.
 
 ## Inside this repository
