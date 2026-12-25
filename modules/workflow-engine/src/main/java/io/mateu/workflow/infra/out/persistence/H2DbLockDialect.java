@@ -30,6 +30,6 @@ public class H2DbLockDialect implements DbLockDialect {
     @Override
     public String claimPendingOutboxSql() {
         return "SELECT id FROM outbox_message_entity WHERE status = 'Pending' "
-                + "ORDER BY timestamp LIMIT ? FOR UPDATE SKIP LOCKED";
+                + "ORDER BY timestamp, id LIMIT ? FOR UPDATE SKIP LOCKED";
     }
 }

@@ -72,9 +72,9 @@ final class TransferJob implements FileJob {
     }
 
     private static void copy(Path source, Path target, ArrayList<CopyOption> options) throws IOException {
-        var part = target.resolveSibling("." + target.getFileName() + ".part");
+        var part = FileJob.partFor(target);
         try {
-            Files.copy(source, part, StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(source, part);
             Files.move(part, target, options.toArray(CopyOption[]::new));
         } finally {
             Files.deleteIfExists(part);

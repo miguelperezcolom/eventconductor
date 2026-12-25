@@ -18,6 +18,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,7 +67,7 @@ final class ExtractJob implements FileJob {
         }
         var target = locations.resolve(job.getLocation(), fileName);
         var bound = SqlParameter.bind(parameters, variables);
-        var temporary = target.resolveSibling("." + fileName + ".part");
+        var temporary = FileJob.partFor(target);
         long rows;
         try {
             rows = write(temporary, bound, context);
@@ -86,7 +87,7 @@ final class ExtractJob implements FileJob {
     private long write(Path file, org.springframework.jdbc.core.namedparam.MapSqlParameterSource bound,
                        TaskContext context) throws IOException {
         var charset = Charset.forName(job.getCharset());
-        var raw = Files.newOutputStream(file);
+        var raw = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
         var stream = job.isGzip() ? new GZIPOutputStream(raw) : raw;
         try (var out = new BufferedWriter(new OutputStreamWriter(stream, charset))) {
             var count = new long[1];
