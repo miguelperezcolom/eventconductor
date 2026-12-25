@@ -97,8 +97,8 @@ Definitions are validated on save against the JSON schema (`rule-schema.json`) p
 - MCP tools: `listRules`, `getRule`, `saveRule`, `validateRule`, `deleteRule`, `evaluateRule`, `importRulesFromGit`.
 - On every save/delete in Kafka mode the catalog emits `RulePublished` / `RuleDeleted` on the `rules` destination, so remote runtimes refresh their caches instantly.
 
-:::caution[Known issue in Kafka mode]
-In Kafka mode, deleting or publishing a rule from the rules screens fails: the screen says "Something went wrong" and nothing changes, so the rule is neither deleted nor published. Earlier versions behave the same. Memory and embedded modes are not affected. There is no workaround yet; a fix is planned.
+:::caution[Known issue in Kafka mode, up to 2.57.0]
+Saving or deleting a rule from the rules screens, through MCP or by an import stores the change, but the remote runtimes are not told: the screen says "Something went wrong", and a runtime keeps using the rule it has cached until `rules.cache.ttl` runs out (5 minutes by default). Fixed in the next release. Memory and embedded modes are not affected.
 :::
 
 ## Importing from a directory

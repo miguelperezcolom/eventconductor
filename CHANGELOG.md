@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Kafka mode: saving, publishing or deleting a rule tells the remote runtimes again.** The rules page and the binding that carries the catalog's events had the same Spring bean name, so sending the event failed. The change was stored, but the rules screens said "Something went wrong", and a remote runtime kept the rule it had cached until `rules.cache.ttl` ran out. The same happened through MCP and with an import.
+- **The rules screens say what is wrong with a definition** (its syntax, or what the schema refuses) instead of "Something went wrong".
+
 ## [2.57.0] - 2026-12-25
 
 A security release for applications that embed the engine and whose Spring Security covers only some paths. Security
