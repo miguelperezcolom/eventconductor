@@ -263,6 +263,29 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      */
     private String actor;
 
+    /**
+     * Up to when a resume has already moved this step's clocks past the pause. Only a store that keeps the whole
+     * step carries it (MongoDB): there each step is written on its own, and a resume cut short between two of them
+     * and asked for again must not move the first one twice. Null otherwise.
+     */
+    private LocalDateTime clocksMovedTo;
+
+    /** Source compatibility for the constructor shape before {@code clocksMovedTo}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson, String itemLabel, String actor) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, itemLabel, actor, null);
+    }
+
     /** Source compatibility for the constructor shape before {@code actor}. */
     public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
@@ -276,7 +299,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
                 injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
                 failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
-                scopeJson, outputJson, itemLabel, null);
+                scopeJson, outputJson, itemLabel, (String) null);
     }
 
     /** Source compatibility for the constructor shape before {@code itemLabel}. */
@@ -397,6 +420,16 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      *       started and so has no start to move.</li>
      * </ul>
      */
+    public StepExecution resumedAt(LocalDateTime pausedAt, LocalDateTime now) {
+        if (pausedAt == null) {
+            return resumedAfter(java.time.Duration.ZERO);
+        }
+        var from = clocksMovedTo != null && clocksMovedTo.isAfter(pausedAt) ? clocksMovedTo : pausedAt;
+        var resumed = resumedAfter(java.time.Duration.between(from, now));
+        return resumed == this ? this : resumed.toBuilder().clocksMovedTo(now).build();
+    }
+
+    /** This step with its clocks moved {@code pause} on, or itself when none is running. */
     public StepExecution resumedAfter(java.time.Duration pause) {
         if (startedAt != null) {
             var groupStarts = io.mateu.workflow.domain.services.StepGroups.shiftedBy(pause, variables);

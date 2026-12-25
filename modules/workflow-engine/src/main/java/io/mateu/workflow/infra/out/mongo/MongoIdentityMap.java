@@ -78,6 +78,14 @@ final class MongoIdentityMap<T> {
         ids.forEach(held::remove);
     }
 
+    /** Forgets every instance {@code which} says: the next read of each takes what the database has. */
+    void forgetIf(java.util.function.Predicate<T> which) {
+        held.values().removeIf(h -> {
+            var instance = h.instance().get();
+            return instance == null || which.test(instance);
+        });
+    }
+
     /** Drops entries whose instance was collected; cheap enough to run now and then. */
     void sweep() {
         held.values().removeIf(h -> h.instance().get() == null);

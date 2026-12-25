@@ -163,6 +163,41 @@ public class Process extends AggregateRoot implements Identifiable {
     @Hidden
     private io.mateu.workflow.security.Initiator initiator;
 
+    /**
+     * The TRANSFORM runs whose variables are in this process, of the last step-over that wrote any. Only a store that
+     * keeps the whole process carries it (MongoDB): there the process is written before its steps, and a step-over
+     * cut short in between and repeated must not compute them again from its own result. Null otherwise.
+     */
+    @Hidden
+    private List<String> transformsApplied;
+
+    /** Source compatibility for the shape before {@code transformsApplied}. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest, String rollbackReason,
+                   String inheritedBusinessKey, String structuredVariables,
+                   io.mateu.workflow.security.Initiator initiator) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, rollbackReason,
+                inheritedBusinessKey, structuredVariables, initiator, null);
+    }
+
+    /** Whether the variables of the TRANSFORM run {@code run} are already in this process. */
+    public boolean hasTransformApplied(String run) {
+        return transformsApplied != null && transformsApplied.contains(run);
+    }
+
+    /** Records the TRANSFORM runs whose variables this process carries, for the save that stores them. */
+    public void transformsApplied(List<String> runs) {
+        this.transformsApplied = List.copyOf(runs);
+    }
+
     /** Source compatibility for processes created before initiators were kept. */
     public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
                    String workflowDefinitionJson, String businessKey, List<Variable> variables,

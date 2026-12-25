@@ -1,0 +1,12 @@
+id: count-up
+name: A transformation that builds on the variable it writes
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - id: add
+    type: TRANSFORM
+    name: One more
+    preconditionStepId: start
+    set: { count: "${count + 1}" }
+  - { id: work, type: ACTION, name: Work, topic: work, preconditionStepId: add }
+  - { id: end, type: END, name: End, preconditionStepId: work }

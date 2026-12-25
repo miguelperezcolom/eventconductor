@@ -318,6 +318,27 @@ class EmbeddedDownstreamEventPublisherTest {
     }
 
     @Test
+    void aFailureTheDatabaseCouldNotTakeIsReportedAgainUntilItDoes() throws Exception {
+        var reported = new CountDownLatch(1);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(invocation -> {
+            if (attempts.incrementAndGet() < 3) {
+                throw new org.springframework.dao.DataAccessResourceFailureException("the database is away");
+            }
+            reported.countDown();
+            return null;
+        }).when(updateStepExecution).handle(any());
+        var publisher = pooled(request -> {
+            throw new IllegalStateException("the worker broke");
+        }, 1, 10);
+
+        publisher.publish(aTask(), null);
+
+        assertThat(reported.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        assertThat(attempts).hasValue(3);
+    }
+
+    @Test
     void afterAThrowThePoolThreadKeepsTakingWork() throws Exception {
         // Reporting the failure fails too — the database is what broke, after all. The worker
         // thread must survive it, or one bad task takes the pool down with it.

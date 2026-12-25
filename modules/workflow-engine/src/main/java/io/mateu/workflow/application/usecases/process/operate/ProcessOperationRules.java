@@ -393,7 +393,9 @@ public class ProcessOperationRules {
     /** Whether the step has ever left the starting gate — run, or been sent to run. */
     static boolean reached(StepExecution se) {
         return switch (se.getStatus()) {
-            case CREATED -> se.getStartedAt() != null;
+            // Dispatched before and reset since: it ran. Without a transaction, a run-again cut short after
+            // resetting it is finished by asking for it again, which must not find a step that never ran.
+            case CREATED -> se.getStartedAt() != null || se.getDispatchCount() > 0;
             // A branch not taken is CANCELLED without ever having started.
             case CANCELLED -> se.getStartedAt() != null;
             default -> true;

@@ -1,5 +1,19 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import io.mateu.workflow.application.out.*;
+import io.mateu.workflow.application.services.ProcessTrace;
+import io.mateu.workflow.application.services.RecordProcessTraceService;
+import io.mateu.workflow.application.usecases.process.cancel.*;
+import io.mateu.workflow.application.usecases.process.resume.*;
+import io.mateu.workflow.application.usecases.process.retry.*;
+import io.mateu.workflow.application.usecases.process.stepover.*;
+import io.mateu.workflow.application.usecases.process.update.ProcessUpdateStepExecutionUpdateUseCase;
+import io.mateu.workflow.application.usecases.process.create.CreateProcessUseCase;
+import io.mateu.workflow.application.usecases.process.childcancel.CancelChildProcessService;
+import io.mateu.workflow.application.usecases.process.parentnotify.NotifyParentStepService;
+import io.mateu.workflow.domain.services.CompensationService;
+import io.mateu.workflow.domain.services.WorkflowOrchestrationService;
+import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -322,5 +336,127 @@ class MongoProcessStoresTest {
     private static StepExecution.StepExecutionBuilder live(String id, String type) {
         return StepExecution.builder().id(id).processId("p1").stepId(id).order(1).status(StepExecutionStatus.PENDING)
                 .stepJson("{\"id\":\"" + id + "\",\"type\":\"" + type + "\"}");
+    }
+    private MongoProcessLockService lock;
+
+    private MongoProcessLockService mutex() {
+        if (lock != null) return lock;
+        lock = new MongoProcessLockService(mongo);
+        lock.init();
+        return lock;
+    }
+
+    private StepExecution storedStep(String id, String type, StepExecutionStatus status) {
+        var json = "{\"id\":\"" + id + "\",\"type\":\"" + type + "\",\"topic\":\"work\""
+                + (!"START".equals(type) ? ",\"preconditionStepId\":\"start\"" : "") + "}";
+        return StepExecution.builder().id(id).processId("p").stepId(id).stepJson(json)
+                .workflowDefinitionId("wf").variables(List.of()).order("start".equals(id) ? 0 : 1)
+                .status(status).build();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancelReplayFinishesStoppingRunningWork() {
+        processes.save(process("p", "key", ProcessStatus.RUNNING));
+        steps.save(storedStep("work", "ACTION", StepExecutionStatus.RUNNING));
+        var publisher = mock(DownstreamEventPublisher.class);
+        doThrow(new IllegalStateException("offline")).doNothing().when(publisher).publish(any(), any());
+        ObjectProvider<StepOverProcessUseCase> driver = mock(ObjectProvider.class);
+        when(driver.getObject()).thenReturn(mock(StepOverProcessUseCase.class));
+        var cancel = new CancelProcessUseCase(processes, steps, publisher, mock(WorkflowMetrics.class),
+                mock(NotifyParentStepService.class), mock(RecordProcessTraceService.class),
+                mock(CancelChildProcessService.class), mutex(), driver);
+        var command = new CancelProcessCommand("p");
+        assertThatThrownBy(() -> cancel.handle(command)).hasMessage("offline");
+        assertThat(processes.findById("p").orElseThrow().getStatus()).isEqualTo(ProcessStatus.CANCELLED);
+        cancel.handle(command);
+        assertThat(new MongoStepExecutionRepository(mongo, outbox).findById("work").orElseThrow().getStatus())
+                .isEqualTo(StepExecutionStatus.CANCELLED);
+        verify(publisher, times(2)).publish(any(), any());
+    }
+
+    @Test
+    void resumeReplayShiftsBackoffOnlyOnce() {
+        var now = io.mateu.workflow.time.EngineClock.now();
+        processes.save(process("p", "key", ProcessStatus.PAUSED).withPausedAt(now.minusHours(1)));
+        steps.save(storedStep("work", "ACTION", StepExecutionStatus.AWAITING_RETRY)
+                .toBuilder().deadlineAt(now.minusMinutes(50)).build());
+        var flaky = spy(processes);
+        doThrow(new IllegalStateException("offline")).doCallRealMethod().when(flaky).save(any(Process.class));
+        var resume = new ResumeProcessUseCase(flaky, steps, mock(LogMessageRepository.class),
+                mock(StepOverProcessUseCase.class), mock(ProcessUpdateStepExecutionUpdateUseCase.class), mutex());
+        var command = new ResumeProcessCommand("p");
+        assertThatThrownBy(() -> resume.handle(command)).hasMessage("offline");
+        assertThat(processes.findById("p").orElseThrow().getStatus()).isEqualTo(ProcessStatus.PAUSED);
+        resume.handle(command);
+        var deadline = new MongoStepExecutionRepository(mongo, outbox).findById("work").orElseThrow().getDeadlineAt();
+        assertThat(deadline).isBetween(now.plusMinutes(9), io.mateu.workflow.time.EngineClock.now().plusMinutes(11));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void continueReplayRetriesTheMissingSuccessor() {
+        processes.save(process("p", "key", ProcessStatus.RUNNING));
+        steps.save(storedStep("start", "START", StepExecutionStatus.COMPLETED));
+        steps.save(storedStep("again", "CONTINUE_AS_NEW", StepExecutionStatus.CREATED));
+        ObjectProvider<CreateProcessUseCase> provider = mock(ObjectProvider.class);
+        var creator = mock(CreateProcessUseCase.class);
+        when(provider.getObject()).thenReturn(creator);
+        doThrow(new IllegalStateException("offline")).doNothing().when(creator).handle(any());
+        var driver = orchestration(provider);
+        var command = new StepOverProcessCommand("p");
+        assertThatThrownBy(() -> driver.handle(command)).hasMessage("offline");
+        var previous = processes.findById("p").orElseThrow();
+        assertThat(previous.getStatus()).isEqualTo(ProcessStatus.COMPLETED);
+        assertThat(previous.getContinuedAsProcessId()).isNotBlank();
+        assertThat(processes.findById(previous.getContinuedAsProcessId())).isEmpty();
+        driver.handle(command);
+        verify(creator, times(2)).handle(any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private StepOverProcessUseCase orchestration(ObjectProvider<CreateProcessUseCase> provider) {
+        return new StepOverProcessUseCase(processes, steps, mutex(), mock(WorkflowMetrics.class),
+                new WorkflowOrchestrationService(), mock(NotifyParentStepService.class),
+                mock(RecordProcessTraceService.class), mock(CancelChildProcessService.class),
+                mock(DownstreamEventPublisher.class), WorkflowTracing.NOOP, new ProcessTrace(1.0),
+                mock(LockService.class), new CompensationService(), mock(ObjectProvider.class),
+                mock(ObjectProvider.class), mock(ObjectProvider.class), provider);
+    }
+
+    @Test
+    void retryReplayReopensCancelledProcess() {
+        processes.save(process("p", "key", ProcessStatus.CANCELLED).withFinished(T0));
+        steps.save(storedStep("start", "START", StepExecutionStatus.COMPLETED));
+        steps.save(storedStep("work", "ACTION", StepExecutionStatus.CANCELLED));
+        var flaky = spy(processes);
+        doThrow(new IllegalStateException("offline")).doCallRealMethod().when(flaky).save(any(Process.class));
+        var driver = orchestration(null);
+        var retry = new RetryProcessUseCase(flaky, steps, driver, mock(WorkflowMetrics.class), mutex());
+        var command = new RetryProcessCommand("p");
+        assertThatThrownBy(() -> retry.handle(command)).hasMessage("offline");
+        assertThat(new MongoStepExecutionRepository(mongo, outbox).findById("work").orElseThrow().getStatus())
+                .isEqualTo(StepExecutionStatus.CREATED);
+        retry.handle(command);
+        driver.handle(new StepOverProcessCommand("p"));
+        assertThat(processes.findById("p").orElseThrow().getStatus()).isEqualTo(ProcessStatus.RUNNING);
+        assertThat(steps.findById("work").orElseThrow().getStatus()).isEqualTo(StepExecutionStatus.PENDING);
+    }
+
+    @Test
+    void resumeReplayDrivesWorkHeldDuringPause() {
+        processes.save(process("p", "key", ProcessStatus.PAUSED).withPausedAt(T0));
+        steps.save(storedStep("start", "START", StepExecutionStatus.COMPLETED));
+        steps.save(storedStep("work", "ACTION", StepExecutionStatus.CREATED));
+        var log = mock(LogMessageRepository.class);
+        doThrow(new IllegalStateException("offline")).doReturn("saved").when(log).save(any());
+        var resume = new ResumeProcessUseCase(processes, steps, log, orchestration(null),
+                mock(ProcessUpdateStepExecutionUpdateUseCase.class), mutex());
+        var command = new ResumeProcessCommand("p");
+        assertThatThrownBy(() -> resume.handle(command)).hasMessage("offline");
+        assertThat(processes.findById("p").orElseThrow().getStatus()).isEqualTo(ProcessStatus.RUNNING);
+        resume.handle(command);
+        assertThat(new MongoStepExecutionRepository(mongo, outbox).findById("work").orElseThrow().getStatus())
+                .isEqualTo(StepExecutionStatus.PENDING);
     }
 }

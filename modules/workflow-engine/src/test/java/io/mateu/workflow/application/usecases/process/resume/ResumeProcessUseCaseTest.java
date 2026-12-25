@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ResumeProcessUseCaseTest {
 
-    @Mock ProcessRepository processRepository;
+    @Mock(answer = org.mockito.Answers.CALLS_REAL_METHODS) ProcessRepository processRepository;
     @Mock StepExecutionRepository stepExecutionRepository;
     @Mock LogMessageRepository logMessageRepository;
     @Mock StepOverProcessUseCase stepOverProcessUseCase;
@@ -121,7 +121,7 @@ class ResumeProcessUseCaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProcessStatus.class, names = {"PENDING", "RUNNING", "COMPLETED", "CANCELLED", "ERROR"})
+    @EnumSource(value = ProcessStatus.class, names = {"PENDING", "COMPLETED", "CANCELLED", "ERROR"})
     void doesNothingWhenNotPaused(ProcessStatus from) {
         when(processRepository.findById("p-1")).thenReturn(Optional.of(
                 Process.builder().id("p-1").status(from).build()));
@@ -131,6 +131,18 @@ class ResumeProcessUseCaseTest {
         verify(processRepository, never()).save(any());
         verify(stepOverProcessUseCase, never()).handle(any());
         verify(processUpdateStepExecutionUpdateUseCase, never()).handle(any());
+    }
+
+    @Test
+    void aResumeAskedForAgainDrivesTheFlowOfAProcessAlreadyRunning() {
+        // The first may have been cut short after storing the process as running: nothing else would drive it.
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(
+                Process.builder().id("p-1").status(ProcessStatus.RUNNING).build()));
+
+        useCase.handle(new ResumeProcessCommand("p-1"));
+
+        verify(processRepository, never()).save(any());
+        verify(stepOverProcessUseCase).handle(new StepOverProcessCommand("p-1"));
     }
 
     @Test

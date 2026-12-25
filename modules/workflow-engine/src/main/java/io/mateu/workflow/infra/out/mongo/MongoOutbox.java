@@ -5,6 +5,7 @@ import io.mateu.workflow.application.services.DeferredEvents;
 import io.mateu.workflow.application.services.EventFailures;
 import io.mateu.workflow.application.services.VariableProtection;
 import io.mateu.workflow.ddd.DomainEvent;
+import io.mateu.workflow.dtos.events.domain.OperationLeftUnfinished;
 import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventCommand;
 import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventUseCase;
 import io.mateu.workflow.time.EngineClock;
@@ -85,7 +86,8 @@ public class MongoOutbox {
     List<Document> stage(List<DomainEvent> events, io.mateu.workflow.crypto.SensitiveNames sensitive) {
         var rows = new java.util.ArrayList<Document>(events.size());
         for (var event : events) {
-            rows.add(new Document("_id", UUID.randomUUID().toString())
+            rows.add(new Document("_id", event instanceof OperationLeftUnfinished operation ? operation.operationId()
+                    : UUID.randomUUID().toString())
                     .append("type", event.getClass().getName())
                     .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive))
                     .append("createdAt", MongoDocuments.bson(EngineClock.now())));
@@ -119,14 +121,24 @@ public class MongoOutbox {
             return;
         }
         var now = EngineClock.now();
-        for (var row : staged) {
+        // An unfinished operation's stays staged: the operation takes it back when it ends, or it is rescued.
+        var toDeliver = new java.util.LinkedHashMap<Document, DomainEvent>();
+        for (int i = 0; i < staged.size(); i++) {
+            if (!(events.get(i) instanceof OperationLeftUnfinished)) {
+                toDeliver.put(staged.get(i), events.get(i));
+            }
+        }
+        if (toDeliver.isEmpty()) {
+            return;
+        }
+        for (var row : toDeliver.keySet()) {
             insertRow(row, now.plusNanos(inlineGraceMs * 1_000_000));
         }
-        unstage(collection, ownerId, staged);
-        for (int i = 0; i < staged.size(); i++) {
-            var id = staged.get(i).getString("_id");
-            DeferredEvents.raise(events.get(i), e -> deliver(id, e));
-        }
+        unstage(collection, ownerId, List.copyOf(toDeliver.keySet()));
+        toDeliver.forEach((row, event) -> {
+            var id = row.getString("_id");
+            DeferredEvents.raise(event, e -> deliver(id, e));
+        });
     }
 
     /**
@@ -171,7 +183,7 @@ public class MongoOutbox {
         }
     }
 
-    private void unstage(String collection, String ownerId, List<Document> rows) {
+    void unstage(String collection, String ownerId, List<Document> rows) {
         var ids = rows.stream().map(row -> row.getString("_id")).toList();
         mongo.execute(collection, documents -> documents.updateOne(new Document("_id", ownerId),
                 new Document("$pull", new Document(STAGED, new Document("_id", new Document("$in", ids))))));

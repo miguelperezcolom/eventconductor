@@ -107,6 +107,21 @@ public class MongoProcessRepository implements ProcessRepository {
         return process.id();
     }
 
+    @Override
+    public String saveUnfinished(Process process, boolean cancel) {
+        var operationId = java.util.UUID.randomUUID().toString();
+        process.send(new io.mateu.workflow.dtos.events.domain.OperationLeftUnfinished(operationId, process.id(), cancel));
+        save(process);
+        return operationId;
+    }
+
+    @Override
+    public void operationFinished(String processId, String operationId) {
+        if (operationId != null) {
+            outbox.unstage(COLLECTION, processId, List.of(new Document("_id", operationId)));
+        }
+    }
+
     private Document write(Process process, io.mateu.workflow.crypto.SensitiveNames sensitive) {
         ObjectNode node = MongoDocuments.tree(process);
         node.remove("variables");

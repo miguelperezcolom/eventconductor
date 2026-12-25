@@ -32,7 +32,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class CancelProcessUseCaseTest {
 
-    @Mock ProcessRepository processRepository;
+    @Mock(answer = org.mockito.Answers.CALLS_REAL_METHODS) ProcessRepository processRepository;
     @Mock StepExecutionRepository stepExecutionRepository;
     @Mock DownstreamEventPublisher downstreamEventPublisher;
     @Mock WorkflowMetrics workflowMetrics;
@@ -268,12 +268,40 @@ class CancelProcessUseCaseTest {
 
         verify(cancelChildProcessService).stepCancelledWithItsProcess(cancelledChildStep);
         verify(cancelChildProcessService, never()).stepCancelledWithItsProcess(completed);
-        verify(notifyParentStepService).processReachedTerminalStatus(process);
+        verify(notifyParentStepService).processHadReachedTerminalStatus(process);
         // Nothing of the cancel itself is done twice: no writes, no metric, no second trace.
         verify(processRepository, never()).save(any());
         verify(stepExecutionRepository, never()).save(any());
         verify(workflowMetrics, never()).processCancelled(any(), any());
-        verifyNoInteractions(recordProcessTraceService, downstreamEventPublisher, stepOver);
+        verifyNoInteractions(recordProcessTraceService, downstreamEventPublisher);
+        // Its locks are let go of again: releasing what it no longer holds does nothing.
+        verify(stepOver).releaseLocksOf("p-1");
+    }
+
+    @Test
+    void aCancelCutShortIsFinishedWhereItStopped() {
+        // Without a transaction the process was stored as cancelled and only some of its steps were.
+        var process = process("p-1").withStatus(ProcessStatus.CANCELLED);
+        var atAWorker = se("se-1", StepExecutionStatus.PENDING);
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process));
+        when(stepExecutionRepository.findByProcess(process)).thenReturn(List.of(atAWorker));
+
+        useCase.finish("p-1");
+
+        assertThat(atAWorker.getStatus()).isEqualTo(StepExecutionStatus.CANCELLED);
+        verify(downstreamEventPublisher).publish(any(), any());
+        verify(stepExecutionRepository).save(atAWorker);
+        verify(processRepository, never()).save(any());
+    }
+
+    @Test
+    void aProcessPickedUpAgainSinceItsCancelIsNotCancelledByFinishingIt() {
+        when(processRepository.findById("p-1")).thenReturn(Optional.of(process("p-1").withStatus(ProcessStatus.RUNNING)));
+
+        useCase.finish("p-1");
+
+        verify(processRepository, never()).save(any());
+        verify(stepExecutionRepository, never()).save(any());
     }
 
     @Test

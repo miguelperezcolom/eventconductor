@@ -43,6 +43,10 @@ public class CreateProcessUseCase {
     final ObjectProvider<io.mateu.workflow.application.usecases.process.cancel.CancelProcessUseCase> cancelProcessUseCase;
     final io.mateu.workflow.application.out.ProcessLockService processLockService;
 
+    /** Tells a parent step again of a child that had ended. Optional, so hand-built instances (tests) still compile. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ObjectProvider<io.mateu.workflow.application.usecases.process.parentnotify.NotifyParentStepService> notifyParentStepService;
+
     /**
      * Whether a process created with a caller's W3C trace context joins that trace. On by default:
      * it changes nothing for a caller that sends no context, and a caller that sends one is asking
@@ -577,6 +581,15 @@ public class CreateProcessUseCase {
         if (!waiting) {
             log.warn("Process with business key '{}' already exists, ignoring duplicate creation request",
                     command.businessKey());
+            return null;
+        }
+        var last = children.get(children.size() - 1);
+        var parentNotifier = notifyParentStepService == null ? null : notifyParentStepService.getIfAvailable();
+        if (parentNotifier != null && last.getFinished() != null && parentStep.getStartedAt() != null
+                && last.getFinished().isAfter(parentStep.getStartedAt())) {
+            // It ended after the step started this run, so it is this run's child: the request is a redelivery, and
+            // the step still waits because telling it was cut short. Another child would do the work twice.
+            parentNotifier.processHadReachedTerminalStatus(last);
             return null;
         }
         var key = ChildProcesses.key(parentStepExecutionId, children.size() + 1);

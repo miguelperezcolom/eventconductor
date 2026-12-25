@@ -179,6 +179,60 @@ class StepExecutionStatusUpdatedEventHandlerTest {
         verify(workflowMetrics).compensationTriggered("wd-1");
     }
 
+    /** Two deliveries at once, over a store that gives both the same instances (MongoDB, memory). */
+    @Test
+    void aCompensationTwoDeliveriesDecidedIsStartedOnce() {
+        var failed = se(0, 0, false, null);
+        var compensation = StepExecution.builder().id("se-comp").processId("p-1").workflowDefinitionId("wd-1")
+                .stepId("comp-step").stepJson(JsonSerializer.toJson(step(0, false, null).withId("comp-step")))
+                .status(StepExecutionStatus.CREATED).variables(List.of()).build();
+        when(stepExecutionRepository.findById("se-1")).thenReturn(Optional.of(failed));
+        when(stepExecutionRepository.findById("se-comp")).thenReturn(Optional.of(compensation));
+        when(stepExecutionRepository.findByProcess(any())).thenReturn(List.of(completedCompensable(), failed, compensation));
+        handler.processLockService = new io.mateu.workflow.application.out.ProcessLockService() {
+            @Override
+            public boolean runExclusively(String processId, Runnable action) {
+                // The other delivery had the lock first, and started it.
+                if (compensation.getStatus() == StepExecutionStatus.CREATED) {
+                    compensation.start(proc);
+                }
+                action.run();
+                return true;
+            }
+        };
+
+        handler.handle(new StepExecutionStatusChanged("se-1", TaskStatus.ERROR, List.of()));
+
+        assertThat(compensation.getDispatchCount()).isEqualTo(1);
+        verify(stepExecutionRepository, never()).save(compensation);
+        verify(workflowMetrics, never()).compensationTriggered(any());
+    }
+
+    /** An END that compensates, on another thread, has moved its steps and not stored its process yet. */
+    @Test
+    void theStatusIsRecomputedFromStepsNobodyIsMoving() {
+        var failed = se(0, 0, false, null);
+        var settled = List.of(failed);
+        when(stepExecutionRepository.sharesInstances()).thenReturn(true);
+        when(stepExecutionRepository.findById("se-1")).thenReturn(Optional.of(failed));
+        when(stepExecutionRepository.findByProcess(any())).thenReturn(List.of(failed, completedCompensable()));
+        var locked = new java.util.concurrent.atomic.AtomicBoolean();
+        when(stepExecutionRepository.findByProcessId("p-1")).thenAnswer(read -> locked.get() ? settled : List.of(failed));
+        handler.processLockService = new io.mateu.workflow.application.out.ProcessLockService() {
+            @Override
+            public boolean runExclusively(String processId, Runnable action) {
+                locked.set(true);
+                action.run();
+                locked.set(false);
+                return true;
+            }
+        };
+
+        handler.handle(new StepExecutionStatusChanged("se-1", TaskStatus.ERROR, List.of()));
+
+        verify(processUpdateUseCase).handle(any(), org.mockito.ArgumentMatchers.same(settled));
+    }
+
     @Test
     void marksProcessCompensatedWhenRollbackChainCompletes() {
         // A completed compensable step whose compensation has already COMPLETED: the chain is

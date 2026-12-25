@@ -60,6 +60,11 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
     }
 
     @Override
+    public boolean sharesInstances() {
+        return true;
+    }
+
+    @Override
     public Optional<StepExecution> findById(String id) {
         return Optional.ofNullable(mongo.findById(id, Document.class, COLLECTION)).map(this::read);
     }

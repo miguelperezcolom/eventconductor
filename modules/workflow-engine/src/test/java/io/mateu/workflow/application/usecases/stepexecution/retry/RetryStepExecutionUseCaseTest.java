@@ -31,7 +31,7 @@ class RetryStepExecutionUseCaseTest {
 
     @Mock
     StepExecutionRepository stepExecutionRepository;
-    @Mock
+    @Mock(answer = org.mockito.Answers.CALLS_REAL_METHODS)
     ProcessRepository processRepository;
     @Mock
     StepOverProcessUseCase stepOverProcessUseCase;
