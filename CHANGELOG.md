@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.0] - 2026-12-25
+
 ### Added
 
 - **A model can write a workflow definition over MCP and have it checked.** `listStepTypes` gives the step types and an example, `describeStepType` the fields of one (and, once, those any step can have), and `validateWorkflow` runs the checks of an import and returns every problem, without storing or starting anything. A person still publishes the definition. Guide: *AI Integration Overview*.
