@@ -66,11 +66,19 @@ public class TestWorker implements EmbeddedTaskExecutor {
         behaviors.put(stepId, behavior);
     }
 
+    private volatile java.util.Queue<Runnable> answers;
+
+    /** Leaves every answer in {@code queue} for the test to give, as a worker in another process does; null answers inline. */
+    public void answerThrough(java.util.Queue<Runnable> queue) {
+        answers = queue;
+    }
+
     /** Resets registered behaviors and recorded invocations between tests. */
     public void clear() {
         behaviors.clear();
         invocations.clear();
         received.clear();
+        answers = null;
     }
 
     /** Domain variable a worker writes back onto the process. */
@@ -141,6 +149,11 @@ public class TestWorker implements EmbeddedTaskExecutor {
         var behavior = behaviors.getOrDefault(request.stepId(),
                 publishEvent != null && request.taskId() != null && request.taskId().startsWith("publish-event@")
                         ? publishing() : succeed());
+        var queue = answers;
+        if (queue != null) {
+            queue.add(() -> behavior.run(request, callbackFor(request), invocation));
+            return;
+        }
         behavior.run(request, callbackFor(request), invocation);
     }
 

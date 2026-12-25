@@ -187,7 +187,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     }
 
     private void drive(String processId, List<StepExecution> executions) {
-        processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+        executions = recompute(processId, executions);
         if (processRepository.findById(processId).orElseThrow().getStatus() == ProcessStatus.PAUSED) {
             // A paused process holds everything, the handling of a failure included: no group recovery,
             // no compensation and no cleanup starts until it is resumed — a rollback begun here ran on a
@@ -200,7 +200,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
         // completed ones compensated, so the step-over below finds it recovered and starts its route.
         if (recoverGroups(processId)) {
             executions = stepExecutionRepository.findByProcess(processRepository.findById(processId).orElseThrow());
-            processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+            executions = recompute(processId, executions);
         }
         // Drive saga rollback before stepping the process over: a failed process starts (or
         // continues) compensating executed steps in reverse order here; step-over then just
@@ -267,8 +267,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (plan.fallback() != null) {
                 var fallback = plan.fallback();
                 fallback.logInfo("Started: a compensation of group '" + plan.groupId() + "' failed, and this is its fallback.");
-                fallback.start(process);
-                stepExecutionRepository.save(fallback);
+                if (!startOnce(process, fallback)) {
+                    continue;
+                }
                 log.info("Process {}: a compensation of group '{}' failed; running its fallback {}.",
                         processId, plan.groupId(), fallback.getStepId());
                 return true;
@@ -394,8 +395,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                         return;
                     }
                 } else {
-                    compensation.start(process);
-                    stepExecutionRepository.save(compensation);
+                    if (!startOnce(process, compensation)) {
+                        return;
+                    }
                 }
                 workflowMetrics.compensationTriggered(compensation.getWorkflowDefinitionId());
             }
@@ -550,9 +552,9 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                                                StepExecution compensation, boolean runsAgain, List<StepExecution> units,
                                                java.util.function.Consumer<StepExecution> mark) {
         var started = new StepExecution[1];
-        Runnable writes = () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> {
+        underLock(process.getId(), () -> {
             var stored = stepExecutionRepository.findById(compensation.getId()).orElse(null);
-            if (stored != null && (stored.isSuperseded() || stored.getStatus() != compensation.getStatus())) {
+            if (alreadyStarted(stored, runsAgain)) {
                 return;
             }
             var run = compensation;
@@ -572,12 +574,58 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             }
             started[0] = run;
         });
+        return started[0];
+    }
+
+    /**
+     * Whether another delivery started this compensation since it was decided. Judged on what it must be to start —
+     * never run, or finished when it is to run again — and not against the execution in hand: MongoDB and memory
+     * give both deliveries the same instance, which always equals itself, and the compensation ran twice.
+     */
+    private static boolean alreadyStarted(StepExecution stored, boolean runsAgain) {
+        return stored != null && (stored.isSuperseded()
+                || (runsAgain ? !stored.getStatus().isTerminal() : stored.getStatus() != StepExecutionStatus.CREATED));
+    }
+
+    /** Starts {@code execution}, a step only the engine starts, unless another delivery did; whether it started it. */
+    private boolean startOnce(Process process, StepExecution execution) {
+        var started = new boolean[1];
+        underLock(process.getId(), () -> {
+            if (alreadyStarted(stepExecutionRepository.findById(execution.getId()).orElse(null), false)) {
+                return;
+            }
+            execution.start(process);
+            stepExecutionRepository.save(execution);
+            started[0] = true;
+        });
+        return started[0];
+    }
+
+    private void underLock(String processId, Runnable action) {
+        Runnable writes = () -> io.mateu.workflow.application.services.DeferredEvents.batch(action);
         if (processLockService == null) {
             writes.run();
         } else {
-            io.mateu.workflow.application.out.ProcessLockService.runExclusivelyOrThrow(processLockService, process.getId(), writes);
+            io.mateu.workflow.application.out.ProcessLockService.runExclusivelyOrThrow(processLockService, processId, writes);
         }
-        return started[0];
+    }
+
+    /**
+     * Recomputes the process's status from its steps. A store that shares its instances lets this thread see steps a
+     * step-over on another one is still moving: an END that compensates read as completed before its process was
+     * marked for rollback, and COMPLETED is final. There, the steps are read when nobody is moving them.
+     */
+    private List<StepExecution> recompute(String processId, List<StepExecution> executions) {
+        if (!stepExecutionRepository.sharesInstances()) {
+            processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
+            return executions;
+        }
+        var settled = new java.util.concurrent.atomic.AtomicReference<List<StepExecution>>();
+        underLock(processId, () -> {
+            settled.set(stepExecutionRepository.findByProcessId(processId));
+            processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), settled.get());
+        });
+        return settled.get();
     }
 
     /** See {@link io.mateu.workflow.domain.services.StepExecutions#compensationScope}. */

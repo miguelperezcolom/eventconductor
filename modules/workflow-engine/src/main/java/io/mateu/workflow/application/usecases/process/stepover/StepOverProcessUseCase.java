@@ -352,7 +352,10 @@ public class StepOverProcessUseCase {
      */
     private Continuation continuationOf(Process process, List<StepExecution> stepsToSave,
                                         java.util.Map<String, StepExecutionStatus> statusBefore) {
-        if (process.getStatus() != ProcessStatus.COMPLETED || process.getContinuedAsProcessId() != null) {
+        if (process.getStatus() != ProcessStatus.COMPLETED || process.getContinuedAsProcessId() != null
+                // The next run is created after this one is stored: without a transaction, a pass cut short in
+                // between and repeated finds it named and not there, and still has to start it.
+                && processRepository.findById(process.getContinuedAsProcessId()).isPresent()) {
             return null;
         }
         for (var stepExecution : stepsToSave) {
@@ -508,12 +511,21 @@ public class StepOverProcessUseCase {
      */
     private boolean resolveTransformSteps(Process process, List<StepExecution> stepsToSave) {
         boolean changed = false;
+        var applied = new ArrayList<String>();
         for (var stepExecution : stepsToSave) {
             if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
                 continue;
             }
             var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
             if (!StepType.TRANSFORM.equals(step.type())) {
+                continue;
+            }
+            var run = stepExecution.id() + "#" + stepExecution.getDispatchCount();
+            if (process.hasTransformApplied(run)) {
+                // Its variables were stored with the process and this step was not: computed again they would be
+                // computed from their own result (a counter counting twice).
+                applied.add(run);
+                stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
                 continue;
             }
             var result = io.mateu.workflow.domain.services.TransformResolver.resolve(step, process, stepExecution.id());
@@ -530,7 +542,11 @@ public class StepOverProcessUseCase {
                     result.written().stream().map(io.mateu.workflow.domain.aggregates.Variable::name).toList()))
                     + (result.removed().isEmpty() ? "" : " and removed " + String.join(", ", result.removed())) + ".");
             stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
+            applied.add(run);
             changed = true;
+        }
+        if (changed) {
+            process.transformsApplied(applied);
         }
         return changed;
     }

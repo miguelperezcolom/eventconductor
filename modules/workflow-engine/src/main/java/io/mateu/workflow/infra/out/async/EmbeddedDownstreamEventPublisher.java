@@ -158,6 +158,7 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
      */
     @PreDestroy
     void stop() {
+        reports.shutdown();
         var pool = executor;
         if (pool == null) {
             return;
@@ -352,19 +353,52 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         log.error("Embedded worker threw while executing step '{}' of process {}; failing the step "
                         + "execution {}", request.stepId(), request.processId(),
                 request.taskExecutionId(), failure);
+        report(new UpdateStepExecutionCommand(
+                request.taskExecutionId(),
+                List.of(),
+                describe(failure),
+                StepExecutionStatus.ERROR, false, request.attempt(), request.invocationId(), false, null), FIRST_REPORT_DELAY_MS);
+    }
+
+    private static final long FIRST_REPORT_DELAY_MS = 500;
+    private static final long MAX_REPORT_DELAY_MS = 30_000;
+
+    /** Records failures the store could not take when they happened; a daemon, started by the first of them. */
+    private final java.util.concurrent.ScheduledThreadPoolExecutor reports = lateReports();
+
+    private static java.util.concurrent.ScheduledThreadPoolExecutor lateReports() {
+        var scheduler = new java.util.concurrent.ScheduledThreadPoolExecutor(1, runnable -> {
+            var thread = new Thread(runnable, "embedded-worker-reports");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return scheduler;
+    }
+
+    private void report(UpdateStepExecutionCommand outcome, long retryInMillis) {
         try {
-            updateStepExecution.handle(new UpdateStepExecutionCommand(
-                    request.taskExecutionId(),
-                    List.of(),
-                    describe(failure),
-                    StepExecutionStatus.ERROR, false, request.attempt(), request.invocationId(), false, null));
+            updateStepExecution.handle(outcome);
         } catch (Throwable reportingFailure) {
+            if (EventFailures.isRetryable(reportingFailure) && !reports.isShutdown()) {
+                // Usually the very reason the worker failed: the database is away, and its answer could not be
+                // stored. Nobody else knows how the task ended, so it is told again until the store takes it.
+                log.warn("Could not record the failure of step execution {} yet; trying again in {}ms",
+                        outcome.stepId(), retryInMillis, reportingFailure);
+                try {
+                    reports.schedule(() -> report(outcome, Math.min(retryInMillis * 2, MAX_REPORT_DELAY_MS)),
+                            retryInMillis, TimeUnit.MILLISECONDS);
+                    return;
+                } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
+                    // Falls through: said below.
+                }
+            }
             // Best effort by construction: if this cannot be written the step keeps waiting, and
             // only its timeout will free it. Said out loud rather than swallowed. Throwable, because
             // an Error escaping here would surface in whatever called the dispatch — the worker of
             // another step, when that step's answer is what dispatched this one.
             log.error("Could not record the failure of step execution {}; it stays in flight until "
-                    + "its timeout", request.taskExecutionId(), reportingFailure);
+                    + "its timeout", outcome.stepId(), reportingFailure);
         }
     }
 

@@ -62,7 +62,8 @@ public class RetryProcessUseCase {
         // writes that follow it are one unit, so two retries of the same process cannot both revive
         // its steps, and the step-over that follows runs inside the same lock. A lock that cannot be
         // had fails rather than doing nothing silently — the requested event is redelivered.
-        ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
+        ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
+                () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> doHandle(command)));
     }
 
     /** Whether a process in {@code status} can be retried: ERROR or CANCELLED. Shared with the REST API. */
@@ -96,7 +97,10 @@ public class RetryProcessUseCase {
         // re-runs the failed iterations itself; a loop's earlier passes are history.
         var stepExecutions = io.mateu.workflow.domain.services.StepExecutions.current(allExecutions);
         if (allExecutions.stream().anyMatch(step -> step.getStatus() == StepExecutionStatus.REVIEW_REQUIRED)) return;
-        boolean changed = false;
+        // Without a transaction an earlier retry of this cancelled process may have revived its steps and not got
+        // to the process: a cancel leaves no step CREATED, so one that is says so, and this retry finishes that one.
+        boolean changed = ProcessStatus.CANCELLED.equals(process.getStatus()) && stepExecutions.stream()
+                .anyMatch(stepExecution -> StepExecutionStatus.CREATED.equals(stepExecution.getStatus()));
         for (var stepExecution : stepExecutions) {
             // A failure the flow already handled — a routed timeout, a failure its group recovered from —
             // is not where the process stopped: the flow went on down that route, and reviving the step
@@ -112,8 +116,9 @@ public class RetryProcessUseCase {
 
         if (changed) {
             process = process.withStatus(ProcessStatus.RUNNING).withFinished(null);
-            processRepository.save(process);
+            var operationId = processRepository.saveUnfinished(process, false);
             stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
+            processRepository.operationFinished(process.getId(), operationId);
         }
     }
 }

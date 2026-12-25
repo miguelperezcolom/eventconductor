@@ -38,7 +38,8 @@ public class CancelProcessUseCase {
     final org.springframework.beans.factory.ObjectProvider<StepOverProcessUseCase> stepOverProcessUseCase;
 
     /** What the locked part decided, for the cascade that runs after the lock is released. */
-    private record Cancellation(Process cancelledProcess, List<StepExecution> cancelledSteps, boolean repeated) {
+    private record Cancellation(Process cancelledProcess, List<StepExecution> cancelledSteps, boolean repeated,
+                                String operationId) {
     }
 
     /** Ended by something a cancel must not overwrite: the flow's own end, or a saga rollback's. */
@@ -61,13 +62,25 @@ public class CancelProcessUseCase {
     }
 
     public void handle(CancelProcessCommand command) {
+        handle(command, false);
+    }
+
+    /**
+     * Finishes a cancel that stored its process as ended and was cut short before the rest: stops the steps it did
+     * not get to and runs its cascade.
+     */
+    public void finish(String processId) {
+        handle(new CancelProcessCommand(processId), true);
+    }
+
+    private void handle(CancelProcessCommand command, boolean cutShort) {
         // This process's own read-check-write runs under its lock, like every other writer of it:
         // the cancel can no longer interleave with the relay moving the process (a step-over
         // dispatching a step the cancel just skipped, a stale version overwriting CANCELLED). A
         // lock that cannot be had fails rather than doing nothing silently.
         var outcome = new AtomicReference<Cancellation>();
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
-                () -> outcome.set(cancelUnderLock(command)));
+                () -> outcome.set(cancelUnderLock(command, cutShort)));
         var cancellation = outcome.get();
         if (cancellation == null) {
             return;
@@ -85,7 +98,7 @@ public class CancelProcessUseCase {
         var cancelledProcess = cancellation.cancelledProcess();
         if (cancellation.repeated()) {
             // The trace was written (or lost) with the first cancel: it is a transition, not a state.
-            notifyParentStepService.processReachedTerminalStatus(cancelledProcess);
+            notifyParentStepService.processHadReachedTerminalStatus(cancelledProcess);
             return;
         }
         // If this process is a child workflow, the PROCESS step of the parent that spawned
@@ -94,6 +107,7 @@ public class CancelProcessUseCase {
         // The same moment, seen the other way: this is where the process's whole run is
         // finally known, so it is where it can be written out as a trace.
         recordProcessTraceService.processReachedTerminalStatus(cancelledProcess);
+        processRepository.operationFinished(cancelledProcess.getId(), cancellation.operationId());
     }
 
     /**
@@ -104,8 +118,12 @@ public class CancelProcessUseCase {
      * cascade is idempotent (only children still running are cancelled, only a parent step still
      * waiting is failed), so it is simply run again.
      */
-    private Cancellation cancelUnderLock(CancelProcessCommand command) {
+    private Cancellation cancelUnderLock(CancelProcessCommand command, boolean cutShort) {
         var process = processRepository.findById(command.processId()).orElseThrow();
+        if (cutShort && !ProcessStatus.CANCELLED.equals(process.getStatus())
+                && !ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
+            return null; // picked up again since: there is no cancel to finish
+        }
         if (!acceptsFrom(process.getStatus()) && !ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
             return null;
         }
@@ -113,10 +131,17 @@ public class CancelProcessUseCase {
         // same cascade after its commit: a redelivered cancel finds it so, and only re-runs the cascade.
         if (ProcessStatus.CANCELLED.equals(process.getStatus())
                 || ProcessStatus.COMPENSATION_FAILED.equals(process.getStatus())) {
+            // Without a transaction the first cancel may have stored the process and not all of its steps: those
+            // are stopped now. A COMPENSATION_FAILED process gets here for other reasons too, with steps that are
+            // the record of a rollback that failed, so its steps are only touched for a cancel known cut short.
+            if (cutShort || ProcessStatus.CANCELLED.equals(process.getStatus())) {
+                stopSteps(process);
+                stepOverProcessUseCase.getObject().releaseLocksOf(process.getId());
+            }
             var cancelledSteps = stepExecutionRepository.findByProcess(process).stream()
                     .filter(stepExecution -> StepExecutionStatus.CANCELLED.equals(stepExecution.getStatus()))
                     .toList();
-            return new Cancellation(process, cancelledSteps, true);
+            return new Cancellation(process, cancelledSteps, true, null);
         }
 
         var activeAgents = stepExecutionRepository.findByProcess(process).stream()
@@ -148,7 +173,7 @@ public class CancelProcessUseCase {
         if (cancelledProcess.getFinished() == null) {
             cancelledProcess = cancelledProcess.withFinished(EngineClock.now());
         }
-        processRepository.save(cancelledProcess);
+        var operationId = processRepository.saveUnfinished(cancelledProcess, true);
         if (stopsARollback) {
             log.warn("Saga rollback of process {} (definition {}) stopped by a cancel: it is partially rolled"
                             + " back, now COMPENSATION_FAILED, and needs manual resolution.",
@@ -158,6 +183,17 @@ public class CancelProcessUseCase {
             workflowMetrics.processCancelled(process.getWorkflowDefinitionId(), WorkflowMetrics.durationOf(process));
         }
 
+        var cancelledSteps = stopSteps(process);
+        // A cancelled process holds no lock: free every one it holds (a LOCK step's, its definition's
+        // processLock) and leave every queue it waits in, admitting the next waiter. Inside this
+        // lock, with the cancel, so a wake that fails rolls the cancellation back with it and is
+        // redelivered whole rather than leaving a granted waiter that nobody ever wakes.
+        stepOverProcessUseCase.getObject().releaseLocksOf(process.getId());
+        return new Cancellation(cancelledProcess, cancelledSteps, false, operationId);
+    }
+
+    /** Cancels every step of an ended process that has not ended itself; returns them. */
+    private List<StepExecution> stopSteps(Process process) {
         var stepExecutions = stepExecutionRepository.findByProcess(process);
         var cancelledSteps = new ArrayList<StepExecution>();
         for (var stepExecution : stepExecutions) {
@@ -175,11 +211,6 @@ public class CancelProcessUseCase {
                 cancelledSteps.add(stepExecution);
             }
         }
-        // A cancelled process holds no lock: free every one it holds (a LOCK step's, its definition's
-        // processLock) and leave every queue it waits in, admitting the next waiter. Inside this
-        // lock, with the cancel, so a wake that fails rolls the cancellation back with it and is
-        // redelivered whole rather than leaving a granted waiter that nobody ever wakes.
-        stepOverProcessUseCase.getObject().releaseLocksOf(process.getId());
-        return new Cancellation(cancelledProcess, cancelledSteps, false);
+        return cancelledSteps;
     }
 }

@@ -36,7 +36,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class RestartProcessUseCaseTest {
 
-    @Mock ProcessRepository processRepository;
+    @Mock(answer = org.mockito.Answers.CALLS_REAL_METHODS) ProcessRepository processRepository;
     @Mock StepExecutionRepository stepExecutionRepository;
     @Mock StepOverProcessUseCase stepOverProcessUseCase;
     @Mock WorkflowMetrics workflowMetrics;
@@ -152,7 +152,8 @@ class RestartProcessUseCaseTest {
         restartProcessUseCase.handle(new RestartProcessCommand("p-2"));
 
         var saved = ArgumentCaptor.forClass(Process.class);
-        verify(processRepository).save(saved.capture());
+        // Once before any step is reset, and once restarted.
+        verify(processRepository, org.mockito.Mockito.times(2)).save(saved.capture());
         assertThat(saved.getValue().getVariables())
                 .extracting(Variable::name).containsExactly("orderId");
         assertThat(saved.getValue().getStatus()).isEqualTo(ProcessStatus.RUNNING);

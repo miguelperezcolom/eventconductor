@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
 /** The three manual-operation use cases over mocks: what they change, what they refuse, what they record. */
 class ManualOperationUseCasesTest {
 
-    final ProcessRepository processes = mock(ProcessRepository.class);
+    final ProcessRepository processes = mock(ProcessRepository.class, org.mockito.Mockito.CALLS_REAL_METHODS);
     final StepExecutionRepository steps = mock(StepExecutionRepository.class);
     final ProcessLockService processLock = mock(ProcessLockService.class);
     final DownstreamEventPublisher downstream = mock(DownstreamEventPublisher.class);

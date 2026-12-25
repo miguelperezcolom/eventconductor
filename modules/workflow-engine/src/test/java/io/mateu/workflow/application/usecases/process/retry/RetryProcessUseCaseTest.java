@@ -33,7 +33,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class RetryProcessUseCaseTest {
 
-    @Mock
+    @Mock(answer = org.mockito.Answers.CALLS_REAL_METHODS)
     ProcessRepository processRepository;
     @Mock
     StepExecutionRepository stepExecutionRepository;

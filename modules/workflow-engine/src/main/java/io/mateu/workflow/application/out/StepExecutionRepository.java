@@ -47,6 +47,14 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
     List<StepExecution> findPendingOrRunning();
 
     /**
+     * Whether two threads that read an execution may be given the same instance: what one changes the other sees
+     * before it is saved, so whoever decides on more than one execution has to read them under the process lock.
+     */
+    default boolean sharesInstances() {
+        return false;
+    }
+
+    /**
      * Drops whatever instances of these executions the store would hand out again: their caller changed them
      * and failed before writing them. Nothing to do for a store that reads a new instance every time, nor for
      * the memory store, whose instances are the data.

@@ -99,7 +99,7 @@ public class RetryFromStepUseCase {
     public void handle(RetryFromStepCommand command) {
         var childrenOf = new AtomicReference<List<String>>(List.of());
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
-                () -> childrenOf.set(doHandle(command)));
+                () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> childrenOf.set(doHandle(command))));
         // After the lock, as the cancel cascade does: the children take their own locks.
         for (var stepExecutionId : childrenOf.get()) {
             ChildProcesses.of(processRepository, stepExecutionId).stream()
@@ -135,6 +135,11 @@ public class RetryFromStepUseCase {
         var children = new ArrayList<String>();
         for (var stepExecution : plan.executions()) {
             if (isFresh(stepExecution)) {
+                var fresh = stepExecution.getDispatchCount() == 0 ? null : ProcessOperationRules.stepOf(stepExecution);
+                if (fresh != null && StepType.PROCESS.equals(fresh.type())) {
+                    // Reset by a run-again that was cut short before it stopped the step's child.
+                    children.add(stepExecution.getId());
+                }
                 continue;
             }
             if (stepExecution.getStatus().isInFlightAtAWorker()) {
@@ -159,7 +164,7 @@ public class RetryFromStepUseCase {
                 : process;
         reopenedProcess = reopenedProcess.withCompletionPercentage(
                 completion(io.mateu.workflow.domain.services.StepExecutions.current(steps)));
-        processRepository.save(reopenedProcess);
+        var operationId = processRepository.saveUnfinished(reopenedProcess, false);
         workflowMetrics.retryPerformed(process.getWorkflowDefinitionId(), WorkflowMetrics.RetryTrigger.MANUAL);
 
         var what = new StringBuilder("ran the process again from step ").append(command.stepId());
@@ -180,6 +185,7 @@ public class RetryFromStepUseCase {
         if (!ProcessStatus.PAUSED.equals(reopenedProcess.getStatus())) {
             stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         }
+        processRepository.operationFinished(process.getId(), operationId);
         return children;
     }
 

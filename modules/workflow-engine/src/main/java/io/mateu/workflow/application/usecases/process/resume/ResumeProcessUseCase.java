@@ -70,22 +70,29 @@ public class ResumeProcessUseCase {
                 step.getStatus() == io.mateu.workflow.domain.aggregates.StepExecutionStatus.REVIEW_REQUIRED)) {
             throw new IllegalStateException("Reconcile the agent invocation before resuming");
         }
+        if (ProcessStatus.RUNNING.equals(process.getStatus())) {
+            // Resumed already. Without a transaction that resume may have been cut short right after it said so:
+            // asked for again, the flow is driven again, which changes nothing if it was driven then.
+            drive(process.getId());
+            return;
+        }
         if (!acceptsFrom(process.getStatus())) {
             log.warn("Process {} cannot be resumed from status {} — ignoring",
                     process.getId(), process.getStatus());
             return;
         }
 
+        var now = EngineClock.now();
         var pauseDuration = process.getPausedAt() == null
                 ? Duration.ZERO
-                : Duration.between(process.getPausedAt(), EngineClock.now());
+                : Duration.between(process.getPausedAt(), now);
 
         // Shift the in-flight step clocks BEFORE the process becomes RUNNING again, so a
         // concurrent scheduler scan cannot fire a timer/timeout in between with the stale
         // (pre-pause) startedAt.
         for (var stepExecution : stepExecutionRepository.findByProcess(process)) {
             if (!stepExecution.getStatus().isTerminal()) {
-                var shifted = stepExecution.resumedAfter(pauseDuration);
+                var shifted = stepExecution.resumedAt(process.getPausedAt(), now);
                 if (shifted != stepExecution) {
                     stepExecutionRepository.save(shifted);
                 }
@@ -96,7 +103,7 @@ public class ResumeProcessUseCase {
         // the group still to start take their deadline from it.
         var resumed = process.withStatus(ProcessStatus.RUNNING).withPausedAt(null)
                 .withVariables(io.mateu.workflow.domain.services.StepGroups.shiftedBy(pauseDuration, process.getVariables()));
-        processRepository.save(resumed);
+        var operationId = processRepository.saveUnfinished(resumed, false);
 
         logMessageRepository.save(new LogMessage(
                 UUID.randomUUID().toString(),
@@ -108,16 +115,21 @@ public class ResumeProcessUseCase {
                 "system"
         ));
 
+        drive(process.getId());
+        processRepository.operationFinished(process.getId(), operationId);
+    }
+
+    private void drive(String processId) {
         // Drive the flow forward: successors of steps that completed during the pause start
         // now, and the process status/completion is recomputed from its steps.
         // A failure that came in during the pause was only recorded: its group recovers, or its saga
         // starts rolling back, here.
         var driver = resumedProcessDriver == null ? null : resumedProcessDriver.getIfAvailable();
         if (driver != null) {
-            driver.processResumed(process.getId());
+            driver.processResumed(processId);
             return;
         }
-        stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
-        processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(process.getId()));
+        stepOverProcessUseCase.handle(new StepOverProcessCommand(processId));
+        processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId));
     }
 }

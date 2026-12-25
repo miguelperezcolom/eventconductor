@@ -9,7 +9,6 @@ import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessCo
 import io.mateu.workflow.application.usecases.process.stepover.StepOverProcessUseCase;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecution;
-import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.dtos.events.integration.TaskCancellationRequested;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -70,7 +69,8 @@ public class RestartProcessUseCase {
         // writes that follow it are one unit, so two restarts of the same process cannot both reset
         // its steps, and the step-over that follows runs inside the same lock. A lock that cannot be
         // had fails rather than doing nothing silently — the requested event is redelivered.
-        ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(), () -> doHandle(command));
+        ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
+                () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> doHandle(command)));
     }
 
     /** Whether a process in {@code status} can be restarted: ERROR or CANCELLED. Shared with the REST API. */
@@ -111,9 +111,26 @@ public class RestartProcessUseCase {
             return;
         }
         // Read before resetting: the reset is what clears the startedAt this reads.
-        var initialVariables = variablesTheProcessStartedWith(stepExecutions);
+        var first = firstStarted(stepExecutions);
+        var initialVariables = first == null ? null : first.getVariables();
+        // What a restart is given is data, like what a start is: the engine's own names are not its to write.
+        var startsWith = initialVariables == null ? null
+                : io.mateu.workflow.domain.aggregates.Process.withoutReserved(initialVariables);
+        if (startsWith != null && !startsWith.equals(process.getVariables())) {
+            // Stored before any step is reset: without a transaction, a restart cut short and asked for again
+            // could no longer read them from a step that had been reset.
+            processRepository.save(process.withVariables(startsWith));
+            // Flushed, so what is read back carries the version the save at the end must match.
+            processRepository.flush();
+            process = processRepository.findById(process.getId()).orElseThrow();
+        }
 
-        for (var stepExecution : stepExecutions) {
+        // The step they were read from goes last, for the same reason.
+        var inOrder = new java.util.ArrayList<>(stepExecutions);
+        if (first != null && inOrder.remove(first)) {
+            inOrder.add(first);
+        }
+        for (var stepExecution : inOrder) {
             if (stepExecution.getStatus().isInFlightAtAWorker()) {
                 // A sibling of the failed step may still be at a worker (a process goes to ERROR as
                 // soon as one branch fails). Tell it to stop, as a cancel does; and since a worker
@@ -143,29 +160,28 @@ public class RestartProcessUseCase {
                 .withStatus(ProcessStatus.RUNNING)
                 .withFinished(null)
                 .withCompletionPercentage(0);
-        if (initialVariables != null) {
-            // What a restart is given is data, like what a start is: the engine's own names are not its to write.
-            restarted = restarted.withVariables(io.mateu.workflow.domain.aggregates.Process.withoutReserved(initialVariables));
+        if (startsWith != null) {
+            restarted = restarted.withVariables(startsWith);
         }
-        processRepository.save(restarted);
+        var operationId = processRepository.saveUnfinished(restarted, false);
 
         log.info("Process {} restarted from the beginning: {} step execution(s) reset",
                 process.getId(), stepExecutions.size());
 
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
+        processRepository.operationFinished(process.getId(), operationId);
     }
 
     /**
-     * The process variables as they were when it began, taken from the first step that started —
-     * {@code start} freezes them onto the step — or null when no step ever did.
+     * The first step that started, or null when none ever did: {@code start} froze onto it the process
+     * variables as they were when the process began.
      */
-    private List<Variable> variablesTheProcessStartedWith(List<StepExecution> stepExecutions) {
+    private static StepExecution firstStarted(List<StepExecution> stepExecutions) {
         return stepExecutions.stream()
                 // Not an iteration: its frozen variables carry its item laid over the process's.
                 .filter(stepExecution -> stepExecution.getParentExecutionId() == null)
                 .filter(stepExecution -> stepExecution.getStartedAt() != null)
                 .min(Comparator.comparingLong(StepExecution::getOrder))
-                .map(StepExecution::getVariables)
                 .orElse(null);
     }
 }

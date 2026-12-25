@@ -33,7 +33,8 @@ public class RetryStepExecutionUseCase {
         // inside it, so the status check, the revival and the step-over are one unit and cannot
         // interleave with the relay moving the same process. A lock that cannot be had fails
         // rather than doing nothing silently — the requested event is redelivered.
-        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doHandle(command));
+        ProcessLockService.runExclusivelyOrThrow(processLockService, processId,
+                () -> io.mateu.workflow.application.services.DeferredEvents.batch(() -> doHandle(command)));
     }
 
     /** Whether a step execution in {@code status} can be retried: ERROR or TIMEOUT. Shared with the REST API. */
@@ -89,13 +90,16 @@ public class RetryStepExecutionUseCase {
         workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
                 WorkflowMetrics.RetryTrigger.MANUAL);
 
+        String operationId = null;
         if (!ProcessStatus.PAUSED.equals(process.getStatus())) {
             // Reopened, like RetryProcessUseCase/RestartProcessUseCase: finished goes back to null,
             // which is what the analytics read model keys the retraction of the ERROR fact on
             // (CountedProcessRepository.reopened) and what the duration metrics measure up to.
             // A paused process stays paused: the revived step waits for the resume.
-            processRepository.save(process.withStatus(ProcessStatus.RUNNING).withFinished(null));
+            operationId = processRepository.saveUnfinished(
+                    process.withStatus(ProcessStatus.RUNNING).withFinished(null), false);
         }
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
+        processRepository.operationFinished(process.getId(), operationId);
     }
 }

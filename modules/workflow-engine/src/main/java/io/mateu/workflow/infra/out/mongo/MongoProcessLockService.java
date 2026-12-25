@@ -41,10 +41,35 @@ public class MongoProcessLockService implements ProcessLockService {
         mutex = new MongoMutex(mongo, COLLECTION, leaseSeconds * 1000L);
     }
 
+    /** The stores, whose identity maps an action that failed leaves with changes the database does not have. */
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.beans.factory.ObjectProvider<MongoProcessRepository> processes;
+    @org.springframework.beans.factory.annotation.Autowired
+    org.springframework.beans.factory.ObjectProvider<MongoStepExecutionRepository> steps;
+
+    /**
+     * An action moves its process and steps in place and stores them one by one. When it fails half way, some of the
+     * instances in hand say what was never written: a step read as COMPLETED here and PENDING in the database, whose
+     * answer, made again, was then taken for a repeated one. Rolled back by hand, as JPA's transaction does it.
+     */
+    private void forgetWhatWasNotStored(String processId) {
+        if (processes != null) {
+            processes.ifAvailable(store -> store.identities.forget(java.util.List.of(processId)));
+        }
+        if (steps != null) {
+            steps.ifAvailable(store -> store.identities.forgetIf(step -> processId.equals(step.getProcessId())));
+        }
+    }
+
     @Override
     public boolean runExclusively(String processId, Runnable action) {
         var held = mutex.tryWith(processId, lockTimeoutSeconds, TimeUnit.SECONDS, () -> {
-            action.run();
+            try {
+                action.run();
+            } catch (Throwable e) {
+                forgetWhatWasNotStored(processId);
+                throw e;
+            }
             return Boolean.TRUE;
         });
         if (held == null) {

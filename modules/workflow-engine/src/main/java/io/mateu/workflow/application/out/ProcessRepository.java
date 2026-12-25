@@ -74,6 +74,24 @@ public interface ProcessRepository extends CrudStore<Process> {
         });
     }
 
+    /**
+     * Saves {@code process} in the middle of an operation that still has work to do after it. A store without
+     * transactions records, in the same write, that the operation is unfinished, so the rest is done even if the
+     * database or this JVM goes away before {@link #operationFinished}. With a transaction around the operation (or
+     * nothing that outlives the JVM) there is nothing to record: this is {@code save}.
+     *
+     * @param cancel whether the operation is a cancel
+     * @return what to hand to {@link #operationFinished}; null when there is nothing to take back
+     */
+    default String saveUnfinished(Process process, boolean cancel) {
+        save(process);
+        return null;
+    }
+
+    /** Takes back what {@link #saveUnfinished} recorded: the operation did everything it had to. */
+    default void operationFinished(String processId, String operationId) {
+    }
+
     /** Writes what this unit of work has saved so far (a no-op where saves are immediate). */
     default void flush() {
     }
