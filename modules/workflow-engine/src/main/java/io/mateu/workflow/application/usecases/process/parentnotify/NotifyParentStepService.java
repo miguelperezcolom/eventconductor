@@ -45,6 +45,29 @@ public class NotifyParentStepService {
     // dependency could close an injection cycle.
     final ObjectProvider<UpdateStepExecutionUseCase> updateStepExecutionUseCase;
 
+    /**
+     * Tells the parent again of a child that had already ended when one of its events was handled. The child is
+     * stored as ended first and its parent told next, in two writes unless the store has a transaction around
+     * them: when the database goes away in between, the event comes round again, but the child's status does not
+     * change this time and nobody would tell the parent, which waited for good.
+     *
+     * <p>A no-op once the parent has heard. A child that ended before the parent step's current run started is
+     * no answer to that run: the step is starting its child again, and until that child exists this one still
+     * looks like the latest.
+     */
+    public void processHadReachedTerminalStatus(Process process) {
+        if (process.getParentStepExecutionId() == null || process.getFinished() == null) {
+            return;
+        }
+        var parentStepExecution = stepExecutionRepository.findById(process.getParentStepExecutionId()).orElse(null);
+        if (parentStepExecution == null || !StepExecutionStatus.PENDING.equals(parentStepExecution.getStatus())
+                || parentStepExecution.getStartedAt() == null
+                || process.getFinished().isBefore(parentStepExecution.getStartedAt())) {
+            return;
+        }
+        processReachedTerminalStatus(process);
+    }
+
     public void processReachedTerminalStatus(Process process) {
         if (process.getParentStepExecutionId() == null) {
             return;

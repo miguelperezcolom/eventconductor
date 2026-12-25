@@ -58,6 +58,11 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.usecases.process.parentnotify.NotifyParentStepService>
             notifyParentStepService;
 
+    /** The statuses a parent PROCESS step is told of. */
+    private static final java.util.Set<ProcessStatus> ENDED = java.util.Set.of(
+            ProcessStatus.COMPLETED, ProcessStatus.ERROR, ProcessStatus.CANCELLED,
+            ProcessStatus.COMPENSATED, ProcessStatus.COMPENSATION_FAILED);
+
     /** What a terminal process still holds that can never run now. */
     private static final java.util.Set<StepExecutionStatus> CANCELLABLE_AT_THE_END = java.util.Set.of(
             StepExecutionStatus.CREATED,
@@ -160,6 +165,28 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     }
 
     private void driveOn(String processId, List<StepExecution> executions) {
+        // Read as a value now: the memory store hands out the instance the drive below moves.
+        var before = processRepository.findById(processId).orElseThrow().getStatus();
+        drive(processId, executions);
+        if (ENDED.contains(before)) {
+            // Nothing below announces an end that was already stored, by an earlier delivery of this event
+            // that may have failed before the parent was told.
+            tellParentAgain(processId);
+        }
+    }
+
+    private void tellParentAgain(String processId) {
+        var notifier = notifyParentStepService == null ? null : notifyParentStepService.getIfAvailable();
+        if (notifier == null) {
+            return;
+        }
+        var process = processRepository.findById(processId).orElseThrow();
+        if (ENDED.contains(process.getStatus())) {
+            notifier.processHadReachedTerminalStatus(process);
+        }
+    }
+
+    private void drive(String processId, List<StepExecution> executions) {
         processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), executions);
         if (processRepository.findById(processId).orElseThrow().getStatus() == ProcessStatus.PAUSED) {
             // A paused process holds everything, the handling of a failure included: no group recovery,

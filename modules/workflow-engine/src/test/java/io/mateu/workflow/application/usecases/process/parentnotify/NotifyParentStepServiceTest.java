@@ -120,6 +120,26 @@ class NotifyParentStepServiceTest {
         assertThat(captor.getValue().status()).isEqualTo(StepExecutionStatus.ERROR);
     }
 
+    /** An event of an ended child handled again: the parent hears, unless its step has started again since. */
+    @Test
+    void anEndToldAgainAnswersOnlyTheRunItEndedIn() {
+        var ended = java.time.LocalDateTime.of(2026, 12, 25, 9, 19, 4);
+        var child = child(ProcessStatus.ERROR, List.of()).withFinished(ended);
+
+        when(stepExecutionRepository.findById("pse-1")).thenReturn(Optional.of(
+                parentStepExecution(StepExecutionStatus.PENDING, List.of()).withStartedAt(ended.plusSeconds(1))));
+        service.processHadReachedTerminalStatus(child);
+        when(stepExecutionRepository.findById("pse-1")).thenReturn(Optional.of(
+                parentStepExecution(StepExecutionStatus.COMPLETED, List.of()).withStartedAt(ended.minusSeconds(1))));
+        service.processHadReachedTerminalStatus(child);
+        verify(updateStepExecutionUseCase, never()).handle(any());
+
+        when(stepExecutionRepository.findById("pse-1")).thenReturn(Optional.of(
+                parentStepExecution(StepExecutionStatus.PENDING, List.of()).withStartedAt(ended.minusSeconds(1))));
+        service.processHadReachedTerminalStatus(child);
+        verify(updateStepExecutionUseCase).handle(any());
+    }
+
     @Test
     void parentStepAlreadyOutOfItsWaitIsLeftAlone() {
         // Idempotency: a late or redelivered notification must not resurrect a step that
