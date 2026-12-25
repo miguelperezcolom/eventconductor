@@ -754,8 +754,10 @@ end-to-end suite on MongoDB in CI — and makes it durable and shareable by seve
   cron scan, so one node fires each cron occurrence and remembers it across restarts.
 - **Indexes** are created at startup, idempotently — there are no migrations to run.
 - **Acknowledged means durable.** The engine answers a start, a completion or a message once it is written, so
-  it writes with `w: majority, j: true` (since 2.53) unless the connection string sets a write concern of its
-  own (`?w=…&journal=…`). The driver's default (`w: 1`, no journal) acknowledges a write that is only in memory:
+  it writes with `w: majority, j: true` on a replica set or a sharded cluster, and with `w: 1, j: true` on a
+  standalone server, unless the connection string sets a write concern of its own (`?w=…&journal=…`). Do not set
+  `w=majority` for a standalone server: MongoDB then confirms before the journal is written, and a write it
+  confirmed can be lost if it is killed. The driver's default (`w: 1`, no journal) acknowledges a write that is only in memory:
   a mongod killed within its journal interval, or a primary lost in a failover, takes it with it.
 
 ```xml

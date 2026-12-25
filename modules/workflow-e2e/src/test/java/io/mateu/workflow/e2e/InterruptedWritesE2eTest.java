@@ -317,9 +317,11 @@ class InterruptedWritesE2eTest extends AbstractE2eTest {
             boolean retrying = runs(key).stream().flatMap(run -> stepExecutionRepository.findByProcess(run).stream())
                     .anyMatch(step -> step.getStatus() == StepExecutionStatus.AWAITING_RETRY);
             // The engine's own relay runs too: what it delivers may reach the worker after the answers given above.
-            if (!retrying && mongo.getCollection("ec_outbox").countDocuments(pending) == 0
-                    && mongo.getCollection("ec_process").countDocuments(staged) == 0
+            // In the order an event moves, from its document to the outbox: a retry the engine's own scheduler has just
+            // started is still being delivered, and asked the other way round it can be seen in neither.
+            if (!retrying && mongo.getCollection("ec_process").countDocuments(staged) == 0
                     && mongo.getCollection("ec_step_execution").countDocuments(staged) == 0
+                    && mongo.getCollection("ec_outbox").countDocuments(pending) == 0
                     && answers.isEmpty()) {
                 return;
             }
