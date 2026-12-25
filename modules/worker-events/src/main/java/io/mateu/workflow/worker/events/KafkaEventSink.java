@@ -3,7 +3,7 @@ package io.mateu.workflow.worker.events;
 import io.mateu.workflow.dtos.events.integration.ExternalEventRequested;
 import io.mateu.workflow.events.CloudEventMessages;
 import io.mateu.workflow.worker.api.TaskFailure;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 
 /**
  * Kafka mode: sends the event to its destination's topic as a CloudEvent ({@link CloudEventMessages}),
@@ -11,10 +11,10 @@ import org.springframework.cloud.stream.function.StreamBridge;
  */
 public class KafkaEventSink implements EventSink {
 
-    private final StreamBridge streamBridge;
+    private final StreamOperations streamBridge;
     private final EventsWorkerProperties properties;
 
-    public KafkaEventSink(StreamBridge streamBridge, EventsWorkerProperties properties) {
+    public KafkaEventSink(StreamOperations streamBridge, EventsWorkerProperties properties) {
         this.streamBridge = streamBridge;
         this.properties = properties;
     }

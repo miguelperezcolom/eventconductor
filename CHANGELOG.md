@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.1] - 2026-12-25
+
+### Fixed
+
+- **Kafka mode: a topic can have the name of a bean of the application.** Spring's `StreamBridge` looks the name up among the beans before it opens a channel, so nothing could be sent to a topic called like a console page (`messages`, `processes`, `schedules`, `incidents`…) or like a bean of your own application. It hit the topic of a `PUBLISH_EVENT` destination (the process ended in `ERROR`), the `topic` of an `ACTION` step (the worker never got the task) and, with sharding, the engine's own `messages` topic, so `SEND_MESSAGE` did not reach any shard from the orchestrator image.
+
 ## [2.58.0] - 2026-12-25
 
 ### Added

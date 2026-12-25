@@ -6,7 +6,7 @@ import io.mateu.workflow.ddd.DomainEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
 
@@ -28,17 +28,17 @@ public class KafkaDeadLetterPublisher implements DeadLetterPublisher {
 
     static final String BINDING = "deadLetter";
 
-    final StreamBridge streamBridge;
+    final StreamOperations streamBridge;
     final WorkflowMetrics workflowMetrics;
     /** A parked event keeps its sensitive values sealed, and the log line never prints them. */
     final io.mateu.workflow.application.services.VariableProtection protection;
 
-    public KafkaDeadLetterPublisher(StreamBridge streamBridge, WorkflowMetrics workflowMetrics) {
+    public KafkaDeadLetterPublisher(StreamOperations streamBridge, WorkflowMetrics workflowMetrics) {
         this(streamBridge, workflowMetrics, io.mateu.workflow.application.services.VariableProtection.none());
     }
 
     @org.springframework.beans.factory.annotation.Autowired
-    public KafkaDeadLetterPublisher(StreamBridge streamBridge, WorkflowMetrics workflowMetrics,
+    public KafkaDeadLetterPublisher(StreamOperations streamBridge, WorkflowMetrics workflowMetrics,
                                     io.mateu.workflow.application.services.VariableProtection protection) {
         this.streamBridge = streamBridge;
         this.workflowMetrics = workflowMetrics;
