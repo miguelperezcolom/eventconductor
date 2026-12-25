@@ -200,7 +200,7 @@ public class DefinitionDeploymentService {
             throw new IllegalArgumentException("Invalid definition id: letters, digits, '.', '_' and '-', starting with a letter or digit, at most 200.");
     }
 
-    private static JsonNode parse(String document) {
+    static JsonNode parse(String document) {
         byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
         try {
             // Sniffed as a .ec file is: JSON when it looks like JSON, YAML otherwise.

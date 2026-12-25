@@ -336,6 +336,28 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
      */
     public WorkflowDefinition importDocument(JsonNode node, String sourceName,
                                              java.util.function.Supplier<String> idIfMissing) {
+        var definition = prepareDocument(node, sourceName, idIfMissing);
+        // Validation is delegated to WorkflowDefinitionValidator (called inside repository.save()).
+        // Any violation will throw WorkflowDefinitionValidationException, caught by the caller.
+        workflowDefinitionRepository.save(definition);
+        return workflowDefinitionRepository.findById(definition.id()).orElse(definition);
+    }
+
+    /**
+     * What {@link #importDocument} would store, checked by everything it is checked by, and stored nowhere: for
+     * whoever wants to know whether a document would be accepted.
+     *
+     * @throws RuntimeException what the import would refuse it with
+     */
+    public WorkflowDefinition checkDocument(JsonNode node, String sourceName,
+                                            java.util.function.Supplier<String> idIfMissing) {
+        var definition = prepareDocument(node, sourceName, idIfMissing);
+        workflowDefinitionValidator.validate(definition);
+        return definition;
+    }
+
+    private WorkflowDefinition prepareDocument(JsonNode node, String sourceName,
+                                               java.util.function.Supplier<String> idIfMissing) {
         String fileName = sourceName;
         adoptLegacyLifecycleFields(node, fileName);
 
@@ -403,12 +425,7 @@ public class ImportWorkflowDefinitionsFromDirectoryUseCase {
 
         // Pin each ACTION step's task reference to a concrete contract version (and default its
         // topic) before saving, so an imported definition never changes contract without an edit.
-        definition = taskReferenceResolver.resolve(definition);
-
-        // Validation is delegated to WorkflowDefinitionValidator (called inside repository.save()).
-        // Any violation will throw WorkflowDefinitionValidationException, caught by the caller.
-        workflowDefinitionRepository.save(definition);
-        return workflowDefinitionRepository.findById(definition.id()).orElse(definition);
+        return taskReferenceResolver.resolve(definition);
     }
 
     /**
