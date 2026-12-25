@@ -36,7 +36,8 @@ public class DefinitionAuthoringMcpTools implements McpTools, McpSystemContext {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String DEFS = "#/$defs/";
     /** How the schema says that a field is for some types: "TIMER only: …", "ACTION, USER_TASK and PROCESS: …". */
-    private static final Pattern FOR_TYPES = Pattern.compile("^((?:[A-Z][A-Z_]+(?: only)?(?:, | and | ?/ ?)?)+(?: only)?)(?: \\([^)]*\\))?:");
+    private static final Pattern FOR_TYPES = Pattern.compile(
+            "^([A-Z][A-Z_]+(?: only)?(?:(?:, | and | ?/ ?)[A-Z][A-Z_]+(?: only)?)*)(?: \\([^)]*\\))?:");
 
     /** A whole definition, small enough to imitate. */
     static final String EXAMPLE = """
