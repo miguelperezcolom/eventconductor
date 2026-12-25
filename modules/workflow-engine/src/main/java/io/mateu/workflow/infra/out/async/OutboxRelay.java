@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import io.mateu.workflow.infra.out.persistence.DbLockDialect;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -46,7 +46,7 @@ public class OutboxRelay {
     final OutboxDrain outboxDrain;
     final OutboxSignal outboxSignal;
     final io.mateu.workflow.application.out.WorkflowMetrics workflowMetrics;
-    final StreamBridge streamBridge;
+    final StreamOperations streamBridge;
     final JdbcTemplate jdbcTemplate;
     final DbLockDialect dbLockDialect;
     final io.mateu.workflow.application.services.messagerouting.MessageRouter messageRouter;

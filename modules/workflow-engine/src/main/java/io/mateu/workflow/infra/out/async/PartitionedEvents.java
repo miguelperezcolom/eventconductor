@@ -3,7 +3,7 @@ package io.mateu.workflow.infra.out.async;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.TraceContext;
 import org.springframework.messaging.Message;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.support.MessageBuilder;
 
@@ -45,27 +45,27 @@ import java.nio.charset.StandardCharsets;
  */
 final class PartitionedEvents {
 
-    static void send(StreamBridge streamBridge, String binding, DomainEvent event) {
+    static void send(StreamOperations streamBridge, String binding, DomainEvent event) {
         send(streamBridge, binding, event, null);
     }
 
     /**
-     * {@link #send(StreamBridge, String, DomainEvent)} carrying {@code trace} as the record's W3C
+     * {@link #send(StreamOperations, String, DomainEvent)} carrying {@code trace} as the record's W3C
      * {@code traceparent}/{@code tracestate}/{@code baggage} headers, so whoever consumes it — a
      * worker, the engine's own next hop, another shard — continues the same trace. Null sends no
      * trace headers, which is exactly the message this sent before.
      */
-    static void send(StreamBridge streamBridge, String binding, DomainEvent event, TraceContext trace) {
+    static void send(StreamOperations streamBridge, String binding, DomainEvent event, TraceContext trace) {
         send(streamBridge, binding, event, trace, null);
     }
 
     /**
-     * As {@link #send(StreamBridge, String, DomainEvent, TraceContext)}, signed by {@code signing} when the binding
+     * As {@link #send(StreamOperations, String, DomainEvent, TraceContext)}, signed by {@code signing} when the binding
      * is one of the engine's command topics ({@link io.mateu.workflow.security.signing.ProducerSigning#isCommandTopic}):
      * the envelope rides as the {@code ec-auth} record header, so a consumer enforcing inbound authenticity accepts
      * the engine's own traffic. Null signs nothing.
      */
-    static void send(StreamBridge streamBridge, String binding, DomainEvent event, TraceContext trace,
+    static void send(StreamOperations streamBridge, String binding, DomainEvent event, TraceContext trace,
                      io.mateu.workflow.security.signing.ProducerSigning signing) {
         var key = event.partitionKey();
         var keyed = key != null && !key.isBlank();

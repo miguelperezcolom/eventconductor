@@ -3,7 +3,7 @@ package io.mateu.workflow.infra.out.async;
 import io.mateu.workflow.dtos.events.integration.ExternalEventRequested;
 import io.mateu.workflow.events.CloudEventMessages;
 import io.mateu.workflow.infra.config.EventDestinationsProperties;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.messaging.Message;
 
 
@@ -18,12 +18,12 @@ final class ExternalEventSender {
     private ExternalEventSender() {
     }
 
-    static void send(StreamBridge streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event) {
+    static void send(StreamOperations streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event) {
         send(streamBridge, destinations, event, null);
     }
 
     /** With the W3C trace headers of {@code trace} on the record; null sends none. */
-    static void send(StreamBridge streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event,
+    static void send(StreamOperations streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event,
                      io.mateu.workflow.dtos.TraceContext trace) {
         var destination = destinations.getDestinations().get(event.destination());
         if (destination == null || destination.getTopic() == null || destination.getTopic().isBlank()) {

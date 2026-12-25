@@ -4,7 +4,7 @@ import io.mateu.workflow.application.out.MessagePublisher;
 import io.mateu.workflow.dtos.events.integration.MessageReceived;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.cloud.stream.function.StreamBridge;
+import org.springframework.cloud.stream.function.StreamOperations;
 import org.springframework.stereotype.Service;
 
 /**
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class KafkaMessagePublisher implements MessagePublisher {
 
-    private final StreamBridge streamBridge;
+    private final StreamOperations streamBridge;
     private final io.mateu.workflow.application.out.WorkflowTracing workflowTracing;
     /** Seals the sensitive variables a message carries before it reaches the broker. */
     private final io.mateu.workflow.application.services.VariableProtection protection;

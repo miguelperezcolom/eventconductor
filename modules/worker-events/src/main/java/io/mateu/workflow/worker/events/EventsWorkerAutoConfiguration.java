@@ -43,7 +43,7 @@ public class EventsWorkerAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean(EventSink.class)
-        EventSink kafkaEventSink(org.springframework.cloud.stream.function.StreamBridge streamBridge,
+        EventSink kafkaEventSink(org.springframework.cloud.stream.function.StreamOperations streamBridge,
                                  EventsWorkerProperties properties) {
             return new KafkaEventSink(streamBridge, properties);
         }
