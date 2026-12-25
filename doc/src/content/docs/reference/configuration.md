@@ -1028,16 +1028,16 @@ the dedicated [Observability](/reference/observability/) page.
 **The engine's REST API** (`/workflow/api/**`: [processes](/reference/processes-rest-api/), messages, events, triggers, schedules, sync invocations) lets a request in when:
 
 1. `workflow.message-api.api-key` is set and the `X-Api-Key` header matches it; or
-2. no key is set and a Spring Security filter chain protects the application (the request has passed the application's own authentication — the standalone apps below); or
-3. no key is set, no filter chain exists, and `workflow.message-api.allow-anonymous=true`.
+2. no key is set and a Spring Security filter chain of the application covers the request (its `securityMatcher` matches; the request has passed the application's own authentication — the standalone apps below); or
+3. no key is set and `workflow.message-api.allow-anonymous=true`.
 
-Otherwise it answers `401`. Since 2.27.0: before, an engine embedded in an application without Spring Security and without a key answered anybody who could reach the port. At startup the engine logs which of the three applies. A filter chain that permits everything (for instance `eventconductor.security.enabled=false` in the standalone apps) counts as protection — set a key if such an engine is reachable on a network.
+Otherwise it answers `401`. Since 2.27.0: before, an engine embedded in an application without Spring Security and without a key answered anybody who could reach the port. At startup the engine logs which of the three applies. A request that no filter chain matches is refused even when the application has chains for other paths (until 2.56.1 any chain counted). A filter chain that permits everything (for instance `eventconductor.security.enabled=false` in the standalone apps) counts as protection — set a key if such an engine is reachable on a network.
 
 Calling it from outside: send `X-Api-Key` when the engine has a key; against the standalone orchestrator (Spring Security, no key) send its HTTP Basic credentials (`eventconductor.security.user` / `.password`) instead.
 
 **The consoles** — the admin UI (`/_workflow`, `/_workflow-admin`, `/_rules`, `/_forms…`, and every other Mateu UI in an application that mounts one of them, since the engine's menus and pages can be mounted in any of them), the MCP endpoints (Mateu's `/mateu/mcp`, and a Spring AI MCP server exposing the engine's tools), the rule-read endpoints (`GET /rules`, `GET /rules/{id}`) and the task-project downloads (`/eventconductor/tasks/{group}/*.zip`) — follow the same rule **without the api key**, which a browser cannot send. A request comes in when:
 
-1. a Spring Security filter chain protects the application; or
+1. a Spring Security filter chain of the application covers the request; or
 2. `workflow.message-api.allow-anonymous=true`; or
 3. for the MCP endpoints only, it carries a bearer token the engine verified itself (`workflow.security.jwt.*`).
 

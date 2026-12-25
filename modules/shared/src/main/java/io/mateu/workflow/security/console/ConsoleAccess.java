@@ -1,6 +1,7 @@
 package io.mateu.workflow.security.console;
 
 import io.mateu.workflow.mcp.McpTools;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ListableBeanFactory;
@@ -17,13 +18,13 @@ import org.springframework.util.ClassUtils;
  * <p>The rule is the engine API's, minus the api key — a browser cannot send one:
  *
  * <ul>
- *   <li>a Spring Security filter chain protects the application: the request has passed the
+ *   <li>a Spring Security filter chain covers the request ({@link FilterChains}): it has passed the
  *       application's own authentication, so it comes in;</li>
- *   <li>no filter chain: refused with 403, unless {@code workflow.message-api.allow-anonymous} is
+ *   <li>no filter chain, or none that matches the request: refused with 403, unless {@code workflow.message-api.allow-anonymous} is
  *       true. Since 2.28.0 — before, such an application answered anybody who could reach the port.</li>
  * </ul>
  *
- * <p>Any filter chain counts, including one that permits everything — the same as for the API. The
+ * <p>Any filter chain that matches counts, including one that permits everything — the same as for the API. The
  * standalone apps install one of those under {@code eventconductor.security.enabled=false}: the
  * request still comes in, but the startup line says the consoles are open rather than protected.
  */
@@ -43,8 +44,8 @@ public class ConsoleAccess implements SmartInitializingSingleton {
     public static final String CONSOLES = "the admin UI (every Mateu UI in this application: /_workflow,"
             + " /_workflow-admin, /_rules, /_forms…), the MCP endpoints, GET /rules and the task-project zips";
 
-    public static final String REFUSED = "This EventConductor console refuses anonymous access: the application has"
-            + " no Spring Security filter chain. Protect the application with Spring Security, set "
+    public static final String REFUSED = "This EventConductor console refuses anonymous access: no Spring"
+            + " Security filter chain of the application covers it. Protect it with Spring Security, set "
             + ALLOW_ANONYMOUS + "=true for an isolated or development deployment, or set " + UI_ENABLED
             + "=false to remove the admin UI.";
 
@@ -82,11 +83,17 @@ public class ConsoleAccess implements SmartInitializingSingleton {
         }
     }
 
-    /** Whether a request for a console may go on. */
-    public boolean allows() {
-        return securedByFilterChain || allowAnonymous();
+    /** Whether {@code request}, for a console, may go on. */
+    public boolean allows(HttpServletRequest request) {
+        return securedByFilterChain && FilterChains.cover(beans, securityFilterChainType, request) || allowAnonymous();
     }
 
+    /** {@link #allows} for the request this thread is serving, for a controller that does not take it. */
+    public boolean allowsCurrentRequest() {
+        return securedByFilterChain && FilterChains.coverCurrentRequest(beans, securityFilterChainType) || allowAnonymous();
+    }
+
+    /** Whether the application has a filter chain at all; which requests it covers is asked of each one. */
     public boolean isSecuredByFilterChain() {
         return securedByFilterChain;
     }
@@ -133,7 +140,8 @@ public class ConsoleAccess implements SmartInitializingSingleton {
                     + ". Only for an isolated deployment or behind a gateway that authenticates.";
         }
         if (securedByFilterChain) {
-            return "Protected by the application's Spring Security: " + CONSOLES + ".";
+            return "Protected by the application's Spring Security: " + CONSOLES
+                    + ". A request that none of its filter chains matches is refused (403).";
         }
         if (allowAnonymous) {
             return "OPEN to anyone who can reach this port, because " + ALLOW_ANONYMOUS + " is true and no Spring"

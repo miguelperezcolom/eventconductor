@@ -24,9 +24,10 @@ network; each says so.
 incidents, batch operations — lets a request in when **one** of these holds:
 
 1. `workflow.message-api.api-key` is set and the request sends it as `X-Api-Key`;
-2. no key is set and the application has a Spring Security filter chain (any chain counts, even one that permits
-   everything);
-3. no key, no chain, and `workflow.message-api.allow-anonymous=true`.
+2. no key is set and a Spring Security filter chain of the application **covers the request** (its
+   `securityMatcher` matches; a chain without one covers everything). What the chain then decides is yours: one that
+   permits everything counts too;
+3. no key is set and `workflow.message-api.allow-anonymous=true`.
 
 Otherwise the answer is **401**. This holds in **embedded mode** too: an application that embeds the engine
 without Spring Security and without a key refuses every API call (until 2.27.0 it answered anybody). The
@@ -35,10 +36,18 @@ startup log says which rule applies (`EngineApiAccess`).
 ```properties
 # Choose one.
 workflow.message-api.api-key=${ENGINE_API_KEY}          # callers send X-Api-Key
-# ...or add Spring Security (any SecurityFilterChain bean)
+# ...or add Spring Security (a SecurityFilterChain that covers /workflow/api/**)
 # ...or, on a laptop only:
 workflow.message-api.allow-anonymous=true
 ```
+
+:::caution[Chains limited to some paths]
+Spring Security lets a request that no chain matches through **untouched**. An application whose only chain has
+`securityMatcher("/private/**")` does not protect the engine's paths, and until 2.56.1 the engine took that chain as
+protection and answered anybody there. Now it refuses what no chain covers: `401` at the API, `403` at the consoles and
+MCP, `401` for unsigned webhooks. Cover the engine's paths with a chain of their own, or with a last chain without a
+matcher.
+:::
 
 The standalone apps (`apps/*-standalone-app`) run Spring Security with HTTP Basic (`SECURITY_USER`,
 `SECURITY_PASSWORD`); with `SECURITY_ENABLED=false` their filter chain permits everything, so their API is open —
@@ -97,7 +106,7 @@ An engine API key (`workflow.message-api.api-key`) is also out of a page's reach
 The admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`, and any Mateu UI of the application that
 mounts the engine's menus), the MCP endpoints (Mateu's `/mateu/mcp` and a Spring AI MCP server exposing the
 engine's tools), `GET /rules[/{id}]` and the task-project downloads follow the same rule **without** the api
-key — a browser cannot send one: they need a Spring Security filter chain or `allow-anonymous=true`, otherwise
+key — a browser cannot send one: they need a Spring Security filter chain that covers the request or `allow-anonymous=true`, otherwise
 **403** with a page saying what to do. One more way in, for the MCP endpoints only: a bearer token the engine
 verified itself ([`workflow.security.jwt.*`](#http-the-engine-verifies-the-bearer-token-itself)). The application's own endpoints, the actuator and static resources are
 not touched by this check.
@@ -367,8 +376,8 @@ See [HTTP calls](/guides/http-calls/) for connections, auth profiles and inline 
 
 - **Git-import webhooks** (`/workflow/webhooks/*`, and the forms, rules and tasks ones) make the engine clone a
   repository and replace definitions. With repositories configured and no `workflow.git-import.webhook-secret`
-  (or `forms.`/`rules.`/`tasks.git-import.webhook-secret`), they answer **401** unless the application has a
-  Spring Security filter chain or `allow-anonymous=true` (2.28.0).
+  (or `forms.`/`rules.`/`tasks.git-import.webhook-secret`), they answer **401** unless a
+  Spring Security filter chain covers the request or `allow-anonymous=true` (2.28.0).
   On the standalone apps a webhook with its secret set is let past HTTP Basic, and only its signature or token
   check lets it in (2.57.0); without a secret it stays behind Basic.
 - **The webhook gateway** checks each delivery's HMAC signature: required for GitHub, and for a `generic`

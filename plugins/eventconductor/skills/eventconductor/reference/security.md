@@ -10,13 +10,13 @@ say so. Canonical: `doc/src/content/docs/reference/configuration.md` (HTTP secur
 updates, operations, incidents, batch operations, workers…) lets a request in when ONE holds:
 
 1. `workflow.message-api.api-key` is set and the request sends it as `X-Api-Key`;
-2. no key is set and the app has a Spring Security filter chain (any chain counts, even permit-all);
-3. no key, no chain, and `workflow.message-api.allow-anonymous=true`.
+2. no key is set and a Spring Security filter chain covers the request (its `securityMatcher` matches; permit-all counts);
+3. no key is set and `workflow.message-api.allow-anonymous=true`.
 
 Otherwise **401**. The startup log says which rule applies.
 
 **Consoles** — admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`), MCP (`/mateu/mcp`),
-`GET /rules[/{id}]`, task-project zips: only with a Spring Security chain or `allow-anonymous=true`
+`GET /rules[/{id}]`, task-project zips: only with a Spring Security chain that covers the request or `allow-anonymous=true`
 (the API key does NOT open them; a browser cannot send it) — otherwise **403**.
 
 | Setting | Effect |
@@ -51,7 +51,7 @@ Local dev, embedded, no Spring Security:
 ```properties
 workflow.message-api.allow-anonymous=true
 ```
-Production embedded: add Spring Security (any `SecurityFilterChain` bean), or an api key + `workflow.ui.enabled=false`.
+Production embedded: add Spring Security (a `SecurityFilterChain` that covers the engine's paths: one limited to other paths does not count), or an api key + `workflow.ui.enabled=false`.
 
 ## HTTP_CALL credentials (worker-http)
 

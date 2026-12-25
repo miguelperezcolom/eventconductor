@@ -59,8 +59,7 @@ public class FormGitImportWebhookController {
                        org.springframework.beans.factory.ListableBeanFactory beans) {
         this.maxBodyBytes = environment.getProperty("workflow.rest.max-body-bytes", Long.class, 16_777_216L);
         this.unsignedAllowed = () -> environment.getProperty(UnsignedWebhookPolicy.ALLOW_ANONYMOUS, Boolean.class, false)
-                || UnsignedWebhookPolicy.filterChainPresent(getClass().getClassLoader(),
-                        type -> beans.getBeanNamesForType(type, false, false).length > 0);
+                || UnsignedWebhookPolicy.filterChainCoversRequest(beans);
     }
 
     @PostMapping("/{provider}")

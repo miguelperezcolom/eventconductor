@@ -77,8 +77,7 @@ public class GitImportWebhookController {
     void webhookAccess(org.springframework.core.env.Environment environment,
                        org.springframework.beans.factory.ListableBeanFactory beans) {
         this.unsignedAllowed = () -> environment.getProperty(UnsignedWebhookPolicy.ALLOW_ANONYMOUS, Boolean.class, false)
-                || UnsignedWebhookPolicy.filterChainPresent(getClass().getClassLoader(),
-                        type -> beans.getBeanNamesForType(type, false, false).length > 0);
+                || UnsignedWebhookPolicy.filterChainCoversRequest(beans);
     }
 
     @org.springframework.beans.factory.annotation.Autowired

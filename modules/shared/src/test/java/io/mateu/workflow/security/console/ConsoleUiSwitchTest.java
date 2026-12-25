@@ -22,7 +22,7 @@ class ConsoleUiSwitchTest {
         web.run(context -> {
             assertThat(context).hasSingleBean(FakeConsoleController.class).hasSingleBean(AppApiController.class);
             assertThat(context).hasSingleBean(ConsoleAccess.class).hasBean("eventConductorConsoleAccessConfigurer");
-            assertThat(context.getBean(ConsoleAccess.class).allows()).as("no chain, no allow-anonymous").isFalse();
+            assertThat(context.getBean(ConsoleAccess.class).allows(new org.springframework.mock.web.MockHttpServletRequest())).as("no chain, no allow-anonymous").isFalse();
         });
         web.withPropertyValues("workflow.ui.enabled=true")
                 .run(context -> assertThat(context).hasSingleBean(FakeConsoleController.class));
@@ -39,7 +39,7 @@ class ConsoleUiSwitchTest {
     @Test
     void allowAnonymousIsReadFromTheEnvironment() {
         web.withPropertyValues("workflow.message-api.allow-anonymous=true")
-                .run(context -> assertThat(context.getBean(ConsoleAccess.class).allows()).isTrue());
+                .run(context -> assertThat(context.getBean(ConsoleAccess.class).allows(new org.springframework.mock.web.MockHttpServletRequest())).isTrue());
     }
 
     @Test
