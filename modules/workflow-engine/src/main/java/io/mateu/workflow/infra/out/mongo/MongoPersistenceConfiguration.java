@@ -26,32 +26,44 @@ public class MongoPersistenceConfiguration {
             throw new IllegalStateException("workflow.persistence=mongo runs in workflow.mode=embedded only, not '"
                     + mode + "': the distributed mode needs workflow.persistence=jpa");
         }
-        durable(mongo);
+        durable(mongo, () -> mongo.getDb().runCommand(new org.bson.Document("hello", 1)));
         createIndexes(mongo);
         log.info("Workflow persistence: MongoDB database '{}' (write concern {})", mongo.getDb().getName(),
                 mongo.getDb().getWriteConcern());
     }
 
-    /** What the engine writes with when the connection string does not say: a majority, journaled. */
-    static final com.mongodb.WriteConcern DURABLE = com.mongodb.WriteConcern.MAJORITY.withJournal(true);
-
     /**
-     * The engine answers a start (201), a completion, a message only once it is written, so the write must survive
-     * the database crashing right after. The driver's default ({@code w:1}, no journal) acknowledges a write held in
-     * memory: a standalone mongod killed within its journal interval (100 ms) loses it, and a replica set's primary
-     * can lose it in a failover. The pre-2.53 chaos campaign lost an acknowledged process that way. Unless the
-     * connection string sets a write concern of its own ({@code w=}, {@code journal=}), the engine's writes are
-     * {@code w:majority, j:true}.
+     * What the engine writes with when the connection string does not say, given what the server says of itself
+     * ({@code hello}): a write is acknowledged only when it survives the database crashing right after, since the
+     * engine answers a start (201), a completion, a message once it is written.
+     *
+     * <ul>
+     *   <li>A replica set, or a sharded cluster: {@code w:majority, j:true}. Its primary can lose anything less in a
+     *       failover.</li>
+     *   <li>A standalone server: {@code w:1, j:true}. It has no majority to wait for, and asked for one MongoDB 8.0
+     *       answers before the journal is written, whatever {@code j} says: killed in that moment it loses
+     *       acknowledged writes (72 of 160,000 over twelve kills; none with {@code w:1}). The chaos nightly saw a
+     *       process created without one of its steps, which then ended COMPLETED around the gap.</li>
+     * </ul>
+     *
+     * The driver's default ({@code w:1}, no journal) acknowledges a write that is only in memory.
      */
-    static void durable(MongoTemplate mongo) {
+    static com.mongodb.WriteConcern durableOn(org.bson.Document hello) {
+        boolean replicated = hello.containsKey("setName") || "isdbgrid".equals(hello.getString("msg"));
+        return (replicated ? com.mongodb.WriteConcern.MAJORITY : com.mongodb.WriteConcern.W1).withJournal(true);
+    }
+
+    /** Sets {@link #durableOn} unless the connection string sets a write concern of its own ({@code w=}, {@code journal=}). */
+    static void durable(MongoTemplate mongo, java.util.function.Supplier<org.bson.Document> hello) {
         var configured = mongo.getDb().getWriteConcern();
         if (com.mongodb.WriteConcern.ACKNOWLEDGED.equals(configured)) {
+            var durable = durableOn(hello.get());
             // On the database factory, so the stores that write through the collections directly get it as well
             // as the template's own operations.
             if (mongo.getMongoDatabaseFactory() instanceof org.springframework.data.mongodb.core.MongoDatabaseFactorySupport<?> factory) {
-                factory.setWriteConcern(DURABLE);
+                factory.setWriteConcern(durable);
             }
-            mongo.setWriteConcern(DURABLE);
+            mongo.setWriteConcern(durable);
         } else {
             log.info("Workflow persistence: MongoDB write concern {} as the connection string sets it", configured);
         }

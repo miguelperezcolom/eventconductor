@@ -2,6 +2,7 @@ package io.mateu.workflow.infra.out.mongo;
 
 import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoClients;
+import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
 
@@ -14,17 +15,31 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MongoWriteConcernTest {
 
+    private static final Document REPLICA_SET = new Document("setName", "rs0");
+    private static final Document SHARDED = new Document("msg", "isdbgrid");
+    private static final Document STANDALONE = new Document("isWritablePrimary", true);
+
     @Test
-    void withoutAWriteConcernInTheConnectionStringTheEnginesWritesAreMajorityAndJournaled() {
+    void aReplicaSetOrAShardedClusterIsWrittenToWithAJournaledMajority() {
+        assertWrittenWith(REPLICA_SET, WriteConcern.MAJORITY.withJournal(true));
+        assertWrittenWith(SHARDED, WriteConcern.MAJORITY.withJournal(true));
+    }
+
+    /** Asked for a majority, a standalone server answers before its journal is written, and loses the write if killed. */
+    @Test
+    void aStandaloneServerIsAskedForItsOwnJournalAndNotForAMajority() {
+        assertWrittenWith(STANDALONE, WriteConcern.W1.withJournal(true));
+    }
+
+    private static void assertWrittenWith(Document hello, WriteConcern expected) {
         try (var client = MongoClients.create("mongodb://localhost:1/workflow")) {
             var mongo = new MongoTemplate(client, "workflow");
 
-            MongoPersistenceConfiguration.durable(mongo);
+            MongoPersistenceConfiguration.durable(mongo, () -> hello);
 
-            var durable = WriteConcern.MAJORITY.withJournal(true);
-            assertThat(templateWriteConcern(mongo)).isEqualTo(durable);
+            assertThat(templateWriteConcern(mongo)).isEqualTo(expected);
             // the stores that write through a collection directly (the HTTP task queue, the mutexes...) too
-            assertThat(mongo.getCollection("probe").getWriteConcern()).isEqualTo(durable);
+            assertThat(mongo.getCollection("probe").getWriteConcern()).isEqualTo(expected);
         }
     }
 
@@ -33,7 +48,7 @@ class MongoWriteConcernTest {
         try (var client = MongoClients.create("mongodb://localhost:1/workflow?w=1&journal=false")) {
             var mongo = new MongoTemplate(client, "workflow");
 
-            MongoPersistenceConfiguration.durable(mongo);
+            MongoPersistenceConfiguration.durable(mongo, () -> STANDALONE);
 
             assertThat(templateWriteConcern(mongo)).isNull();
             assertThat(mongo.getCollection("probe").getWriteConcern()).isEqualTo(WriteConcern.W1.withJournal(false));
