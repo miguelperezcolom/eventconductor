@@ -1,8 +1,10 @@
 package io.mateu.workflow.infra.in.ui.pages;
 
+import io.mateu.uidl.UserFacingException;
 import io.mateu.uidl.interfaces.CrudStore;
 import io.mateu.workflow.application.out.RuleRepository;
 import io.mateu.workflow.application.services.RuleJsonMapper;
+import io.mateu.workflow.application.services.RuleValidator.RuleValidationException;
 import io.mateu.workflow.application.usecases.deleterule.DeleteRuleCommand;
 import io.mateu.workflow.application.usecases.deleterule.DeleteRuleUseCase;
 import io.mateu.workflow.application.usecases.saverule.SaveRuleCommand;
@@ -35,8 +37,23 @@ public class RuleRowsRepository implements CrudStore<RuleRow> {
 
     @Override
     public String save(RuleRow row) {
-        var rule = ruleJsonMapper.toRule(row.definition());
-        return saveRuleUseCase.handle(new SaveRuleCommand(rule));
+        try {
+            return saveRuleUseCase.handle(new SaveRuleCommand(ruleJsonMapper.toRule(row.definition())));
+        } catch (IllegalArgumentException | RuleValidationException e) {
+            // What is wrong with the text just typed is for its author to read.
+            throw new UserFacingException("The rule is not valid", reason(e), e);
+        }
+    }
+
+    /** The deepest cause's words, without the lines Jackson adds about where in its source it was. */
+    private static String reason(Throwable e) {
+        var cause = e;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        var message = cause.getMessage() == null ? e.getMessage() : cause.getMessage();
+        var source = message.indexOf("\n at [Source");
+        return source < 0 ? message : message.substring(0, source);
     }
 
     @Override
