@@ -30,7 +30,7 @@ class ConnectorEditorCatalogueControllerTest {
     @Test
     void theEditorGetsEachOperationsInputsAndOutputsUnderTheConsoleRule() throws Exception {
         var access = mock(ConsoleAccess.class);
-        when(access.allows()).thenReturn(true);
+        when(access.allowsCurrentRequest()).thenReturn(true);
         mvc(access, new MockEnvironment()).perform(get("/api/workflow-connectors"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.id=='slack')].authTypes[*]", org.hamcrest.Matchers.hasItem("bearer")))
@@ -38,7 +38,7 @@ class ConnectorEditorCatalogueControllerTest {
                 .andExpect(jsonPath("$[?(@.id=='slack')].operations[?(@.name=='chat.postMessage')].output").exists())
                 .andExpect(jsonPath("$[0].baseUrl").doesNotExist());
 
-        when(access.allows()).thenReturn(false);
+        when(access.allowsCurrentRequest()).thenReturn(false);
         mvc(access, new MockEnvironment()).perform(get("/api/workflow-connectors")).andExpect(status().isForbidden());
     }
 

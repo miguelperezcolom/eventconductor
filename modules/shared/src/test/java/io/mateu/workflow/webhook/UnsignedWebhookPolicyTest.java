@@ -26,14 +26,9 @@ class UnsignedWebhookPolicyTest {
     }
 
     @Test
-    void theFilterChainIsLookedUpByName() {
-        var loader = getClass().getClassLoader();
-        // Spring Security is not on this module's classpath: no chain, whatever the context says.
-        assertThat(UnsignedWebhookPolicy.filterChainPresent(loader, type -> true)).isFalse();
-        // Present: the context is asked about that very type.
-        var stand_in = UnsignedWebhookPolicyTest.class;
-        assertThat(UnsignedWebhookPolicy.beanPresent(stand_in.getName(), loader, type -> type == stand_in)).isTrue();
-        assertThat(UnsignedWebhookPolicy.beanPresent(stand_in.getName(), loader, type -> false)).isFalse();
+    void withoutSpringSecurityNoFilterChainCoversTheRequest() {
+        assertThat(UnsignedWebhookPolicy.filterChainCoversRequest(
+                new org.springframework.beans.factory.support.StaticListableBeanFactory())).isFalse();
     }
 
     @Test

@@ -30,7 +30,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class ConsoleAccessInterceptorTest {
 
     /** Stands in for SecurityFilterChain, which is not on this classpath. */
-    interface FakeFilterChain {
+    public interface FakeFilterChain {
+        boolean matches(jakarta.servlet.http.HttpServletRequest request);
     }
 
     private static ConsoleAccess access(boolean chain, Boolean allowAnonymous) {
@@ -41,7 +42,7 @@ class ConsoleAccessInterceptorTest {
 
     private static ConsoleAccess access(StaticListableBeanFactory beans, boolean chain, Boolean allowAnonymous) {
         if (chain) {
-            beans.addBean("chain", new FakeFilterChain() { });
+            beans.addBean("chain", (FakeFilterChain) request -> !request.getRequestURI().startsWith("/uncovered"));
         }
         var environment = new MockEnvironment();
         if (allowAnonymous != null) {
@@ -162,6 +163,19 @@ class ConsoleAccessInterceptorTest {
                 assertThat(result.getResponse().getStatus()).as(result.getRequest().getRequestURI()).isEqualTo(200);
             }
         }
+    }
+
+    /** A chain protects what it matches; Spring Security lets the rest through, so here it is refused. */
+    @Test
+    void aFilterChainThatDoesNotMatchTheRequestDoesNotLetItIn() throws Exception {
+        var secured = new ConsoleAccessInterceptor(access(true, false));
+        for (var path : List.of("/covered", "/uncovered")) {
+            var response = new org.springframework.mock.web.MockHttpServletResponse();
+            var request = new org.springframework.mock.web.MockHttpServletRequest("GET", path);
+            assertThat(secured.preHandle(request, response, SDK_MCP_HANDLER)).as(path).isEqualTo(path.equals("/covered"));
+        }
+        assertThat(FilterChains.coverCurrentRequest(new StaticListableBeanFactory(), FakeFilterChain.class.getName()))
+                .as("no request being served").isFalse();
     }
 
     @Test

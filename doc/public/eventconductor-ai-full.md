@@ -120,7 +120,7 @@ The philosophy: **start fully embedded, grow into JPA and then Kafka** as scale 
 ### Secure by default (2.27 / 2.28)
 
 - `/workflow/api/**` (REST) lets a request in when `X-Api-Key` matches `workflow.message-api.api-key`,
-  or no key is set and a Spring Security filter chain exists, or `workflow.message-api.allow-anonymous=true`;
+  or no key is set and a Spring Security filter chain covers the request, or `workflow.message-api.allow-anonymous=true`;
   otherwise **401**.
 - The consoles — admin UI (`/_workflow`, `/_workflow-admin`, `/_forms…`, `/_rules`), MCP (`/mateu/mcp`),
   rule reads, task-project zips — need Spring Security or `allow-anonymous=true` (the api key does not

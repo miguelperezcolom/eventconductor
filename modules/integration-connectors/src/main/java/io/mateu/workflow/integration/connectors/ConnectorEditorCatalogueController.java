@@ -45,7 +45,7 @@ public class ConnectorEditorCatalogueController {
     @GetMapping("/api/workflow-connectors")
     public List<Entry> list() {
         var guard = access.getIfAvailable();
-        boolean allowed = guard != null ? guard.allows()
+        boolean allowed = guard != null ? guard.allowsCurrentRequest()
                 : environment.getProperty(ConsoleAccess.ALLOW_ANONYMOUS, Boolean.class, false);
         if (!allowed) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, ConsoleAccess.REFUSED);

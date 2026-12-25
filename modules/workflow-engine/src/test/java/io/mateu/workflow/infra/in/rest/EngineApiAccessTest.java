@@ -19,7 +19,8 @@ import static org.mockito.Mockito.mock;
 class EngineApiAccessTest {
 
     /** Stands in for Spring Security's SecurityFilterChain, which the engine does not depend on. */
-    interface FakeFilterChain {
+    public interface FakeFilterChain {
+        boolean matches(jakarta.servlet.http.HttpServletRequest request);
     }
 
     private static MessageApiProperties properties(String key, boolean anonymous, boolean secured) {
@@ -55,6 +56,15 @@ class EngineApiAccessTest {
     }
 
     @Test
+    void aFilterChainThatDoesNotCoverTheRequestIsNotEnough() {
+        var secured = properties(null, false, true);
+        secured.filterChainCoverage(() -> false);
+        assertRefused(secured, null, "Spring Security filter chain");
+        secured.setAllowAnonymous(true);
+        assertThatCode(() -> EngineApiAccess.verify(secured, null)).doesNotThrowAnyException();
+    }
+
+    @Test
     void aConfiguredKeyMustMatchWhateverElseIsSet() {
         assertThatCode(() -> EngineApiAccess.verify(properties("k3y", false, false), "k3y")).doesNotThrowAnyException();
         assertRefused(properties("k3y", true, true), null, "X-Api-Key");
@@ -68,7 +78,7 @@ class EngineApiAccessTest {
         assertThat(EngineApiAccess.hasFilterChain(beans, FakeFilterChain.class.getName())).isFalse();
         assertThat(EngineApiAccess.hasFilterChain(beans, EngineApiAccess.SECURITY_FILTER_CHAIN))
                 .as("Spring Security not on the classpath").isFalse();
-        beans.addBean("chain", new FakeFilterChain() { });
+        beans.addBean("chain", (FakeFilterChain) request -> true);
         assertThat(EngineApiAccess.hasFilterChain(beans, FakeFilterChain.class.getName())).isTrue();
 
         var properties = properties(null, false, false);
@@ -108,7 +118,7 @@ class EngineApiAccessTest {
     @Test
     void atStartupAFilterChainThatPermitsEverythingIsReportedAsOpen() {
         var beans = withControllers();
-        beans.addBean("chain", new FakeFilterChain() { });
+        beans.addBean("chain", (FakeFilterChain) request -> true);
 
         assertThat(startupLog(properties(null, false, false), beans, false)).singleElement().asString()
                 .startsWith("WARN").contains("is OPEN", "eventconductor.security.enabled is false", "Consoles — OPEN")
@@ -118,7 +128,7 @@ class EngineApiAccessTest {
                 .contains("X-Api-Key", "Consoles — OPEN");
 
         var noApi = new StaticListableBeanFactory();
-        noApi.addBean("chain", new FakeFilterChain() { });
+        noApi.addBean("chain", (FakeFilterChain) request -> true);
         assertThat(startupLog(properties(null, false, false), noApi, false)).singleElement().asString()
                 .startsWith("WARN").contains("Consoles — OPEN");
 
@@ -140,7 +150,7 @@ class EngineApiAccessTest {
                 .contains("X-Api-Key", "Consoles — Refused (403)");
 
         var secured = withControllers();
-        secured.addBean("chain", new FakeFilterChain() { });
+        secured.addBean("chain", (FakeFilterChain) request -> true);
         assertThat(startupLog(properties(null, false, false), secured)).singleElement().asString()
                 .startsWith("INFO").contains("protected by the application's Spring Security",
                         "Consoles — Protected by the application's Spring Security");

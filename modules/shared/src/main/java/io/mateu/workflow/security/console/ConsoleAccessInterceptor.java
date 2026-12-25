@@ -47,7 +47,7 @@ public class ConsoleAccessInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws IOException {
-        if (!isGuarded(handler) || access.allows() || verifiedMcpCaller(handler)) {
+        if (!isGuarded(handler) || access.allows(request) || verifiedMcpCaller(handler)) {
             return true;
         }
         refuse(request, response);

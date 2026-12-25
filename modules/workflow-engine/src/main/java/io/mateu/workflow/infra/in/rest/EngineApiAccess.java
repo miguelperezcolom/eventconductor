@@ -2,6 +2,7 @@ package io.mateu.workflow.infra.in.rest;
 
 import io.mateu.workflow.infra.config.MessageApiProperties;
 import io.mateu.workflow.security.console.ConsoleAccess;
+import io.mateu.workflow.security.console.FilterChains;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,7 +41,7 @@ public class EngineApiAccess implements SmartInitializingSingleton {
     static final String SECURITY_FILTER_CHAIN = ConsoleAccess.SECURITY_FILTER_CHAIN;
     static final String MISSING_OR_INVALID_KEY = "Missing or invalid X-Api-Key header";
     static final String ANONYMOUS_REFUSED = "The engine API refuses anonymous requests: set workflow.message-api.api-key"
-            + " and send it as X-Api-Key, protect the application with Spring Security, or set"
+            + " and send it as X-Api-Key, cover this path with a Spring Security filter chain, or set"
             + " workflow.message-api.allow-anonymous=true for an isolated deployment.";
 
     /** The consoles do not take the api key (a browser cannot send one): they follow ConsoleAccess. */
@@ -69,6 +70,7 @@ public class EngineApiAccess implements SmartInitializingSingleton {
     @Override
     public void afterSingletonsInstantiated() {
         apiProperties.setSecuredByFilterChain(hasFilterChain(beans, securityFilterChainType));
+        apiProperties.filterChainCoverage(() -> FilterChains.coverCurrentRequest(beans, securityFilterChainType));
         boolean chain = apiProperties.isSecuredByFilterChain();
         boolean anonymous = apiProperties.isAllowAnonymous();
         boolean permitsAll = chain && !securityEnabled;
@@ -86,7 +88,8 @@ public class EngineApiAccess implements SmartInitializingSingleton {
                     + " processes, send messages and create schedules." + consoles);
         } else if (chain) {
             log.info("The engine's REST API (/workflow/api/**) is protected by the application's Spring Security;"
-                    + " no workflow.message-api.api-key is required." + consoles);
+                    + " no workflow.message-api.api-key is required. A request that none of its filter chains"
+                    + " matches is refused (401)." + consoles);
         } else if (open) {
             log.warn("The engine's REST API (/workflow/api/**: processes, messages, events, schedules, sync invocations) is OPEN:"
                     + " workflow.message-api.allow-anonymous is true, no api-key is set and no Spring Security filter"
@@ -127,7 +130,7 @@ public class EngineApiAccess implements SmartInitializingSingleton {
             }
             return;
         }
-        if (apiProperties.isSecuredByFilterChain() || apiProperties.isAllowAnonymous()) {
+        if (apiProperties.requestPassedFilterChain() || apiProperties.isAllowAnonymous()) {
             return;
         }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, ANONYMOUS_REFUSED);
