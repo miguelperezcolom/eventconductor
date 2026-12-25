@@ -10,7 +10,7 @@ them. The engine schedules steps, enforces retries/timeouts/deadlines and runs c
 **Business logic lives in stateless workers** (or in built-in steps: HTTP_CALL, LLM_CALL,
 PUBLISH_EVENT…). Never hand-roll a state machine, scheduler or retry loop — declare it on the step.
 
-Current release: **2.58.0** (`io.mateu.workflow:*`, one version for every artifact; Spring Boot **4.2.x**,
+Current release: **2.58.1** (`io.mateu.workflow:*`, one version for every artifact; Spring Boot **4.2.x**,
 Java 21) — if Maven Central does not serve it yet, use the newest `<release>` in
 `https://repo1.maven.org/maven2/io/mateu/workflow/workflow-engine/maven-metadata.xml`. Since 2.49: the
 engine starting with nothing but `workflow-engine` (no webmvc/spring-jdbc additions, no executor bean),
