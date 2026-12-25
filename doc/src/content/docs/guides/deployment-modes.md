@@ -294,7 +294,7 @@ it: nobody could log in.)
 To override values (e.g. a release of the apps other than the latest, with `EVENTCONDUCTOR_VERSION`):
 
 ```shell
-EVENTCONDUCTOR_VERSION=2.56.1 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
+EVENTCONDUCTOR_VERSION=2.57.0 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
 # or
 docker compose up -d --env-file .env.prod
 ```
