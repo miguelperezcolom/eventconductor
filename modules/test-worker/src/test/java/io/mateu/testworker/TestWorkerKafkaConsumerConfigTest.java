@@ -10,6 +10,7 @@ import io.mateu.testworker.application.TaskSimulator;
 import io.mateu.testworker.infra.in.async.TestWorkerKafkaConsumerConfig;
 import io.mateu.testworker.infra.out.persistence.InMemoryReceivedTaskStore;
 import io.mateu.testworker.infra.out.persistence.InMemoryTaskOverrideStore;
+import io.mateu.testworker.domain.ReceivedTask;
 import io.mateu.workflow.worker.CancelledTasks;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static io.mateu.testworker.Tasks.task;
@@ -68,6 +70,31 @@ class TestWorkerKafkaConsumerConfigTest {
         consumer.apply(Flux.just(new UnrelatedEvent())).block();
 
         assertThat(broker.sent).isEmpty();
+    }
+
+    @Test
+    void a_task_that_fails_is_tried_again_and_the_worker_goes_on_with_the_ones_after_it() {
+        // Two deliveries of one task at once: the second row is refused as a duplicate. The error used to end
+        // the subscription, and the worker consumed nothing more until it was restarted.
+        var refusals = new AtomicInteger(1);
+        var overrides = new InMemoryTaskOverrideStore();
+        var store = new InMemoryReceivedTaskStore(100) {
+            @Override
+            public String save(ReceivedTask row) {
+                if (refusals.getAndDecrement() > 0) {
+                    throw new IllegalStateException("duplicate key");
+                }
+                return super.save(row);
+            }
+        };
+        var handler = new SimulatedTaskHandler(new ScenarioResolver(overrides, Duration.ZERO),
+                new TaskSimulator(), store, new DefaultScenarioSeeder(overrides));
+
+        new TestWorkerKafkaConsumerConfig(handler).consumeWorkerEvent(cancelled, broker)
+                .apply(Flux.just(task("charge-card"), task("book-room"))).block(Duration.ofSeconds(10));
+
+        assertThat(broker.statusValues()).containsExactlyInAnyOrder(
+                TaskStatus.RUNNING, TaskStatus.COMPLETED, TaskStatus.RUNNING, TaskStatus.COMPLETED);
     }
 
     private record UnrelatedEvent() implements DomainEvent {

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Kafka mode: a topic can have the name of a bean of the application.** Spring's `StreamBridge` looks the name up among the beans before it opens a channel, so nothing could be sent to a topic called like a console page (`messages`, `processes`, `schedules`, `incidents`…) or like a bean of your own application. It hit the topic of a `PUBLISH_EVENT` destination (the process ended in `ERROR`), the `topic` of an `ACTION` step (the worker never got the task) and, with sharding, the engine's own `messages` topic, so `SEND_MESSAGE` did not reach any shard from the orchestrator image.
+- **The test worker no longer stops consuming after one failed task.** An error while handling a task (its database away, or the same task delivered twice at once) ended its Kafka subscription: it kept running and holding its partitions, and did no more tasks until it was restarted. It now tries the task again and goes on with the rest. Only the test worker did this; the workers you build with `worker-kafka` were not affected.
 
 ## [2.58.0] - 2026-12-25
 

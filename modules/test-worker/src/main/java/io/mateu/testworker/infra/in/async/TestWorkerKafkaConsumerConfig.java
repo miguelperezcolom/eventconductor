@@ -13,7 +13,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 
+import java.time.Duration;
 import java.util.function.Function;
 
 /**
@@ -47,6 +49,9 @@ import java.util.function.Function;
 @RequiredArgsConstructor
 public class TestWorkerKafkaConsumerConfig {
 
+    private static final int RETRIES = 9;
+    private static final Duration FIRST_RETRY = Duration.ofMillis(200);
+
     private final SimulatedTaskHandler handler;
 
     @Bean
@@ -58,8 +63,30 @@ public class TestWorkerKafkaConsumerConfig {
     public Function<Flux<DomainEvent>, Mono<Void>> consumeWorkerEvent(CancelledTasks cancelledTasks,
                                                                       StreamOperations streamBridge) {
         return events -> events
-                .flatMap(event -> route(streamBridge, event, cancelledTasks))
+                .flatMap(event -> guarded(streamBridge, event, cancelledTasks))
                 .then();
+    }
+
+    /**
+     * One event, whose failure stays its own. The binding subscribes to this flux once: an error that
+     * reached it would end the subscription for good, and the worker would go on running, holding its
+     * partitions and consuming nothing. So a failure (the database away, or the same task delivered twice
+     * at once and both writing its row) is tried again here, and given up on after about a minute.
+     */
+    private Mono<Void> guarded(StreamOperations bridge, DomainEvent event, CancelledTasks cancelled) {
+        return Mono.defer(() -> route(bridge, event, cancelled))
+                .retryWhen(Retry.backoff(RETRIES, FIRST_RETRY).maxBackoff(Duration.ofSeconds(10))
+                        .doBeforeRetry(retry -> log.warn("{} failed and is tried again", describe(event), retry.failure())))
+                .onErrorResume(e -> {
+                    log.error("Giving up on {}: the engine's step timeout decides what happens next", describe(event), e);
+                    return Mono.empty();
+                });
+    }
+
+    /** Which event, without its variables: they can hold what a log should not. */
+    private static String describe(DomainEvent event) {
+        return event instanceof TaskExecutionRequested task
+                ? "Task " + task.taskExecutionId() : event.getClass().getSimpleName();
     }
 
     private Mono<Void> route(StreamOperations bridge, DomainEvent event, CancelledTasks cancelled) {
@@ -68,9 +95,8 @@ public class TestWorkerKafkaConsumerConfig {
             return Mono.empty();
         }
         if (event instanceof TaskExecutionRequested task) {
-            // A throw from here fails the flux, so the offset is not committed and Kafka
-            // redelivers the task. That is intended: a reply the broker refused is worse than a
-            // task done twice, and every scenario this worker plays is idempotent by construction.
+            // Done again if it fails halfway: a reply the broker refused is worse than a task done
+            // twice, and every scenario this worker plays is idempotent by construction.
             return handler.handle(bridge, task, cancelled);
         }
         return Mono.empty();
