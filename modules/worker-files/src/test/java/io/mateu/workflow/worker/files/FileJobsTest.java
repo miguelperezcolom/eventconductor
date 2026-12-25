@@ -286,6 +286,32 @@ class FileJobsTest {
         }
     }
 
+    /** The part file had a fixed name, so a link with that name made the extract overwrite whatever it pointed at. */
+    @Test
+    void anExtractDoesNotWriteThroughALinkLeftInItsLocation() throws Exception {
+        jdbc.update("insert into orders (id, amount) values (1, 1)");
+        var outside = Files.writeString(dir.resolve("outside.txt"), "KEEP");
+        Files.createSymbolicLink(exports.resolve(".orders-x.csv.part"), outside);
+
+        run("export", extractJob(), Map.of("min", "0", "runDate", "x"));
+
+        assertThat(outside).hasContent("KEEP");
+        assertThat(exports.resolve("orders-x.csv")).content().contains("1.00");
+    }
+
+    /** Two runs for the same file shared one part file: the second truncated it under the first. */
+    @Test
+    void anExtractLeavesThePartFileOfAnotherRunAlone() throws Exception {
+        Files.writeString(exports.resolve(".orders-x.csv.part"), "another run, half way");
+
+        run("export", extractJob(), Map.of("min", "0", "runDate", "x"));
+
+        assertThat(exports.resolve(".orders-x.csv.part")).hasContent("another run, half way");
+        var target = exports.resolve("orders-x.csv");
+        assertThat(FileJob.partFor(target)).isNotEqualTo(FileJob.partFor(target))
+                .extracting(Path::getParent).isEqualTo(exports);
+    }
+
     // ---------------------------------------------------------------- transfer
 
     private static Job transferJob(Operation operation) {

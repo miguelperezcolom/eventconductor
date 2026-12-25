@@ -64,7 +64,8 @@ public class OracleDbLockDialect implements DbLockDialect {
     /** No limit inside: the caller fetches at most the limit — see {@link DbLockDialect#claimLimitsByFetch()}. */
     @Override
     public String claimPendingOutboxSql() {
-        return "SELECT id FROM outbox_message_entity WHERE status = 'Pending' ORDER BY timestamp FOR UPDATE SKIP LOCKED";
+        return "SELECT id FROM outbox_message_entity WHERE status = 'Pending' "
+                + "ORDER BY timestamp, id FOR UPDATE SKIP LOCKED";
     }
 
     @Override

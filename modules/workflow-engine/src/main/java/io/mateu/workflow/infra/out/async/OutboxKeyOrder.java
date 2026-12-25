@@ -37,7 +37,9 @@ import java.util.Set;
  * nothing, as it always was.
  *
  * <p>There is always progress: the pod holding the oldest pending row of a key holds that key's
- * head, and a head is never held back.
+ * head, and a head is never held back. That needs the claim to take rows in this class's order,
+ * {@code (timestamp, id)}: one that broke ties its own way could fill a batch with rows this class holds
+ * back behind a tied row it left out, and pick the same batch again on every pass.
  */
 public final class OutboxKeyOrder {
 

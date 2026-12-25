@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import io.mateu.workflow.infra.out.async.OutboxKeyOrder;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -140,6 +141,26 @@ abstract class DbLockDialectContract {
         try (var con = dataSource.getConnection()) {
             con.setAutoCommit(false);
             assertThat(claim(con, 2)).containsExactly("m1", "m2");
+            con.rollback();
+        }
+    }
+
+    /** Rows of one process with the same timestamp: the claim breaks the tie as {@code OutboxKeyOrder} does. */
+    @Test
+    void aClaimBreaksTimestampTiesByIdSoAFullBatchAlwaysHoldsAHead() throws Exception {
+        var t0 = LocalDateTime.now().minusMinutes(10).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var pending = new ArrayList<OutboxKeyOrder.Row>();
+        for (var id : List.of("z", "c", "a", "b")) {
+            outbox(id, "Pending", t0);
+            pending.add(new OutboxKeyOrder.Row(id, "p", t0));
+        }
+
+        try (var con = dataSource.getConnection()) {
+            con.setAutoCommit(false);
+            var claimed = claim(con, 2);
+            assertThat(claimed).containsExactly("a", "b");
+            assertThat(OutboxKeyOrder.sendable(pending.stream().filter(row -> claimed.contains(row.id())).toList(), pending))
+                    .containsExactlyInAnyOrder("a", "b");
             con.rollback();
         }
     }
