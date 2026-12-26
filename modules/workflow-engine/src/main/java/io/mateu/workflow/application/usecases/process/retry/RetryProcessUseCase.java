@@ -101,6 +101,7 @@ public class RetryProcessUseCase {
         // to the process: a cancel leaves no step CREATED, so one that is says so, and this retry finishes that one.
         boolean changed = ProcessStatus.CANCELLED.equals(process.getStatus()) && stepExecutions.stream()
                 .anyMatch(stepExecution -> StepExecutionStatus.CREATED.equals(stepExecution.getStatus()));
+        var revived = new java.util.ArrayList<io.mateu.workflow.domain.aggregates.StepExecution>();
         for (var stepExecution : stepExecutions) {
             // A failure the flow already handled — a routed timeout, a failure its group recovered from —
             // is not where the process stopped: the flow went on down that route, and reviving the step
@@ -110,12 +111,14 @@ public class RetryProcessUseCase {
                 stepExecutionRepository.save(stepExecution);
                 workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
                         WorkflowMetrics.RetryTrigger.MANUAL);
+                revived.add(stepExecution);
                 changed = true;
             }
         }
 
         if (changed) {
             process = process.withStatus(ProcessStatus.RUNNING).withFinished(null);
+            process = ProcessOperationRules.restartExpiredGroupClocks(process, revived);
             var operationId = processRepository.saveUnfinished(process, false);
             stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
             processRepository.operationFinished(process.getId(), operationId);

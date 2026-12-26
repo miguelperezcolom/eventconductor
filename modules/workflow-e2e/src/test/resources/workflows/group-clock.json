@@ -1,0 +1,6 @@
+{ "id": "group-clock", "name": "A group with a time limit and no route", "version": 1,
+  "groups": [ { "id": "g", "name": "G", "timeout": "PT2S" } ],
+  "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "call", "type": "ACTION", "name": "Call", "topic": "c", "preconditionStepId": "start", "group": "g" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "call" } ] }

@@ -120,7 +120,67 @@ public class LinearTimeRegexArithmetic extends JexlArithmetic {
         }
         // Not a regex at all — membership in a collection, a map or an array. Left to JEXL, which
         // is the only thing that knows what its own operator means for those.
-        return super.contains(container, value);
+        var held = super.contains(container, value);
+        return Boolean.FALSE.equals(held) ? (Boolean) holdsTheSameDecimal(container, value) : held;
+    }
+
+    /**
+     * Membership of a decimal in a list whatever its trailing zeros: the decimals of a JSON value are read exactly
+     * ({@code BigDecimal}, where {@code 1.10} and {@code 1.1} are not {@code equals}), and {@code 1.1 =~ prices}
+     * finds the {@code 1.10} it always found.
+     */
+    private boolean holdsTheSameDecimal(Object container, Object value) {
+        return isDecimal(value) && container instanceof java.util.Collection<?> items && items.stream()
+                .anyMatch(item -> isDecimal(item) && (item instanceof BigDecimal || value instanceof BigDecimal)
+                        && equals(item, value));
+    }
+
+    private static boolean isDecimal(Object value) {
+        return value instanceof BigDecimal || value instanceof Double || value instanceof Float;
+    }
+
+    /**
+     * A text that is a number in decimal notation, against a number: compared as exact decimals, for {@code <},
+     * {@code <=}, {@code >}, {@code >=}, {@code ==} and {@code !=}, whichever side the text is on.
+     *
+     * <p>Process variables are text, so this is what {@code amount > 1000} compares. JEXL reads the text as whatever
+     * the number is: as a {@code long} against {@code 1000}, which {@code "1200.50"} is not — the comparison threw,
+     * and a guard that throws counts as false — and through a {@code double} for equality, which makes an identifier
+     * of more than 2^53 differ from itself and equal its neighbour. Everything else is left to JEXL: two texts, two
+     * numbers, a text that is not a number, an empty one, a boolean, null.
+     */
+    @Override
+    protected int compare(Object left, Object right, JexlOperator operator) {
+        if ((left instanceof String && right instanceof Number) || (left instanceof Number && right instanceof String)) {
+            var l = exact(left);
+            var r = l == null ? null : exact(right);
+            if (r != null) {
+                return l.compareTo(r);
+            }
+        }
+        return super.compare(left, right, operator);
+    }
+
+    /** The exact value of a number, or of a text in decimal notation; null when it is neither, or out of bounds. */
+    private static BigDecimal exact(Object value) {
+        try {
+            return switch (value) {
+                case String text when text.length() <= MAX_NUMBER_TEXT && isDecimalNotation(text.trim()) ->
+                        (BigDecimal) bounded(new BigDecimal(text.trim()));
+                case BigDecimal decimal -> (BigDecimal) bounded(decimal);
+                case BigInteger integer -> new BigDecimal((BigInteger) bounded(integer));
+                // As written (0.1 is 0.1), not the binary fraction behind it; NaN and the infinities are not numbers here.
+                case Double d -> Double.isFinite(d) ? new BigDecimal(d.toString()) : null;
+                case Float f -> Float.isFinite(f) ? new BigDecimal(f.toString()) : null;
+                case Long l -> BigDecimal.valueOf(l);
+                case Integer i -> BigDecimal.valueOf(i);
+                case Short s -> BigDecimal.valueOf(s);
+                case Byte b -> BigDecimal.valueOf(b);
+                default -> null;
+            };
+        } catch (ArithmeticException | NumberFormatException outOfBounds) {
+            return null;
+        }
     }
 
     private Boolean matches(String pattern, Object value) {

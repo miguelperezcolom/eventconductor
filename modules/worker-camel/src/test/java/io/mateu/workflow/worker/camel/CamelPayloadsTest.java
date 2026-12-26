@@ -82,4 +82,13 @@ class CamelPayloadsTest {
         }
         return row;
     }
+
+    /** Text that only begins as JSON is the text it is: read, and written to the other formats, whole. */
+    @org.junit.jupiter.api.Test
+    void aBodyThatOnlyBeginsAsJsonIsKeptWhole() {
+        for (var text : new String[] {"[4711] Login fails on Safari", "{\"order\":1}\n{\"order\":2}"}) {
+            org.assertj.core.api.Assertions.assertThat(CamelPayloads.read(text, Format.JSON)).isEqualTo(text);
+            org.assertj.core.api.Assertions.assertThat(CamelPayloads.write(text, Format.CSV, null)).isEqualTo(text);
+        }
+    }
 }

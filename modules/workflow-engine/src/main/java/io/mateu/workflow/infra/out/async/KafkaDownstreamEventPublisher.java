@@ -57,8 +57,30 @@ public class KafkaDownstreamEventPublisher implements DownstreamEventPublisher {
         if (HttpWorkerRouter.taken(httpWorkers, event, topic)) {
             return;
         }
-        PartitionedEvents.send(streamBridge, DownstreamEventPublisher.destinationFor(topic), asserted(event, topic),
+        var binding = DownstreamEventPublisher.destinationFor(topic);
+        var topicName = topicOf(binding);
+        if (!io.mateu.workflow.kafka.PermanentSendFailures.isTopicName(topicName)) {
+            if (!(event instanceof io.mateu.workflow.dtos.events.integration.TaskExecutionRequested)) {
+                return; // a cancellation: no worker can be listening there
+            }
+            throw new io.mateu.workflow.kafka.PermanentSendFailures.InvalidDestinationException(topicName);
+        }
+        PartitionedEvents.send(streamBridge, binding, asserted(event, topic),
                 workflowTracing.currentTraceContext());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.core.env.Environment environment;
+
+    /**
+     * The topic a binding sends to. Its name is checked before the send: only the first one says what is wrong with
+     * it. After that the binding exists without a producer, and every later send fails like one to a broker that is away.
+     */
+    private String topicOf(String binding) {
+        var destination = environment == null ? null
+                : environment.getProperty("spring.cloud.stream.bindings.[" + binding + "].destination",
+                        environment.getProperty("spring.cloud.stream.bindings." + binding + ".destination"));
+        return destination == null || destination.isBlank() ? binding : destination;
     }
 
     /** Signs every task last, after its initiator is stamped and its variables sealed (see TaskAssertions). */

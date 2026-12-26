@@ -58,7 +58,8 @@ public final class StepGroups {
                 return variable;
             }
             try {
-                return new Variable(variable.name(), java.time.LocalDateTime.parse(variable.value().trim()).plus(pause).toString());
+                return new Variable(variable.name(), io.mateu.workflow.time.EngineClock.plus(
+                        java.time.LocalDateTime.parse(variable.value().trim()), pause).toString());
             } catch (RuntimeException e) {
                 return variable;
             }
@@ -183,9 +184,6 @@ public final class StepGroups {
             if (compensation == null) {
                 continue; // a dangling link: nothing can undo it, and waiting would wedge the flow
             }
-            if (fallbackCompleted(compensation, byStepId)) {
-                continue;
-            }
             if (compensation.getStatus() == StepExecutionStatus.CANCELLED && compensation.getStartedAt() != null) {
                 continue;
             }
@@ -214,6 +212,20 @@ public final class StepGroups {
         }
         var fallback = fallbackOf(compensation, byStepId);
         return fallback != null && fallback.getStatus() == StepExecutionStatus.COMPLETED;
+    }
+
+    /**
+     * Whether a run of a compensation failed and its fallback did the undoing: the fallback completed, or the
+     * run is history — a failed compensation only runs again, for other work, once its fallback has completed.
+     */
+    static boolean settledByFallback(StepExecution run, Map<String, StepExecution> byStepId) {
+        if (run.isSuperseded()) {
+            var step = step(run);
+            return (run.getStatus() == StepExecutionStatus.ERROR || run.getStatus() == StepExecutionStatus.TIMEOUT)
+                    && step != null && step.hasCompensationFallback()
+                    && !StepExecution.LOOP_DISCARDED.equals(run.getLoopDecision());
+        }
+        return fallbackCompleted(run, byStepId);
     }
 
     /**

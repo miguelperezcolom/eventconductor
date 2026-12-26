@@ -1,0 +1,9 @@
+id: end-fallback
+name: An END that undoes what was booked, and a cancellation with a fallback
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: room, type: ACTION, name: Book, topic: work, preconditionStepId: start, compensable: true, compensationStepId: cancel-room }
+  - { id: cancelled, type: END, name: Cancelled by the guest, compensate: true, preconditionStepId: room }
+  - { id: cancel-room, type: ACTION, name: Cancel, topic: work, retries: 0, onErrorStepId: cancel-by-hand }
+  - { id: cancel-by-hand, type: ACTION, name: Cancel by hand, topic: work, retries: 0 }

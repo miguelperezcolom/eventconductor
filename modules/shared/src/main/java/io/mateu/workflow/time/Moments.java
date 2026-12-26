@@ -51,7 +51,8 @@ public final class Moments {
     /**
      * Resolves a moment against a template context.
      *
-     * @throws IllegalArgumentException when its date is missing or unreadable, or a field is invalid
+     * @throws IllegalArgumentException when its date is missing or unreadable, a field is invalid, or the moment
+     *                                  is outside the years {@value #MIN_YEAR} to {@value #MAX_YEAR}
      *                                  — the caller fails the step, as for an unreadable {@code untilVariable}
      */
     public static Resolved resolve(String date, String offset, String at, String zone, Map<String, ?> context) {
@@ -60,13 +61,40 @@ public final class Moments {
             throw new IllegalArgumentException("the date " + describe(date) + " is empty.");
         }
         var zoneId = zone(zone, context);
-        var zoned = parse(renderedDate.trim(), zoneId);
         var shift = MomentRules.parseOffset(offset);
-        zoned = zoned.plus(shift.period()).plus(shift.duration());
-        if (at != null && !at.isBlank()) {
-            zoned = zoned.with(MomentRules.parseAt(at));
+        try {
+            var zoned = parse(renderedDate.trim(), zoneId).plus(shift.period()).plus(shift.duration());
+            if (at != null && !at.isBlank()) {
+                zoned = zoned.with(MomentRules.parseAt(at));
+            }
+            var engineTime = zoned.withZoneSameInstant(EngineClock.zone()).toLocalDateTime();
+            requireStorable(zoned.getYear(), renderedDate);
+            requireStorable(engineTime.getYear(), renderedDate);
+            return new Resolved(zoned, engineTime);
+        } catch (DateTimeException | ArithmeticException e) {
+            // The far ends of java.time (LocalDate.MAX, "no end date") overflow as soon as anything is added.
+            throw outOfRange(renderedDate, e);
         }
-        return new Resolved(zoned, zoned.withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime());
+    }
+
+    /** The years a moment may be in: what a date column holds in every database the engine runs on. */
+    static final int MIN_YEAR = 1;
+    static final int MAX_YEAR = 9999;
+
+    /** Whether a moment on the engine's clock can be stored. */
+    public static boolean storable(LocalDateTime moment) {
+        return moment.getYear() >= MIN_YEAR && moment.getYear() <= MAX_YEAR;
+    }
+
+    private static void requireStorable(int year, String date) {
+        if (year < MIN_YEAR || year > MAX_YEAR) {
+            throw outOfRange(date, null);
+        }
+    }
+
+    private static IllegalArgumentException outOfRange(String date, Exception cause) {
+        return new IllegalArgumentException("the date '" + date.trim() + "' gives a moment outside the years " + MIN_YEAR
+                + " to " + MAX_YEAR + ".", cause);
     }
 
     private static ZoneId zone(String zone, Map<String, ?> context) {

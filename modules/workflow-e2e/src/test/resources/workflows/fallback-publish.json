@@ -1,0 +1,10 @@
+{ "id": "fallback-publish", "name": "A fallback that announces the failure", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "book", "type": "ACTION", "name": "Book", "topic": "book", "preconditionStepId": "start",
+      "compensable": true, "compensationStepId": "undo" },
+    { "id": "pay", "type": "ACTION", "name": "Pay", "topic": "pay", "retries": 0, "preconditionStepId": "book" },
+    { "id": "undo", "name": "Undo", "type": "ACTION", "topic": "undo", "retries": 0, "onErrorStepId": "plan-b" },
+    { "id": "plan-b", "name": "Tell the front desk", "type": "PUBLISH_EVENT", "event": { "destination": "bookings", "type": "com.acme.booking.cancelled", "key": "${bookingId}", "payload": { "bookingId": "${bookingId}" } } },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "pay" }
+  ] }

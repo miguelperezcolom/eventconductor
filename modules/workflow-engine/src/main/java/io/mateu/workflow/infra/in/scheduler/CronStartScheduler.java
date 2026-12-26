@@ -56,6 +56,11 @@ public class CronStartScheduler implements SchedulerPass {
 
     private final Map<String, ZonedDateTime> lastFireTimes = new ConcurrentHashMap<>();
     private final Map<String, String> lastBusinessKeys = new ConcurrentHashMap<>();
+    private final Map<String, java.time.Instant> requestedAt = new ConcurrentHashMap<>();
+
+    /** How long a process asked for and not created yet counts as running ({@code overlap: skip}): as a singleton's. */
+    @org.springframework.beans.factory.annotation.Value("${workflow.flow-control.creation-grace:PT5M}")
+    java.time.Duration creationGrace = java.time.Duration.ofMinutes(5);
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     io.mateu.workflow.infra.out.persistence.CronStateEntityRepository cronStateRepository;
@@ -107,13 +112,14 @@ public class CronStartScheduler implements SchedulerPass {
             if (!dbLockDialect.tryLock(con, LOCK_ID)) return null;
             try {
                 var stored = load();
+                var state = new CronStarts.State(lastFireTimes, lastBusinessKeys, requestedAt);
+                var now = EngineClock.instant();
                 try {
                     CronStarts.fireDue(workflowDefinitionRepository, cronScheduleRepository, schedulePauseRepository,
                             request -> {
                                 started.incrementAndGet();
                                 ingressRouter.route(request);
-                            }, new CronStarts.State(lastFireTimes, lastBusinessKeys),
-                            CronStarts.unfinishedIn(processRepository), EngineClock.instant());
+                            }, state, CronStarts.unfinishedIn(processRepository, state, creationGrace, now), now);
                 } finally {
                     store(stored);
                 }
@@ -133,11 +139,13 @@ public class CronStartScheduler implements SchedulerPass {
         }
         lastFireTimes.clear();
         lastBusinessKeys.clear();
+        requestedAt.clear();
         for (var row : cronStateRepository.findAll()) {
             try {
                 lastFireTimes.put(row.getTrackingKey(), ZonedDateTime.parse(row.getLastFire()));
                 if (row.getLastBusinessKey() != null) {
                     lastBusinessKeys.put(row.getTrackingKey(), row.getLastBusinessKey());
+                    requestedAt.put(row.getLastBusinessKey(), EngineClock.zoned(row.getUpdatedAt()).toInstant());
                 }
                 stored.put(row.getTrackingKey(), row);
             } catch (RuntimeException e) {
@@ -158,8 +166,11 @@ public class CronStartScheduler implements SchedulerPass {
             var businessKey = lastBusinessKeys.get(trackingKey);
             if (row == null || !lastFire.equals(row.getLastFire())
                     || !java.util.Objects.equals(businessKey, row.getLastBusinessKey())) {
+                // The row's time is when its last process was asked for: skipping an occurrence does not move it.
+                var asked = businessKey == null ? null : requestedAt.get(businessKey);
                 changed.add(new io.mateu.workflow.infra.out.persistence.CronStateEntity(stateKey(trackingKey),
-                        trackingKey, lastFire, businessKey, EngineClock.now()));
+                        trackingKey, lastFire, businessKey, asked == null ? EngineClock.now()
+                                : java.time.LocalDateTime.ofInstant(asked, EngineClock.zone())));
             }
         });
         if (!changed.isEmpty()) {

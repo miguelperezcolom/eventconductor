@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.camel;
 
+import io.mateu.workflow.json.WholeJson;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -51,7 +52,7 @@ public final class CamelPayloads {
             if ((format == Format.XML || format == Format.CSV) && looksLikeJson(text)) {
                 // Process variables travel as text: a list or object kept as JSON is converted, not sent as JSON.
                 try {
-                    value = JSON.readValue(text.strip(), Object.class);
+                    value = WholeJson.read(text.strip());
                 } catch (JsonProcessingException notJson) {
                     return text;
                 }
@@ -84,7 +85,7 @@ public final class CamelPayloads {
                 var trimmed = text.strip();
                 if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
                     try {
-                        return JSON.readValue(trimmed, Object.class);
+                        return WholeJson.read(trimmed);
                     } catch (JsonProcessingException notJson) {
                         return text;
                     }

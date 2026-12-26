@@ -1,6 +1,5 @@
 package io.mateu.workflow.application.httpworkers;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.application.out.UpstreamEventPublisher;
 import io.mateu.workflow.application.services.RefusedWorkerReply;
 import io.mateu.workflow.application.services.UpstreamInputGuard;
@@ -96,8 +95,6 @@ import static io.mateu.workflow.application.httpworkers.HttpTaskException.Reason
  */
 @Slf4j
 public class HttpTaskService implements AutoCloseable {
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final HttpTaskQueue queue;
     private final UpstreamEventPublisher upstream;
@@ -676,7 +673,7 @@ public class HttpTaskService implements AutoCloseable {
             return (String) value;
         }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (Exception e) {
             throw new HttpTaskException(INVALID, "Unreadable variable value: " + e.getMessage());
         }

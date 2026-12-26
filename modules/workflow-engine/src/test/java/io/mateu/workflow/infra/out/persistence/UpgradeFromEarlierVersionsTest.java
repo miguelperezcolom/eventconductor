@@ -24,7 +24,7 @@ class UpgradeFromEarlierVersionsTest {
                 sql.executeUpdate("insert into step_execution_entity (id,process_id,status,attempt_count,step_id,step_json) "
                         + "values ('s','p','PENDING',2,'work','{\"id\":\"work\",\"type\":\"ACTION\"}')");
             }
-            config.target("70").load().migrate();
+            config.target("latest").load().migrate();
             try (var connection = ds.getConnection(); var sql = connection.createStatement();
                  var row = sql.executeQuery("select p.business_key,p.status,s.status,s.attempt_count,s.step_json "
                          + "from process_entity p join step_execution_entity s on p.id=s.process_id where s.id='s'")) {

@@ -20,6 +20,7 @@ import lombok.NoArgsConstructor;
 import lombok.With;
 
 import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -397,13 +398,14 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // the step again. The wake moves with the clock, by exactly as much.
             shifted.deadlineAt = deadlineAt == null || this.startedAt == null || startedAt == null
                     ? deadlineAt
-                    : deadlineAt.plus(java.time.Duration.between(this.startedAt, startedAt));
+                    : EngineClock.plus(deadlineAt, EngineClock.between(this.startedAt, startedAt));
             return shifted;
         }
         var step = pojoFromJson(stepJson, Step.class);
         // A TIMER's until is an absolute moment kept current by rearmedFor: a pause does not move
         // a check-in date, and recomputing from the start snapshot would undo a moved one.
-        shifted.deadlineAt = step.until() != null && deadlineAt != null ? deadlineAt : shifted.computeDeadline();
+        shifted.deadlineAt = step.until() != null && deadlineAt != null ? deadlineAt
+                : shifted.computeDeadline(startedAt == null ? null : EngineClock.zoned(startedAt));
         return shifted;
     }
 
@@ -425,7 +427,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return resumedAfter(java.time.Duration.ZERO);
         }
         var from = clocksMovedTo != null && clocksMovedTo.isAfter(pausedAt) ? clocksMovedTo : pausedAt;
-        var resumed = resumedAfter(java.time.Duration.between(from, now));
+        var resumed = resumedAfter(EngineClock.between(from, now));
         return resumed == this ? this : resumed.toBuilder().clocksMovedTo(now).build();
     }
 
@@ -434,10 +436,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (startedAt != null) {
             var groupStarts = io.mateu.workflow.domain.services.StepGroups.shiftedBy(pause, variables);
             return (groupStarts == variables ? this : toBuilder().variables(groupStarts).build())
-                    .withStartedAt(startedAt.plus(pause));
+                    .withStartedAt(EngineClock.plus(startedAt, pause));
         }
         if (StepExecutionStatus.AWAITING_RETRY.equals(status) && deadlineAt != null) {
-            return toBuilder().deadlineAt(deadlineAt.plus(pause)).build();
+            return toBuilder().deadlineAt(EngineClock.plus(deadlineAt, pause)).build();
         }
         return this;
     }
@@ -461,7 +463,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         }
         var step = pojoFromJson(stepJson, Step.class);
         var followsProcess = followsProcess(step);
-        var deadline = followsProcess ? deadlineFollowing(process) : computeDeadline();
+        var deadline = followsProcess ? deadlineFollowing(process) : computeDeadline(startedMoment());
         // A WAIT_FOR_MESSAGE, or an HTTP_CALL / PUBLISH_EVENT waiting for the reply to its request.
         var wait = step.messageWait();
         var waiting = StepExecutionStatus.PENDING.equals(status)
@@ -516,7 +518,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             current = io.mateu.workflow.domain.services.MultiInstance.overlay(current, scope());
         }
         try {
-            var recomputed = pojoFromJson(stepJson, Step.class).deadlineAt(startedAt, current);
+            var recomputed = local(pojoFromJson(stepJson, Step.class).dueMoment(startedMoment(), current));
             return recomputed == null ? deadlineAt : recomputed;
         } catch (IllegalArgumentException e) {
             return deadlineAt;
@@ -533,7 +535,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         send(new TaskLogEmitted(id, MessageType.Info,
                 what + " of step " + step.name() + " moved with the process's data: now due " + now + " (was " + was + ")."));
         if (StepType.TIMER.equals(step.type()) && step.until() != null && step.until().timesOutIfPast()
-                && StepExecutionStatus.PENDING.equals(status) && !now.isAfter(EngineClock.now())) {
+                && StepExecutionStatus.PENDING.equals(status) && EngineClock.reached(momentOf(step, now))) {
             send(new TaskLogEmitted(id, MessageType.Error,
                     "Timer " + step.name() + ": its moment (" + step.until().describe() + ") moved into the past ("
                             + now + ")."));
@@ -548,13 +550,28 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * or it cannot be resolved.
      */
     public LocalDateTime currentDeadline() {
+        return local(currentDeadlineMoment());
+    }
+
+    /** When its own {@code timeout} runs out, counted from its start; only for a started step that has one. */
+    public LocalDateTime timeoutAt() {
+        return local(startedMoment().plus(pojoFromJson(stepJson, Step.class).timeout(), ChronoUnit.MILLIS));
+    }
+
+    /** Whether {@link #currentDeadline()} has come. */
+    public boolean deadlineReached() {
+        var due = currentDeadlineMoment();
+        return due != null && EngineClock.reached(due);
+    }
+
+    private ZonedDateTime currentDeadlineMoment() {
         var step = pojoFromJson(stepJson, Step.class);
         if (followsProcess(step) && deadlineAt != null) {
-            return deadlineAt;
+            return momentOf(step, deadlineAt);
         }
-        LocalDateTime limit;
+        ZonedDateTime limit;
         try {
-            limit = step.deadlineAt(startedAt, variables);
+            limit = step.dueMoment(startedMoment(), variables);
         } catch (IllegalArgumentException e) {
             limit = null;
         }
@@ -562,8 +579,56 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return limit;
         }
         // Its group's timeout bounds it too (see computeDeadline).
-        var group = groupDeadline();
+        var group = groupDeadlineMoment();
         return group != null && (limit == null || group.isBefore(limit)) ? group : limit;
+    }
+
+    /**
+     * The instant of a deadline that is only stored as local time. Within the repeated hour of the night the clocks
+     * go back that is one of two: the one the step's own fields give, when they still give this deadline.
+     */
+    private ZonedDateTime momentOf(Step step, LocalDateTime stored) {
+        try {
+            var computed = step.dueMoment(startedMoment(), variables);
+            if (computed != null && same(computed.toLocalDateTime(), stored)) {
+                return computed;
+            }
+        } catch (IllegalArgumentException e) {
+            // it follows the process's data, which this execution's snapshot may no longer resolve
+        }
+        return stored.atZone(EngineClock.zone());
+    }
+
+    /**
+     * When this step started, as an instant. Started within the repeated hour it is one of two: the one that gives
+     * the deadline that was stored at the start, when the instant was known.
+     */
+    private ZonedDateTime startedMoment() {
+        if (startedAt == null) {
+            return null;
+        }
+        var started = EngineClock.zoned(startedAt);
+        var first = started.withEarlierOffsetAtOverlap();
+        var second = started.withLaterOffsetAtOverlap();
+        if (deadlineAt == null || first.getOffset().equals(second.getOffset())) {
+            return started;
+        }
+        for (var candidate : List.of(first, second)) {
+            var deadline = computeDeadline(candidate);
+            if (deadline != null && same(deadline, deadlineAt)) {
+                return candidate;
+            }
+        }
+        return started;
+    }
+
+    /** The same moment, whatever fraction of a second the database rounded away. */
+    private static boolean same(LocalDateTime one, LocalDateTime other) {
+        return java.time.Duration.between(one, other).abs().compareTo(java.time.Duration.ofSeconds(1)) < 0;
+    }
+
+    private static LocalDateTime local(ZonedDateTime moment) {
+        return moment == null ? null : moment.toLocalDateTime();
     }
 
     /**
@@ -608,30 +673,30 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * null rather than throwing: {@link #start(Process)} already fails such a step, so there is
      * nothing left for the scheduler to fire.
      */
-    private LocalDateTime computeDeadline() {
-        if (startedAt == null || isContainer()) {
+    private LocalDateTime computeDeadline(ZonedDateTime started) {
+        if (started == null || isContainer()) {
             return null;
         }
-        LocalDateTime limit;
+        ZonedDateTime limit;
         try {
-            limit = pojoFromJson(stepJson, Step.class).deadlineAt(startedAt, variables);
+            limit = pojoFromJson(stepJson, Step.class).dueMoment(started, variables);
         } catch (IllegalArgumentException e) {
             limit = null;
         }
         // The step's group's own timeout bounds it too: the earlier of the two is when it times out. Not a
         // TIMER's: its moment is when it completes, and the timer path would fire it early.
-        var group = isTimer() ? null : groupDeadline();
+        var group = isTimer() ? null : groupDeadlineMoment();
         if (group != null && (limit == null || group.isBefore(limit))) {
             limit = group;
         }
         // A USER_TASK's next escalation needs the engine's attention as much as its time limit does:
         // the earlier of the two is what the deadline scan finds it by (CheckTimeoutUseCase tells
         // them apart). Derived from the same frozen state plus the count of escalations already fired.
-        var escalation = nextEscalationAt();
+        var escalation = nextEscalation(started);
         if (escalation == null) {
-            return limit;
+            return local(limit);
         }
-        return limit == null || escalation.isBefore(limit) ? escalation : limit;
+        return local(limit == null || escalation.isBefore(limit) ? escalation : limit);
     }
 
     // ------------------------------------------------------------------ step groups
@@ -642,6 +707,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * in no group with a timeout, or has not started.
      */
     public LocalDateTime groupDeadline() {
+        return local(groupDeadlineMoment());
+    }
+
+    private ZonedDateTime groupDeadlineMoment() {
         if (stepJson == null || variables == null) {
             return null;
         }
@@ -660,7 +729,8 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 .findFirst()
                 .map(variable -> {
                     try {
-                        return LocalDateTime.parse(variable.value().trim()).plus(step.groupSpec().timeout(), ChronoUnit.MILLIS);
+                        return EngineClock.zoned(LocalDateTime.parse(variable.value().trim()))
+                                .plus(step.groupSpec().timeout(), ChronoUnit.MILLIS);
                     } catch (RuntimeException e) {
                         return null;
                     }
@@ -723,12 +793,16 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * one that has not fired — or null when it has none left, has not started, or is not a USER_TASK.
      */
     public LocalDateTime nextEscalationAt() {
+        return local(nextEscalation(startedMoment()));
+    }
+
+    private ZonedDateTime nextEscalation(ZonedDateTime started) {
         var escalations = escalationsOfThisTask();
         var fired = escalationsFired();
-        if (startedAt == null || fired >= escalations.size()) {
+        if (started == null || fired >= escalations.size()) {
             return null;
         }
-        return startedAt.plus(escalations.get(fired).afterDuration());
+        return started.plus(escalations.get(fired).afterDuration());
     }
 
     /**
@@ -742,8 +816,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         }
         var escalations = escalationsOfThisTask();
         var due = new ArrayList<DueEscalation>();
+        var started = startedMoment();
+        var moment = EngineClock.zoned(now);
         for (var i = escalationsFired(); i < escalations.size(); i++) {
-            if (startedAt.plus(escalations.get(i).afterDuration()).isAfter(now)) {
+            if (started.plus(escalations.get(i).afterDuration()).isAfter(moment)) {
                 break;
             }
             due.add(new DueEscalation(i + 1, escalations.get(i)));
@@ -795,7 +871,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (escalateTo != null && !escalateTo.isBlank()) {
             this.stepJson = toJson(pojoFromJson(stepJson, Step.class).withOnTimeoutStepId(escalateTo));
         }
-        this.deadlineAt = computeDeadline();
+        this.deadlineAt = computeDeadline(startedMoment());
         send(new io.mateu.workflow.dtos.humantasks.HumanTaskEscalationRequested(id, processId, stepId, level, action,
                 assignment, escalateTo, EngineClock.instant().toString()));
     }
@@ -874,7 +950,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         // Materialise the deadline now, while everything it derives from is being frozen. A
         // misconfigured TIMER leaves it null and errors below, so nothing is ever left armed
         // without a moment to fire at.
-        this.deadlineAt = computeDeadline();
+        this.deadlineAt = computeDeadline(EngineClock.zoned(startedAt));
         if (step.input() != null && step.type() != null
                 && io.mateu.workflow.analysis.IoMappingRules.MAPPED_TYPES.contains(step.type().name())) {
             // The step's input: what the worker, the form, the rule or the child receives — that and nothing
@@ -1000,8 +1076,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // scheduler completes it once the due moment passes. The due moment is
             // recomputed from persisted state, so the wait survives restarts.
             try {
-                var dueAt = step.timerDueAt(startedAt, variables);
-                if (step.until() != null && !dueAt.isAfter(startedAt) && step.until().timesOutIfPast()) {
+                var started = EngineClock.zoned(startedAt);
+                var due = step.dueMoment(started, variables);
+                var dueAt = due.toLocalDateTime();
+                if (step.until() != null && !due.isAfter(started) && step.until().timesOutIfPast()) {
                     // The moment had already passed when the step started (a booking made too late
                     // for "3 days before check-in"), and the definition asked not to fire it anyway:
                     // a timeout, which goes down onTimeoutStepId if there is one and fails otherwise.
@@ -1384,7 +1462,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         this.finishedAt = null;
         this.workerId = null;
         var delay = backoff == null || backoff.isNegative() ? java.time.Duration.ZERO : backoff;
-        this.deadlineAt = EngineClock.now().plus(delay);
+        this.deadlineAt = EngineClock.after(delay);
         send(new TaskLogEmitted(id, MessageType.Info,
                 "Auto-retry attempt " + attemptCount + " for step " + stepId
                         + " scheduled in " + delay.toMillis() + " ms (at " + deadlineAt + ")"));
@@ -1839,10 +1917,11 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         try {
             LocalDateTime limit;
             if (followsProcess(step) && process != null) {
-                var recomputed = step.deadlineAt(startedAt, process.getVariables() == null ? List.of() : process.getVariables());
+                var recomputed = local(step.dueMoment(startedMoment(),
+                        process.getVariables() == null ? List.of() : process.getVariables()));
                 limit = recomputed == null ? deadlineAt : recomputed;
             } else {
-                limit = step.deadlineAt(startedAt, variables);
+                limit = local(step.dueMoment(startedMoment(), variables));
             }
             // A human task's next escalation, from the target's levels, counted from when the task was created.
             var escalation = nextEscalationAt();

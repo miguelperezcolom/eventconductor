@@ -170,6 +170,39 @@ public class UpdateStepExecutionUseCase {
     }
 
     /**
+     * Whether this COMPLETED is the work of a compensable step whose timeout failed the process: the unit
+     * exists and only a rollback can undo it. Not a timeout the step or its
+     * group routes — the flow went on from that one, down a path that says what to do about it — nor one of a
+     * process an operator cancelled, or that has been picked up again since.
+     */
+    static boolean isLateCompletionOfATimedOutRun(StepExecution execution, UpdateStepExecutionCommand command,
+                                                  io.mateu.workflow.domain.aggregates.ProcessStatus processStatus) {
+        if (command.status() != StepExecutionStatus.COMPLETED
+                || execution.getStatus() != StepExecutionStatus.TIMEOUT
+                || execution.isSuperseded() || execution.isContainer() || execution.isIteration()
+                || execution.getStartedAt() == null || execution.getInvocationId() != null
+                || (command.attempt() != null && command.attempt() != execution.getDispatchCount())
+                || processStatus == null) {
+            return false;
+        }
+        switch (processStatus) {
+            case RUNNING, ERROR, COMPENSATED, COMPENSATION_FAILED -> { }
+            default -> {
+                return false;
+            }
+        }
+        try {
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(execution.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            return step.compensable() && step.compensationStepId() != null && !step.compensationStepId().isBlank()
+                    && io.mateu.workflow.domain.services.StepGroups.isFinalFailure(execution, step)
+                    && !io.mateu.workflow.domain.services.StepGroups.handledByGroup(execution, step);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
      * Whether {@code reported} is a status a task's outcome can be reported in: running, completed, failed or
      * timed out — and, for an agent's invocation only, waiting for a review or cancelled.
      */
@@ -278,6 +311,22 @@ public class UpdateStepExecutionUseCase {
             var lateMapping = lateProcess == null ? new MappedOutput(command.variables(), null)
                     : mappedOutput(execution, command.variables(), lateProcess);
             execution.completeAfterCancellation(lateMapping.failure() == null ? lateMapping.variables() : command.variables());
+            repository.save(execution);
+            return;
+        }
+        if (isLateCompletionOfATimedOutRun(execution, command, processStatusOf(execution))) {
+            // The same race against the step's own time limit, in a process that timeout failed: the work was
+            // done after all, and the process has failed without it. Kept, and the process asked to roll back —
+            // the timeout that failed it is gone from its steps, and the rollback must not depend on it.
+            var failedProcess = processRepository.findById(execution.getProcessId()).orElseThrow();
+            var mapping = mappedOutput(execution, command.variables(), failedProcess);
+            if (!failedProcess.isRollbackRequested()) {
+                failedProcess = failedProcess.withRollbackReason("step '" + execution.getStepId()
+                        + "' completed after it had timed out");
+                processRepository.save(failedProcess.getStatus() == io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING
+                        ? failedProcess.withStatus(io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR) : failedProcess);
+            }
+            execution.completeAfterCancellation(mapping.failure() == null ? mapping.variables() : command.variables());
             repository.save(execution);
             return;
         }

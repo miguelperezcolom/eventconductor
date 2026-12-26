@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
@@ -59,13 +58,13 @@ public class CheckStepTimeoutHandler {
         }
 
         var timeoutAt = stepExecution.currentDeadline();
-        if (timeoutAt == null || EngineClock.now().isBefore(timeoutAt)) {
+        if (timeoutAt == null || !stepExecution.deadlineReached()) {
             return;
         }
         // Which limit was reached: its group's timeout, the step's timeout counted from the start, or its deadline.
         var byGroup = groupDeadline != null && !timeoutAt.isBefore(groupDeadline);
         var byTimeout = !byGroup && step.timeout() > 0
-                && !timeoutAt.isBefore(stepExecution.getStartedAt().plus(step.timeout(), ChronoUnit.MILLIS));
+                && !timeoutAt.isBefore(stepExecution.timeoutAt());
         if (byGroup) {
             // The group's, not the step's: the group routes it (onTimeout), never the step's own on-timeout.
             stepExecution.markTimedOutByGroup();

@@ -1,0 +1,12 @@
+{ "id": "group-publish", "name": "A group undone by an event", "version": 1,
+  "groups": [ { "id": "reserve", "name": "Reserve", "onError": "alternatives" } ],
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "book", "type": "ACTION", "name": "Book", "topic": "book", "preconditionStepId": "start", "group": "reserve",
+      "compensable": true, "compensationStepId": "undo" },
+    { "id": "pay", "type": "ACTION", "name": "Pay", "topic": "pay", "retries": 0, "preconditionStepId": "book", "group": "reserve" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "pay" },
+    { "id": "undo", "name": "Undo", "type": "PUBLISH_EVENT", "event": { "destination": "bookings", "type": "com.acme.booking.cancelled", "key": "${bookingId}", "payload": { "bookingId": "${bookingId}" } } },
+    { "id": "alternatives", "type": "ACTION", "name": "Alternatives", "topic": "alt" },
+    { "id": "end2", "type": "END", "name": "End 2", "preconditionStepId": "alternatives" }
+  ] }

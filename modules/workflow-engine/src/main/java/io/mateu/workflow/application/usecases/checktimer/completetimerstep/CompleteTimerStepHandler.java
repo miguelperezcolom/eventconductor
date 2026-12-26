@@ -55,7 +55,7 @@ public class CompleteTimerStepHandler {
         // As the engine holds it now — a moment that followed the process's data included. Null for
         // a misconfigured timer, which already failed at start(): nothing to fire here.
         LocalDateTime dueAt = stepExecution.currentDeadline();
-        if (dueAt == null || EngineClock.now().isBefore(dueAt)) {
+        if (dueAt == null || !stepExecution.deadlineReached()) {
             return;
         }
 

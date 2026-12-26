@@ -517,7 +517,12 @@ jobs:
         run: mvn -B -ntp -pl modules/workflow-engine,modules/test-worker,modules/inbound-events-kafka,modules/worker-kafka,modules/worker-http,modules/worker-events,modules/integration-polling -am -DskipTests -Djacoco.skip=true install
 
       - name: Run distributed tests (DIST-01…DIST-05)
-        run: mvn -B -ntp -Pdist-e2e -pl modules/workflow-dist-e2e -Djacoco.skip=true verify
+        timeout-minutes: 30
+        # Some tests move records of several megabytes, and a failed write prints them whole: lines that
+        # long stall the runner's log. The reports keep the full text.
+        run: |
+          set -o pipefail
+          mvn -B -ntp -Pdist-e2e -pl modules/workflow-dist-e2e -Djacoco.skip=true verify | cut -c1-4000
 
       - name: Surface DIST-05 throughput
         if: always()

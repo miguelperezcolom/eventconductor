@@ -301,4 +301,26 @@ class OrchestratorKafkaConsumerConfigTest {
                 org.mockito.ArgumentMatchers.argThat(e -> e.getMessage().contains("unsigned")),
                 org.mockito.ArgumentMatchers.eq("messages"));
     }
+
+    /** Two events of one process in one poll: the defective one does not take the good one with it. */
+    @Test
+    void onlyTheDefectiveEventOfAProcessIsParked() {
+        var seen = new CopyOnWriteArrayList<String>();
+        var poison = event("A", "a0");
+        doAnswer(invocation -> {
+            var event = invocation.getArgument(0, ProcessUpstreamEventCommand.class).event();
+            if (event == poison) {
+                throw new IllegalStateException("this event is defective forever");
+            }
+            seen.add(event.toString());
+            return null;
+        }).when(upstream).handle(any());
+
+        config(1).consumeUpstream().accept(org.springframework.messaging.support.MessageBuilder
+                .withPayload(List.of(poison, event("A", "a1"))).build());
+
+        verify(deadLetters).park(eq(poison), any(IllegalStateException.class), eq("upstream"));
+        org.mockito.Mockito.verifyNoMoreInteractions(deadLetters);
+        assertThat(seen).contains("a1");
+    }
 }

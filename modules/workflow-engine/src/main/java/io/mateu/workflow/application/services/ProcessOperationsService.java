@@ -168,6 +168,24 @@ public class ProcessOperationsService {
                 decision.missingScopes(), decision.missingRoles());
     }
 
+    /**
+     * The gate of {@link #cancel}, {@link #retry} and the other commands on a process, for a door that keeps its own
+     * way of asking for them (the console, which leaves a status the operation does not apply to to the engine):
+     * whether {@code caller} may {@code operation} this process. Judges nobody while neither namespace isolation nor
+     * flow authorization is on.
+     *
+     * @throws FlowAuthorizationDeniedException naming the missing grant
+     * @throws ProcessNotFoundException         no such process: what cannot be judged is not operated on
+     */
+    public void authorizeCommand(String processId, String operation, AuthorizationContext caller) {
+        if (!access().enforcing()) {
+            return;
+        }
+        var process = ref(processId);
+        authorize(process.workflowDefinitionId(), caller, operation + " process '" + processId + "'");
+        authorizeExistingTest(process, caller);
+    }
+
     /** A test run's frozen requirements; reuses the process {@link #ref} already loaded. */
     private void authorizeExistingTest(ProcessRef process, AuthorizationContext caller) {
         if (process.local() != null && process.local().isTestRun()) authorizeRead(process.local(), caller);

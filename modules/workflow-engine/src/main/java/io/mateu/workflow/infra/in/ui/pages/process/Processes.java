@@ -59,6 +59,11 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.NamespaceAccess> namespaceAccess;
 
+    // The gate REST and the MCP tools go through, asked for every selected row: the rows arrive from the browser, so
+    // what the listing showed says nothing about them. A provider and field-injected, as the one above.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessOperationsService> operations;
+
     @Override
     public Class<ProcessFilters> filtersClass() {
         return ProcessFilters.class;
@@ -238,12 +243,10 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      */
     @ListToolbarButton(rowsSelectedRequired = true)
     @Label("Retry from failure")
-    public void retry(List<ProcessRow> selectedRows) {
-        selectedRows.forEach(row -> {
-            // Requested, not performed here — the process belongs to the pod holding its
-            // partition, and this is whichever pod served the click.
-            commandDispatcher.dispatch(new RetryProcessRequested(row.id()));
-        });
+    public Object retry(List<ProcessRow> selectedRows) {
+        // Requested, not performed here — the process belongs to the pod holding its
+        // partition, and this is whichever pod served the click.
+        return onAllowed(selectedRows, "retry", RetryProcessRequested::new);
     }
 
     /**
@@ -252,9 +255,8 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
      */
     @ListToolbarButton(rowsSelectedRequired = true, confirmationRequired = true)
     @Label("Restart from the beginning")
-    public void restart(List<ProcessRow> selectedRows) {
-        selectedRows.forEach(row ->
-                commandDispatcher.dispatch(new RestartProcessRequested(row.id())));
+    public Object restart(List<ProcessRow> selectedRows) {
+        return onAllowed(selectedRows, "restart", RestartProcessRequested::new);
     }
 
     /**
@@ -272,9 +274,41 @@ public class Processes extends Crud<Object, Object, CreateProcessForm, ProcessFi
             confirmationTitle = "Cancel processes", confirmationText = "Cancel processes",
             confirmationDenialText = "Keep running")
     @Label("Cancel")
-    public void cancel(List<ProcessRow> selectedRows) {
-        selectedRows.forEach(row ->
-                commandDispatcher.dispatch(new ProcessCancellationRequested(null, row.id())));
+    public Object cancel(List<ProcessRow> selectedRows) {
+        return onAllowed(selectedRows, "cancel", id -> new ProcessCancellationRequested(null, id));
+    }
+
+    /**
+     * Asks for {@code command} on each selected process the caller may operate on. A row that is refused does not
+     * hold the others back.
+     *
+     * @return null when every row was asked for; otherwise the message saying how many were not, and why
+     */
+    private io.mateu.uidl.data.Message onAllowed(List<ProcessRow> selectedRows, String operation,
+                                                 java.util.function.Function<String, io.mateu.workflow.ddd.DomainEvent> command) {
+        var gate = operations == null ? null : operations.getIfAvailable();
+        var caller = gate == null ? null : callerResolver.current();
+        var refused = new java.util.ArrayList<String>();
+        selectedRows.forEach(row -> {
+            try {
+                if (gate != null) {
+                    gate.authorizeCommand(row.id(), operation, caller);
+                }
+            } catch (io.mateu.workflow.security.FlowAuthorizationDeniedException
+                     | io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException e) {
+                refused.add(e.getMessage());
+                return;
+            }
+            commandDispatcher.dispatch(command.apply(row.id()));
+        });
+        if (refused.isEmpty()) {
+            return null;
+        }
+        return io.mateu.uidl.data.Message.builder()
+                .variant(io.mateu.uidl.data.NotificationVariant.error)
+                .text("Not allowed to " + operation + " " + refused.size() + " of " + selectedRows.size()
+                        + " selected process(es). " + refused.getFirst())
+                .build();
     }
 
     /**

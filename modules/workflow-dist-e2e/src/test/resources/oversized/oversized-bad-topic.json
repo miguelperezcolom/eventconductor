@@ -1,0 +1,4 @@
+{ "id": "oversized-bad-topic", "name": "Topic with a space", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "s1", "type": "ACTION", "name": "Invoice", "topic": "facturas madrid", "preconditionStepId": "start" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "s1" } ] }

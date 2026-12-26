@@ -16,7 +16,8 @@ import java.util.Map;
 
 /**
  * File Transfer: move or copy a file from one location to another (inbox → archive). Idempotent for a
- * redelivered task: a move whose source is gone but whose target is there has already happened.
+ * redelivered task: a move whose source is gone but whose target is there has already happened, and so has a
+ * copy whose target holds the same content as its source.
  */
 final class TransferJob implements FileJob {
 
@@ -44,6 +45,9 @@ final class TransferJob implements FileJob {
             throw new TaskFailure("FILE_NOT_FOUND", "no file '" + name + "' in location '" + job.getLocation() + "'", false);
         }
         if (Files.exists(target) && !job.isReplace()) {
+            if (job.getOperation() == Operation.COPY && sameContent(source, target)) {
+                return Map.of(); // a redelivery: the copy already happened
+            }
             throw new TaskFailure("FILE_EXISTS", "location '" + job.getTo() + "' already has a file '" + name
                     + "' (set replace: true to overwrite it)", false);
         }
@@ -57,6 +61,10 @@ final class TransferJob implements FileJob {
             move(source, target, options);
         }
         return Map.of();
+    }
+
+    private static boolean sameContent(Path source, Path target) throws IOException {
+        return Files.isRegularFile(target) && Files.mismatch(source, target) == -1;
     }
 
     private static void move(Path source, Path target, ArrayList<CopyOption> options) throws IOException {

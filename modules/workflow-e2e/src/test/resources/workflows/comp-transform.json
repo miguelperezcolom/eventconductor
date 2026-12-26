@@ -1,0 +1,9 @@
+{ "id": "comp-transform", "name": "Rollback through a transform compensation", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "book", "type": "ACTION", "name": "Book", "topic": "book", "preconditionStepId": "start",
+      "compensable": true, "compensationStepId": "undo" },
+    { "id": "pay", "type": "ACTION", "name": "Pay", "topic": "pay", "retries": 0, "preconditionStepId": "book" },
+    { "id": "undo", "name": "Undo", "type": "TRANSFORM", "set": { "bookingStatus": "cancelled" } },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "pay" }
+  ] }

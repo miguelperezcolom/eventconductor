@@ -193,7 +193,7 @@ retryable (parked on `dead-letter`).
 
 ## dead-letter
 
-**Purpose:** Where an event the engine can never process is parked — one that is itself defective, or a record that could not even be read. The payload is the original event (or, for an unreadable record, its original bytes), untouched; the failure travels in headers — `x-dead-letter-source` (where it came from), `x-dead-letter-reason`, `x-dead-letter-message`, plus `x-dead-letter-process` for a readable event (which also keeps its process partition key) or `x-dead-letter-unreadable: true`. Replaying a dead letter is republishing it on the destination its `x-dead-letter-source` names.
+**Purpose:** Where an event the engine can never process is parked — one that is itself defective, or a record that could not even be read. The payload is the original event (or, for an unreadable record, its original bytes), untouched; the failure travels in headers — `x-dead-letter-source` (where it came from), `x-dead-letter-reason`, `x-dead-letter-message`, plus `x-dead-letter-process` for a readable event (which also keeps its process partition key) or `x-dead-letter-unreadable: true`. A dead letter too large for this topic is replaced by an outline of it with `x-dead-letter-truncated: true`: it says what arrived and why it failed, and cannot be replayed; the original is on the topic it came from for as long as that keeps it. Replaying a dead letter is republishing it on the destination its `x-dead-letter-source` names.
 
 **Published by:** Orchestrator
 

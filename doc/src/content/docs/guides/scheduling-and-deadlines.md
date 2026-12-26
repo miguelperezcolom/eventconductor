@@ -108,4 +108,10 @@ The usual shape is a parallel branch that listens for the change:
 
 ## Validation
 
-Moments are checked at build time by the [Maven plugin](/reference/maven-plugin/) and on import: the offset, the time of day and a literal zone must parse, the templates in `date` and `zone` must parse, `until` only on a `TIMER` (exclusive with `duration` and `untilVariable`), `deadline` only on a step that waits, `ifPast` only on `until`. A date that cannot be resolved at run time fails the timer (`ERROR`), like an unreadable `untilVariable`.
+Moments are checked at build time by the [Maven plugin](/reference/maven-plugin/) and on import: the offset, the time of day and a literal zone must parse, the templates in `date` and `zone` must parse, `until` only on a `TIMER` (exclusive with `duration` and `untilVariable`), `deadline` only on a step that waits, `ifPast` only on `until`. A date that cannot be resolved at run time fails the timer (`ERROR`), like an unreadable `untilVariable`; so does a moment outside the years 1 to 9999, which is what every supported database can store — "no end date" is not a date to wait for.
+
+## The server's time zone
+
+**Run every node with `-Duser.timezone=UTC`**, and say your business's zone with `workflow.time.zone` or the `zone` of a moment or a schedule. The engine stores its moments as local date-times in the JVM's zone. In a zone that changes its clocks it still counts elapsed time — a `PT1H` timer lasts an hour that night too — with one limit: when the clocks go back an hour is repeated, and a local time within it is two different moments. The engine never acts early on account of it, but a timer, timeout, retry, throttle window or lock lease that touches that hour may end **up to an hour late**. It warns of such a zone as it starts.
+
+Changing the zone of an installation that has processes waiting moves what they wait for: a stored `15:00` that meant Madrid is then read as UTC, one or two hours later. Do it with nothing waiting, or accept that shift once. All nodes must have the same zone.

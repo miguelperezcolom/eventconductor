@@ -36,7 +36,7 @@ class CamelWorkerAutoConfigurationTest {
                             .containsExactlyInAnyOrder("camel-audit@1", "camel-price-check@1");
                     assertThat(context.getBean(CamelContext.class).getRoutes()).hasSize(1);
                     var handler = context.getBean(CamelWorkerAutoConfiguration.CamelEndpoints.class).handler("price-check");
-                    assertThat(handler.handle(Map.of(), null)).containsEntry("price", Map.of("amount", 12.5));
+                    assertThat(handler.handle(Map.of(), null)).containsEntry("price", Map.of("amount", new java.math.BigDecimal("12.5")));
                 });
     }
 

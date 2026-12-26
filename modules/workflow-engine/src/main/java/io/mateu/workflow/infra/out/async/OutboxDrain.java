@@ -192,7 +192,7 @@ public class OutboxDrain {
             // Before the batch ran concurrently this was also the sum of the acks; now the two
             // differ, and the gap between them is the win.
             var startedAt = System.nanoTime();
-            var sent = deliverGroups(byKey, deliver);
+            var sent = deliverGroups(byKey, deliver, java.util.Collections.synchronizedList(poisoned));
             workflowMetrics.outboxBatchDelivered(messages.size(), Duration.ofNanos(System.nanoTime() - startedAt));
 
             sent.forEach(message -> message.setStatus(OutboxMessageStatus.Sent.name()));
@@ -262,14 +262,14 @@ public class OutboxDrain {
      * behaviour that shipped before this existed, down to the code path.
      */
     private List<OutboxMessageEntity> deliverGroups(
-            Map<String, List<Delivery>> byKey, Consumer<DomainEvent> deliver) {
+            Map<String, List<Delivery>> byKey, Consumer<DomainEvent> deliver, List<OutboxMessageEntity> refused) {
         if (byKey.isEmpty()) {
             return List.of();
         }
         var pool = sendPool;
         if (pool == null || byKey.size() == 1) {
             var sent = new ArrayList<OutboxMessageEntity>();
-            byKey.values().forEach(group -> sent.addAll(deliverInOrder(group, deliver)));
+            byKey.values().forEach(group -> sent.addAll(deliverInOrder(group, deliver, refused)));
             return sent;
         }
         var limit = sendLimit;
@@ -279,11 +279,11 @@ public class OutboxDrain {
                     // before submitting, so the wait is a parked virtual thread and not the relay
                     // thread queueing them one at a time.
                     if (limit == null) {
-                        return deliverInOrder(group, deliver);
+                        return deliverInOrder(group, deliver, refused);
                     }
                     limit.acquireUninterruptibly();
                     try {
-                        return deliverInOrder(group, deliver);
+                        return deliverInOrder(group, deliver, refused);
                     } finally {
                         limit.release();
                     }
@@ -312,7 +312,8 @@ public class OutboxDrain {
      * from this list: it can never be delivered, so blocking its process forever would be the worse
      * of the two evils.
      */
-    private List<OutboxMessageEntity> deliverInOrder(List<Delivery> group, Consumer<DomainEvent> deliver) {
+    private List<OutboxMessageEntity> deliverInOrder(List<Delivery> group, Consumer<DomainEvent> deliver,
+                                                     List<OutboxMessageEntity> refused) {
         var sent = new ArrayList<OutboxMessageEntity>();
         for (var delivery : group) {
             var message = delivery.message();
@@ -326,11 +327,20 @@ public class OutboxDrain {
                         () -> deliver.accept(delivery.payload()));
                 sent.add(message);
             } catch (Exception e) {
+                if (io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                    // Refused for what it is, not for where the broker is: like a payload that cannot be
+                    // read, it is kept as Error. Left Pending it would be claimed first on every pass, and a
+                    // batch of such rows is a relay that never reaches anybody else's.
+                    log.error("The broker will never take outbox message {} ({}), marking as Error",
+                            message.getId(), message.getMessageType(), e);
+                    refused.add(message);
+                    continue;
+                }
                 // Left Pending: the next pass picks it up again — and so are the rest of this key's
                 // messages, deliberately.
                 log.error("Failed to relay outbox message {}, will retry next cycle "
                         + "(holding back {} later message(s) of the same process to keep their order)",
-                        message.getId(), group.size() - sent.size() - 1, e);
+                        message.getId(), group.size() - group.indexOf(delivery) - 1, e);
                 break;
             }
         }

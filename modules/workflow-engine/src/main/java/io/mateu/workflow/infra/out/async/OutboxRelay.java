@@ -190,8 +190,37 @@ public class OutboxRelay {
             messageRouter.route(message);
             return;
         }
-        PartitionedEvents.send(streamBridge, bindingFor(event), event, currentTrace(), signing());
+        try {
+            PartitionedEvents.send(streamBridge, bindingFor(event), event, currentTrace(), signing());
+        } catch (RuntimeException e) {
+            var failure = io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e) ? failureOf(event, e)
+                    : java.util.List.<io.mateu.workflow.ddd.DomainEvent>of();
+            if (failure.isEmpty()) {
+                throw e;
+            }
+            // Too large for a record: the step that waits for it fails with the reason, and the row is done with.
+            log.error("A {} can never be delivered; failing its step", event.getClass().getSimpleName(), e);
+            failure.forEach(told -> PartitionedEvents.send(streamBridge, "upstream", told, currentTrace(), signing()));
+        }
     }
+
+    /** What tells the step waiting for {@code event} that it was never sent; empty when no step waits for it. */
+    private java.util.List<io.mateu.workflow.ddd.DomainEvent> failureOf(io.mateu.workflow.ddd.DomainEvent event, RuntimeException cause) {
+        if (event instanceof io.mateu.workflow.dtos.events.integration.TaskExecutionRequested task) {
+            return io.mateu.workflow.application.services.UndeliverableTask.failure(task, cause);
+        }
+        if (event instanceof io.mateu.workflow.dtos.events.integration.ProcessCreationRequested child
+                && child.parentStepExecutionId() != null && steps != null) {
+            return steps.findById(child.parentStepExecutionId())
+                    .map(parent -> io.mateu.workflow.application.services.UndeliverableTask.childFailure(parent, cause))
+                    .orElse(java.util.List.of());
+        }
+        return java.util.List.of();
+    }
+
+    /** To tell a PROCESS step that its child was never asked for; absent in hand-built relays. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.StepExecutionRepository steps;
 
     /**
      * The trace the relay is publishing in — {@link OutboxDrain} runs each delivery as a

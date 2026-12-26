@@ -1,5 +1,6 @@
 package io.mateu.workflow.worker.http;
 
+import io.mateu.workflow.json.WholeJson;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.template.Templates;
@@ -670,7 +671,7 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         var trimmed = body == null ? "" : body.strip();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
-                return JSON.readValue(trimmed, Object.class);
+                return WholeJson.read(trimmed);
             } catch (IOException notJson) {
                 return body;
             }

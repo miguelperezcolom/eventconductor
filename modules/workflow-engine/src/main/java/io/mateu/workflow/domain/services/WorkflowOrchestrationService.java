@@ -43,10 +43,22 @@ public class WorkflowOrchestrationService {
          * synchronous worker's reply re-enter a step-over that cannot see them yet.
          */
         boolean             followUp;
+        /**
+         * The guards this pass could not evaluate, and so read as false: step execution id → what to tell the
+         * reader of the process's log. The caller records each once per step execution, as every pass
+         * evaluates the guard again.
+         */
+        @lombok.With
+        Map<String, String> unreadableGuards;
 
         public TransitionResult(Process updatedProcess, List<StepExecution> stepsToSave,
                                 boolean processCompleted, boolean processErrored) {
             this(updatedProcess, stepsToSave, processCompleted, processErrored, false);
+        }
+
+        public TransitionResult(Process updatedProcess, List<StepExecution> stepsToSave,
+                                boolean processCompleted, boolean processErrored, boolean followUp) {
+            this(updatedProcess, stepsToSave, processCompleted, processErrored, followUp, Map.of());
         }
     }
 
@@ -74,6 +86,8 @@ public class WorkflowOrchestrationService {
         final java.util.LinkedHashMap<String, StepExecution> toSave = new java.util.LinkedHashMap<>();
         final java.util.Set<String> createdNow = new java.util.HashSet<>();
         final List<StepExecution> working;
+        /** Step id → why its guard could not be evaluated. */
+        final Map<String, String> unreadableGuards = new java.util.LinkedHashMap<>();
         Process process;
         boolean followUp;
 
@@ -95,6 +109,21 @@ public class WorkflowOrchestrationService {
 
         List<StepExecution> current() {
             return StepExecutions.current(working);
+        }
+
+        /** {@code result} with the guards that could not be evaluated, by the execution of their step. */
+        TransitionResult reporting(TransitionResult result) {
+            if (unreadableGuards.isEmpty()) {
+                return result;
+            }
+            var byExecution = new java.util.LinkedHashMap<String, String>();
+            for (var execution : current()) {
+                var why = unreadableGuards.get(execution.getStepId());
+                if (why != null) {
+                    byExecution.put(execution.getId(), why);
+                }
+            }
+            return result.withUnreadableGuards(byExecution);
         }
 
         List<StepExecution> saved(List<StepExecution> more) {
@@ -195,7 +224,7 @@ public class WorkflowOrchestrationService {
         List<StepExecution> executableSteps = current.stream()
                 .filter(this::isCreated)
                 .filter(stepExecution -> !pass.createdNow.contains(stepExecution.getId()))
-                .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, pass.working, groupFailures, stepCache))
+                .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, pass, groupFailures, stepCache))
                 .toList();
 
         // A CONTINUE_AS_NEW ends the process exactly as an END does; the step-over then starts the next run.
@@ -203,10 +232,10 @@ public class WorkflowOrchestrationService {
                 .anyMatch(stepExecution -> endsTheProcess(getStep(stepExecution, stepCache)));
 
         if (hasEndStep) {
-            return handleEndStepTransition(pass, current, executableSteps, stepCache);
+            return pass.reporting(handleEndStepTransition(pass, current, executableSteps, stepCache));
         }
 
-        return handleStandardOrImplicitCompletionTransition(pass, current, executableSteps, stepCache);
+        return pass.reporting(handleStandardOrImplicitCompletionTransition(pass, current, executableSteps, stepCache));
     }
 
     // ------------------------------------------------------------------------------- forEach
@@ -539,7 +568,7 @@ public class WorkflowOrchestrationService {
             pass.save(execution);
             return;
         }
-        var wakeAt = delayOf(step) > 0 ? EngineClock.now().plus(java.time.Duration.ofMillis(delayOf(step))) : null;
+        var wakeAt = delayOf(step) > 0 ? EngineClock.after(java.time.Duration.ofMillis(delayOf(step))) : null;
         if (step.repeat() != null) {
             execution.supersede(StepExecution.LOOP_LOOPED);
             execution.logInfo("Step " + step.id() + " runs again (run " + (runs + 1) + "): '" + condition + "' is false.");
@@ -652,6 +681,19 @@ public class WorkflowOrchestrationService {
     private List<String> sectionOf(Step step, Pass pass) {
         var nodes = new ArrayList<io.mateu.workflow.analysis.LoopRules.Node>();
         var known = new HashMap<String, Object>();
+        var timeoutRoutesTo = new HashMap<String, List<String>>();
+        for (var execution : pass.current()) {
+            try {
+                var s = pojoFromJson(execution.getStepJson(), Step.class);
+                var targets = new java.util.LinkedHashSet<>(s.escalationTargets());
+                if (s.onTimeoutStepId() != null && !s.onTimeoutStepId().isBlank()) {
+                    targets.add(s.onTimeoutStepId());
+                }
+                targets.forEach(target -> timeoutRoutesTo.computeIfAbsent(target, k -> new ArrayList<>()).add(s.id()));
+            } catch (RuntimeException e) {
+                // An unreadable step routes nowhere.
+            }
+        }
         for (var execution : pass.current()) {
             Step s;
             try {
@@ -660,8 +702,11 @@ public class WorkflowOrchestrationService {
                 continue;
             }
             known.put(s.id(), s);
+            // A timeout's route is a path too: the step it leads to waits for the one that timed out.
+            var waitsFor = new ArrayList<>(s.preconditionIds());
+            waitsFor.addAll(timeoutRoutesTo.getOrDefault(s.id(), List.of()));
             nodes.add(new io.mateu.workflow.analysis.LoopRules.Node(s.id(), s.type() == null ? null : s.type().name(),
-                    s.preconditionIds(), null, null, null, null));
+                    waitsFor, null, null, null, null));
         }
         var successors = io.mateu.workflow.analysis.LoopRules.successorsOf(nodes);
         return new ArrayList<>(io.mateu.workflow.analysis.LoopRules.section(step.loopBack().to(), step.id(), successors, known));
@@ -719,7 +764,7 @@ public class WorkflowOrchestrationService {
     }
 
     private boolean shouldRunStep(StepExecution stepExecution, Process process, List<StepExecution> stepExecutions,
-                                  List<StepExecution> allExecutions, Map<String, StepGroups.Failure> groupFailures,
+                                  Pass pass, Map<String, StepGroups.Failure> groupFailures,
                                   Map<String, Step> cache) {
         Step step = getStep(stepExecution, cache);
         // A step of a group that failed never starts: the group is being recovered, and goes on at its route.
@@ -729,7 +774,7 @@ public class WorkflowOrchestrationService {
         // The route of a failed group runs once the group has recovered — its live steps cancelled, its
         // completed ones compensated — regardless of its normal preconditions, like an on-timeout step.
         for (var failure : groupFailures.values()) {
-            if (step.id().equals(failure.route()) && StepGroups.recovered(failure, allExecutions)) {
+            if (step.id().equals(failure.route()) && StepGroups.recovered(failure, pass.working)) {
                 return true;
             }
         }
@@ -741,7 +786,7 @@ public class WorkflowOrchestrationService {
         // One question, asked once: a step-level preconditionExpression has already been folded
         // into the step's links by resolvedPreconditions(), so there is nothing left to evaluate
         // separately except on a step that has no links at all.
-        return checkPreconditionStep(step, process, stepExecutions, cache);
+        return checkPreconditionStep(step, process, stepExecutions, pass, cache);
     }
 
     /** True when some step that names {@code step} as its {@code onTimeoutStepId} has timed out. */
@@ -753,11 +798,12 @@ public class WorkflowOrchestrationService {
                 .anyMatch(source -> step.id().equals(source.onTimeoutStepId()));
     }
 
-    private boolean checkPreconditionStep(Step step, Process process, List<StepExecution> stepExecutions, Map<String, Step> cache) {
+    private boolean checkPreconditionStep(Step step, Process process, List<StepExecution> stepExecutions, Pass pass,
+                                          Map<String, Step> cache) {
         if (step.resolvedPreconditions().isEmpty()) {
             // Nothing to wait for, so nothing to fold a step-level guard into: here — and only
             // here — that expression is still read as the step's own gate.
-            return isAnEntryPoint(step) && evaluatePreconditionExpression(step, process);
+            return isAnEntryPoint(step) && evaluatePreconditionExpression(step, process, pass);
         }
 
         // A precondition is satisfied once its step has a COMPLETED execution AND its own guard,
@@ -784,12 +830,12 @@ public class WorkflowOrchestrationService {
         java.util.function.Predicate<Precondition> satisfied = precondition -> {
             Step predecessor = stepById(precondition.stepId(), stepExecutions, cache);
             if (predecessor != null && predecessor.type() == StepType.CHOICE) {
-                return isPickedChoiceBranch(step, precondition.stepId(), process, stepExecutions, cache);
+                return isPickedChoiceBranch(step, precondition.stepId(), process, stepExecutions, pass, cache);
             }
             boolean completed = stepExecutions.stream()
                     .filter(se -> precondition.stepId().equals(se.getStepId()))
                     .anyMatch(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus()));
-            return completed && evaluateGuard(precondition, step, process);
+            return completed && evaluateGuard(precondition, step, process, pass);
         };
         boolean xorJoin = step.type() == StepType.JOIN && step.joinType() == JoinType.XOR;
         // An END is reached, not joined. One arriving branch is the whole of its condition.
@@ -835,7 +881,7 @@ public class WorkflowOrchestrationService {
      * even if the variables a guard reads change after the CHOICE completed.
      */
     private boolean isPickedChoiceBranch(Step step, String choiceId, Process process,
-                                         List<StepExecution> stepExecutions, Map<String, Step> cache) {
+                                         List<StepExecution> stepExecutions, Pass pass, Map<String, Step> cache) {
         boolean choiceCompleted = stepExecutions.stream()
                 .filter(se -> choiceId.equals(se.getStepId()))
                 .anyMatch(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus()));
@@ -859,7 +905,7 @@ public class WorkflowOrchestrationService {
         }
 
         String winner = successorIds.stream()
-                .filter(id -> choiceGuardHolds(choiceId, id, process, stepExecutions, cache))
+                .filter(id -> choiceGuardHolds(choiceId, id, process, stepExecutions, pass, cache))
                 .min(Comparator
                         .comparingInt((String id) -> -choiceGuardLength(choiceId, id, stepExecutions, cache))
                         .thenComparing(Comparator.naturalOrder()))
@@ -880,10 +926,10 @@ public class WorkflowOrchestrationService {
     }
 
     private boolean choiceGuardHolds(String choiceId, String stepId, Process process,
-                                     List<StepExecution> stepExecutions, Map<String, Step> cache) {
+                                     List<StepExecution> stepExecutions, Pass pass, Map<String, Step> cache) {
         Step step = stepById(stepId, stepExecutions, cache);
         Precondition link = choiceLinkOf(choiceId, stepId, stepExecutions, cache);
-        return step != null && link != null && evaluateGuard(link, step, process);
+        return step != null && link != null && evaluateGuard(link, step, process, pass);
     }
 
     private int choiceGuardLength(String choiceId, String stepId, List<StepExecution> stepExecutions, Map<String, Step> cache) {
@@ -927,7 +973,7 @@ public class WorkflowOrchestrationService {
     }
 
     /** A link's own condition. Fail-closed, exactly like the step-level one. */
-    private boolean evaluateGuard(Precondition precondition, Step step, Process process) {
+    private boolean evaluateGuard(Precondition precondition, Step step, Process process, Pass pass) {
         if (!precondition.hasGuard()) {
             return true;
         }
@@ -939,6 +985,8 @@ public class WorkflowOrchestrationService {
         } catch (Exception e) {
             log.error("Error evaluating the guard '{}' on the link {} -> {}, the link will not be "
                             + "satisfied", precondition.expression(), precondition.stepId(), step.id(), e);
+            pass.unreadableGuards.putIfAbsent(step.id(), "The guard '" + precondition.expression() + "' of step "
+                    + step.id() + " (after " + precondition.stepId() + ") " + UNREADABLE + reasonOf(e));
             return false;
         }
     }
@@ -948,7 +996,7 @@ public class WorkflowOrchestrationService {
      * Everywhere else {@link Step#resolvedPreconditions()} has already ANDed it onto the links,
      * and it is {@link #evaluateGuard} that reads it.
      */
-    private boolean evaluatePreconditionExpression(Step step, Process process) {
+    private boolean evaluatePreconditionExpression(Step step, Process process, Pass pass) {
         if (step.preconditionExpression() == null || step.preconditionExpression().isEmpty()) {
             return true;
         }
@@ -961,8 +1009,21 @@ public class WorkflowOrchestrationService {
             // Fail closed: a guard that cannot be evaluated must not let the step run.
             log.error("Error evaluating precondition expression '{}' for step {}, step will not run",
                     step.preconditionExpression(), step.id(), e);
+            pass.unreadableGuards.putIfAbsent(step.id(), "The guard '" + step.preconditionExpression() + "' of step "
+                    + step.id() + " " + UNREADABLE + reasonOf(e));
             return false;
         }
+    }
+
+    private static final String UNREADABLE = "could not be evaluated, so it counts as false: ";
+
+    /** What went wrong, on one line: the innermost message, which JEXL wraps in the expression's position. */
+    private static String reasonOf(Exception e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause && cause.getCause().getMessage() != null) {
+            cause = cause.getCause();
+        }
+        return String.valueOf(cause.getMessage()).lines().findFirst().orElse("no detail");
     }
 
     /** The JEXL context both kinds of guard are evaluated in, so they read the same world. */
@@ -1131,6 +1192,10 @@ public class WorkflowOrchestrationService {
             if (step != null && step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
                 compensationStepIds.add(step.compensationStepId());
             }
+            // A compensation's fallback is part of the rollback too: it runs should the compensation fail.
+            if (step != null && step.hasCompensationFallback()) {
+                compensationStepIds.add(step.onErrorStepId());
+            }
         }
         stepExecutions.stream()
                 .filter(execution -> !endSteps.contains(execution))
@@ -1200,7 +1265,7 @@ public class WorkflowOrchestrationService {
         // is not satisfied" into "this step is cancelled and the process is done", which is the
         // opposite of what a guard on a link means.
         var heldByAGuard = stepExecutions.stream()
-                .anyMatch(execution -> isWaitingOnALinkGuard(execution, process, stepExecutions, cache));
+                .anyMatch(execution -> isWaitingOnALinkGuard(execution, process, stepExecutions, pass, cache));
         // A group still recovering — its compensations not yet started, or its route not yet reached — holds
         // the process open as a running step would.
         var recovering = StepGroups.failures(stepExecutions).values().stream()
@@ -1232,7 +1297,7 @@ public class WorkflowOrchestrationService {
      * thing and is not covered here — that one really is unreachable once nothing is left running.
      */
     private boolean isWaitingOnALinkGuard(StepExecution stepExecution, Process process,
-                                          List<StepExecution> stepExecutions, Map<String, Step> cache) {
+                                          List<StepExecution> stepExecutions, Pass pass, Map<String, Step> cache) {
         if (!StepExecutionStatus.CREATED.equals(stepExecution.getStatus())) {
             return false;
         }
@@ -1255,7 +1320,7 @@ public class WorkflowOrchestrationService {
                 .anyMatch(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus())));
         return everyLinkStepCompleted
                 && links.stream().filter(Precondition::holdsWhenFalse)
-                        .anyMatch(link -> !evaluateGuard(link, step, process));
+                        .anyMatch(link -> !evaluateGuard(link, step, process, pass));
     }
 
     private boolean hasNoActiveStepsRemaining(List<StepExecution> stepExecutions) {

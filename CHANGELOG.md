@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.4] - 2026-12-26
+
+### Changed
+
+- **`jsonParse` and `json:parse` fail on text with anything after the first JSON value**, instead of returning that first value.
+- **A webhook endpoint with `subject-pointer` refuses with 400 a body that is not one single JSON value.**
+- **The engine warns at startup when the JVM's zone changes its clocks**, and recommends `-Duser.timezone=UTC`. Read *The server's time zone* in *Scheduling & Deadlines* before changing it with processes waiting.
+- `BufferedMessageRepository.take` takes a predicate. It only matters if you have your own implementation.
+
+### Fixed
+
+- **A compensation, or a compensation's fallback, can be a `PUBLISH_EVENT`, `TRANSFORM`, `REPLY`, `LOCK` or `UNLOCK` step.** The engine started it and never did its work, so the process stayed in its rollback for good. The same happened to the retry of a `PUBLISH_EVENT` that had timed out.
+- **A compensation shared by several steps undoes all of them when its fallback runs.** The fallback of one failed compensation was taken as having undone every step that names it, and the process ended `COMPENSATED` with work still done. The compensation now runs again for what is left.
+- **The fallback of a compensation runs in a compensating `END` and in an operator's rollback too.** It was cancelled with the rest of the flow.
+- **The branches of a process that wait for the same lock all go on when the process gets it.** Only one of them did.
+- **A step cancelled while it waited for a lock no longer takes it later.** The lock stayed with a process that did not use it. It now goes to the next one waiting.
+- **An operator's retry of a step whose group timed out gives the group its time again.** The step timed out as soon as it started, on every retry.
+- ***Retry from step* is refused when a group in its path failed and the flow went on by the group's route**, as retrying or completing the step already were. It ran again on top of work that had been undone.
+- **A loop repeats the steps of an `onTimeoutStepId` route.** From the second pass on, the reminder sent when nobody answers was not sent.
+- **A step that completes after its timeout failed the process is compensated**, as one that completes after a cancellation was. Its work was left done in a process that said `COMPENSATED`.
+- **Kafka mode: a record too large for the broker no longer stops anything else.** The engine and the workers sent it again without end, as if the broker were down. A task that does not fit, or whose `topic` is not a valid name, fails its step with `TASK_NOT_DELIVERABLE`; a worker's result that does not fit fails it with `WORKER_REPLY_REJECTED`, and the work is done once; an inbound event that does not fit is parked; a dead letter that does not fit is replaced by an outline. A `PROCESS` step whose child cannot be asked for fails like a task. Any other outbox row the broker refuses for its size is kept with status `Error` and is not sent again.
+- **Kafka mode: only the defective event is parked.** The other events of its process that arrived in the same poll were parked with it, a worker's good reply for example.
+- **Kafka mode: a topic with the name of a bean keeps its own Kafka settings** (`spring.cloud.stream.kafka.bindings.<topic>.*`: its retention, its compression).
+- **MariaDB: the tables of buffered messages and cron state compare text exactly and take any character**, like the others, whatever the database's default is (migration `V71`).
+- **A webhook delivered over REST arrives whole.** JSON Lines, and text that starts like JSON, were cut after the first value.
+- **`HTTP_CALL` and Camel keep a body that is not one single JSON value as text**, instead of its first value.
+- **An embedded `RULE` step writes maps and lists as JSON and numbers in plain notation**, as the Kafka rules worker does.
+- **A `copy` transfer delivered again succeeds** when the destination already has the same content. With other content it still fails with `FILE_EXISTS`.
+- **A guard compares an amount with cents.** A process variable is text, and `amount > 1000` failed for `1200.50`; a guard that fails counts as false, so the step was skipped or the process waited for ever. A text in decimal notation is now compared with a number as an exact decimal, for `<`, `<=`, `>`, `>=`, `==` and `!=`, on either side. An identifier of more than 2^53 no longer equals its neighbour. **A process that such a guard was holding may go on after the upgrade.**
+- **The process log says that a guard could not be evaluated.** It still counts as false; the error, with the guard and the reason, is written once per step.
+- **`overlap: skip` starts one process at a time with Kafka too.** A scheduled process is created asynchronously, and one not created yet counted as finished: after an outage, `misfire: fireAll` started several at once. It now counts as running for `workflow.flow-control.creation-grace` (`PT5M`), and a scan starts one occurrence at most.
+- **An hour is an hour the night the clocks change.** With the JVM in a zone with daylight saving, a `PT1H` timer, timeout, retry backoff, throttle or rate-limit window was an hour short in spring and an hour long in autumn, and a date with an offset could fire early. Durations are now elapsed time. What is stored does not change. Within the hour repeated in autumn a local time is ambiguous: nothing is early, but a wait that touches it may end up to an hour late.
+- **A date that cannot be stored fails its timer.** With a date at the far end of the calendar (`LocalDate.MAX`, "no end date") the process stayed `RUNNING` for ever. A moment outside the years 1 to 9999 now ends the step in `ERROR`, with the reason.
+- **A decimal keeps the digits it was sent with.** `1234567890123456.78` sent over REST was stored as `1.2345678901234568E15`, and `12500000.50` inside a JSON variable reached a worker as `1.25000005E7`. Decimals are now exact and written without an exponent. **Trailing zeros are kept:** `1.10` is stored as `1.10`, no longer as `1.1`; an expression that compares it as text sees the difference, and a request repeated with the same idempotency key across the upgrade is refused if it has such a decimal.
+- **`jsonParse` and `json:parse` accept a variable that holds JSON.** It reaches the expression as structure already, and they took only text. The date functions also read epoch milliseconds (thirteen digits) from a variable, which is text.
+- **A search attribute reads inside a JSON variable.** `${address.region}` indexed nothing. An attribute that cannot be evaluated is now a warning in the engine's log, once per definition version.
+- **Documentation:** `workflow.lock.lease-ms` is not renewed, so it must be longer than your longest critical section; and MariaDB ignores spaces at the end of a key.
+
 ## [2.58.3] - 2026-12-26
 
 ### Changed
