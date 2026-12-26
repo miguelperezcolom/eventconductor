@@ -505,6 +505,21 @@ public class StepOverProcessUseCase {
     }
 
     /**
+     * A step whose work the engine does now. Never a container: its iterations do the work, each with what it
+     * undoes, and it is saved here still PENDING when the runs an interrupted engine did not store are added.
+     */
+    private static boolean justStarted(StepExecution stepExecution) {
+        return StepExecutionStatus.PENDING.equals(stepExecution.getStatus()) && !stepExecution.isContainer();
+    }
+
+    /** The process as this execution sees it: a compensation's run has what it undoes laid over the variables. */
+    private static Process seenBy(StepExecution stepExecution, Process process) {
+        return !stepExecution.isIteration() || stepExecution.scope().isEmpty() ? process
+                : process.withVariables(io.mateu.workflow.domain.services.MultiInstance.overlay(
+                        process.getVariables(), stepExecution.scope()));
+    }
+
+    /**
      * Acquire/release the lock for each LOCK/UNLOCK step that {@code start()} just moved to PENDING
      * this pass, mutating the step to its resolved status. A LOCK completes (acquired) or parks
      * (WAITING_ON_LOCK); an UNLOCK completes and returns the lock, so the grant it produces is
@@ -514,7 +529,7 @@ public class StepOverProcessUseCase {
     private List<LockService.Grant> resolveLockSteps(Process process, List<StepExecution> stepsToSave) {
         var grants = new ArrayList<LockService.Grant>();
         for (var stepExecution : stepsToSave) {
-            if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
+            if (!justStarted(stepExecution)) {
                 continue;
             }
             var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
@@ -524,7 +539,7 @@ public class StepOverProcessUseCase {
                 continue;
             }
             var name = lockName(step, stepExecution);
-            var key = LockKeyResolver.resolve(step, process);
+            var key = LockKeyResolver.resolve(step, seenBy(stepExecution, process));
             if (key == null) {
                 // start() validates the key with the same resolver, so a PENDING lock step always
                 // has one; guard anyway rather than silently leaving it PENDING forever.
@@ -558,14 +573,15 @@ public class StepOverProcessUseCase {
     private boolean resolveReplySteps(Process process, List<StepExecution> stepsToSave) {
         boolean recorded = false;
         for (var stepExecution : stepsToSave) {
-            if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
+            if (!justStarted(stepExecution)) {
                 continue;
             }
             var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
             if (!StepType.REPLY.equals(step.type())) {
                 continue;
             }
-            var payload = io.mateu.workflow.domain.services.ReplyPayloadResolver.resolve(step, process, maxReplyBytes);
+            var payload = io.mateu.workflow.domain.services.ReplyPayloadResolver.resolve(step,
+                    seenBy(stepExecution, process), maxReplyBytes);
             if (payload.error() != null) {
                 log.warn("REPLY step {} of process {} failed: {}", step.id(), process.getId(), payload.error());
                 stepExecution.logError(payload.error());
@@ -595,7 +611,7 @@ public class StepOverProcessUseCase {
         boolean changed = false;
         var applied = new ArrayList<String>();
         for (var stepExecution : stepsToSave) {
-            if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
+            if (!justStarted(stepExecution)) {
                 continue;
             }
             var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
@@ -610,7 +626,8 @@ public class StepOverProcessUseCase {
                 stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
                 continue;
             }
-            var result = io.mateu.workflow.domain.services.TransformResolver.resolve(step, process, stepExecution.id());
+            var result = io.mateu.workflow.domain.services.TransformResolver.resolve(step,
+                    seenBy(stepExecution, process), stepExecution.id());
             if (result.error() != null) {
                 log.warn("TRANSFORM step {} of process {} failed: {}", step.id(), process.getId(), result.error());
                 stepExecution.logError("TRANSFORM step " + step.name() + ": " + result.error());
@@ -654,7 +671,7 @@ public class StepOverProcessUseCase {
      */
     private void resolvePublishSteps(Process process, List<StepExecution> stepsToSave, java.util.Set<String> alreadyPending) {
         for (var stepExecution : stepsToSave) {
-            if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())
+            if (!justStarted(stepExecution)
                     // A PUBLISH_EVENT stays PENDING across step-overs until its worker (or its reply)
                     // completes it: it was dispatched when it started, and must not be again on every pass.
                     || alreadyPending.contains(stepExecution.getId())) {
@@ -666,7 +683,7 @@ public class StepOverProcessUseCase {
             }
             try {
                 var event = io.mateu.workflow.domain.services.ExternalEventRenderer.render(
-                        step, process, stepExecution.id(), eventDestinations, "kafka".equals(mode));
+                        step, seenBy(stepExecution, process), stepExecution.id(), eventDestinations, "kafka".equals(mode));
                 if (step.awaitsReply() && stepExecution.getAttemptCount() > 0) {
                     // A retry of a request that got no reply asks again, so it is a new event: an id
                     // of its own per attempt, or a responder deduplicating on it would drop the re-ask.

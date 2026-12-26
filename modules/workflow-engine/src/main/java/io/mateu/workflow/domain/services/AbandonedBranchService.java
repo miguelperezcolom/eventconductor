@@ -159,16 +159,17 @@ public class AbandonedBranchService {
         if (anyCompensationInFlight) {
             return Plan.NOTHING;
         }
-        // Newest unit first across steps, so the latest work is undone first.
-        var ordered = unitsByStep.entrySet().stream()
-                .sorted(Comparator.comparing((Map.Entry<String, List<StepExecution>> e) -> e.getValue().get(0).getFinishedAt(),
-                        Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
-                .toList();
-        for (var entry : ordered) {
+        var left = new ArrayList<CompensationService.Compensable>();
+        for (var entry : unitsByStep.entrySet()) {
             var step = steps.get(entry.getKey());
             var compensation = byStepId.get(step.compensationStepId());
             if (compensation == null) {
-                continue;
+                // About to run again when the engine stopped (see StepExecutions#leftWithoutNextPass).
+                compensation = StepExecutions.leftWithoutNextPass(step.compensationStepId(), executions);
+                if (compensation == null) {
+                    continue;
+                }
+                byStepId.put(compensation.getStepId(), compensation);
             }
             if ((compensation.getStatus() == StepExecutionStatus.ERROR || compensation.getStatus() == StepExecutionStatus.TIMEOUT)) {
                 // It already failed: an incident for an operator, not something to retry on every event.
@@ -181,9 +182,15 @@ public class AbandonedBranchService {
             if (compensation.getStatus() == StepExecutionStatus.CANCELLED && compensation.getStartedAt() != null) {
                 continue;
             }
-            return new Plan(List.of(), new Cleanup(compensation, notUndone, reasonByStep.get(entry.getKey())));
+            left.add(new CompensationService.Compensable(notUndone, step));
         }
-        return Plan.NOTHING;
+        if (left.isEmpty()) {
+            return Plan.NOTHING;
+        }
+        // The latest work is undone first, across steps, in the same order as a rollback.
+        var next = CompensationService.reverseRuns(left).get(0);
+        return new Plan(List.of(), new Cleanup(byStepId.get(next.step().compensationStepId()), next.units(),
+                reasonByStep.get(next.step().id())));
     }
 
     /**

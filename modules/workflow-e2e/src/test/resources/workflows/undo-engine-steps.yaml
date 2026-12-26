@@ -1,0 +1,12 @@
+id: undo-engine-steps
+name: Undone by steps the engine resolves
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: base, type: ACTION, name: Base, topic: work, preconditionStepId: start, compensable: true, compensationStepId: undo-base }
+  - { id: extra, type: ACTION, name: Extra, topic: work, preconditionStepId: base, compensable: true, compensationStepId: undo-extra }
+  - { id: other, type: ACTION, name: Other, topic: work, preconditionStepId: extra }
+  - { id: pay, type: ACTION, name: Pay, topic: work, preconditionStepId: other }
+  - { id: undo-base, type: TRANSFORM, name: Note base, set: { baseUndone: "${ticket}" } }
+  - { id: undo-extra, type: TRANSFORM, name: Note extra, set: { extraUndone: "${ticket}" } }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

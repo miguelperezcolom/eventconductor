@@ -164,6 +164,23 @@ class InterruptedWritesE2eTest extends AbstractE2eTest {
                 started("a child that fails", "parent-flow", none, on("child-work", TestWorker.fail())),
                 started("a child run again after a failure", "parent-retry", none, on("child-work", TestWorker.failThenSucceed(1))),
                 started("a saga that rolls back", "compensation-cascade", none, on("c", TestWorker.fail())),
+                started("a saga whose compensation reports and whose fallback runs", "undo-own-output", none, all(
+                        on("base", TestWorker.succeed(new Variable("ticket", "base-1"))),
+                        on("extra", TestWorker.succeed(new Variable("ticket", "extra-1"))),
+                        on("undo-extra", TestWorker.succeed(new Variable("refund", "R-1"))),
+                        on("undo-base", TestWorker.fail()), on("pay", TestWorker.fail()))),
+                started("a loop of two steps rolled back", "undo-many-passes", none, all(
+                        on("base", TestWorker.succeed(new Variable("ticket", "base"))),
+                        on("extra", TestWorker.succeed(new Variable("ticket", "extra"))),
+                        // Told by what the process holds, not by how often it is asked: a delivery can come twice.
+                        on("check", (request, callback, n) -> callback.complete(List.of(new Variable("again",
+                                request.variables().stream().anyMatch(v -> v.name().equals("again")) ? "no" : "yes")))),
+                        on("pay", TestWorker.fail()))),
+                started("a saga undone by transformations", "undo-engine-steps", none, all(
+                        on("base", TestWorker.succeed(new Variable("ticket", "base-1"))),
+                        on("extra", TestWorker.succeed(new Variable("ticket", "extra-1"))),
+                        on("other", TestWorker.succeed(new Variable("ticket", "none"))),
+                        on("pay", TestWorker.fail()))),
                 started("a group that recovers", "step-group", none, on("confirm", TestWorker.fail())),
                 started("a forEach", "foreach-rooms", rooms, NOTHING),
                 started("a forEach rolled back", "foreach-rooms", rooms, on("confirm", TestWorker.fail())),

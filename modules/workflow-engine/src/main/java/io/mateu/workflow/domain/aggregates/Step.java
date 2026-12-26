@@ -1356,7 +1356,7 @@ public record Step(
     }
 
     /** A resolved moment with the local time the engine stores it as. */
-    private static ZonedDateTime onTheEngineClock(Moments.Resolved moment) {
+    static ZonedDateTime onTheEngineClock(Moments.Resolved moment) {
         return moment.zoned().withZoneSameInstant(EngineClock.zone());
     }
 }

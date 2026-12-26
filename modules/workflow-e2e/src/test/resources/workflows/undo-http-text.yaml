@@ -1,0 +1,12 @@
+id: undo-http-text
+name: Undone by a request
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: base, type: ACTION, name: Base, topic: work, preconditionStepId: start, compensable: true, compensationStepId: undo-base }
+  - { id: pay, type: ACTION, name: Pay, topic: work, preconditionStepId: base }
+  - id: undo-base
+    type: HTTP_CALL
+    name: Release base
+    http: { method: POST, url: "http://localhost/x", body: { guests: "for ${guests}" } }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

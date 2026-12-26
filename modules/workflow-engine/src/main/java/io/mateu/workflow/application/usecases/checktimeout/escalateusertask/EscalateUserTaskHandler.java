@@ -86,7 +86,7 @@ public class EscalateUserTaskHandler {
         var total = step.escalations().size();
         // An iteration's escalations see its item, as its assignment did.
         var scope = execution.scope();
-        Map<String, Object> typedScope = MultiInstance.typed(scope);
+        Map<String, Object> typedScope = execution.typedScope();
         Process view = process;
         if (!scope.isEmpty() && execution.isIteration()) {
             view = process.withVariables(MultiInstance.overlay(process.getVariables(), scope));

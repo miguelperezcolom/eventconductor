@@ -181,6 +181,9 @@ public final class StepGroups {
                 continue;
             }
             var compensation = byStepId.get(step.compensationStepId());
+            if (compensation == null && StepExecutions.leftWithoutNextPass(step.compensationStepId(), executions) != null) {
+                return false; // it was about to run again, for this
+            }
             if (compensation == null) {
                 continue; // a dangling link: nothing can undo it, and waiting would wedge the flow
             }
@@ -203,6 +206,34 @@ public final class StepGroups {
     public static StepExecution fallbackOf(StepExecution compensation, Map<String, StepExecution> byStepId) {
         var step = step(compensation);
         return step != null && step.hasCompensationFallback() ? byStepId.get(step.onErrorStepId()) : null;
+    }
+
+    /**
+     * The run that the compensation {@code fallback} stands in for failed to undo; null when that
+     * compensation did not run over a recorded unit (it had nothing of its own to be given).
+     */
+    public static StepExecution failedUnitFor(StepExecution fallback, List<StepExecution> executions) {
+        var compensation = StepExecutions.current(executions).stream()
+                .filter(e -> e.getStatus() == StepExecutionStatus.ERROR || e.getStatus() == StepExecutionStatus.TIMEOUT)
+                .filter(e -> e.isContainer() && e.compensatedUnitIdsInOrder() != null)
+                .filter(e -> {
+                    var step = step(e);
+                    return step != null && step.hasCompensationFallback() && fallback.getStepId().equals(step.onErrorStepId());
+                })
+                .max(java.util.Comparator.comparing(StepExecution::getFinishedAt,
+                        java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())))
+                .orElse(null);
+        if (compensation == null) {
+            return null;
+        }
+        var unitIds = compensation.compensatedUnitIdsInOrder();
+        return StepExecutions.iterationsOf(compensation, executions).stream()
+                .filter(run -> run.getStatus() == StepExecutionStatus.ERROR || run.getStatus() == StepExecutionStatus.TIMEOUT)
+                .filter(run -> run.getItemIndex() != null && run.getItemIndex() < unitIds.size())
+                .findFirst()
+                .flatMap(run -> executions.stream()
+                        .filter(e -> e.getId().equals(unitIds.get(run.getItemIndex()))).findFirst())
+                .orElse(null);
     }
 
     /** Whether a compensation failed for good and its fallback has completed. */

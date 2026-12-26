@@ -280,6 +280,14 @@ once per completed pass, newest first. **Several steps may name the same `compen
 that step then runs once per step it undoes (once per pass or iteration of each), in the same
 reverse order.
 
+The reverse order is of the runs, not of the steps: a loop that booked a room, a car, a room and a car
+is undone car, room, car, room. A step group that recovers and a branch that is abandoned are undone in
+the same order.
+
+What a compensation reports goes to the process variables when it undoes the one run of a step. When it
+undoes several runs (a loop's passes, a `forEach`'s iterations, a compensation several steps share), each
+run keeps its own report and the process variables do not change.
+
 **The rollback is the process's outcome.** While it runs, and once it has run, retry, restart and
 step retry are refused; cancelling a rollback leaves the process `COMPENSATION_FAILED`. See
 [Compensations and terminal processes](/guides/operating-running-processes/#compensations-and-terminal-processes).
@@ -531,6 +539,8 @@ steps:
 - When the compensation fails for good, its fallback starts; once the fallback **completes**, what that
   compensation should have undone counts as undone and the rollback goes on with the next compensation,
   newest first, as before. The process ends `COMPENSATED`.
+- The fallback sees what the failed compensation saw: the `bookingId` it could not cancel, not the last
+  one written to the process.
 - If the fallback fails too, the rollback stops as it does today: `COMPENSATION_FAILED`.
 - It applies wherever the compensation runs: a whole-process rollback, a compensating `END`, and the
   recovery of a step group.
