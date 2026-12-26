@@ -1279,6 +1279,12 @@ public record Step(
     }
 
     private ZonedDateTime timeLimit(ZonedDateTime startedAt, List<Variable> variables) {
+        return timeLimit(startedAt, variables, () -> null);
+    }
+
+    /** Rearming keeps an already resolved business moment when its source disappears. */
+    ZonedDateTime timeLimit(ZonedDateTime startedAt, List<Variable> variables,
+                            java.util.function.Supplier<ZonedDateTime> armed) {
         if (startedAt == null) {
             return null;
         }
@@ -1291,7 +1297,7 @@ public record Step(
             try {
                 byDeadline = onTheEngineClock(deadline.resolveZoned(variables));
             } catch (IllegalArgumentException e) {
-                byDeadline = null;
+                byDeadline = armed.get();
             }
         }
         if (byTimeout == null) {

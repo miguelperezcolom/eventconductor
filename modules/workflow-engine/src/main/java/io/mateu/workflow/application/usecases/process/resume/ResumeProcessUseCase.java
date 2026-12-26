@@ -92,7 +92,7 @@ public class ResumeProcessUseCase {
         // (pre-pause) startedAt.
         for (var stepExecution : stepExecutionRepository.findByProcess(process)) {
             if (!stepExecution.getStatus().isTerminal()) {
-                var shifted = stepExecution.resumedAt(process.getPausedAt(), now);
+                var shifted = stepExecution.resumedFor(process, now);
                 if (shifted != stepExecution) {
                     stepExecutionRepository.save(shifted);
                 }

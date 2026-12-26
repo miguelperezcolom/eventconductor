@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Saga rollback now uses each step’s own output and reverses interleaved loop passes in completion order. Message waits keep their business deadline across a pause or a cleared date and respect the group timeout after a date change.
+
 ## [2.58.4] - 2026-12-26
 
 ### Changed

@@ -431,6 +431,23 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         return resumed == this ? this : resumed.toBuilder().clocksMovedTo(now).build();
     }
 
+    /** Relative clocks move with the pause. A business deadline follows the current process data. */
+    public StepExecution resumedFor(Process process, LocalDateTime now) {
+        var shifted = resumedAt(process.getPausedAt(), now);
+        if (shifted == this || startedAt == null || status == StepExecutionStatus.AWAITING_RETRY) {
+            return shifted;
+        }
+        var step = pojoFromJson(stepJson, Step.class);
+        if (step.deadline() != null) {
+            // Never reuse a relative limit as the absolute fallback: it moved with the pause.
+            var group = groupDeadline();
+            boolean relative = deadlineAt != null && ((step.timeout() > 0 && deadlineAt.equals(timeoutAt()))
+                    || deadlineAt.equals(group));
+            shifted.deadlineAt = shifted.deadlineFollowing(process, relative ? null : deadlineAt);
+        }
+        return shifted;
+    }
+
     /** This step with its clocks moved {@code pause} on, or itself when none is running. */
     public StepExecution resumedAfter(java.time.Duration pause) {
         if (startedAt != null) {
@@ -509,6 +526,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * already armed is kept: a waiting step is never silently disarmed.
      */
     private LocalDateTime deadlineFollowing(Process process) {
+        return deadlineFollowing(process, deadlineAt);
+    }
+
+    private LocalDateTime deadlineFollowing(Process process, LocalDateTime previous) {
         if (!StepExecutionStatus.PENDING.equals(status) && !StepExecutionStatus.RUNNING.equals(status)) {
             return deadlineAt;
         }
@@ -518,8 +539,14 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             current = io.mateu.workflow.domain.services.MultiInstance.overlay(current, scope());
         }
         try {
-            var recomputed = local(pojoFromJson(stepJson, Step.class).dueMoment(startedMoment(), current));
-            return recomputed == null ? deadlineAt : recomputed;
+            var step = pojoFromJson(stepJson, Step.class);
+            if (StepType.TIMER.equals(step.type())) {
+                var due = step.dueMoment(startedMoment(), current);
+                return due == null ? deadlineAt : local(due);
+            }
+            var limit = step.timeLimit(startedMoment(), current,
+                    () -> previous == null ? null : momentOf(step, previous));
+            return local(boundedByGroup(limit));
         } catch (IllegalArgumentException e) {
             return deadlineAt;
         }
@@ -578,7 +605,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (StepType.TIMER.equals(step.type())) {
             return limit;
         }
-        // Its group's timeout bounds it too (see computeDeadline).
+        return boundedByGroup(limit);
+    }
+
+    private ZonedDateTime boundedByGroup(ZonedDateTime limit) {
         var group = groupDeadlineMoment();
         return group != null && (limit == null || group.isBefore(limit)) ? group : limit;
     }
@@ -685,9 +715,8 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         }
         // The step's group's own timeout bounds it too: the earlier of the two is when it times out. Not a
         // TIMER's: its moment is when it completes, and the timer path would fire it early.
-        var group = isTimer() ? null : groupDeadlineMoment();
-        if (group != null && (limit == null || group.isBefore(limit))) {
-            limit = group;
+        if (!isTimer()) {
+            limit = boundedByGroup(limit);
         }
         // A USER_TASK's next escalation needs the engine's attention as much as its time limit does:
         // the earlier of the two is what the deadline scan finds it by (CheckTimeoutUseCase tells
