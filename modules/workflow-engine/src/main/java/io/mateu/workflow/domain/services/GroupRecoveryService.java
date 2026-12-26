@@ -128,7 +128,11 @@ public class GroupRecoveryService {
                         case CREATED -> {
                             return new Plan(failure.groupId(), List.of(), null, List.of(), fallback);
                         }
-                        case COMPLETED -> { /* undone by hand: on to the next */ }
+                        case COMPLETED -> {
+                            // It settled what the failed run was to undo, and only that (notYetUndone leaves it
+                            // out): what is left here is other work of this compensation, so it runs again.
+                            return new Plan(failure.groupId(), List.of(), compensation, entry.notUndone(), null);
+                        }
                         default -> {
                             return null;
                         }

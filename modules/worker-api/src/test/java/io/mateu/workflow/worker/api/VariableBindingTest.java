@@ -36,4 +36,16 @@ class VariableBindingTest {
         assertThatThrownBy(() -> binding.toInput(List.of(new Variable("priority", "12 monkeys")), Ticket.class))
                 .isInstanceOf(VariableBinding.BindingException.class);
     }
+
+    /** A number a worker returns is written as the engine writes its own: every digit, and no exponent. */
+    @org.junit.jupiter.api.Test
+    void aNumberIsWrittenWithoutAnExponent() {
+        var output = new java.util.LinkedHashMap<String, Object>();
+        output.put("read", new java.math.BigDecimal("1E+5"));
+        output.put("price", new java.math.BigDecimal("1.10"));
+        output.put("total", 12500000.5d);
+        output.put("count", 7);
+        org.assertj.core.api.Assertions.assertThat(new VariableBinding(new com.fasterxml.jackson.databind.ObjectMapper()).toVariables(output))
+                .extracting(io.mateu.workflow.dtos.Variable::value).containsExactly("100000", "1.10", "12500000.5", "7");
+    }
 }

@@ -42,7 +42,7 @@ public class CheckTimeoutUseCase {
                         return false;
                     }
                     var limit = se.currentDeadline();
-                    return limit != null && limit.isBefore(now);
+                    return limit != null && limit.isBefore(now) && se.deadlineReached();
                 })
                 .toList();
         // A USER_TASK's deadline is also its next escalation. One whose time limit has expired times

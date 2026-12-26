@@ -76,7 +76,7 @@ public class CompleteStepForm implements OptionsSupplier {
 
     /** The steps of the process that can be completed by hand, in process order. */
     private List<StepExecution> candidates() {
-        if (processId == null) {
+        if (processId == null || !OperationForms.mayRead(processId)) {
             return List.of();
         }
         var all = OperationForms.bean(StepExecutionRepository.class).findByProcessId(processId);

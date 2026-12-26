@@ -1,6 +1,5 @@
 package io.mateu.workflow.infra.in.events;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
 
 import java.nio.charset.StandardCharsets;
@@ -16,8 +15,6 @@ import java.util.Set;
  * {@code kafka://<topic>}, no type) — or from the structured JSON body of the REST and MCP inject.
  */
 public final class InboundCloudEvents {
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** The context attributes CloudEvents defines; anything else is an extension. */
     private static final Set<String> ATTRIBUTES = Set.of("specversion", "id", "source", "type", "subject", "time",
@@ -54,7 +51,7 @@ public final class InboundCloudEvents {
                 || looksStructured(valueText))) {
             try {
                 @SuppressWarnings("unchecked")
-                Map<String, Object> envelope = JSON.readValue(valueText, Map.class);
+                Map<String, Object> envelope = (Map<String, Object>) io.mateu.workflow.json.WholeJson.readFirst(valueText);
                 return fromStructured(destination, envelope, keyText);
             } catch (Exception notAnEnvelope) {
                 // fall through: a plain record that merely starts like one
@@ -117,7 +114,8 @@ public final class InboundCloudEvents {
 
     private static String write(Object value) {
         try {
-            return JSON.writeValueAsString(value);
+            // The event's signature covers this data as its producer wrote it, where 2.0E7 is a decimal.
+            return io.mateu.workflow.json.WholeJson.writeKeepingDecimals(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             return String.valueOf(value);
         }

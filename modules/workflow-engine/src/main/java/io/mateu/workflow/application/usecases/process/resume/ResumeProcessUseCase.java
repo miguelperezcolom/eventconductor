@@ -85,7 +85,7 @@ public class ResumeProcessUseCase {
         var now = EngineClock.now();
         var pauseDuration = process.getPausedAt() == null
                 ? Duration.ZERO
-                : Duration.between(process.getPausedAt(), now);
+                : EngineClock.between(process.getPausedAt(), now);
 
         // Shift the in-flight step clocks BEFORE the process becomes RUNNING again, so a
         // concurrent scheduler scan cannot fire a timer/timeout in between with the stale

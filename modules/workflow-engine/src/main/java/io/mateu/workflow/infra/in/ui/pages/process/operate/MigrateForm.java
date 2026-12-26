@@ -78,6 +78,9 @@ public class MigrateForm implements OptionsSupplier {
     /** The default mapping onto {@code version}, one line per step of the process: what the editor starts from. */
     static String defaultMapping(String processId, Integer version) {
         try {
+            if (!OperationForms.mayRead(processId)) {
+                return "";
+            }
             var process = OperationForms.bean(ProcessRepository.class).findById(processId).orElse(null);
             if (process == null) {
                 return "";
@@ -97,7 +100,7 @@ public class MigrateForm implements OptionsSupplier {
 
     @Override
     public List<Option> options(String fieldName, HttpRequest httpRequest) {
-        if (!"targetVersion".equals(fieldName) || processId == null) {
+        if (!"targetVersion".equals(fieldName) || processId == null || !OperationForms.mayRead(processId)) {
             return List.of();
         }
         var process = OperationForms.bean(ProcessRepository.class).findById(processId).orElse(null);

@@ -29,6 +29,10 @@ public class StartStepExecutionUseCase {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.ratelimit.DispatchRateLimiter> rateLimiter;
 
+    /** Fails a step whose task can never be delivered; a provider, since in embedded mode it leads back here. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.UpstreamEventPublisher> upstreamEventPublisher;
+
     public void handle(StartStepExecutionCommand command) {
         // The step execution is read here, before the span, only to learn which process this
         // dispatch belongs to: the span is anchored to that process's trace so it lands in the same
@@ -114,7 +118,7 @@ public class StartStepExecutionUseCase {
         // The built-in task's id, or an ACTION's pinned task contract — the same one start() dispatched.
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
         var taskId = io.mateu.workflow.domain.services.BuiltInTasks.taskIdOf(step);
-        downstreamEventPublisher.publish(new TaskExecutionRequested(
+        var task = new TaskExecutionRequested(
                 stepExecution.id(),
                 stepExecution.getProcessId(),
                 stepExecution.getWorkflowDefinitionId(),
@@ -130,7 +134,17 @@ public class StartStepExecutionUseCase {
         // StepExecution.topic(), not the step's own field: it knows the default topics of the built-in
         // tasks (http-calls, llm-calls), the same ones cancellation is sent to. With step.topic() an
         // HTTP_CALL without a topic went to `downstream`, where no http worker listens.
-        ), stepExecution.topic());
+        );
+        try {
+            downstreamEventPublisher.publish(task, stepExecution.topic());
+        } catch (RuntimeException e) {
+            var upstream = upstreamEventPublisher == null ? null : upstreamEventPublisher.getIfAvailable();
+            if (upstream == null || !io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                throw e;
+            }
+            log.error("The task of step execution {} can never be delivered; failing the step", stepExecution.id(), e);
+            io.mateu.workflow.application.services.UndeliverableTask.failure(task, e).forEach(upstream::publish);
+        }
     }
 
 }

@@ -50,6 +50,13 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
     /** Per schedule, the business key of the process it started last ({@code overlap: skip}). */
     protected final Map<String, String> lastBusinessKeys = new ConcurrentHashMap<>();
 
+    /** Per business key of {@link #lastBusinessKeys}, when that process was asked for. */
+    protected final Map<String, Instant> requestedAt = new ConcurrentHashMap<>();
+
+    /** How long a process asked for and not created yet counts as running ({@code overlap: skip}): as a singleton's. */
+    @org.springframework.beans.factory.annotation.Value("${workflow.flow-control.creation-grace:PT5M}")
+    java.time.Duration creationGrace = java.time.Duration.ofMinutes(5);
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     protected io.mateu.workflow.application.out.ProcessRepository processRepository;
 
@@ -90,13 +97,14 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
             return 0;
         }
         var started = new java.util.concurrent.atomic.AtomicInteger();
+        var state = new CronStarts.State(lastFireTimes, lastBusinessKeys, requestedAt);
+        var now = EngineClock.instant();
         CronStarts.fireDue(workflowDefinitionRepository, cronScheduleRepository, schedulePauseRepository,
                 request -> {
                     started.incrementAndGet();
                     ingressRouter.route(request);
                 },
-                new CronStarts.State(lastFireTimes, lastBusinessKeys), CronStarts.unfinishedIn(processRepository),
-                EngineClock.instant());
+                state, CronStarts.unfinishedIn(processRepository, state, creationGrace, now), now);
         return started.get();
     }
 

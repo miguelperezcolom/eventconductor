@@ -1,5 +1,6 @@
 package io.mateu.workflow.webhook;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -135,7 +136,7 @@ public class GenericWebhookProvider implements WebhookDeliveryProvider {
                     + ".subject-pointer is not a JSON Pointer (/order/id): " + pointer);
         }
         try {
-            var value = JSON.readTree(text).at(compiled);
+            var value = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(text).at(compiled);
             if (value.isValueNode() && !value.isNull() && !value.asText().isBlank()) {
                 return value.asText().trim();
             }

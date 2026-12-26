@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /** Buffered messages in MongoDB ({@code ec_buffered_message}); a take is one findAndRemove, so two never get one. */
 @Service
@@ -35,13 +36,24 @@ public class MongoBufferedMessageRepository implements BufferedMessageRepository
     }
 
     @Override
-    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now) {
+    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+                                          Predicate<BufferedMessage> mayTake) {
         var query = Query.query(Criteria.where("subscriptionKey").is(subscriptionKey)
                         .and("receivedAt").gte(MongoDocuments.bson(receivedAfter))
                         .and("expiresAt").gt(MongoDocuments.bson(now)))
                 .with(Sort.by(Sort.Direction.DESC, "receivedAt"));
-        var taken = mongo.findAndRemove(query, Document.class, COLLECTION);
-        return Optional.ofNullable(taken).map(d -> MongoDocuments.read(d, BufferedMessage.class));
+        for (var candidate : mongo.find(query, Document.class, COLLECTION)) {
+            if (!mayTake.test(MongoDocuments.read(candidate, BufferedMessage.class))) {
+                continue;
+            }
+            // The remove is the claim: of two takers exactly one gets the document, the other looks at the next.
+            var taken = mongo.findAndRemove(Query.query(Criteria.where("_id").is(candidate.get("_id"))),
+                    Document.class, COLLECTION);
+            if (taken != null) {
+                return Optional.of(MongoDocuments.read(taken, BufferedMessage.class));
+            }
+        }
+        return Optional.empty();
     }
 
     @Override

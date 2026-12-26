@@ -1,0 +1,7 @@
+{ "id": "late-timeout", "name": "A booking confirmed after its time limit", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "car", "type": "ACTION", "name": "Car", "topic": "c", "preconditionStepId": "start", "compensable": true, "compensationStepId": "cancel-car" },
+  { "id": "room", "type": "ACTION", "name": "Room", "topic": "r", "timeout": "PT1S", "preconditionStepId": "car", "compensable": true, "compensationStepId": "cancel-room" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "room" },
+  { "id": "cancel-car", "type": "ACTION", "name": "Cancel car", "topic": "c" },
+  { "id": "cancel-room", "type": "ACTION", "name": "Cancel room", "topic": "r" } ] }

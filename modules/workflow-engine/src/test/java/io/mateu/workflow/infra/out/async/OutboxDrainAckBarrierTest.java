@@ -301,4 +301,24 @@ class OutboxDrainAckBarrierTest {
             return key;
         }
     }
+
+    /** Left Pending, a batch of these would be the only one ever claimed. */
+    @Test
+    void aMessageTheBrokerWillNeverTakeIsMarkedAsErrorAndTheRestOfItsProcessGoesOn() {
+        claims("m1", "m2", "m3");
+        databaseReturnsShuffled(message("m1", new Keyed("p-1", 1), 1), message("m2", new Keyed("p-1", 2), 2),
+                message("m3", new Keyed("p-2", 3), 3));
+        var delivered = Collections.synchronizedList(new ArrayList<Integer>());
+
+        var result = drainWithConcurrency(4).drain(100, e -> {
+            if (((Keyed) e).seq() == 1) {
+                throw new IllegalStateException(new org.apache.kafka.common.errors.RecordTooLargeException("too large"));
+            }
+            delivered.add(((Keyed) e).seq());
+        });
+
+        assertThat(result.settled()).isEqualTo(3);
+        assertThat(delivered).containsExactlyInAnyOrder(2, 3);
+        assertThat(statusesOfSaved(repository)).containsExactlyInAnyOrder("Sent", "Sent", "Error");
+    }
 }

@@ -591,7 +591,7 @@ public class ProcessRestController {
             return (String) value;
         }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             return String.valueOf(value);
         }

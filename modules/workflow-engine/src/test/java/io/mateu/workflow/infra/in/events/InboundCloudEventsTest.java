@@ -78,4 +78,22 @@ class InboundCloudEventsTest {
         assertThat(event.key()).isEqualTo("K");
         assertThat(InboundCloudEvents.fromStructured("d", Map.of("id", "i", "source", "s", "key", "K"), "P").key()).isEqualTo("P");
     }
+
+    /** The signature covers the data as its producer wrote it: read and written again, it is the same to sign. */
+    @org.junit.jupiter.api.Test
+    void theDataOfAStructuredEventIsSignedAsItsProducerSignedIt() throws Exception {
+        for (var data : java.util.List.of("{\"amount\":2.0E7}", "{\"amount\":100.0,\"n\":100}", "{\"amount\":1.10}",
+                "{\"a\":[1e5,-3.0E10,12345678901234567.89,1.0E-7]}")) {
+            @SuppressWarnings("unchecked")
+            var envelope = (java.util.Map<String, Object>) io.mateu.workflow.json.WholeJson.read(
+                    "{\"specversion\":\"1.0\",\"id\":\"e1\",\"source\":\"s\",\"type\":\"t\",\"data\":" + data + "}");
+            var received = InboundCloudEvents.fromStructured("orders", envelope, null).data();
+            org.assertj.core.api.Assertions.assertThat(digested(received)).as(data).isEqualTo(digested(data));
+        }
+    }
+
+    private static String digested(String data) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                io.mateu.workflow.security.signing.EventAuthContext.signed("e1", "s", "t", null, "user", "ana", data));
+    }
 }

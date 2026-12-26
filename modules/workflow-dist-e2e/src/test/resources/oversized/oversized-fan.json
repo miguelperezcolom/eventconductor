@@ -1,0 +1,7 @@
+{ "id": "oversized-fan", "name": "Fan-out over a big document", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "l1", "type": "ACTION", "name": "Load 1", "topic": "work", "preconditionStepId": "start" },
+  { "id": "l2", "type": "ACTION", "name": "Load 2", "topic": "work", "preconditionStepId": "l1" },
+  { "id": "each", "type": "ACTION", "name": "Once per item", "topic": "work", "preconditionStepId": "l2",
+    "forEach": { "items": "items", "as": "item", "mode": "parallel" } },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "each" } ] }

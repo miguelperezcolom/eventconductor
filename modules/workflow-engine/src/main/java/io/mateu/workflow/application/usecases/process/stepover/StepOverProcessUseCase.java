@@ -69,6 +69,10 @@ public class StepOverProcessUseCase {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     io.mateu.workflow.application.services.MessageSubscriptionService messageSubscriptionService;
 
+    /** Where a guard that could not be evaluated is told; optional so hand-built instances (tests) still work. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.LogMessageRepository logMessageRepository;
+
     @org.springframework.beans.factory.annotation.Value("${workflow.mode:embedded}")
     String mode = "embedded";
 
@@ -156,9 +160,14 @@ public class StepOverProcessUseCase {
             released.forEach(stepExecutionRepository::save);
             return false;
         }
+        // Several steps of this process may wait for one lock (the branches of a FORK) and the queue holds the
+        // process once: the grant wakes one of them, and the others go on here, the lock being theirs too.
+        released.addAll(admitWaitingLockSteps(process, stepExecutions));
 
         // Taken before the transition: in memory mode start() moves the very instances read above.
+        // A retry releaseRetries started itself is this pass's to resolve, not one dispatched before it.
         var pendingBefore = alreadyPending(stepExecutions);
+        released.forEach(stepExecution -> pendingBefore.remove(stepExecution.getId()));
         // Status as it was before the transition decided anything — taken now, because the
         // orchestration service moves some executions in place (a step it starts, an iteration it
         // cancels); this is the only way to tell a step that was merely waiting its turn from one a
@@ -167,6 +176,7 @@ public class StepOverProcessUseCase {
                 .collect(java.util.stream.Collectors.toMap(StepExecution::getId, StepExecution::getStatus));
 
         var result = workflowOrchestrationService.calculateNextTransitions(process, stepExecutions);
+        recordUnreadableGuards(process, result.getUnreadableGuards());
         boolean awaitingAgentCancellation = false;
         for (var changed : result.getStepsToSave()) {
             var original = stepExecutions.stream().filter(step -> step.id().equals(changed.id())).findFirst().orElse(null);
@@ -184,18 +194,22 @@ public class StepOverProcessUseCase {
         // which already holds the process lock, so acquire/release is serialized per process here and
         // per key in the LockService. A LOCK either completes (acquired) or parks (WAITING_ON_LOCK);
         // an UNLOCK completes and may hand the lock to a waiter, whom we wake once it is persisted.
-        var grantsToWake = resolveLockSteps(process, result.getStepsToSave());
+        // With the steps the transition started go the retries releaseRetries started (see startedByTheEngine).
+        var started = new ArrayList<>(result.getStepsToSave());
+        released.stream().filter(stepExecution -> started.stream().noneMatch(s -> s.getId().equals(stepExecution.getId())))
+                .forEach(started::add);
+        var grantsToWake = resolveLockSteps(process, started);
 
         // Resolve any REPLY step that just started: its payload is computed from the process as it
         // stands and recorded on it, in this same transaction, so the reply commits with the
         // transition that produced it.
         // Any TRANSFORM that just started: its variables are rendered and written to the process here,
         // in this same transaction, before anything that reads them.
-        boolean transformed = resolveTransformSteps(result.getUpdatedProcess(), result.getStepsToSave());
-        boolean replied = resolveReplySteps(result.getUpdatedProcess(), result.getStepsToSave());
+        boolean transformed = resolveTransformSteps(result.getUpdatedProcess(), started);
+        boolean replied = resolveReplySteps(result.getUpdatedProcess(), started);
         // And any PUBLISH_EVENT: its event is rendered here and its publish-event task rides this
         // transaction into the outbox — dispatched if and only if the step started.
-        resolvePublishSteps(result.getUpdatedProcess(), result.getStepsToSave(), pendingBefore);
+        resolvePublishSteps(result.getUpdatedProcess(), started, pendingBefore);
 
         // A CONTINUE_AS_NEW that completed this pass ended the process (as an END does): the next run of
         // the chain is created below, after this one is saved, in this same transaction.
@@ -301,13 +315,33 @@ public class StepOverProcessUseCase {
         return result.isFollowUp();
     }
 
+    /**
+     * Tells, in the process's log, of each step whose guard could not be evaluated: the step does not run, and
+     * nothing else would say why. Once per step execution — every pass evaluates the guard again — which the id of
+     * the line, derived from the execution's, is what makes sure of.
+     */
+    private void recordUnreadableGuards(Process process, java.util.Map<String, String> guards) {
+        if (logMessageRepository == null) {
+            return;
+        }
+        guards.forEach((stepExecutionId, why) -> {
+            var id = java.util.UUID.nameUUIDFromBytes(("unreadable-guard:" + stepExecutionId)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            if (logMessageRepository.findById(id).isEmpty()) {
+                logMessageRepository.save(new io.mateu.workflow.domain.aggregates.LogMessage(id,
+                        io.mateu.workflow.time.EngineClock.now(), process.getId(), stepExecutionId,
+                        io.mateu.workflow.dtos.MessageType.Error.name(), why, "system"));
+            }
+        });
+    }
+
     /** Releases, in memory, the steps whose backoff has elapsed; the caller saves them. */
     private static List<StepExecution> releaseRetries(Process process, List<StepExecution> stepExecutions,
                                                       java.util.Set<String> dueRetries) {
         var released = stepExecutions.stream()
                 .filter(stepExecution -> dueRetries.contains(stepExecution.getId())
                         && StepExecutionStatus.AWAITING_RETRY.equals(stepExecution.getStatus()))
-                .toList();
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         released.forEach(stepExecution -> {
             stepExecution.releaseForRetry();
             if (startedByTheEngine(stepExecution)) {
@@ -420,6 +454,54 @@ public class StepOverProcessUseCase {
             }
             workflowTracing.tagCurrentSpan("eventconductor.steps.moved", moved.toString());
         }
+    }
+
+    /**
+     * Starts a step only the engine starts — a compensation, a compensation's fallback — outside a step-over,
+     * and saves it. The types a step-over resolves itself (LOCK, UNLOCK, TRANSFORM, REPLY, PUBLISH_EVENT) are
+     * resolved here too: no pass would do it later, since a pass only resolves what it started. The caller holds
+     * the process lock.
+     */
+    public void startOnItsOwn(Process process, StepExecution stepExecution) {
+        stepExecution.start(process);
+        var started = List.of(stepExecution);
+        var grants = resolveLockSteps(process, started);
+        boolean changed = resolveTransformSteps(process, started);
+        changed |= resolveReplySteps(process, started);
+        resolvePublishSteps(process, started, java.util.Set.of());
+        if (changed) {
+            processRepository.save(process);
+        }
+        stepExecutionRepository.save(stepExecution);
+        grants.forEach(this::wakeWaiter);
+    }
+
+    /** Completes the LOCK steps of a running process that wait for a lock the process holds by now; returns them. */
+    private List<StepExecution> admitWaitingLockSteps(Process process, List<StepExecution> stepExecutions) {
+        var admitted = new ArrayList<StepExecution>();
+        if (process.getStatus() != ProcessStatus.RUNNING) {
+            return admitted;
+        }
+        for (var stepExecution : stepExecutions) {
+            if (!StepExecutionStatus.WAITING_ON_LOCK.equals(stepExecution.getStatus())) {
+                continue;
+            }
+            var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+            var key = waitedKey(step, stepExecution, process);
+            // Reentrant, and idempotent for a process already queued: still busy, nothing changes.
+            if (key != null && lockService.acquire(lockName(step, stepExecution), key, process.getId(),
+                    stepExecution.id()) == LockService.Outcome.ACQUIRED) {
+                stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
+                admitted.add(stepExecution);
+            }
+        }
+        return admitted;
+    }
+
+    /** The key a parked LOCK step queued for: read from the variables it started with, which may have changed since. */
+    private static String waitedKey(Step step, StepExecution stepExecution, Process process) {
+        return LockKeyResolver.resolve(step, stepExecution.getVariables() == null || stepExecution.getVariables().isEmpty()
+                ? process : process.withVariables(stepExecution.getVariables()));
     }
 
     /**
@@ -664,18 +746,63 @@ public class StepOverProcessUseCase {
      * that gate lands.)
      */
     private void wakeWaiter(LockService.Grant grant) {
+        wake(grant, "acquired");
+    }
+
+    /** {@link #wakeWaiter}, for the lease reaper too; {@code how} ends the line the LOCK step logs. */
+    public void wake(LockService.Grant grant, String how) {
+        if (grant.stepExecutionId() != null && noLongerWaits(grant)) {
+            // The step was cancelled while it queued (its group failed, another branch won): the lock goes to
+            // another step of its process that waits for it, or on to the next waiter — never to nobody.
+            var heir = anotherWaitingStep(grant);
+            if (heir == null) {
+                lockService.woken(grant);
+                lockService.release(grant.lockName(), grant.lockKey(), grant.processId())
+                        .ifPresent(next -> wake(next, how));
+                return;
+            }
+            grant = new LockService.Grant(grant.lockName(), grant.lockKey(), grant.processId(), heir);
+        }
         if (grant.stepExecutionId() != null) {
             // Step-level waiter: complete its parked LOCK step through the ordinary update pipeline,
             // which drives that process's own step-over into the critical section.
             updateStepExecutionUseCase.getObject().handle(new UpdateStepExecutionCommand(
                     grant.stepExecutionId(), List.of(),
-                    "Lock '" + grant.lockName() + "' on '" + grant.lockKey() + "' acquired",
+                    "Lock '" + grant.lockName() + "' on '" + grant.lockKey() + "' " + how,
                     StepExecutionStatus.COMPLETED));
         } else {
             // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs.
             self.getObject().handle(new StepOverProcessCommand(grant.processId()));
         }
         lockService.woken(grant);
+    }
+
+    /** Whether the step a lock was granted to ended, or was reset, without it. A completed one already took it. */
+    private boolean noLongerWaits(LockService.Grant grant) {
+        return stepExecutionRepository.findById(grant.stepExecutionId())
+                .map(StepExecution::getStatus)
+                .map(status -> status == StepExecutionStatus.CANCELLED || status == StepExecutionStatus.ERROR
+                        || status == StepExecutionStatus.TIMEOUT)
+                .orElse(false);
+    }
+
+    /** Another LOCK step of the granted process parked on the same lock, or null. */
+    private String anotherWaitingStep(LockService.Grant grant) {
+        var process = processRepository.findById(grant.processId()).orElse(null);
+        if (process == null) {
+            return null;
+        }
+        for (var stepExecution : stepExecutionRepository.findByProcessId(grant.processId())) {
+            if (!StepExecutionStatus.WAITING_ON_LOCK.equals(stepExecution.getStatus())) {
+                continue;
+            }
+            var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
+            if (grant.lockName().equals(lockName(step, stepExecution))
+                    && grant.lockKey().equals(waitedKey(step, stepExecution, process))) {
+                return stepExecution.id();
+            }
+        }
+        return null;
     }
 
     /**

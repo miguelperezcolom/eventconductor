@@ -1,0 +1,12 @@
+{ "id": "shared-fallback", "name": "Two rooms undone by the same step, with a plan B", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "room1", "type": "ACTION", "name": "Room 1", "topic": "r", "preconditionStepId": "start",
+      "compensable": true, "compensationStepId": "cancel-room" },
+    { "id": "room2", "type": "ACTION", "name": "Room 2", "topic": "r", "preconditionStepId": "room1",
+      "compensable": true, "compensationStepId": "cancel-room" },
+    { "id": "pay", "type": "ACTION", "name": "Pay", "topic": "pay", "retries": 0, "preconditionStepId": "room2" },
+    { "id": "cancel-room", "type": "ACTION", "name": "Cancel room", "topic": "c", "retries": 0, "onErrorStepId": "by-hand" },
+    { "id": "by-hand", "type": "ACTION", "name": "Cancel by hand", "topic": "h" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "pay" }
+  ] }

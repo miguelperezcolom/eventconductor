@@ -92,7 +92,7 @@ Called without a prefix, from any `${…}` in a definition — `TRANSFORM`, `REP
 
 ### Dates
 
-Values are ISO text — an instant (`2026-12-06T09:30:00Z`), a date-time with or without offset, a date — or epoch milliseconds. Patterns are `DateTimeFormatter` patterns, in English.
+Values are ISO text — an instant (`2026-12-06T09:30:00Z`), a date-time with or without offset, a date — or epoch milliseconds, as a number or as a text of thirteen digits. Patterns are `DateTimeFormatter` patterns, in English.
 
 | function | result |
 |---|---|
@@ -107,7 +107,7 @@ Values are ISO text — an instant (`2026-12-06T09:30:00Z`), a date-time with or
 | `lower`, `upper`, `trim` | as named |
 | `split(text, ',')` | parts around a literal separator, empty parts kept |
 | `regexReplace(text, pattern, replacement)` | every match replaced (`$1` for a group); RE2 syntax, linear time — no lookaround or backreferences |
-| `jsonParse(text)`, `jsonStringify(value)` | JSON in and out |
+| `jsonParse(text)`, `jsonStringify(value)` | JSON in and out. What is structure already, as a variable that holds JSON is, `jsonParse` returns as it is |
 | `urlEncode(text)` | percent-encoded for a path segment, a query or a form value (a space is `%20`) |
 | `formEncode(map)` | an `application/x-www-form-urlencoded` body: nested maps and lists in brackets (`metadata[bookingId]=B-1`), null members left out, members in the order they are written (the map literal, the connector, the JSON) — the same text on every render |
 | `base64(text)` | the text's UTF-8 bytes as base64 |

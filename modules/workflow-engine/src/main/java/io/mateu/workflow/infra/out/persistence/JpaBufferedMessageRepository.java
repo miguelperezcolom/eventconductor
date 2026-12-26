@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /** Buffered messages in the database, shared by every pod of the engine. */
 @Service
@@ -21,7 +22,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class JpaBufferedMessageRepository implements BufferedMessageRepository {
 
-    /** How many candidates one take looks at before giving up on a burst of concurrent takers. */
+    /** How many candidates one take reads at a time. */
     private static final int CANDIDATES = 8;
 
     final BufferedMessageEntityRepository repository;
@@ -37,16 +38,27 @@ public class JpaBufferedMessageRepository implements BufferedMessageRepository {
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now) {
+    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+                                          Predicate<BufferedMessage> mayTake) {
         // Newest first; the delete is the claim, so of two pods taking at once exactly one gets each row and
-        // the other moves on to the next candidate (or finds none).
-        for (var row : repository.findTakeable(subscriptionKey, utc(receivedAfter), utc(now),
-                PageRequest.of(0, CANDIDATES))) {
-            if (repository.deleteOne(row.getId()) == 1) {
-                return Optional.of(toMessage(row));
+        // the other moves on to the next candidate (or finds none). Read a page at a time: the rows this taker
+        // may not have stay where they are, however many there are before one it may.
+        // Each page starts after the last row read, not at an offset, which other takers' deletes would move.
+        var rows = repository.findTakeable(subscriptionKey, utc(receivedAfter), utc(now), PageRequest.of(0, CANDIDATES));
+        while (true) {
+            for (var row : rows) {
+                var message = toMessage(row);
+                if (mayTake.test(message) && repository.deleteOne(row.getId()) == 1) {
+                    return Optional.of(message);
+                }
             }
+            if (rows.size() < CANDIDATES) {
+                return Optional.empty();
+            }
+            var last = rows.getLast();
+            rows = repository.findTakeableAfter(subscriptionKey, utc(receivedAfter), utc(now), last.getReceivedAt(),
+                    last.getId(), PageRequest.of(0, CANDIDATES));
         }
-        return Optional.empty();
     }
 
     @Override

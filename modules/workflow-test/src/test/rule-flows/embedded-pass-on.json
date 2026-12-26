@@ -1,0 +1,5 @@
+{ "id": "embedded-pass-on", "name": "Passes an order on", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "decide", "type": "RULE", "name": "Decide", "ruleId": "embedded-pass-on", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "decide" } ] }

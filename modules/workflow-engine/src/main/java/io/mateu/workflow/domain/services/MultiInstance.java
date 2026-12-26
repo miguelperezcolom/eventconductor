@@ -34,7 +34,8 @@ public final class MultiInstance {
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
     private static final ObjectReader LIST = JSON.readerFor(new TypeReference<List<Object>>() {
-    }).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+            DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     /** Thrown when {@code items} cannot be turned into a list; the container fails with the message. */
     public static final class ItemsException extends RuntimeException {
@@ -98,11 +99,14 @@ public final class MultiInstance {
         if (value instanceof String s) {
             return s;
         }
-        if (value instanceof Number || value instanceof Boolean) {
+        if (value instanceof Number number) {
+            return WholeJson.plain(number);
+        }
+        if (value instanceof Boolean) {
             return String.valueOf(value);
         }
         try {
-            return JSON.writeValueAsString(value);
+            return WholeJson.write(value);
         } catch (Exception e) {
             return String.valueOf(value);
         }
@@ -280,7 +284,7 @@ public final class MultiInstance {
             }
         }
         try {
-            return JSON.writeValueAsString(elements);
+            return WholeJson.write(elements);
         } catch (Exception e) {
             return "[]";
         }

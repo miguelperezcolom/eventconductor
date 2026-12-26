@@ -115,6 +115,33 @@ guarantees is specified below and in the reliability and scale runs under
 | E2E-USER-01 | **User task.** A `USER_TASK` step dispatches a `complete-form` task carrying `formId` as a variable; completing it advances the flow. |
 | E2E-USER-02 | **User task without formId fails visibly.** The step ends ERROR through the normal failure pipeline (process ends ERROR after retries), never freezing the process. |
 
+### Numbers, dates and the night the clocks change
+
+| Test | What it proves |
+|---|---|
+| `DecimalGuardE2eTest` | `amount > 1000` decides by the amount, cents included; a guard that cannot be evaluated says so in the process log. |
+| `ExactNumbersE2eTest` | Decimals and 64-bit ids go through REST, `input` and `sum` digit by digit. |
+| `ClockChangeE2eTest` | Timers, timeouts, `until` and throttle last what they say across both clock changes. |
+| `UnrepresentableDateE2eTest` | A date out of range fails its step. |
+| `JsonFunctionsE2eTest`, `SearchAttributeExampleE2eTest` | `jsonParse`, the date functions and search attributes over variables that hold JSON or epoch milliseconds. |
+
+### Rollbacks and locks where two features meet
+
+Each of these works on its own; the tests are about the pair.
+
+| Test | What it proves |
+|---|---|
+| `EngineResolvedCompensationE2eTest` | A compensation, its fallback, a group's undo and a retried on-timeout step can be a `PUBLISH_EVENT` or a `TRANSFORM`. |
+| `SharedCompensationFallbackE2eTest` | The fallback of a compensation two steps share settles one step's work, and the other's is still undone. |
+| `CompensatingEndFallbackE2eTest` | A fallback runs in the rollback of an `END` with `compensate: true` too. |
+| `RetryFromAHandledGroupE2eTest` | *Retry from step* is refused once a group in its path was undone and routed. |
+| `InterruptedGroupRecoveryE2eTest` | A group that is undoing its work survives a cancel and retry, and a parent's rollback. |
+| `GroupTimeoutRetryE2eTest` | A retry after a group's timeout gives the group its time again. |
+| `LateCompletionAfterATimeoutE2eTest` | Work reported done after its timeout failed the process is undone. |
+| `LoopWithTimeoutRouteE2eTest` | Each pass of a loop has its own timeout route. |
+| `LockQueueWithinAProcessE2eTest` | Two branches queued for one lock both go on; a step cancelled in the queue never takes it. |
+| `CompensationAndLockVariantsJpaE2eTest` | The first and the last over JPA and the outbox relay. |
+
 ## 3. Timers, messages and scheduled starts (E2E, embedded + memory)
 
 | ID | Spec |
@@ -205,7 +232,7 @@ profile and a dedicated CI job.
 | DIST-10 | **Concurrent processes on a small connection pool.** 40 processes run through a pod whose pool holds 3 connections, and all complete. Per-process exclusion is a row lock held by the transaction the work already runs in, so a critical section costs one connection; when it was an advisory lock it cost two — the lock's own session plus the work's — and the pool, not the database, capped concurrency, with a wedge rather than a slowdown past the limit. Verified to discriminate: restoring the two-connection shape exhausts the pool and the test times out. |
 | DIST-11 | **Partition ownership.** Every event of a process carries that process as its Kafka key, so all of them hash to one partition — which a consumer group hands to exactly one pod. Read off the topics directly rather than inferred: a key that silently fails to be written leaves every event round-robining as before, and nothing else would look different. This is what per-process serialization and ordering rest on. |
 | DIST-13 | **A whole saga driven by a scenario, through the real test worker.** Every other test here programs its worker from Java in this JVM, which proves the engine and proves nothing about the worker anyone would test with. This one boots `modules/test-worker` — the code `apps/worker-standalone-app` ships — on its own topic, and the only instruction it gets is the `TEST_CONFIG` variable on the process: a happy path that hands variables and a log line back, a failure that rolls the saga back with its reason on the process log, `failuresBeforeSuccess: 2` answered by the engine's retries (3 attempts, counted the same on both sides), a `NO_REPLY` step timed out by the engine, and two processes disagreeing about the same task at the same time. Assertions read the engine's tables and the worker's `received_task` out of the same schema. | ✅ `Dist13TestWorkerScenariosTest` |
-| DIST-12 | **An unprocessable event is parked, not dropped, and does not stall the traffic around it.** Real traffic is driven with a report for a step execution the engine has never heard of mixed into it: the real processes finish, and the poison event turns up on the dead-letter topic unchanged. Both halves matter — a poll batch shares transactions, so the scope has to be one process; and an event the engine gives up on has to be visible somewhere. |
+| DIST-12 | **An unprocessable event is parked, not dropped, and does not stall the traffic around it.** Real traffic is driven with a report for a step execution the engine has never heard of mixed into it: the real processes finish, and the poison event turns up on the dead-letter topic unchanged. Both halves matter — a poll batch shares transactions, so the scope is one process, and within it each event is tried on its own; and an event the engine gives up on has to be visible somewhere. |
 
 ### Synchronous invocation (distributed)
 
@@ -219,6 +246,11 @@ profile and a dedicated CI job.
 | DIST-28 | **NOTIFY listener killed.** The listeners' backends are terminated; callers are still answered (poll), and the listeners come back. | ✅ `Dist28ReplyListenerKilledTest` |
 | DIST-29 | **PUBLISH_EVENT over Kafka.** A process publishes a domain event to a configured destination; it lands on the mapped topic once, keyed and with its CloudEvents `ce_*` headers, after the step completed. | ✅ `Dist29PublishEventOverKafkaTest` |
 | DIST-32 | **Domain events in over Kafka.** A binary-mode CloudEvent produced twice onto a destination's topic, with two pods in the consumer group, starts the triggered workflow once (one STARTED receipt); an event on another topic completes its `onEvent` wait, correlated by the record key, while another key's does not. | ✅ `Dist32InboundEventsOverKafkaTest` |
+| DIST-33 | **A record the broker will never take.** A task, a fan-out, a worker's reply, an inbound event and a dead letter larger than one Kafka record, and a task for a name that is no topic. Each fails its own step, or is parked, and the processes behind it go on. The control of each class sends the same thing small. | ✅ `OversizedTaskFailsItsStepTest`, `OversizedFanOutLeavesTheOutboxMovingTest`, `OversizedReplyFailsItsStepTest`, `OversizedInboundEventIsParkedTest`, `OversizedDeadLetterIsOutlinedTest`, `InvalidTopicFailsItsStepTest` |
+| DIST-34 | **A good reply polled with a defective event of its process.** Only the defective one is parked; the process completes. | ✅ `GoodReplyBesideAPoisonOneTest` |
+| DIST-35 | **A topic named like a bean** is created with its own Kafka settings. | ✅ `BeanNamedTopicSettingsTest` |
+| DIST-41 | **`overlap: skip` over Kafka.** A schedule catching up after an outage has one process at a time, though each is created asynchronously. | ✅ `Dist41CronOverlapOverKafkaTest` |
+| DIST-42 | **A date no column can hold** ends its timer in ERROR over PostgreSQL, instead of leaving the process RUNNING. | ✅ `Dist42UnrepresentableDateOverPostgresTest` |
 | BENCH | **Sync latency, fast path on/off, 1 and 2 pods** — opt-in (`-Dbench.sync=true`), prints p50/p95/p99. | `SyncLatencyBenchmarkTest` |
 
 Embedded suite (`modules/workflow-e2e`): `ReplyStepE2eTest`/`ReplyStepJpaE2eTest` (REPLY recorded with

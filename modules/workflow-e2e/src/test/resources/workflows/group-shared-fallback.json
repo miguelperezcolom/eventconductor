@@ -1,0 +1,17 @@
+{ "id": "group-shared-fallback",
+  "name": "A group whose two rooms are undone by the same step, with a plan B",
+  "version": 1,
+  "groups": [
+    {"id": "rooms", "name": "Rooms", "onError": "alternatives"}
+  ],
+  "steps": [
+    {"id": "start", "type": "START", "name": "Start"},
+    {"id": "room1", "type": "ACTION", "name": "Room 1", "topic": "r", "preconditionStepId": "start", "group": "rooms", "compensable": true, "compensationStepId": "cancel-room"},
+    {"id": "room2", "type": "ACTION", "name": "Room 2", "topic": "r", "preconditionStepId": "room1", "group": "rooms", "compensable": true, "compensationStepId": "cancel-room"},
+    {"id": "pay", "type": "ACTION", "name": "Pay", "topic": "pay", "retries": 0, "preconditionStepId": "room2", "group": "rooms"},
+    {"id": "end", "type": "END", "name": "End", "preconditionStepId": "pay"},
+    {"id": "cancel-room", "type": "ACTION", "name": "Cancel room", "topic": "c", "retries": 0, "onErrorStepId": "by-hand"},
+    {"id": "by-hand", "type": "ACTION", "name": "Cancel by hand", "topic": "h"},
+    {"id": "alternatives", "type": "ACTION", "name": "Alternatives", "topic": "alt"},
+    {"id": "end2", "type": "END", "name": "End 2", "preconditionStepId": "alternatives"}
+  ] }

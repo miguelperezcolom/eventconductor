@@ -178,7 +178,8 @@ an event or a caller can never reach outside its location. Datasources are `work
   never sees half a file; a failed or rejected extract leaves nothing.
 - **`transfer`** — `move` (default) or `copy` from `location` to `to`. A file of the same name at the
   destination fails with `FILE_EXISTS` unless `replace: true`. A redelivered move whose file is already at
-  the destination succeeds.
+  the destination succeeds, and so does a `copy` whose destination file already has the same content as the
+  source; with different content it still fails with `FILE_EXISTS`.
 
 ## File drops (`trigger-files`)
 

@@ -1,0 +1,8 @@
+{ "id": "timeout-publish", "name": "A retried on-timeout announcement", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "ask", "type": "ACTION", "name": "Ask", "topic": "ask", "preconditionStepId": "start", "timeout": "PT0.3S",
+      "onTimeoutStepId": "announce" },
+    { "id": "announce", "name": "Announce", "retries": 3, "type": "PUBLISH_EVENT", "event": { "destination": "bookings", "type": "com.acme.booking.cancelled", "key": "${bookingId}", "payload": { "bookingId": "${bookingId}" } } },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "announce" }
+  ] }

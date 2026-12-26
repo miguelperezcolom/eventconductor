@@ -72,4 +72,17 @@ class MomentsTest {
         assertThatThrownBy(() -> Moments.resolve("2026-08-01", null, null, "${z}", Map.of("z", "Nowhere/City")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Nowhere/City");
     }
+
+    @Test
+    void aMomentNoDatabaseHoldsIsRefused() {
+        for (var date : java.util.List.of("+999999999-12-31", "+10000-01-01", "-0001-01-01", "0000-12-31")) {
+            assertThatThrownBy(() -> Moments.resolve(date, null, null, "UTC", Map.of())).as(date)
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("outside the years 1 to 9999");
+        }
+        assertThatThrownBy(() -> Moments.resolve("9999-12-31", "P1D", null, "UTC", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("outside the years 1 to 9999");
+        assertThatThrownBy(() -> Moments.resolve("+999999999-12-31", "P1D", null, "UTC", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("outside the years 1 to 9999");
+        assertThat(Moments.resolve("9999-06-30", null, null, "UTC", Map.of()).zoned().getYear()).isEqualTo(9999);
+    }
 }

@@ -67,6 +67,13 @@ public class InboundEventKafkaConsumer {
     /** The application's Spring Kafka settings, when it has them as a bean; null binds them from the environment. */
     private final Supplier<KafkaProperties> springKafka;
 
+    /** Where an event goes that can never be handed over; without one it is retried like any other. */
+    private io.mateu.workflow.application.out.DeadLetterPublisher deadLetters;
+
+    void deadLetters(io.mateu.workflow.application.out.DeadLetterPublisher deadLetters) {
+        this.deadLetters = deadLetters;
+    }
+
     private ScheduledExecutorService refresher;
     private ConcurrentMessageListenerContainer<byte[], byte[]> container;
     /** The topics the running container listens to; empty when none is running. */
@@ -214,7 +221,16 @@ public class InboundEventKafkaConsumer {
             }
             // Thrown on: the error handler retries the record, and the receivers that already acted on
             // it are skipped by their receipts.
-            inboundEventService.receive(event);
+            try {
+                inboundEventService.receive(event);
+            } catch (RuntimeException e) {
+                if (deadLetters == null || !io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                    throw e;
+                }
+                // What it starts does not fit in a record, however often it is tried (the event itself may
+                // have arrived compressed): kept aside, so the events behind it go on.
+                deadLetters.parkUnreadable(record.value(), e, record.topic());
+            }
         }
     }
 

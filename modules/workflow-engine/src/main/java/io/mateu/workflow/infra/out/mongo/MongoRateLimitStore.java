@@ -1,6 +1,7 @@
 package io.mateu.workflow.infra.out.mongo;
 
 import io.mateu.workflow.application.ratelimit.RateLimitStore;
+import io.mateu.workflow.time.EngineClock;
 import org.bson.Document;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -46,7 +47,7 @@ public class MongoRateLimitStore implements RateLimitStore {
             var window = windows.find(new Document("_id", topic)).first();
             var start = window == null ? null : MongoDocuments.localDateTime(window.getDate("start"));
             var used = window == null ? 0 : window.getInteger("used", 0);
-            var expired = start == null || !now.isBefore(start.plus(period));
+            var expired = start == null || EngineClock.elapsed(start, period, now);
             if (expired) {
                 start = now;
                 used = 0;
@@ -73,7 +74,7 @@ public class MongoRateLimitStore implements RateLimitStore {
     @Override
     public Optional<LocalDateTime> windowEnd(String topic, Duration period) {
         return Optional.ofNullable(mongo.getCollection(WINDOWS).find(new Document("_id", topic)).first())
-                .map(w -> MongoDocuments.localDateTime(w.getDate("start")).plus(period));
+                .map(w -> EngineClock.plus(MongoDocuments.localDateTime(w.getDate("start")), period));
     }
 
     @Override

@@ -59,4 +59,29 @@ class SearchAttributeEvaluatorTest {
         assertThat(SearchAttributeEvaluator.specsOf(process("not json \"searchAttributes\"", 7))).isEmpty();
         assertThat(SearchAttributeEvaluator.declares(process("{}", 8))).isFalse();
     }
+
+    @Test
+    void aVariableThatHoldsJsonIsReadAsStructure() {
+        var definition = "{\"id\":\"orders\",\"searchAttributes\":{\"region\":\"${address.region}\"},\"steps\":[]}";
+        var values = SearchAttributeEvaluator.evaluate(process(definition, 31, new Variable("address", "{\"region\":\"EU\"}")));
+        assertThat(values).extracting(SearchAttributeValue::keyword).containsExactly("EU");
+    }
+
+    @Test
+    void anAttributeThatCannotBeEvaluatedIsWarnedOfOncePerDefinitionVersionWithoutTheVariablesValues() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(SearchAttributeEvaluator.class);
+        var lines = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        lines.start();
+        logger.addAppender(lines);
+        try {
+            for (var version : new int[]{41, 41, 41, 42}) {
+                SearchAttributeEvaluator.evaluate(process(DEFINITION, version, new Variable("total", "lots")));
+            }
+        } finally {
+            logger.detachAppender(lines);
+        }
+        assertThat(lines.list).filteredOn(line -> line.getLevel() == ch.qos.logback.classic.Level.WARN)
+                .extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).hasSize(2)
+                .allSatisfy(line -> assertThat(line).contains("'vip'", "'orders'").doesNotContain("lots"));
+    }
 }

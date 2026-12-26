@@ -165,6 +165,10 @@ final class VariableBinding {
         if (value instanceof String s) {
             return s;
         }
+        if (value instanceof java.math.BigDecimal || value instanceof Double || value instanceof Float) {
+            // Without an exponent, as the engine writes its own numbers: 100000, not 1E+5.
+            return io.mateu.workflow.json.WholeJson.plain((Number) value);
+        }
         try {
             return mapper.writeValueAsString(value);
         } catch (Exception e) {

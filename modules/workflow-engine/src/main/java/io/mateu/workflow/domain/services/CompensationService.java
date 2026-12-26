@@ -237,7 +237,16 @@ public class CompensationService {
                     if (fallback != null) {
                         switch (fallback.getStatus()) {
                             case CREATED -> { return new Decision(Outcome.RUN, fallback); }
-                            case COMPLETED -> { continue; }
+                            case COMPLETED -> {
+                                // It settles what the failed run was to undo, and only that: the work of
+                                // another step that names this compensation is still there.
+                                var notUndone = notYetUndone(compensable, executions);
+                                if (notUndone.isEmpty()) {
+                                    continue;
+                                }
+                                return compensationInFlight ? Decision.of(Outcome.WAITING)
+                                        : new Decision(Outcome.RUN_AGAIN, compensation, notUndone);
+                            }
                             case PENDING, RUNNING, AWAITING_RETRY, WAITING_ON_LOCK -> { return Decision.of(Outcome.WAITING); }
                             default -> { return Decision.of(Outcome.FAILED); }
                         }
@@ -259,7 +268,7 @@ public class CompensationService {
      * COMPLETED arrived after the rollback had cancelled it. A run over several units records the
      * units it undid; a single run (an ordinary step's compensation, which runs once) and a run started
      * by an engine that did not record them covered every unit that had completed by the time it
-     * started.
+     * started. A run that failed and whose fallback completed counts as one that undid its units.
      */
     static List<StepExecution> notYetUndone(Compensable compensable, List<StepExecution> executions) {
         var units = compensable.units();
@@ -268,9 +277,10 @@ public class CompensationService {
         }
         var compensationStepId = compensable.step().compensationStepId();
         var stepId = compensable.execution().getStepId();
+        var byStepId = StepGroups.byStepId(StepExecutions.current(executions));
         var runs = executions.stream()
                 .filter(e -> compensationStepId.equals(e.getStepId()) && !e.isIteration()
-                        && e.getStatus() == StepExecutionStatus.COMPLETED
+                        && (e.getStatus() == StepExecutionStatus.COMPLETED || StepGroups.settledByFallback(e, byStepId))
                         && (stepId.equals(e.compensatedStepId())
                             // a single run: the compensation step's own execution, run once
                             || (!e.isContainer() && e.compensatedStepId() == null)))

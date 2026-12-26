@@ -247,4 +247,47 @@ class StartStepExecutionUseCaseTest {
 
         verify(stepExecutionRepository, never()).save(any());
     }
+
+    @Test
+    void aTaskThatCanNeverBeDeliveredFailsItsStepForGood() {
+        var upstream = org.mockito.Mockito.mock(io.mateu.workflow.application.out.UpstreamEventPublisher.class);
+        useCase.upstreamEventPublisher = providerOf(upstream);
+        when(stepExecutionRepository.findById("se-1"))
+                .thenReturn(Optional.of(seWith(StepExecutionStatus.PENDING, StepType.ACTION, null)));
+        org.mockito.Mockito.doThrow(new io.mateu.workflow.kafka.PermanentSendFailures.InvalidDestinationException("a b"))
+                .when(downstreamEventPublisher).publish(any(), any());
+
+        useCase.handle(new StartStepExecutionCommand("se-1"));
+
+        var told = ArgumentCaptor.forClass(io.mateu.workflow.ddd.DomainEvent.class);
+        verify(upstream, org.mockito.Mockito.times(2)).publish(told.capture());
+        assertThat(((io.mateu.workflow.dtos.events.integration.TaskLogEmitted) told.getAllValues().get(0)).message())
+                .startsWith("TASK_NOT_DELIVERABLE: ").contains("'a b' is not a Kafka topic name");
+        var failure = (io.mateu.workflow.dtos.events.integration.TaskStatusChanged) told.getAllValues().get(1);
+        assertThat(failure.status()).isEqualTo(io.mateu.workflow.dtos.events.integration.TaskStatus.ERROR);
+        assertThat(failure.nonRetryable()).isTrue();
+        assertThat(failure.processId()).isEqualTo("p-1");
+    }
+
+    @Test
+    void aBrokerThatIsAwayIsNotAFailureOfTheStep() {
+        var upstream = org.mockito.Mockito.mock(io.mateu.workflow.application.out.UpstreamEventPublisher.class);
+        useCase.upstreamEventPublisher = providerOf(upstream);
+        when(stepExecutionRepository.findById("se-1"))
+                .thenReturn(Optional.of(seWith(StepExecutionStatus.PENDING, StepType.ACTION, null)));
+        org.mockito.Mockito.doThrow(new io.mateu.workflow.application.out.BrokerUnavailableException("away"))
+                .when(downstreamEventPublisher).publish(any(), any());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> useCase.handle(new StartStepExecutionCommand("se-1")))
+                .hasMessage("away");
+        org.mockito.Mockito.verifyNoInteractions(upstream);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> org.springframework.beans.factory.ObjectProvider<T> providerOf(T bean) {
+        var provider = (org.springframework.beans.factory.ObjectProvider<T>)
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(bean);
+        return provider;
+    }
 }

@@ -53,6 +53,15 @@ public class MongoCronStartScheduler extends InMemoryCronStartScheduler {
     private void load() {
         lastFireTimes.clear();
         lastBusinessKeys.clear();
+        requestedAt.clear();
+        var asked = mongo.findById("requestedAt", Document.class, STATE);
+        if (asked != null) {
+            asked.forEach((key, value) -> {
+                if (!"_id".equals(key) && value instanceof String instant) {
+                    requestedAt.put(decode(key), java.time.Instant.parse(instant));
+                }
+            });
+        }
         var keys = mongo.findById("lastBusinessKeys", Document.class, STATE);
         if (keys != null) {
             keys.forEach((key, value) -> {
@@ -78,6 +87,9 @@ public class MongoCronStartScheduler extends InMemoryCronStartScheduler {
         var keys = new Document("_id", "lastBusinessKeys");
         lastBusinessKeys.forEach((key, businessKey) -> keys.put(encode(key), businessKey));
         mongo.save(keys, STATE);
+        var asked = new Document("_id", "requestedAt");
+        requestedAt.forEach((businessKey, instant) -> asked.put(encode(businessKey), instant.toString()));
+        mongo.save(asked, STATE);
     }
 
     /** A schedule id as a BSON field name: no dots, no leading dollar. */

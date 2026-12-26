@@ -59,7 +59,7 @@ public class MongoLockService implements LockService {
     }
 
     private LocalDateTime newLease() {
-        return EngineClock.now().plusNanos(leaseMs * 1_000_000);
+        return EngineClock.after(java.time.Duration.ofMillis(leaseMs));
     }
 
     private Document holder(String id) {

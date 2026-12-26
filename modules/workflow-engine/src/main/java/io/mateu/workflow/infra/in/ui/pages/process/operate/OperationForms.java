@@ -69,6 +69,27 @@ public final class OperationForms {
         }
     }
 
+    /**
+     * Whether the caller may read the process a dialog was opened for, asked before the dialog lists anything of it:
+     * the id arrives from the browser.
+     */
+    static boolean mayRead(String processId) {
+        var gate = bean(io.mateu.workflow.application.services.ProcessAccess.class);
+        if (gate == null || !gate.enforcing()) {
+            return true;
+        }
+        var process = bean(io.mateu.workflow.application.out.ProcessRepository.class).findById(processId).orElse(null);
+        if (process == null) {
+            return false;
+        }
+        try {
+            bean(io.mateu.workflow.application.services.ProcessOperationsService.class).authorizeRead(process, caller());
+            return true;
+        } catch (io.mateu.workflow.security.FlowAuthorizationDeniedException refused) {
+            return false;
+        }
+    }
+
     /** An application service, for a dialog's action. */
     public static <T> T bean(Class<T> type) {
         return io.mateu.uidl.di.MateuBeanProvider.getBean(type);

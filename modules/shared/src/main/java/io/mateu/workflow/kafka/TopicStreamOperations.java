@@ -1,6 +1,9 @@
 package io.mateu.workflow.kafka;
 
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.cloud.stream.binder.BinderFactory;
+import org.springframework.cloud.stream.binder.ExtendedPropertiesBinder;
 import org.springframework.cloud.stream.binding.BindingService;
 import org.springframework.cloud.stream.config.BindingServiceProperties;
 import org.springframework.cloud.stream.function.StreamBridge;
@@ -87,12 +90,25 @@ public class TopicStreamOperations implements StreamOperations {
         return name;
     }
 
+    /**
+     * The topic's settings of the binder's own (its retention, its compression…) as well: the binder keeps them by the
+     * channel's name, and the first time it is asked for one it does not know it makes a default set for it.
+     */
+    private void copyBinderSettings(String bindingName, String name, String binderName) {
+        var binders = beans.getBeanProvider(BinderFactory.class).getIfAvailable();
+        if (binders != null && binders.getBinder(binderName, MessageChannel.class) instanceof ExtendedPropertiesBinder<?, ?, ?> binder) {
+            BeanUtils.copyProperties(binder.getExtendedProducerProperties(bindingName),
+                    binder.getExtendedProducerProperties(name));
+        }
+    }
+
     private synchronized void bind(String bindingName, String name) {
         if (beans.containsSingleton(name)) {
             return;
         }
         var properties = beans.getBean(BindingServiceProperties.class);
         properties.getBindings().put(name, properties.getBindingProperties(bindingName));
+        copyBinderSettings(bindingName, name, properties.getBinder(bindingName));
         var channel = new DirectWithAttributesChannel();
         channel.setComponentName(name);
         channel.setBeanFactory(beans);

@@ -124,9 +124,10 @@ public class ProcessUpdateController {
     /** The body of an update-with-start. */
     public record UpdateWithStartRequest(
             @Schema(description = "The process's business key: the existing process with it gets the update, or a new one is started with it.", requiredMode = Schema.RequiredMode.REQUIRED) String businessKey,
-            @Schema(description = "Initial variables of a process started by this call (ignored when it exists). Values that are not text are stored as JSON.") Map<String, Object> variables,
+            @Schema(description = "Initial variables of a process started by this call (ignored when it exists). Values that are not text are stored as JSON.") @ExactDecimals Map<String, Object> variables,
             @Schema(description = "The update's name.", requiredMode = Schema.RequiredMode.REQUIRED) String update,
-            @Schema(description = "The update's payload (any JSON).", type = "object") Object payload) {
+            @Schema(description = "The update's payload (any JSON).", type = "object")
+            @tools.jackson.databind.annotation.JsonDeserialize(using = ExactDecimals.Reader.class) Object payload) {
     }
 
     // ── Update ─────────────────────────────────────────────────────────────────────────────────────
@@ -390,7 +391,7 @@ public class ProcessUpdateController {
 
     private static String json(Object value) {
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalArgumentException("The payload is not representable as JSON: " + e.getOriginalMessage());
         }

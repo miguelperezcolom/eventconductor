@@ -93,7 +93,7 @@ public class WorkerApiController {
     public record ActivateRequest(String workerId, List<String> topics, Integer maxTasks, Long leaseMs, Long waitMs) {
     }
 
-    public record CompleteRequest(String leaseToken, Integer attempt, Map<String, Object> variables) {
+    public record CompleteRequest(String leaseToken, Integer attempt, @ExactDecimals Map<String, Object> variables) {
     }
 
     public record FailRequest(String leaseToken, Integer attempt, String code, String message, Boolean retryable) {
@@ -121,7 +121,7 @@ public class WorkerApiController {
     public record ResourceRequest(String leaseToken, Integer attempt, String name, String url) {
     }
 
-    public record VariablesRequest(String leaseToken, Integer attempt, Map<String, Object> variables) {
+    public record VariablesRequest(String leaseToken, Integer attempt, @ExactDecimals Map<String, Object> variables) {
     }
 
     /**

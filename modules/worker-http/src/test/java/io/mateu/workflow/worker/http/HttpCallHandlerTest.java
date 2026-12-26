@@ -120,7 +120,7 @@ class HttpCallHandlerTest {
                  "idempotencyKey":"se-1"}
                 """);
 
-        assertThat(out).containsEntry("chargeId", "ch_1").containsEntry("amount", 12.5).containsEntry("status", 201)
+        assertThat(out).containsEntry("chargeId", "ch_1").containsEntry("amount", new java.math.BigDecimal("12.5")).containsEntry("status", 201)
                 .containsEntry("trace", "abc").containsEntry("count", 2);
         var hit = seen.getLast();
         assertThat(hit.get("method")).isEqualTo("POST");

@@ -1,0 +1,5 @@
+{ "id": "oversized-trigger", "name": "Started by an event with documents", "version": 1,
+  "triggers": [ { "id": "on-claim", "destination": "oversized-claims", "type": "com.acme.claim.filed",
+    "businessKey": "case-a10-${data.id}", "variables": { "front": "${data.front}", "back": "${data.back}" } } ],
+  "steps": [ { "id": "start", "type": "START", "name": "Start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "start" } ] }

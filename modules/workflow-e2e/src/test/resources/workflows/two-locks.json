@@ -1,0 +1,9 @@
+{ "id": "two-locks", "name": "Two branches that lock the same hotel", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "fork", "type": "FORK", "name": "Fork", "preconditionStepId": "start" },
+  { "id": "lock-a", "type": "LOCK", "name": "Lock A", "lockName": "hotel", "lockKey": "hotelA", "preconditionStepId": "fork" },
+  { "id": "work-a", "type": "ACTION", "name": "Work A", "topic": "a", "preconditionStepId": "lock-a" },
+  { "id": "lock-b", "type": "LOCK", "name": "Lock B", "lockName": "hotel", "lockKey": "hotelB", "preconditionStepId": "fork" },
+  { "id": "work-b", "type": "ACTION", "name": "Work B", "topic": "b", "preconditionStepId": "lock-b" },
+  { "id": "join", "type": "JOIN", "name": "Join", "preconditionStepIds": ["work-a", "work-b"] },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "join" } ] }

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Messages that arrive before the {@code WAIT_FOR_MESSAGE} step that wants them is waiting (see
@@ -110,8 +111,17 @@ public class MessageBuffer {
 
     /** Takes the newest message kept for this name and key that arrived within {@code ttl}; it is gone from the store. */
     public Optional<Taken> take(String messageName, String correlationKey, Duration ttl) {
+        return take(messageName, correlationKey, ttl, message -> true);
+    }
+
+    /**
+     * As {@link #take(String, String, Duration)}, of the messages {@code mayTake} accepts: the newest one is gone from the store. The ones refused stay.
+     */
+    public Optional<Taken> take(String messageName, String correlationKey, Duration ttl,
+                                Predicate<CorrelateMessageCommand> mayTake) {
         var now = EngineClock.instant();
-        return repository.take(BufferedMessage.subscriptionKey(messageName, correlationKey), now.minus(ttl), now)
+        return repository.take(BufferedMessage.subscriptionKey(messageName, correlationKey), now.minus(ttl), now,
+                        message -> mayTake.test(read(message)))
                 .map(message -> new Taken(message, read(message)));
     }
 

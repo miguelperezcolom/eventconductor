@@ -1,0 +1,5 @@
+{ "id": "holder", "name": "Holds the hotel's lock", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "lock", "type": "LOCK", "name": "Lock", "lockName": "hotel", "lockKey": "hotel", "preconditionStepId": "start" },
+  { "id": "hold", "type": "ACTION", "name": "Hold", "topic": "h", "preconditionStepId": "lock" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "hold" } ] }

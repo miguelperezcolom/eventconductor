@@ -269,7 +269,7 @@ class WorkerReplyTest {
         assertThat(reply.variables()).extracting(Variable::name).containsExactly("progress");
     }
 
-    private static final class RecordingBridge implements StreamOperations {
+    private static class RecordingBridge implements StreamOperations {
 
         private final boolean[] answers;
         final List<String> bindings = new ArrayList<>();
@@ -309,6 +309,51 @@ class WorkerReplyTest {
         @Override
         public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
             return send(bindingName, data);
+        }
+    }
+
+    /** Redelivering the task would do its work again, and its result would be refused again. */
+    @Test
+    void aResultTheBrokerWillNeverTakeFailsTheTaskInsteadOfRepeatingIt() {
+        var bridge = new RefusingLargeOnes();
+
+        WorkerReply.completed(bridge, TASK, List.of(new Variable("blob", "x")));
+
+        assertThat(bridge.refused).isEqualTo(1);
+        assertThat(((TaskLogEmitted) bridge.payloads.get(0)).message())
+                .startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").contains("COMPLETED").contains("too large");
+        var failure = (TaskStatusChanged) bridge.payloads.get(1);
+        assertThat(failure.status()).isEqualTo(TaskStatus.ERROR);
+        assertThat(failure.nonRetryable()).isTrue();
+        assertThat(failure.variables()).isEmpty();
+        assertThat(failure.processId()).isEqualTo("process-1");
+    }
+
+    @Test
+    void injectedStepsTheBrokerWillNeverTakeFailTheTaskToo() {
+        var bridge = new RefusingLargeOnes();
+
+        WorkerReply.inject(bridge, TASK, "[]");
+
+        assertThat(bridge.payloads).hasSize(2);
+        assertThat(((TaskStatusChanged) bridge.payloads.get(1)).status()).isEqualTo(TaskStatus.ERROR);
+    }
+
+    /** Takes a log line and a report without variables; says of anything else that it is too large. */
+    private static final class RefusingLargeOnes extends RecordingBridge {
+        int refused;
+
+        RefusingLargeOnes() {
+            super(true);
+        }
+
+        @Override
+        public boolean send(String bindingName, Object data) {
+            if (data instanceof StepsInjected || data instanceof TaskStatusChanged reply && !reply.variables().isEmpty()) {
+                refused++;
+                throw new IllegalStateException(new org.apache.kafka.common.errors.RecordTooLargeException("too large"));
+            }
+            return super.send(bindingName, data);
         }
     }
 }

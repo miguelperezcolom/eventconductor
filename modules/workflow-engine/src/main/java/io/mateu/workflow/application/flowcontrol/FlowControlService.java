@@ -145,11 +145,12 @@ public class FlowControlService {
     private Decision debounce(FlowControlStore.KeyTx tx, FlowStart start, LocalDateTime now) {
         var existing = tx.debounce();
         var firstAt = existing.map(FlowControlStore.Pending::enqueuedAt).orElse(now);
-        var dueAt = now.plus(start.policy().debounceDuration());
+        var due = EngineClock.zoned(now).plus(start.policy().debounceDuration());
         var maxWait = start.policy().maxWaitDuration();
-        if (maxWait != null && dueAt.isAfter(firstAt.plus(maxWait))) {
-            dueAt = firstAt.plus(maxWait);
+        if (maxWait != null && due.isAfter(EngineClock.zoned(firstAt).plus(maxWait))) {
+            due = EngineClock.zoned(firstAt).plus(maxWait);
         }
+        var dueAt = EngineClock.stored(due);
         var id = tx.state().keyId();
         // Named now, not when it is released: the singleton knows the last start by this name, and a release
         // repeated after a crash is recognised by it.
@@ -190,10 +191,10 @@ public class FlowControlService {
         var throttle = policy.throttle();
         if (throttle != null) {
             var period = throttle.periodDuration();
-            if (state.windowStart() == null || !now.isBefore(state.windowStart().plus(period))) {
+            if (state.windowStart() == null || EngineClock.elapsed(state.windowStart(), period, now)) {
                 state = state.withWindow(now, 0);
             }
-            var windowEnd = state.windowStart().plus(period);
+            var windowEnd = EngineClock.plus(state.windowStart(), period);
             boolean full = state.windowCount() >= throttle.limit();
             boolean behindOthers = !fromQueue && !tx.queued().isEmpty();
             if (full || behindOthers) {
@@ -275,7 +276,7 @@ public class FlowControlService {
         }
         // Not visible yet: routed for creation and not created (or refused). Running, for a while.
         var startedAt = state.lastStartedAt();
-        return startedAt != null && now.isBefore(startedAt.plus(creationGrace))
+        return startedAt != null && !EngineClock.elapsed(startedAt, creationGrace, now)
                 ? Optional.of(new Holder(state.lastProcessId(), state.lastBusinessKey(), null, false)) : Optional.empty();
     }
 
@@ -332,10 +333,10 @@ public class FlowControlService {
             var throttle = start.policy().throttle();
             var state = tx.state();
             if (throttle != null && state.windowStart() != null
-                    && now.isBefore(state.windowStart().plus(throttle.periodDuration()))
+                    && !EngineClock.elapsed(state.windowStart(), throttle.periodDuration(), now)
                     && state.windowCount() >= throttle.limit()) {
                 // No room yet: everything behind it is due when this window closes.
-                var windowEnd = state.windowStart().plus(throttle.periodDuration());
+                var windowEnd = EngineClock.plus(state.windowStart(), throttle.periodDuration());
                 tx.queued().forEach(waiting -> tx.savePending(waiting.withDueAt(windowEnd)));
                 break;
             }

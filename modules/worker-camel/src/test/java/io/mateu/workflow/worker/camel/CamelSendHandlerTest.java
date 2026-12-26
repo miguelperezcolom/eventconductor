@@ -122,7 +122,7 @@ class CamelSendHandlerTest {
         endpoint.setExchange(Exchange.IN_OUT);
         endpoint.setResult("price");
         assertThat(handler(endpoint).handle(Map.of(), null))
-                .containsEntry("price", Map.of("price", 12.5, "currency", "EUR"));
+                .containsEntry("price", Map.of("price", new java.math.BigDecimal("12.5"), "currency", "EUR"));
 
         var list = endpoint("direct:list");
         list.setExchange(Exchange.IN_OUT);

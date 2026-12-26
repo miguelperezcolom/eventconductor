@@ -49,7 +49,7 @@ public class RetryFromStepForm implements OptionsSupplier {
 
     @Override
     public List<Option> options(String fieldName, HttpRequest httpRequest) {
-        if (!"stepId".equals(fieldName) || processId == null) {
+        if (!"stepId".equals(fieldName) || processId == null || !OperationForms.mayRead(processId)) {
             return List.of();
         }
         // The steps the process has reached, in the order it reached them — one option per step.

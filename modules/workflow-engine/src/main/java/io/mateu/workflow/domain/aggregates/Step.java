@@ -6,11 +6,14 @@ import io.mateu.uidl.data.FieldStereotype;
 import io.mateu.uidl.interfaces.Identifiable;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdLabelSupplier;
 import io.mateu.workflow.infra.in.ui.suppliers.WorkflowDefinitionIdOptionsSupplier;
+import io.mateu.workflow.time.EngineClock;
+import io.mateu.workflow.time.Moments;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.With;
 
 import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -1242,10 +1245,19 @@ public record Step(
      *                                  {@link #timerDueAt(LocalDateTime, List)}.
      */
     public LocalDateTime deadlineAt(LocalDateTime startedAt, List<Variable> variables) {
-        if (StepType.TIMER.equals(type)) {
-            return timerDueAt(startedAt, variables);
-        }
-        return timeLimitAt(startedAt, variables);
+        return local(dueMoment(startedAt == null ? null : EngineClock.zoned(startedAt), variables));
+    }
+
+    /**
+     * The same moment as an instant, for a start that is one: durations are elapsed time, also over the night the
+     * clocks change (see {@link EngineClock}).
+     */
+    ZonedDateTime dueMoment(ZonedDateTime startedAt, List<Variable> variables) {
+        return StepType.TIMER.equals(type) ? timerDue(startedAt, variables) : timeLimit(startedAt, variables);
+    }
+
+    private static LocalDateTime local(ZonedDateTime moment) {
+        return moment == null ? null : moment.toLocalDateTime();
     }
 
     /**
@@ -1263,14 +1275,21 @@ public record Step(
      * {@code timeout} still bounds it.
      */
     public LocalDateTime timeLimitAt(LocalDateTime startedAt, List<Variable> variables) {
+        return local(timeLimit(startedAt == null ? null : EngineClock.zoned(startedAt), variables));
+    }
+
+    private ZonedDateTime timeLimit(ZonedDateTime startedAt, List<Variable> variables) {
         if (startedAt == null) {
             return null;
         }
-        LocalDateTime byTimeout = timeout > 0 ? startedAt.plus(timeout, ChronoUnit.MILLIS) : null;
-        LocalDateTime byDeadline = null;
+        ZonedDateTime byTimeout = timeout > 0 ? startedAt.plus(timeout, ChronoUnit.MILLIS) : null;
+        if (byTimeout != null && !Moments.storable(byTimeout.toLocalDateTime())) {
+            byTimeout = null;   // thousands of years: no limit, and no database could store it
+        }
+        ZonedDateTime byDeadline = null;
         if (deadline != null) {
             try {
-                byDeadline = deadline.resolve(variables);
+                byDeadline = onTheEngineClock(deadline.resolveZoned(variables));
             } catch (IllegalArgumentException e) {
                 byDeadline = null;
             }
@@ -1285,9 +1304,13 @@ public record Step(
     }
 
     public LocalDateTime timerDueAt(LocalDateTime startedAt, List<Variable> variables) {
+        return local(timerDue(startedAt == null ? null : EngineClock.zoned(startedAt), variables));
+    }
+
+    private ZonedDateTime timerDue(ZonedDateTime startedAt, List<Variable> variables) {
         if (until != null) {
             try {
-                return until.resolve(variables);
+                return onTheEngineClock(until.resolveZoned(variables));
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException("Timer step '" + id + "' cannot resolve its moment ("
                         + until.describe() + "): " + e.getMessage(), e);
@@ -1307,7 +1330,12 @@ public record Step(
             return parseDateOrDateTime(value.trim());
         }
         if (duration > 0) {
-            return startedAt.plus(duration, ChronoUnit.MILLIS);
+            var due = startedAt.plus(duration, ChronoUnit.MILLIS);
+            if (!Moments.storable(due.toLocalDateTime())) {
+                throw new IllegalArgumentException("Timer step '" + id + "' would be due in the year " + due.getYear()
+                        + ", which cannot be stored.");
+            }
+            return due;
         }
         throw new IllegalArgumentException(
                 "Timer step '" + id + "' defines neither a duration, an untilVariable nor an until.");
@@ -1317,8 +1345,12 @@ public record Step(
      * An {@code untilVariable}'s value as a moment: read in {@code workflow.time.zone} when it carries
      * no offset — the JVM's zone unless configured, which is what it has always meant.
      */
-    private static LocalDateTime parseDateOrDateTime(String text) {
-        return io.mateu.workflow.time.Moments.resolve(text.replace("${", "$${"), null, null, null, java.util.Map.of())
-                .engineTime();
+    private static ZonedDateTime parseDateOrDateTime(String text) {
+        return onTheEngineClock(Moments.resolve(text.replace("${", "$${"), null, null, null, java.util.Map.of()));
+    }
+
+    /** A resolved moment with the local time the engine stores it as. */
+    private static ZonedDateTime onTheEngineClock(Moments.Resolved moment) {
+        return moment.zoned().withZoneSameInstant(EngineClock.zone());
     }
 }

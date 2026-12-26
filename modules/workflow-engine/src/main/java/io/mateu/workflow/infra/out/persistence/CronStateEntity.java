@@ -39,6 +39,7 @@ public class CronStateEntity {
     @Column(name = "last_business_key", length = 1024)
     private String lastBusinessKey;
 
+    /** When the process of {@link #lastBusinessKey} was asked for; with none yet, when the row was written. */
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 }

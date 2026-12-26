@@ -94,7 +94,7 @@ trigger instead.
   starts due debounces and queued starts whose window has room; any pod may run it, each key under its lock.
 - **Singleton and asynchronous creation** — a trigger start is created asynchronously (through the ingress),
   so for `workflow.flow-control.creation-grace` (`PT5M`) a start whose process is not visible yet still counts
-  as running.
+  as running. The `overlap: skip` of a [schedule](/guides/starting-a-process/) uses the same margin.
 
 Guaranteed: no start is admitted past a throttle's limit in its window; one pending debounce per key; FIFO among
 queued starts; one decision at a time per key. With `jpa` and a broker, a start is sent synchronously inside the

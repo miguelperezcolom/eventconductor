@@ -42,7 +42,7 @@ public final class EventFailures {
         // defective event into one retried forever.
         var depth = 0;
         for (var cause = failure; cause != null && depth++ < MAX_CAUSE_DEPTH; cause = cause.getCause()) {
-            if (cause instanceof PoisonEventException) {
+            if (cause instanceof PoisonEventException || io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(cause)) {
                 return false;
             }
         }

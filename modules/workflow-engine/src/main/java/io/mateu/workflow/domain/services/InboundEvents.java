@@ -1,6 +1,5 @@
 package io.mateu.workflow.domain.services;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
 import io.mateu.workflow.template.Templates;
 
@@ -24,8 +23,6 @@ import java.util.Map;
  * the templates' sandbox ({@link Templates}).
  */
 public final class InboundEvents {
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private InboundEvents() {
     }
@@ -136,12 +133,8 @@ public final class InboundEvents {
             variables.put(name, text);
             return;
         }
-        if (value instanceof Number || value instanceof Boolean) {
-            variables.put(name, String.valueOf(value));
-            return;
-        }
         try {
-            variables.put(name, JSON.writeValueAsString(value));
+            variables.put(name, io.mateu.workflow.json.WholeJson.write(value));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             variables.put(name, String.valueOf(value));
         }

@@ -96,7 +96,7 @@ public final class UpdateEvaluator {
                 result = io.mateu.workflow.template.Templates.renderJson(update.replyTemplate(),
                         TemplateContext.of(candidate, null, null, scopeOf(payload)));
             } else if (update.reply() != null) {
-                result = JSON.writeValueAsString(JEXLEvaluator.evaluate(update.reply(), contextOf(shown, process, payload)).value());
+                result = io.mateu.workflow.json.WholeJson.write(JEXLEvaluator.evaluate(update.reply(), contextOf(shown, process, payload)).value());
             } else {
                 result = "{}";
             }
@@ -120,7 +120,7 @@ public final class UpdateEvaluator {
             return null;
         }
         try {
-            return JSON.readValue(json, Object.class);
+            return io.mateu.workflow.json.WholeJson.readFirst(json);
         } catch (Exception e) {
             throw new IllegalArgumentException("The payload is not JSON: " + e.getMessage(), e);
         }
@@ -148,7 +148,7 @@ public final class UpdateEvaluator {
             return (String) value;
         }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (Exception e) {
             return String.valueOf(value);
         }

@@ -561,6 +561,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (runsAgain) {
                 run.supersede(null);
                 stepExecutionRepository.save(run);
+                renewFallbackOf(run);
                 run = StepExecution.nextPassOf(run);
             }
             run.beginIterations(process, units.size(), units.get(0).getStepId(), idsOf(units));
@@ -575,6 +576,20 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             started[0] = run;
         });
         return started[0];
+    }
+
+    /** A compensation about to run again whose fallback ran for its last pass gets a fresh one, should this pass fail too. */
+    private void renewFallbackOf(StepExecution compensation) {
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(
+                stepExecutionRepository.findByProcessId(compensation.getProcessId()));
+        var fallback = io.mateu.workflow.domain.services.StepGroups.fallbackOf(compensation,
+                io.mateu.workflow.domain.services.StepGroups.byStepId(current));
+        if (fallback == null || fallback.getStatus() != StepExecutionStatus.COMPLETED) {
+            return;
+        }
+        fallback.supersede(null);
+        stepExecutionRepository.save(fallback);
+        stepExecutionRepository.save(StepExecution.nextPassOf(fallback));
     }
 
     /**
@@ -594,8 +609,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (alreadyStarted(stepExecutionRepository.findById(execution.getId()).orElse(null), false)) {
                 return;
             }
-            execution.start(process);
-            stepExecutionRepository.save(execution);
+            stepOverProcessUseCase.startOnItsOwn(process, execution);
             started[0] = true;
         });
         return started[0];

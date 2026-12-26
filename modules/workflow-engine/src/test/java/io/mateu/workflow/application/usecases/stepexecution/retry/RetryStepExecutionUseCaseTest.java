@@ -201,4 +201,25 @@ class RetryStepExecutionUseCaseTest {
         verify(stepExecutionRepository).save(any());
         verify(processRepository, never()).save(any());
     }
+
+    /** Paused, the process stays so; the group whose time ran out has its whole time when it is resumed. */
+    @Test
+    void aGroupsClockThatRanOutIsForgottenInAPausedProcessToo() {
+        var clock = io.mateu.workflow.domain.services.StepGroups.startedAtVariable("g");
+        var process = Process.builder().id("process-1").status(ProcessStatus.PAUSED)
+                .variables(java.util.List.of(new io.mateu.workflow.domain.aggregates.Variable(clock, "2020-01-01T00:00:00"))).build();
+        var stepExecution = StepExecution.builder().id("se-1").processId("process-1").status(StepExecutionStatus.TIMEOUT)
+                .stepJson("""
+                        {"id":"call","type":"ACTION","name":"Call","group":"g",
+                         "groupSpec":{"id":"g","name":"G","timeout":2000}}""").build();
+        when(stepExecutionRepository.findById("se-1")).thenReturn(Optional.of(stepExecution));
+        when(processRepository.findById("process-1")).thenReturn(Optional.of(process));
+
+        retryStepExecutionUseCase.handle(new RetryStepExecutionCommand("se-1"));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(Process.class);
+        verify(processRepository).save(saved.capture());
+        org.assertj.core.api.Assertions.assertThat(saved.getValue().getStatus()).isEqualTo(ProcessStatus.PAUSED);
+        org.assertj.core.api.Assertions.assertThat(saved.getValue().getVariables()).noneMatch(v -> clock.equals(v.name()));
+    }
 }

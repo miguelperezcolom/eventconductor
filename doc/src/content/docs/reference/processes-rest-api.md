@@ -68,7 +68,7 @@ Location: /workflow/api/processes/5f0c…
 - **Flow control.** A definition's [`startPolicy`](/guides/flow-control/) decides first: the `EventConductor-Flow-Control` header says what it did (`started`, `replaced`, `skipped`); a held-back start answers `202` with `{flowControl, businessKey, dueAt, detail}` and no process yet; a dropped one `429` with `Retry-After`.
 - **Initiator.** A process view carries `initiator`: who the process runs for (`type`, `subject`, `roles`, `scopes`, the allowed `claims`), or null. An identity, never a token. See [Security defaults](/guides/security-defaults/#who-a-process-runs-for-the-initiator).
 - **Chains.** A process view carries `continuedFrom`, `continuedAs` and `outcome` (`continued` for a run a [`CONTINUE_AS_NEW`](/guides/long-running-processes/) handed over); `by-key` answers the run that holds the key now.
-- **Variables are strings**, as the engine keeps them: a string stays itself, any other JSON value is stored as its JSON text.
+- **Variables are strings**, as the engine keeps them: a string stays itself, any other JSON value is stored as its JSON text. A decimal keeps the digits it was sent with (`1234567890123456.78`, `1.10`); one written with an exponent is stored without it.
 - A `traceparent` (and optionally `tracestate`, `baggage`) header makes the process join the caller's trace (`workflow.tracing.join-caller-trace`).
 - A paused definition still accepts the start: the process is created `PAUSED`. A disabled or archived one does not: `409`.
 - To start a process and **wait for its answer**, use [synchronous invocation](/guides/synchronous-invocation/) instead.

@@ -106,7 +106,8 @@ public class TryStepService {
      * @param variables  the sample variables, as a process would hold them (structured values are stored as JSON)
      * @param mode       {@code render} (default) or {@code execute}
      */
-    public record TryStepRequest(Object definition, String stepId, Map<String, Object> variables, String mode) {
+    public record TryStepRequest(Object definition, String stepId,
+                                 @io.mateu.workflow.infra.in.rest.ExactDecimals Map<String, Object> variables, String mode) {
     }
 
     /**
@@ -618,14 +619,8 @@ public class TryStepService {
         if (value == null || value instanceof String) {
             return (String) value;
         }
-        if (value instanceof java.math.BigDecimal decimal) {
-            return decimal.toPlainString();
-        }
-        if (value instanceof Number || value instanceof Boolean) {
-            return String.valueOf(value);
-        }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             return String.valueOf(value);
         }

@@ -1,5 +1,6 @@
 package io.mateu.workflow.security.signing;
 
+import io.mateu.workflow.json.WholeJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.security.Initiator;
 
@@ -44,8 +45,9 @@ public final class EventAuthContext {
 
     /**
      * What the signature covers, built the same way by the producer and the consumer whatever the CloudEvents mode:
-     * the event's id, source, type and subject, its authcontext, and its data (as JSON when it is JSON, so a
-     * structured envelope that re-serialises it still matches).
+     * the event's id, source, type and subject, its authcontext, and its data (as JSON when all of it is one JSON
+     * value, so a structured envelope that re-serialises it still matches; otherwise the text as it is, every
+     * character of it).
      */
     public static Map<String, Object> signed(String id, String source, String type, String subject, String authtype,
                                              String authid, String data) {
@@ -59,6 +61,9 @@ public final class EventAuthContext {
         Object body = data;
         if (data != null) {
             try {
+                if (!data.isBlank()) {
+                    WholeJson.read(data);
+                }
                 body = JSON.readTree(data);
             } catch (Exception notJson) {
                 body = data;

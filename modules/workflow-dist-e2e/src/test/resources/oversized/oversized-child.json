@@ -1,0 +1,6 @@
+{ "id": "oversized-child", "name": "A child asked for with more documents than a record holds", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "l1", "type": "ACTION", "name": "Load 1", "topic": "work", "preconditionStepId": "start" },
+  { "id": "l2", "type": "ACTION", "name": "Load 2", "topic": "work", "preconditionStepId": "l1" },
+  { "id": "child", "type": "PROCESS", "name": "Child", "preconditionStepId": "l2", "childWorkflowDefinitionId": "dist-sequential-3" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "child" } ] }

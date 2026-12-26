@@ -16,11 +16,12 @@ import java.util.Map;
 /**
  * A process's search attributes, computed: the {@code searchAttributes} of the definition version it
  * runs — read from its definition snapshot — evaluated against its variables, in the same template
- * sandbox and context as a payload template ({@link TemplateContext}: the variables, {@code process},
- * {@code businessKey}).
+ * sandbox and context as a step's input mapping ({@link StepIoMapping#structured}: the variables, one that
+ * holds a JSON object or array read as that structure, {@code process}, {@code businessKey}).
  *
  * <p>An attribute whose expression fails, or whose value is empty or not of its type, is not indexed:
- * a search attribute is a way to find a process, never a reason for one to fail.
+ * a search attribute is a way to find a process, never a reason for one to fail. An expression that fails is
+ * warned of once per definition version: until then a search by it silently finds nothing.
  *
  * <p>The declarations of a definition version are parsed once and cached: a process is saved many
  * times, and its snapshot is several KB of JSON. A snapshot that never mentions search attributes is
@@ -47,6 +48,15 @@ public final class SearchAttributeEvaluator {
                     return size() > CACHE_SIZE;
                 }
             });
+
+    /** The attributes already warned of, with the definition version they are of. */
+    private static final java.util.Set<String> WARNED = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new LinkedHashMap<>() {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > CACHE_SIZE;
+                }
+            }));
 
     private SearchAttributeEvaluator() {
     }
@@ -96,13 +106,21 @@ public final class SearchAttributeEvaluator {
         if (specs.isEmpty()) {
             return List.of();
         }
-        var context = TemplateContext.of(process, null, null);
+        var context = StepIoMapping.structured(TemplateContext.of(process, null, null), process, null);
         var values = new ArrayList<SearchAttributeValue>(specs.size());
         for (var spec : specs) {
             try {
                 SearchAttributeValue.of(spec.name(), spec.type(), Templates.render(spec.value(), context))
                         .ifPresent(values::add);
             } catch (RuntimeException e) {
+                // Without the reason, which may quote a variable's value; it is in the debug line.
+                if (WARNED.add(process.getWorkflowDefinitionId() + "@" + process.getWorkflowDefinitionVersion() + "/"
+                        + spec.name())) {
+                    log.warn("Search attribute '{}' of workflow definition '{}' version {} could not be evaluated for"
+                            + " process {} ({}): a search by it does not find the process. Said once per version.", spec.name(),
+                            process.getWorkflowDefinitionId(), process.getWorkflowDefinitionVersion(), process.getId(),
+                            spec.value());
+                }
                 log.debug("Search attribute '{}' of process {} not indexed: {}", spec.name(), process.getId(),
                         e.getMessage());
             }

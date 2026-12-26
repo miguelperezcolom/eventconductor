@@ -62,7 +62,7 @@ public final class RuleTaskHandler implements TaskHandler<Map<String, Object>, M
         try {
             var result = evaluator.evaluate(id, coercer.toFacts(variables));
             var outputs = new LinkedHashMap<String, Object>();
-            result.outputs().forEach((name, value) -> outputs.put(name, value == null ? null : String.valueOf(value)));
+            result.outputs().forEach((name, value) -> outputs.put(name, FactCoercer.asVariableValue(value)));
             context.log("Rule " + id + (result.matched() ? " matched: " + result.outputs() : " did not match"));
             return outputs;
         } catch (TaskFailure failure) {

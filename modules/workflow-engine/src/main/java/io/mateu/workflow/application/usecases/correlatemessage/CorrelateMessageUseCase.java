@@ -80,9 +80,9 @@ public class CorrelateMessageUseCase {
         var waiting = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
         var matched = receivableBy(command.sender(), waiting, command);
         if (matched.isEmpty()) {
-            if (waiting == null || waiting.isEmpty()) {
-                bufferIfDeclared(command);
-            }
+            // Also when somebody else is waiting that this sender may not reach: to it, nobody is, and its own
+            // wait may not have started yet.
+            bufferIfDeclared(command);
             return;
         }
         deliver(command, matched, receiver, receiptKey);
@@ -169,7 +169,10 @@ public class CorrelateMessageUseCase {
         // A kept message that turns out to be a redelivery of an event a step already took is dropped, and the
         // next one is looked at; bounded, so a buffer full of duplicates cannot keep this loop going.
         for (int attempt = 0; attempt < 16; attempt++) {
-            var taken = messageBuffer.take(name, key, ttl);
+            // The newest one this step may take: what was kept from a sender that may not reach it does not stand
+            // in the way, and stays for a wait that sender may reach.
+            var taken = messageBuffer.take(name, key, ttl,
+                    kept -> !receivableBy(kept.sender(), java.util.List.of(stepExecution), kept).isEmpty());
             if (taken.isEmpty()) {
                 return false;
             }
@@ -180,10 +183,6 @@ public class CorrelateMessageUseCase {
                 log.info("Buffered event {} from {} was already taken by a step waiting for message '{}' with key"
                         + " '{}': dropped", message.origin().id(), message.origin().source(), name, key);
                 continue;
-            }
-            if (receivableBy(message.sender(), java.util.List.of(stepExecution), message).isEmpty()) {
-                messageBuffer.putBack(taken.get());
-                return false;
             }
             var completed = new java.util.concurrent.atomic.AtomicBoolean();
             workflowTracing.continuing(processTrace.contextFor(stepExecution.getProcessId()),
