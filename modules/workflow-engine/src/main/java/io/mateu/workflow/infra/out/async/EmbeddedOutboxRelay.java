@@ -62,6 +62,20 @@ public class EmbeddedOutboxRelay {
     @org.springframework.beans.factory.annotation.Value("${workflow.outbox.batch-size:100}")
     int batchSize;
 
+    /** Tells the operator when the database takes no writes. Optional: an instance built by hand has none. */
+    private io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void writesWatch(io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch) {
+        this.writesWatch = writesWatch;
+    }
+
+    private void observe(Throwable failure) {
+        if (writesWatch != null) {
+            writesWatch.observe(failure);
+        }
+    }
+
     private volatile boolean running = true;
     Thread thread; // package-private for EmbeddedOutboxRelayStopTest
 
@@ -97,6 +111,7 @@ public class EmbeddedOutboxRelay {
                                         outboxMessageEntityRepository.save(m);
                                     } catch (Exception e) {
                                         if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
+                                            observe(e);
                                             log.error("Failed to process embedded outbox message {}, will retry next cycle", m.getId(), e);
                                         } else {
                                             // Never going to succeed. Park it as Error — the same
@@ -118,6 +133,7 @@ public class EmbeddedOutboxRelay {
                         });
                     } catch (Throwable e) {
                         if (running) {
+                            observe(e);
                             log.error("Error processing embedded outbox messages", e);
                         }
                     }

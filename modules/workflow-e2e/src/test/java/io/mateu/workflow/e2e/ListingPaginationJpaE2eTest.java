@@ -57,6 +57,25 @@ class ListingPaginationJpaE2eTest extends AbstractJpaE2eTest {
                 .isSortedAccordingTo(Comparator.comparing(ProcessSummary::created).reversed());
     }
 
+    /** Steps not started yet have no start time: with nothing else to order them by, pages repeated some and skipped others. */
+    @Test
+    void pagesOfStepsWithTheSameStartTimeShowEveryStepOnce() {
+        worker.on("s1", TestWorker.deferForever());
+        for (int i = 0; i < 40; i++) {
+            createProcess("sequential-3", "tie-" + i);
+        }
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(30)).until(() -> worker.invocationsOf("s1") >= 40);
+
+        var ids = new java.util.ArrayList<String>();
+        var total = stepExecutionRepository.searchSummaries(null, false, 0, 10).totalElements();
+        for (int page = 0; ids.size() < total; page++) {
+            var content = stepExecutionRepository.searchSummaries(null, false, page, 10).content();
+            assertThat(content).isNotEmpty();
+            content.forEach(step -> ids.add(step.id()));
+        }
+        assertThat(ids).doesNotHaveDuplicates().hasSize((int) total);
+    }
+
     @Test
     void filtersProcessesByTextAndByErrorStatusInTheStore() {
         worker.on("s1", TestWorker.succeed());

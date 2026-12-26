@@ -1,0 +1,8 @@
+{ "id": "dist-missing-destination", "name": "One event for a destination whose topic is missing", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "s1", "type": "PUBLISH_EVENT", "name": "Tell", "retries": 0, "preconditionStepId": "start",
+      "event": { "destination": "nowhere", "type": "com.acme.told", "key": "${process.businessKey}",
+                 "payload": { "key": "${process.businessKey}" } } },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "s1" }
+  ] }

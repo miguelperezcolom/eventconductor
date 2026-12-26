@@ -25,30 +25,46 @@ import java.util.List;
  *               the door when namespace isolation is on: the message then completes only waits of processes in
  *               a namespace the sender is granted. Null for a message nobody is judged for — the engine's own
  *               (a {@code SEND_MESSAGE} step, a domain event) and, as before, one produced straight to the topic.
+ * @param deliveryId what tells a delivery of this message made again from another message just like it: the same id
+ *               for the same name and key completes one wait, however many times it arrives. The engine gives one to
+ *               what its {@code SEND_MESSAGE} steps send, and to a record that arrives without one (from its place in
+ *               the topic). A producer that may publish the same message twice can set its own.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MessageReceived(String messageName, String correlationKey, List<Variable> variables,
                               @JsonInclude(JsonInclude.Include.NON_NULL) EventOrigin origin,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) AuthorizationContext sender)
+                              @JsonInclude(JsonInclude.Include.NON_NULL) AuthorizationContext sender,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String deliveryId)
         implements DomainEvent {
 
     @JsonCreator
     public MessageReceived {
     }
 
+    /** The shape before delivery ids. */
+    public MessageReceived(String messageName, String correlationKey, List<Variable> variables, EventOrigin origin,
+                           AuthorizationContext sender) {
+        this(messageName, correlationKey, variables, origin, sender, null);
+    }
+
     /** A message sent as such — not made from a domain event. */
     public MessageReceived(String messageName, String correlationKey, List<Variable> variables) {
-        this(messageName, correlationKey, variables, null, null);
+        this(messageName, correlationKey, variables, null, null, null);
     }
 
     /** The shape before senders: a message nobody is judged for. */
     public MessageReceived(String messageName, String correlationKey, List<Variable> variables, EventOrigin origin) {
-        this(messageName, correlationKey, variables, origin, null);
+        this(messageName, correlationKey, variables, origin, null, null);
     }
 
     /** This message, sent by {@code sender} (null: nobody is judged). */
     public MessageReceived withSender(AuthorizationContext sender) {
-        return new MessageReceived(messageName, correlationKey, variables, origin, sender);
+        return new MessageReceived(messageName, correlationKey, variables, origin, sender, deliveryId);
+    }
+
+    /** This message, as the delivery {@code deliveryId}. */
+    public MessageReceived withDeliveryId(String deliveryId) {
+        return new MessageReceived(messageName, correlationKey, variables, origin, sender, deliveryId);
     }
 
     /**

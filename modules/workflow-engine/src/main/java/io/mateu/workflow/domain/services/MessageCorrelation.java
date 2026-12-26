@@ -2,6 +2,7 @@ package io.mateu.workflow.domain.services;
 
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.Step;
+import io.mateu.workflow.input.InputLimits;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashMap;
@@ -52,6 +53,17 @@ public class MessageCorrelation {
                     + "' for step " + step.id() + ", message will not correlate", e);
             return null;
         }
+    }
+
+    /**
+     * Why a step cannot wait for {@code key}, or null when it can. The column that holds it is as wide as the longest
+     * correlation key a message may carry, so a longer one is a wait nothing can end; refused by the database, in the
+     * transaction that starts the step, it left the process RUNNING for good.
+     */
+    public static String unusable(String key) {
+        return key == null || key.length() <= InputLimits.MAX_IDENTIFIER_LENGTH ? null
+                : "its correlation key is " + key.length() + " characters long, over the "
+                + InputLimits.MAX_IDENTIFIER_LENGTH + " character limit (" + key.substring(0, 80) + "…)";
     }
 
     private MessageCorrelation() {

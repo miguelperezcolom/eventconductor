@@ -1,6 +1,5 @@
 package io.mateu.workflow.application.services;
 
-import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.dtos.events.domain.ProcessStatusChanged;
@@ -90,7 +89,7 @@ public class ProcessStatusAnnouncer {
                 process.getCreated(),
                 process.getStarted(),
                 process.getFinished(),
-                EngineClock.now(),
+                process.announcedNow(),
                 shardId,
                 null));
     }
@@ -122,8 +121,9 @@ public class ProcessStatusAnnouncer {
                 process.getStarted(),
                 process.getFinished(),
                 // Stamp the emit time here, in causal order — this, not the projector's consume time,
-                // is what orders the read model (see ProcessStatusChanged#occurredAt).
-                EngineClock.now(),
+                // is what orders the read model (see ProcessStatusChanged#occurredAt). Never before the
+                // last one, whichever pod's clock that had (see Process#announcedNow).
+                process.announcedNow(),
                 // The owning shard, stamped here rather than read by the projector, so a fanned-out
                 // projector still records where the process lives (see ProcessStatusChanged#shardId).
                 shardId,

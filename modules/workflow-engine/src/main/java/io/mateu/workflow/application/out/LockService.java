@@ -40,6 +40,14 @@ public interface LockService {
     record Grant(String lockName, String lockKey, String processId, String stepExecutionId) {}
 
     /**
+     * The longest key this store can lock on. The callers check it first and fail what asked for a longer one, with
+     * the reason: refused by the store, in the transaction that moves the process, it left the process RUNNING for good.
+     */
+    default int maxKeyLength() {
+        return Integer.MAX_VALUE;
+    }
+
+    /**
      * Try to take {@code (lockName, lockKey)} for {@code processId}. {@code stepExecutionId} is the
      * waiting step for a step-level lock, or {@code null} for a process-level lock.
      *
@@ -84,25 +92,29 @@ public interface LockService {
     void unpin(String processId);
 
     /**
-     * Force-release every held lock whose lease has expired, admitting the next waiter for each and
-     * returning the grants to wake. The crash backstop: a lock is normally released by its UNLOCK
-     * step or when its process reaches a terminal state, but a pod that dies mid-hold reaches
-     * neither, so the lease bounds how long its key can stay wedged. The lease is generous by
-     * design — long enough that a merely-slow holder is never evicted.
+     * {@link #expireLeases(java.time.LocalDateTime, java.util.function.Predicate, java.util.function.Consumer)}
+     * for holders none of which needs its lock any more, returning the grants to wake.
      */
     default List<Grant> expireLeases(java.time.LocalDateTime now) {
         var grants = new java.util.ArrayList<Grant>();
-        expireLeases(now, grants::add);
+        expireLeases(now, processId -> false, grants::add);
         return grants;
     }
 
     /**
-     * {@link #expireLeases(java.time.LocalDateTime)}, waking each new holder as its lock is handed over. A
-     * store with transactions does both in one: a waiter whose hand-over is stored but that was never woken
+     * Looks at every held lock whose lease has expired. A holder that still needs it gets another lease,
+     * however long it has been: two processes in one critical section is what the lock is there to prevent.
+     * Otherwise the lock goes to its next waiter, or is freed. A lock is normally released by its UNLOCK step or
+     * when its process ends; this is the backstop for one whose process ended, or was removed, without that.
+     *
+     * <p>Each new holder is woken as its lock is handed over. A store with transactions does both in one: a waiter whose hand-over is stored but that was never woken
      * is out of the queue, so nothing would admit it again. A lock whose waiter could not be woken because of
      * the environment (the database going away) stays expired, for the next pass; the others go on.
+     *
+     * @param stillNeedsIt whether the process with this id still needs the locks it holds
      */
-    void expireLeases(java.time.LocalDateTime now, java.util.function.Consumer<Grant> wake);
+    void expireLeases(java.time.LocalDateTime now, java.util.function.Predicate<String> stillNeedsIt,
+                      java.util.function.Consumer<Grant> wake);
 
     /**
      * The new holder of {@code grant} has been woken. For a store with no transaction around the hand-over and

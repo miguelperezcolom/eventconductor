@@ -94,7 +94,7 @@ public class OrchestratorKafkaConsumerConfig {
 
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeOutbox() {
-        return message -> perProcess(message.getPayload(), RecordPositions.of(message), event ->
+        return message -> perProcess(withDeliveryIds(message, message.getPayload()), RecordPositions.of(message), event ->
                 processDomainEventUseCase.handle(new ProcessDomainEventCommand(event)), "outbox");
     }
 
@@ -107,7 +107,7 @@ public class OrchestratorKafkaConsumerConfig {
      */
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeUpstream() {
-        return message -> perProcess(admitted(message, withRecordTraceContexts(message), "upstream"),
+        return message -> perProcess(withDeliveryIds(message, admitted(message, withRecordTraceContexts(message), "upstream")),
                 RecordPositions.of(message), event ->
                 processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "upstream");
     }
@@ -170,6 +170,32 @@ public class OrchestratorKafkaConsumerConfig {
         return result == null ? events : result;
     }
 
+    /**
+     * The batch's events, each {@link io.mateu.workflow.dtos.events.integration.MessageReceived} that came without a
+     * delivery id given its record's place: topic, partition and offset, the same for whichever pod is handed the
+     * record again, and the record's time, so that a topic created anew does not repeat the ids of the old one.
+     */
+    static List<DomainEvent> withDeliveryIds(Message<? extends List<?>> message, List<DomainEvent> events) {
+        List<DomainEvent> result = null;
+        List<String> places = null;
+        var times = message.getHeaders().get(KafkaHeaders.RECEIVED_TIMESTAMP) instanceof List<?> t ? t : null;
+        for (int i = 0; i < events.size(); i++) {
+            if (events.get(i) instanceof io.mateu.workflow.dtos.events.integration.MessageReceived received
+                    && received.deliveryId() == null) {
+                if (places == null) {
+                    places = RecordPositions.of(message).deliveryIds();
+                    if (places == null || places.size() != events.size()) {
+                        return events;
+                    }
+                    result = new ArrayList<>(events);
+                }
+                result.set(i, received.withDeliveryId(places.get(i)
+                        + (times != null && times.size() == events.size() ? "/" + times.get(i) : "")));
+            }
+        }
+        return result == null ? events : result;
+    }
+
     @SuppressWarnings("unchecked")
     private static TraceContext traceContextOf(Object recordHeaders) {
         if (recordHeaders instanceof java.util.Map<?, ?> mapped) {
@@ -194,7 +220,7 @@ public class OrchestratorKafkaConsumerConfig {
      */
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeMessages() {
-        return message -> perProcess(admitted(message, message.getPayload(), "messages"), RecordPositions.of(message),
+        return message -> perProcess(withDeliveryIds(message, admitted(message, message.getPayload(), "messages")), RecordPositions.of(message),
                 event -> processUpstreamEventUseCase.handle(new ProcessUpstreamEventCommand(event)), "messages");
     }
 
@@ -273,7 +299,7 @@ public class OrchestratorKafkaConsumerConfig {
      */
     private void processGroup(List<DomainEvent> group, Consumer<DomainEvent> handle, String source) {
         try {
-            transactionTemplate.executeWithoutResult(status ->
+            io.mateu.workflow.application.services.TransactionReason.run(transactionTemplate, () ->
                     group.forEach(event -> {
                         log.debug("Processing {}", event);
                         handle.accept(event);
@@ -289,6 +315,16 @@ public class OrchestratorKafkaConsumerConfig {
                 // One of them is defective, and the transaction they shared took the others down with it.
                 // Each goes again on its own, so only the one that fails by itself is parked.
                 group.forEach(event -> processGroup(List.of(event), handle, source));
+                return;
+            }
+            if (group.getFirst() instanceof io.mateu.workflow.dtos.events.integration.TaskStatusChanged reply
+                    && reply.variables() != null && !reply.variables().isEmpty()
+                    && io.mateu.workflow.application.services.DatabaseRefusals.statementTooLarge(e)
+                    && io.mateu.workflow.application.services.RefusedWorkerReply.endsTheTask(reply)) {
+                // Parked, the step would wait for good for an answer that cannot be stored: it fails instead.
+                log.error("The answer for task {} cannot be stored; failing it", reply.taskExecutionId(), e);
+                io.mateu.workflow.application.services.RefusedWorkerReply.failureOf(reply, io.mateu.workflow.application
+                        .usecases.stepexecution.update.UpdateStepExecutionUseCase.TOO_LARGE_TO_STORE).forEach(told -> processGroup(List.of(told), handle, source));
                 return;
             }
             // This slice will fail the same way forever. Park its events where someone can look at

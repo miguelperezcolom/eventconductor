@@ -73,6 +73,20 @@ class MongoStoresTest {
     }
 
     @Test
+    void aMessageDeliveryIsTakenOnceAndForgottenPastItsRetention() {
+        var deliveries = new MongoMessageDeliveryRepository(MongoTestDatabase.fresh());
+        var now = java.time.Instant.now();
+        assertThat(deliveries.takenBy("d")).isEmpty();
+        deliveries.take("d", List.of("s1", "s2"), now);
+        assertThat(deliveries.takenBy("d")).contains(List.of("s1", "s2"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> deliveries.take("d", List.of("s3"), now))
+                .isInstanceOf(io.mateu.workflow.application.out.ConcurrentProcessAccessException.class);
+        assertThat(deliveries.purgeTakenBefore(now.minusSeconds(60))).isZero();
+        assertThat(deliveries.purgeTakenBefore(now.plusSeconds(60))).isEqualTo(1);
+        assertThat(deliveries.takenBy("d")).isEmpty();
+    }
+
+    @Test
     void aMutexKeepsASecondHolderOutUntilTheFirstIsDone() throws Exception {
         var mongo = MongoTestDatabase.fresh();
         var first = new MongoMutex(mongo, "m", 60_000);
@@ -174,6 +188,20 @@ class MongoStoresTest {
         assertThat(store.hasDeferred("t")).isFalse();
     }
 
+    /** With an embedded worker the dispatch is the work. */
+    @Test
+    void aTaskStillBeingDispatchedIsNotAnotherNodesHoweverLongItTakes() throws Exception {
+        var mongo = MongoTestDatabase.fresh();
+        var store = new MongoRateLimitStore(mongo);
+        store.claimLeaseMs = 300;
+        store.defer(new RateLimitStore.Deferred("s1", "p1", "t", 0, T0));
+        assertThat(store.claim("s1")).isTrue();
+        Thread.sleep(1_000);
+        assertThat(new MongoRateLimitStore(mongo).claim("s1")).isFalse();
+        store.dispatched("s1");
+        assertThat(store.hasDeferred("t")).isFalse();
+    }
+
     @Test
     void aClaimedTaskWhoseDispatchFailedWaitsAgainAtOnce() {
         var store = new MongoRateLimitStore(MongoTestDatabase.fresh());
@@ -194,7 +222,7 @@ class MongoStoresTest {
         locks.acquire("room", "101", "p2", "s2");
         locks.acquire("room", "101", "p3", "s3");
         var later = LocalDateTime.now().plusDays(1);
-        locks.expireLeases(later, g -> {
+        locks.expireLeases(later, holder -> false, g -> {
             assertThat(g).isEqualTo(grant);
             throw new org.springframework.dao.DataAccessResourceFailureException("gone");
         });
@@ -213,7 +241,7 @@ class MongoStoresTest {
         locks.acquire("room", "101", "p1", "s1");
         locks.acquire("room", "101", "p2", "gone");
         var later = LocalDateTime.now().plusDays(1);
-        locks.expireLeases(later, g -> {
+        locks.expireLeases(later, holder -> false, g -> {
             throw new IllegalArgumentException("no such step");
         });
         assertThat(locks.expireLeases(later)).isEmpty();
@@ -245,8 +273,6 @@ class MongoStoresTest {
         leave.countDown();
         thread.join(5_000);
         assertThat(second.runExclusively(7, () -> { })).isTrue();
-        first.stop();
-        second.stop();
     }
 
     @Test

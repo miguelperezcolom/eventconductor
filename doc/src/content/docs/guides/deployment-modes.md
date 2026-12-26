@@ -232,6 +232,9 @@ selects, automatically, from the JDBC driver in use.
 | Oracle | `DBMS_LOCK.REQUEST` / `DBMS_LOCK.RELEASE` | Requires `GRANT EXECUTE ON DBMS_LOCK TO <user>` — see below |
 | H2 | In-process `AtomicBoolean` per lock ID | For testing and demos only — single JVM, not distributed |
 
+Each installation has its own locks, also when several share a MariaDB or Oracle server. For upgrades from 2.58.5 or
+earlier see [Distributed locking](/reference/configuration/#distributed-locking).
+
 These locks are held only for the length of one scan, and a crashed pod's locks are released by the
 database when its connection closes.
 
@@ -294,7 +297,7 @@ it: nobody could log in.)
 To override values (e.g. a release of the apps other than the latest, with `EVENTCONDUCTOR_VERSION`):
 
 ```shell
-EVENTCONDUCTOR_VERSION=2.58.5 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
+EVENTCONDUCTOR_VERSION=2.59.0 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
 # or
 docker compose up -d --env-file .env.prod
 ```

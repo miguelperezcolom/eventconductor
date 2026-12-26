@@ -44,8 +44,9 @@ public class EventsWorkerAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean(EventSink.class)
         EventSink kafkaEventSink(org.springframework.cloud.stream.function.StreamOperations streamBridge,
-                                 EventsWorkerProperties properties) {
-            return new KafkaEventSink(streamBridge, properties);
+                                 EventsWorkerProperties properties,
+                                 ObjectProvider<io.mateu.workflow.kafka.TopicReach> reach) {
+            return new KafkaEventSink(streamBridge, properties, reach.getIfAvailable());
         }
     }
 

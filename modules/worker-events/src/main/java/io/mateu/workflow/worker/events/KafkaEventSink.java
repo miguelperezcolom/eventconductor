@@ -2,6 +2,8 @@ package io.mateu.workflow.worker.events;
 
 import io.mateu.workflow.dtos.events.integration.ExternalEventRequested;
 import io.mateu.workflow.events.CloudEventMessages;
+import io.mateu.workflow.kafka.PermanentSendFailures;
+import io.mateu.workflow.kafka.TopicReach;
 import io.mateu.workflow.worker.api.TaskFailure;
 import org.springframework.cloud.stream.function.StreamOperations;
 
@@ -14,7 +16,15 @@ public class KafkaEventSink implements EventSink {
     private final StreamOperations streamBridge;
     private final EventsWorkerProperties properties;
 
+    /** Whether a destination's topic is there and may be written to; null sends without asking. */
+    private final TopicReach reach;
+
     public KafkaEventSink(StreamOperations streamBridge, EventsWorkerProperties properties) {
+        this(streamBridge, properties, null);
+    }
+
+    public KafkaEventSink(StreamOperations streamBridge, EventsWorkerProperties properties, TopicReach reach) {
+        this.reach = reach;
         this.streamBridge = streamBridge;
         this.properties = properties;
     }
@@ -37,8 +47,15 @@ public class KafkaEventSink implements EventSink {
                     traced.setHeader(name, value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             message = traced.build();
         }
-        if (!streamBridge.send(destination.getTopic(), message)) {
-            throw new TaskFailure("EVENT_IO", "the broker refused the event for topic '" + destination.getTopic() + "'", true);
+        var record = message;
+        try {
+            TopicReach.sendWaiting(reach, destination.getTopic(), () -> {
+                if (!streamBridge.send(destination.getTopic(), record)) {
+                    throw new TaskFailure("EVENT_IO", "the broker refused the event for topic '" + destination.getTopic() + "'", true);
+                }
+            });
+        } catch (PermanentSendFailures.UnreachableTopicException e) {
+            throw new TaskFailure("EVENT_DESTINATION", "destination '" + event.destination() + "': " + e.getMessage(), false);
         }
     }
 }

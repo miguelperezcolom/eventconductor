@@ -1,0 +1,7 @@
+id: rate-limited
+name: A task of a rate-limited topic
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: limited, type: ACTION, name: Call, topic: limited, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: limited }

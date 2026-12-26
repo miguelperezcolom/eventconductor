@@ -51,19 +51,27 @@ public class JdbcMessageSubscriptionStore implements MessageSubscriptionReposito
 
     private final DataSource dataSource;
     private final boolean postgres;
+    private final boolean oracle;
 
     public JdbcMessageSubscriptionStore(DataSource dataSource) {
         this.dataSource = dataSource;
-        this.postgres = isPostgres(dataSource);
+        var product = product(dataSource);
+        this.postgres = product.contains("postgres");
+        this.oracle = product.contains("oracle");
     }
 
-    private static boolean isPostgres(DataSource dataSource) {
+    /** Oracle stores an empty text as NULL, which the column refuses and nothing equals: a lone NUL stands for it. */
+    private String key(String correlationKey) {
+        return oracle && correlationKey != null && correlationKey.isEmpty() ? "\u0000" : correlationKey;
+    }
+
+    private static String product(DataSource dataSource) {
         try (var connection = dataSource.getConnection()) {
-            return connection.getMetaData().getDatabaseProductName().toLowerCase().contains("postgres");
+            return connection.getMetaData().getDatabaseProductName().toLowerCase();
         } catch (SQLException e) {
             log.warn("Could not identify the subscription database; using the portable upsert ({})",
                     e.getMessage());
-            return false;
+            return "";
         }
     }
 
@@ -75,7 +83,7 @@ public class JdbcMessageSubscriptionStore implements MessageSubscriptionReposito
                 try (var statement = connection.prepareStatement(POSTGRES_UPSERT)) {
                     statement.setString(1, subscription.stepExecutionId());
                     statement.setString(2, subscription.messageName());
-                    statement.setString(3, subscription.correlationKey());
+                    statement.setString(3, key(subscription.correlationKey()));
                     statement.setString(4, subscription.shardId());
                     statement.setTimestamp(5, now);
                     statement.executeUpdate();
@@ -84,7 +92,7 @@ public class JdbcMessageSubscriptionStore implements MessageSubscriptionReposito
             }
             try (var update = connection.prepareStatement(UPDATE)) {
                 update.setString(1, subscription.messageName());
-                update.setString(2, subscription.correlationKey());
+                update.setString(2, key(subscription.correlationKey()));
                 update.setString(3, subscription.shardId());
                 update.setTimestamp(4, now);
                 update.setString(5, subscription.stepExecutionId());
@@ -95,7 +103,7 @@ public class JdbcMessageSubscriptionStore implements MessageSubscriptionReposito
             try (var insert = connection.prepareStatement(INSERT)) {
                 insert.setString(1, subscription.stepExecutionId());
                 insert.setString(2, subscription.messageName());
-                insert.setString(3, subscription.correlationKey());
+                insert.setString(3, key(subscription.correlationKey()));
                 insert.setString(4, subscription.shardId());
                 insert.setTimestamp(5, now);
                 insert.executeUpdate();
@@ -126,7 +134,7 @@ public class JdbcMessageSubscriptionStore implements MessageSubscriptionReposito
         try (var connection = dataSource.getConnection();
              var statement = connection.prepareStatement(SELECT_SHARDS)) {
             statement.setString(1, messageName);
-            statement.setString(2, correlationKey);
+            statement.setString(2, key(correlationKey));
             try (var rows = statement.executeQuery()) {
                 var shards = new ArrayList<String>();
                 while (rows.next()) {

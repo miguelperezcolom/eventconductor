@@ -32,17 +32,49 @@ public final class DeferredEvents {
 
     /** Runs {@code writes}; events raised through {@link #raise} meanwhile are handled after it returns. */
     public static void batch(Runnable writes) {
+        batch(writes, false);
+    }
+
+    /**
+     * {@link #batch}, for writes that stand on their own: when {@code work} fails, the events of what it had already
+     * saved are handled all the same before the failure goes on to the caller.
+     */
+    public static void after(Runnable work) {
+        batch(work, true);
+    }
+
+    private static void batch(Runnable writes, boolean evenIfItFails) {
         if (QUEUE.get() != null) {
             writes.run(); // part of an enclosing batch, which drains everything
             return;
         }
         var queue = new ArrayDeque<Pending>();
         QUEUE.set(queue);
+        RuntimeException failure = null;
         try {
             writes.run();
+        } catch (RuntimeException e) {
+            if (!evenIfItFails) {
+                throw e;
+            }
+            failure = e;
         } finally {
             QUEUE.remove();
         }
+        try {
+            drain(queue);
+        } catch (RuntimeException e) {
+            if (failure == null) {
+                throw e;
+            }
+            failure.addSuppressed(e);
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private static void drain(ArrayDeque<Pending> queue) {
         // Outside the batch now: anything these handlers save is acted on as usual (or batched anew).
         Pending next;
         while ((next = queue.poll()) != null) {

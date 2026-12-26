@@ -85,14 +85,14 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
 
     enum PageSql {
         /** PostgreSQL and H2. Binds the size, then the offset. */
-        STANDARD(" ORDER BY created DESC NULLS LAST LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
+        STANDARD(" ORDER BY created DESC NULLS LAST, process_id DESC LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
         /** MariaDB sorts NULL lowest, so DESC already leaves it last; it has no NULLS LAST. */
-        MARIADB(" ORDER BY created DESC LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
+        MARIADB(" ORDER BY created DESC, process_id DESC LIMIT ? OFFSET ?", false, PORTABLE_TEXT),
         /**
          * Oracle has no LIMIT: the offset is bound first. Its text columns are CLOBs, which {@code coalesce}
          * will not mix with {@code ''}; its {@code ||} already reads NULL as empty.
          */
-        ORACLE(" ORDER BY created DESC NULLS LAST OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", true,
+        ORACLE(" ORDER BY created DESC NULLS LAST, process_id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", true,
                 "lower(name || ' ' || business_key)");
 
         final String clause;

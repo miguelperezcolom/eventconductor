@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.59.0] - 2026-12-26
+
+### Added
+
+- **`eventconductor.database.writes.refused{reason}`** counts the writes the database refuses because it is read-only or out of space, and the engine logs it once a minute with what to do. Alert on it: processes do not advance meanwhile.
+
+### Changed
+
+- `BufferedMessageRepository.take` is now `find`, which leaves the message where it is, and `claim`, called as the step is completed. It only matters if you have your own implementation.
+- **Kafka mode, `auto-create-topics=false` or ACLs: a task for a topic that does not exist, or that the engine may not write to, fails its step** with `TASK_NOT_DELIVERABLE` after `workflow.kafka.unreachable-topic-grace` (`5s`). It used to wait until somebody created the topic or corrected the ACL, and everything else waited with it. Retry the step once it is corrected.
+- **A `LOCK` or a `processLock` is no longer lost after `workflow.lock.lease-ms` while its process is alive.** A process that is stuck keeps it: cancel it to let the next one in.
+
+### Fixed
+
+- **A message kept for a step (`buffer`) is not lost when the step cannot be completed with it.** It was removed first, on every database, so a failure right then left the step waiting for good.
+- **MongoDB: an embedded worker that takes over a minute runs its task once.** Another node took the node at work for dead and ran it too. The same went for a task a rate limit had held back.
+- **MongoDB: a node that dies no longer takes with it the task of a step reached from an embedded worker's answer.** Only the first step's task was delivered again; the process stayed `RUNNING`.
+- **MongoDB: a start that fails in the first steps of its process keeps its `Idempotency-Key` and its place in the `startPolicy`.** The caller's retry started a second process, and a `singleton` ran twice.
+- **MongoDB and memory: a start does not wait for the embedded worker of another start with the same `startPolicy` key.**
+- **MongoDB: a step whose variables do not fit in a document fails with `VARIABLES_TOO_LARGE`.** The process stayed `RUNNING` with no word of why. The limit is in *MongoDB*, in *Configuration*.
+- **MongoDB: a node that loses its connection as it lets go of a process or of the cron goes on with it when the database is back**, not minutes later.
+- **MongoDB: a node does not write over what another one saved since it read it.** A task held back by a rate limit went out after its process had been cancelled.
+- **MongoDB: the purge does not remove a process that is being retried.** The retry's task went out for a process that was no longer there.
+- **MongoDB: the nights the clocks change do not deliver an event twice, nor hold one back for an hour.**
+- **MongoDB: starts that lose the race for a business key leave no steps behind.**
+- **MongoDB: a worker's answer that cannot be stored during an outage is not lost if its node stops.** Its task is delivered again by another node. While the node runs, the worker is not run again by it, however long the outage lasts.
+- **A child process that fails on its `processLock` key tells its parent.** The parent stayed `RUNNING`.
+- **A start waiting for its `startPolicy` that cannot be read back does not hold up the ones behind it.** It stays waiting, with the reason in the engine's log.
+- **A process keeps its lock for as long as it works.** A `LOCK` or a `processLock` was lost after `workflow.lock.lease-ms` (15 minutes) with its process still inside, on a person's task or a long timer for example, and the next process went in with it. The lease is now renewed while the process runs, is paused or is being rolled back, and only frees the lock of a process that is over. **If you relied on the lease to get past a stuck process, cancel that process instead.** While nodes of an earlier version run, they still take the lock away.
+- **The log line of a parked event is cut to 4,000 characters.** It carried the whole event, up to megabytes. It now starts with the event's type and process; the event is whole on the `dead-letter` topic.
+- **The process index no longer keeps a finished process as running when the clocks of two pods differ.** The index keeps the latest state by its time, and the end written by a pod whose clock was behind looked older than the start. The process now remembers when it was last announced and the next time is always later (migration `V73`, column `process_entity.announced_at`). A row that is already wrong stays so until its process changes state again.
+- **Kafka mode: a definition that names a missing or forbidden topic no longer stops the other processes.** Each send to a missing topic held every other send of the engine for a minute, and the refused task was sent again without end in front of the rest of its partition. The same goes for the destination of a `PUBLISH_EVENT` and of a lifecycle event. A broker that is down is still waited for.
+- **Kafka mode: a message delivered again no longer completes a second wait.** When a pod died, or lost its partitions, between saving a message's effect and committing its offset, Kafka delivered the message again. If the process had reached another `WAIT_FOR_MESSAGE` for the same message and key (the next step, the next pass of a loop), that one took it too. The engine now records each delivery with the step it completes (migration `V73`, table `message_delivery`, kept for `workflow.messages.delivery-retention`, `P1D`). Two equal messages sent on purpose are still two. A producer that sends the same message twice can give both the same `deliveryId`.
+- **A database that is read-only or out of space for a while no longer loses work.** What arrived meanwhile was parked as defective: Kafka events went to `dead-letter`, and embedded processes stayed `RUNNING` or ended in `ERROR` with their work done. It is now tried again until the database takes it, on PostgreSQL, MariaDB and Oracle. In embedded mode, a worker whose answer could not be stored no longer fails its step: with threads of its own (`workflow.embedded.worker-threads`) the answer is kept and told again, and without them the worker runs again, so it must be idempotent.
+- **Oracle: an empty lock or correlation key works, as on the other databases.** Oracle stores it as NULL, and the process stayed `RUNNING` for ever. A wait that is stuck this way is repaired when the engine starts.
+- **A computed key of more than 255 characters fails its step**, with the reason in the log, for `LOCK`, `WAIT_FOR_MESSAGE` and `awaitReply`; for a `processLock` it fails the process. The process stayed `RUNNING` for ever.
+- **MariaDB and Oracle: two installations on one server no longer hold up each other's jobs.** Their locks had the same name. Upgrading node by node is safe, with one exception on MariaDB when several installations share the server: read *Distributed locking* in *Configuration* first.
+- **MariaDB: a result that makes the process larger than `max_allowed_packet` fails its step** with `WORKER_REPLY_REJECTED`. The task was sent to its worker again without end.
+- **Oracle: waiting for a process's row ends at `workflow.process-lock-timeout-seconds`** also behind a proxy or a port forward that loses the driver's cancellation.
+- **The listings of processes and step executions show every row once.** Rows with the same time, such as steps not started yet, could be repeated on one page and missing from another.
+
 ## [2.58.5] - 2026-12-26
 
 ### Fixed

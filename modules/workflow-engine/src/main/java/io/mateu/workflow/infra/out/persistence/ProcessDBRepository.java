@@ -131,7 +131,7 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getInitiatingActor(), entity.isTestRun(), entity.getTestRunRequestDigest(),
                 entity.getRollbackReason(), entity.getInheritedBusinessKey(), entity.getStructuredVariables(),
                 io.mateu.workflow.security.Initiator.fromJson(entity.getInitiatorJson())
-        );
+        ).announcedAt(entity.getAnnouncedAt());
         // Registered, so its step executions and events find the process's policy without loading it again.
         protection().policies().of(process);
         return process;
@@ -216,7 +216,7 @@ public class ProcessDBRepository implements ProcessRepository {
         // What this process's definition version declares sensitive: sealed in its row, its reply and the
         // events it emits; everything else as it was.
         var sensitive = protection().policies().of(process);
-        processEntityRepository.save(new ProcessEntity(
+        var entity = new ProcessEntity(
                 process.getId(),
                 released ? null : businessKey,
                 process.getName(),
@@ -245,7 +245,9 @@ public class ProcessDBRepository implements ProcessRepository {
                 process.getInitiatingActor(), process.isTestRun(), process.getTestRunRequestDigest(),
                 process.getRollbackReason(), process.getInheritedBusinessKey(), process.getStructuredVariables(),
                 io.mateu.workflow.security.Initiator.toJson(process.getInitiator())
-        ));
+        );
+        entity.setAnnouncedAt(process.getAnnouncedAt());
+        processEntityRepository.save(entity);
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
         var traceContext = workflowTracing.currentTraceContext();

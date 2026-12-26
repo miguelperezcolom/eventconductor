@@ -35,6 +35,19 @@ public final class EventFailures {
     private static final int MAX_CAUSE_DEPTH = 20;
 
     public static boolean isRetryable(Throwable failure) {
+        return isRetryable(failure, true);
+    }
+
+    /**
+     * The same for what a worker running in this process threw by itself. A database that refuses its writes may be
+     * its own, or its own transaction, opened read-only: that is an answer about its work, to be retried as the step
+     * says, and not an outage of the engine's.
+     */
+    public static boolean isRetryableForAWorker(Throwable failure) {
+        return isRetryable(failure, false);
+    }
+
+    private static boolean isRetryable(Throwable failure, boolean refusedWritesToo) {
         // Poison beats retryable. A defective event — one that names a step, process or definition
         // that does not exist — stays parked even if it also surfaced a retryable-looking failure
         // on the way (a data-access exception raised while loading the row that is not there).
@@ -45,6 +58,13 @@ public final class EventFailures {
             if (cause instanceof PoisonEventException || io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(cause)) {
                 return false;
             }
+        }
+        if (DatabaseRefusals.statementTooLarge(failure)) {
+            // Reported as a lost connection, and the same statement loses the next one too.
+            return false;
+        }
+        if (refusedWritesToo && DatabaseRefusals.writesRefused(failure) != null) {
+            return true;
         }
         depth = 0;
         for (var cause = failure; cause != null && depth++ < MAX_CAUSE_DEPTH; cause = cause.getCause()) {

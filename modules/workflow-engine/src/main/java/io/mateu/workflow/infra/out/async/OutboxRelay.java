@@ -82,6 +82,20 @@ public class OutboxRelay {
     @org.springframework.beans.factory.annotation.Value("${workflow.outbox.relay-backoff-jitter:0.2}")
     double relayBackoffJitter;
 
+    /** Tells the operator when the database takes no writes. Optional: an instance built by hand has none. */
+    private io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void writesWatch(io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch) {
+        this.writesWatch = writesWatch;
+    }
+
+    private void observe(Throwable failure) {
+        if (writesWatch != null) {
+            writesWatch.observe(failure);
+        }
+    }
+
     private volatile boolean running = true;
     private Thread relayThread;
 
@@ -100,6 +114,7 @@ public class OutboxRelay {
                         stalled = lastPass != null && RelayPace.isStall(lastPass.attempted(), lastPass.settled());
                     } catch (Throwable e) {
                         stalled = true;
+                        observe(e);
                         log.error("Error relaying outbox messages", e);
                     }
                     var drainedAt = System.nanoTime();
@@ -182,7 +197,7 @@ public class OutboxRelay {
     private void relay(io.mateu.workflow.ddd.DomainEvent event) {
         if (event instanceof io.mateu.workflow.dtos.events.integration.ExternalEventRequested external) {
             // A PUBLISH_EVENT: out to its destination's topic, never to the engine's own.
-            ExternalEventSender.send(streamBridge, eventDestinations, external, currentTrace());
+            ExternalEventSender.send(streamBridge, eventDestinations, external, currentTrace(), reach);
             return;
         }
         if (sharedMessages && messageRouter.isEnabled()
@@ -217,6 +232,10 @@ public class OutboxRelay {
         }
         return java.util.List.of();
     }
+
+    /** Whether an event destination's topic is there; absent in hand-built relays. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.kafka.TopicReach reach;
 
     /** To tell a PROCESS step that its child was never asked for; absent in hand-built relays. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)

@@ -57,9 +57,20 @@ public class BufferedMessageRetention implements SchedulerPass {
         }
     }
 
-    /** One pass: forgets the buffered messages past their expiry. */
+    /** Which deliveries were taken (see MessageDeliveryRepository); absent in hand-built instances. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.MessageDeliveryRepository deliveries;
+
+    /** How long a message delivered again is still recognised. */
+    @Value("${workflow.messages.delivery-retention:P1D}")
+    Duration deliveryRetention = Duration.ofDays(1);
+
+    /** One pass: forgets the buffered messages past their expiry, and the deliveries past their retention. */
     @Override
     public int runOnce() {
+        if (deliveries != null) {
+            deliveries.purgeTakenBefore(EngineClock.instant().minus(deliveryRetention));
+        }
         var purged = buffer.purgeExpired(EngineClock.instant());
         if (purged > 0) {
             log.info("Forgot {} buffered messages nobody took before they expired", purged);

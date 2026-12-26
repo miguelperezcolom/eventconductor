@@ -43,7 +43,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
             StepType.HTTP_CALL.name(), StepType.LLM_CALL.name());
 
     final MongoTemplate mongo;
-    final MongoIdentityMap<StepExecution> identities = new MongoIdentityMap<>();
+    final MongoIdentityMap<StepExecution> identities = new MongoIdentityMap<>(StepExecution::storeStamp, StepExecution::getStoreStamp);
     private final java.util.concurrent.atomic.AtomicInteger saves = new java.util.concurrent.atomic.AtomicInteger();
     final MongoOutbox outbox;
 
@@ -71,6 +71,15 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
 
     @Override
     public String save(StepExecution stepExecution) {
+        return save(stepExecution, identities.over(stepExecution.id(), stepExecution));
+    }
+
+    @Override
+    public String saveIfUnchanged(StepExecution stepExecution) {
+        return save(stepExecution, identities.unchanged(stepExecution));
+    }
+
+    private String save(StepExecution stepExecution, java.util.Collection<String> over) {
         var events = stepExecution.popEvents();
         var sensitive = protection.policies().ofProcessId(stepExecution.getProcessId());
         ObjectNode node = MongoDocuments.tree(stepExecution);
@@ -94,13 +103,13 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
             document.put("startedAt", MongoDocuments.bson(stepExecution.getStartedAt()));
         }
         var staged = outbox.stage(events, sensitive);
-        identities.saving(stepExecution.id(), stepExecution, document);
+        var before = identities.saving(stepExecution.id(), stepExecution, document);
         try {
-            outbox.write(COLLECTION, document, staged);
+            outbox.write(COLLECTION, document, staged, over);
         } catch (RuntimeException e) {
             // Not written, or not known to be: the instance in hand may carry changes the database does not have,
             // and must not be handed out as if it were stored. The next read takes what the database holds.
-            identities.forget(List.of(stepExecution.id()));
+            identities.notSaved(stepExecution.id(), stepExecution, before);
             throw e;
         }
         if (saves.incrementAndGet() % 1000 == 0) {

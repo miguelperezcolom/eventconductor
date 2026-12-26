@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.out.mongo;
 
+import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 
@@ -16,7 +17,12 @@ import java.util.function.Supplier;
  * until a deadline. A node that dies holding a name loses it when the lease runs out. MongoDB's single-
  * document atomicity is all it needs: the upsert either matches an expired lease, creates the document, or
  * hits the unique {@code _id} of a live one.
+ *
+ * <p>The lease is how long a node that died is waited for, not how long an action may take: while the action runs
+ * its lease is prolonged every third of it. A lease that could not be given back (the database went away) is given
+ * back as soon as it answers, and does not stand in this node's way meanwhile.
  */
+@Slf4j
 public final class MongoMutex {
 
     private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
@@ -49,15 +55,26 @@ public final class MongoMutex {
         }
         boolean outermost = lock.getHoldCount() == 1;
         try {
-            if (outermost && !lease(name, deadline)) {
+            if (!outermost) {
+                return new Held<>(action.get());
+            }
+            boolean leased;
+            try {
+                leased = lease(name, deadline);
+            } catch (RuntimeException e) {
+                // It may have been taken all the same, the answer lost on its way.
+                MongoLeases.releaseLater(leaseMillis, name, () -> giveBackLate(name));
+                throw e;
+            }
+            if (!leased) {
                 return null;
             }
+            var renewal = MongoLeases.renewing(leaseMillis, name, () -> renew(name));
             try {
                 return new Held<>(action.get());
             } finally {
-                if (outermost) {
-                    mongo.getCollection(collection).deleteOne(new Document("_id", name).append("owner", owner));
-                }
+                renewal.cancel(false);
+                giveBack(name);
             }
         } finally {
             lock.unlock();
@@ -77,10 +94,41 @@ public final class MongoMutex {
         }
     }
 
-    /** Prolongs this node's lease on {@code name}, for a hold that may outlast it; nothing if it is not held. */
-    void renew(String name) {
-        mongo.getCollection(collection).updateOne(new Document("_id", name).append("owner", owner),
+    private void renew(String name) {
+        var renewed = mongo.getCollection(collection).updateOne(new Document("_id", name).append("owner", owner),
                 new Document("$set", new Document("until", new Date(System.currentTimeMillis() + leaseMillis))));
+        if (renewed.getMatchedCount() == 0) {
+            log.warn("The lease on {} in {} ran out while it was held: another node may have it", name, collection);
+        }
+    }
+
+    /**
+     * Gives the lease back. What the action did is done whatever becomes of this, so a failure is not the caller's:
+     * the lease is given back later.
+     */
+    private void giveBack(String name) {
+        try {
+            release(name);
+        } catch (RuntimeException e) {
+            log.warn("Could not give back the lease on {} in {}; will try again: {}", name, collection, e.toString());
+            MongoLeases.releaseLater(leaseMillis, name, () -> giveBackLate(name));
+        }
+    }
+
+    private void release(String name) {
+        mongo.getCollection(collection).deleteOne(new Document("_id", name).append("owner", owner));
+    }
+
+    private void giveBackLate(String name) {
+        var lock = locks.computeIfAbsent(name, key -> new ReentrantLock());
+        if (!lock.tryLock()) {
+            return; // held here again, by an action that gives it back when it ends
+        }
+        try {
+            release(name);
+        } finally {
+            lock.unlock();
+        }
     }
 
     private boolean lease(String name, long deadline) {
@@ -90,7 +138,10 @@ public final class MongoMutex {
             var now = new Date();
             try {
                 var taken = documents.updateOne(
-                        new Document("_id", name).append("until", new Document("$lte", now)),
+                        // Run out, or this node's own: one it could not give back. Its threads take turns by the
+                        // local lock, so none of them is using it.
+                        new Document("_id", name).append("$or", java.util.List.of(
+                                new Document("until", new Document("$lte", now)), new Document("owner", owner))),
                         new Document("$set", new Document("owner", owner).append("until", new Date(now.getTime() + leaseMillis))),
                         new com.mongodb.client.model.UpdateOptions().upsert(true));
                 if (taken.getMatchedCount() > 0 || taken.getUpsertedId() != null) {

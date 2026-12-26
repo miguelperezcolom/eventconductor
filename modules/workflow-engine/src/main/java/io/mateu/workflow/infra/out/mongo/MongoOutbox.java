@@ -2,7 +2,9 @@ package io.mateu.workflow.infra.out.mongo;
 
 import io.mateu.core.infra.JsonSerializer;
 import io.mateu.workflow.application.services.DeferredEvents;
+import io.mateu.workflow.application.services.EventDelivery;
 import io.mateu.workflow.application.services.EventFailures;
+import io.mateu.workflow.application.out.TooLargeToStoreException;
 import io.mateu.workflow.application.services.VariableProtection;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.events.domain.OperationLeftUnfinished;
@@ -15,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -23,6 +26,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Component;
 
+import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,6 +42,9 @@ import java.util.UUID;
  * failed retryably leaves its row Pending; once the grace period is over the {@link MongoOutboxRelay} of any
  * node claims it and delivers it again — at least once, which is the engine's contract with its handlers. A
  * failure that can never succeed parks the row as {@code Error}, the embedded dead letter of JPA mode too.
+ *
+ * <p>The grace is for a node that died: while a delivery goes on — its worker takes its time — the claim on its row is
+ * renewed, and an event is not over until everything it left for later is ({@link EventDelivery}).
  */
 @Component
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
@@ -86,30 +93,95 @@ public class MongoOutbox {
     List<Document> stage(List<DomainEvent> events, io.mateu.workflow.crypto.SensitiveNames sensitive) {
         var rows = new java.util.ArrayList<Document>(events.size());
         for (var event : events) {
-            rows.add(new Document("_id", event instanceof OperationLeftUnfinished operation ? operation.operationId()
+            var row = new Document("_id", event instanceof OperationLeftUnfinished operation ? operation.operationId()
                     : UUID.randomUUID().toString())
                     .append("type", event.getClass().getName())
-                    .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive))
-                    .append("createdAt", MongoDocuments.bson(EngineClock.now())));
+                    .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive));
+            rows.add(at(row, "createdAt", 0));
         }
         return rows;
+    }
+
+    /** Next to a time of the outbox kept as local time: the instant it is, and the local time it was written with. */
+    static final String INSTANT = "Instant";
+    static final String WRITTEN = "Written";
+
+    /**
+     * Sets {@code field} to {@code millis} from now, twice over. As local time, as every version has kept it: a node of
+     * an earlier one sharing the database reads that. And as the instant it is, which is what counts here: a grace is
+     * time gone by, and local time jumps an hour the nights the clocks change. When an earlier version writes the field
+     * it leaves the other two as they were, so the instant only counts beside the local time it was written with.
+     */
+    private static Document at(Document document, String field, long millis) {
+        var local = MongoDocuments.bson(EngineClock.now().plusNanos(millis * 1_000_000));
+        return document.append(field, local)
+                .append(field + INSTANT, Date.from(EngineClock.instant().plusMillis(millis)))
+                .append(field + WRITTEN, local);
+    }
+
+    /** The rows whose {@code field} is {@code millis} ago or more, whichever version wrote it. */
+    private static Document past(String field, long millis) {
+        var written = List.of("$" + field, "$" + field + WRITTEN);
+        return new Document("$or", List.of(
+                new Document("$expr", new Document("$eq", written))
+                        .append(field + INSTANT, new Document("$lte", Date.from(EngineClock.instant().minusMillis(millis)))),
+                new Document("$expr", new Document("$ne", written))
+                        .append(field, new Document("$lte", MongoDocuments.bson(EngineClock.now().minusNanos(millis * 1_000_000))))));
+    }
+
+    /** {@link #past} for a staged row already read. */
+    private static boolean isPast(Document row, String field, long millis) {
+        if (!(row.get(field) instanceof Date local)) {
+            return true;
+        }
+        return local.equals(row.get(field + WRITTEN)) && row.get(field + INSTANT) instanceof Date instant
+                ? !instant.toInstant().isAfter(EngineClock.instant().minusMillis(millis))
+                : !local.after((Date) MongoDocuments.bson(EngineClock.now().minusNanos(millis * 1_000_000)));
     }
 
     /**
      * Writes {@code document} over the stored one, as a replace would, adding {@code staged} to the events it still
      * stages: one single-document write, so the state and its events land together or not at all. Events an earlier
      * save staged and could not move yet are kept, which a plain replace would have wiped.
+     *
+     * @param over the revisions it may be written over (see {@link MongoIdentityMap}): stored at any other, somebody
+     *             else changed it since it was read, and this write would undo that. Null: whatever is there, or nothing
+     * @throws OptimisticLockingFailureException the document changed; worth doing again from what is stored now
+     * @throws TooLargeToStoreException          no MongoDB document may be this large
      */
-    void write(String collection, Document document, List<Document> staged) {
+    void write(String collection, Document document, List<Document> staged, java.util.Collection<String> over) {
         Object stagedValue = staged.isEmpty()
                 ? "$" + STAGED // whatever is there; absent stays absent
                 : new Document("$concatArrays", List.of(new Document("$ifNull", List.of("$" + STAGED, List.of())),
                         new Document("$literal", staged)));
         var replacement = new Document("$mergeObjects", List.of(new Document("$literal", document),
                 new Document(STAGED, stagedValue)));
-        mongo.execute(collection, documents -> documents.updateOne(new Document("_id", document.get("_id")),
-                List.of(new Document("$replaceWith", replacement)),
-                new com.mongodb.client.model.UpdateOptions().upsert(true)));
+        var which = new Document("_id", document.get("_id"));
+        if (over != null) {
+            which.append(MongoIdentityMap.REV, new Document("$in", List.copyOf(over)));
+        }
+        var written = mongo.execute(collection, documents -> {
+            try {
+                return documents.updateOne(which, List.of(new Document("$replaceWith", replacement)),
+                        new com.mongodb.client.model.UpdateOptions().upsert(over == null));
+            } catch (RuntimeException e) {
+                if (isTooLarge(e)) {
+                    throw new TooLargeToStoreException(String.valueOf(document.get("_id")), "a MongoDB document holds 16 MB at most", e);
+                }
+                throw e;
+            }
+        });
+        if (over != null && written.getMatchedCount() == 0) {
+            throw new OptimisticLockingFailureException("Document " + document.get("_id") + " of " + collection
+                    + " changed since it was read");
+        }
+    }
+
+    /** Refused for its size: by the driver before sending it, or by the server (BSONObjectTooLarge, and what an update made). */
+    private static boolean isTooLarge(RuntimeException e) {
+        return e instanceof org.bson.BsonMaximumSizeExceededException
+                || e instanceof com.mongodb.MongoException mongo
+                        && (mongo.getCode() == 10334 || mongo.getCode() == 17419 || mongo.getCode() == 17420);
     }
 
     /**
@@ -120,7 +192,6 @@ public class MongoOutbox {
         if (staged.isEmpty()) {
             return;
         }
-        var now = EngineClock.now();
         // An unfinished operation's stays staged: the operation takes it back when it ends, or it is rescued.
         var toDeliver = new java.util.LinkedHashMap<Document, DomainEvent>();
         for (int i = 0; i < staged.size(); i++) {
@@ -131,13 +202,15 @@ public class MongoOutbox {
         if (toDeliver.isEmpty()) {
             return;
         }
+        var claims = new java.util.ArrayList<Claim>(toDeliver.size());
         for (var row : toDeliver.keySet()) {
-            insertRow(row, now.plusNanos(inlineGraceMs * 1_000_000));
+            claims.add(insertRow(row, inlineGraceMs));
         }
         unstage(collection, ownerId, List.copyOf(toDeliver.keySet()));
-        toDeliver.forEach((row, event) -> {
-            var id = row.getString("_id");
-            DeferredEvents.raise(event, e -> deliver(id, e));
+        var claim = claims.iterator();
+        toDeliver.values().forEach(event -> {
+            var its = claim.next();
+            DeferredEvents.raise(event, e -> deliver(its, e));
         });
     }
 
@@ -148,20 +221,21 @@ public class MongoOutbox {
      */
     int rescueStaged(int limit) {
         int moved = 0;
-        var cutoff = (java.util.Date) MongoDocuments.bson(EngineClock.now().minusNanos(inlineGraceMs * 1_000_000));
+        // The rows are looked at one by one below; local time may be an hour ahead of what the grace says.
+        var maybe = (Date) MongoDocuments.bson(EngineClock.now().minusNanos(inlineGraceMs * 1_000_000).plusHours(1));
         for (var collection : STAGING_COLLECTIONS) {
-            var query = Query.query(Criteria.where(STAGED + ".createdAt").lte(cutoff)).limit(limit);
+            var query = Query.query(Criteria.where(STAGED + ".createdAt").lte(maybe)).limit(limit);
             query.fields().include("_id").include(STAGED);
             for (var owner : mongo.find(query, Document.class, collection)) {
                 // Only the rows past the grace: a younger one belongs to a save still moving and delivering it.
                 var rows = owner.getList(STAGED, Document.class).stream()
-                        .filter(row -> !(row.get("createdAt") instanceof java.util.Date at) || !at.after(cutoff))
+                        .filter(row -> isPast(row, "createdAt", inlineGraceMs))
                         .toList();
                 if (rows.isEmpty()) {
                     continue;
                 }
                 for (var row : rows) {
-                    insertRow(row, EngineClock.now());
+                    insertRow(row, 0);
                 }
                 unstage(collection, owner.getString("_id"), rows);
                 moved += rows.size();
@@ -170,16 +244,46 @@ public class MongoOutbox {
         return moved;
     }
 
-    private void insertRow(Document staged, java.time.LocalDateTime claimUntil) {
+    private Claim insertRow(Document staged, long claimMillis) {
+        var row = at(new Document(staged).append("status", PENDING), "claimUntil", claimMillis);
         try {
-            mongo.insert(new Document("_id", staged.getString("_id"))
-                    .append("type", staged.getString("type"))
-                    .append("payload", staged.getString("payload"))
-                    .append("status", PENDING)
-                    .append("createdAt", staged.get("createdAt"))
-                    .append("claimUntil", MongoDocuments.bson(claimUntil)), COLLECTION);
+            mongo.insert(row, COLLECTION);
         } catch (org.springframework.dao.DuplicateKeyException alreadyMoved) {
             // An earlier move inserted it and could not unstage it: it is in the outbox already.
+        }
+        return new Claim(row, claimMillis);
+    }
+
+    /** A row this node may deliver, until when, and when it was told so. */
+    private static final class Claim {
+        final String id;
+        final long millis;
+        private Date until;
+        private long since = System.nanoTime();
+
+        Claim(Document row, long millis) {
+            this.id = row.getString("_id");
+            this.until = row.getDate("claimUntil");
+            this.millis = millis;
+        }
+
+        boolean isOld() {
+            return System.nanoTime() - since >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis) / 2;
+        }
+    }
+
+    /** Claims the row anew; false when it is not this node's any more: another one has it, or has delivered it. */
+    private boolean renew(Claim claim) {
+        synchronized (claim) {
+            var update = at(new Document(), "claimUntil", claim.millis);
+            boolean renewed = mongo.updateFirst(Query.query(Criteria.where("_id").is(claim.id).and("status").is(PENDING)
+                            .and("claimUntil").is(claim.until)), Update.fromDocument(new Document("$set", update)), COLLECTION)
+                    .getMatchedCount() > 0;
+            if (renewed) {
+                claim.until = update.getDate("claimUntil");
+                claim.since = System.nanoTime();
+            }
+            return renewed;
         }
     }
 
@@ -192,42 +296,79 @@ public class MongoOutbox {
     /** Records {@code events}, then delivers them on this thread (after the enclosing batch, if one is open). */
     public void raise(List<DomainEvent> events, io.mateu.workflow.crypto.SensitiveNames sensitive) {
         for (var event : events) {
-            var id = UUID.randomUUID().toString();
-            var now = EngineClock.now();
-            mongo.insert(new Document("_id", id)
+            var row = new Document("_id", UUID.randomUUID().toString())
                     .append("type", event.getClass().getName())
-                    .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive))
-                    .append("status", PENDING)
-                    .append("createdAt", MongoDocuments.bson(now))
-                    .append("claimUntil", MongoDocuments.bson(now.plusNanos(inlineGraceMs * 1_000_000))), COLLECTION);
-            DeferredEvents.raise(event, e -> deliver(id, e));
+                    .append("payload", protection.sealPayload(JsonSerializer.toJson(event), sensitive));
+            var claim = insertRow(at(row, "createdAt", 0), inlineGraceMs);
+            DeferredEvents.raise(event, e -> deliver(claim, e));
         }
     }
 
-    private void deliver(String id, DomainEvent event) {
+    private void deliver(Claim claim, DomainEvent event) {
+        // It may have waited its turn behind the deliveries of its siblings, and those behind their workers.
+        if (claim.isOld() && !renew(claim)) {
+            log.info("Outbox message {} waited longer than its grace and another node took it", claim.id);
+            return;
+        }
         try {
-            processDomainEventUseCase.handle(new ProcessDomainEventCommand(event));
+            handle(claim, event);
         } catch (RuntimeException e) {
             if (!EventFailures.isRetryable(e)) {
-                park(id);
+                park(claim.id);
             }
             throw e;
         }
-        mongo.remove(MongoDocuments.byId(id), COLLECTION);
+    }
+
+    /**
+     * The rows this node is at work on. An outage longer than their claim leaves them looking abandoned, and this node
+     * would deliver again what it is still doing, or whose answer it is about to store.
+     */
+    private final java.util.Set<String> inHand = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Has the engine handle the event, its row this node's for as long as that takes; the row goes when it is over. */
+    private void handle(Claim claim, DomainEvent event) {
+        var renewal = claim.millis <= 0 ? null : MongoLeases.renewing(claim.millis, "outbox message " + claim.id, () -> renew(claim));
+        inHand.add(claim.id);
+        boolean handled = false;
+        try {
+            EventDelivery.run(() -> processDomainEventUseCase.handle(new ProcessDomainEventCommand(event)), done -> {
+                stop(renewal);
+                try {
+                    if (done) {
+                        mongo.remove(MongoDocuments.byId(claim.id), COLLECTION);
+                    }
+                } finally {
+                    inHand.remove(claim.id);
+                } // else its claim runs out, and a relay delivers it
+            });
+            handled = true;
+        } finally {
+            if (!handled) {
+                stop(renewal);
+                inHand.remove(claim.id);
+            }
+        }
+    }
+
+    private static void stop(java.util.concurrent.Future<?> renewal) {
+        if (renewal != null) {
+            renewal.cancel(false);
+        }
     }
 
     /** Claims the oldest row whose owner's time is up, for {@code leaseMs}; empty when there is none. */
     Optional<Document> claimNext(long leaseMs) {
-        var now = EngineClock.now();
-        var query = Query.query(Criteria.where("status").is(PENDING).and("claimUntil").lte(MongoDocuments.bson(now)))
-                .with(Sort.by("createdAt"));
-        var update = Update.update("claimUntil", MongoDocuments.bson(now.plusNanos(leaseMs * 1_000_000)));
+        var query = new org.springframework.data.mongodb.core.query.BasicQuery(new Document("status", PENDING)
+                .append("_id", new Document("$nin", List.copyOf(inHand)))
+                .append("$and", List.of(past("claimUntil", 0)))).with(Sort.by("createdAt"));
+        var update = Update.fromDocument(new Document("$set", at(new Document(), "claimUntil", leaseMs)));
         return Optional.ofNullable(mongo.findAndModify(query, update, FindAndModifyOptions.options().returnNew(true),
                 Document.class, COLLECTION));
     }
 
-    /** Delivers a claimed row; false when it failed and stays for a later pass. */
-    boolean deliverClaimed(Document row) {
+    /** Delivers a row claimed for {@code leaseMs}; false when it failed and stays for a later pass. */
+    boolean deliverClaimed(Document row, long leaseMs) {
         var id = row.getString("_id");
         DomainEvent event;
         try {
@@ -243,8 +384,7 @@ public class MongoOutbox {
             return false;
         }
         try {
-            processDomainEventUseCase.handle(new ProcessDomainEventCommand(event));
-            mongo.remove(MongoDocuments.byId(id), COLLECTION);
+            handle(new Claim(row, leaseMs), event);
             return true;
         } catch (Exception e) {
             if (EventFailures.isRetryable(e)) {

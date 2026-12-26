@@ -23,7 +23,20 @@ import static org.mockito.Mockito.verify;
  * everything about the failure travels in headers; and the record keeps its process's partition key,
  * so a replay reaches the pod that owns the process.
  */
+@org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
 class KafkaDeadLetterPublisherTest {
+
+    @Test
+    void theLogTellsWhatWasParkedAndNotTheWholeOfIt(org.springframework.boot.test.system.CapturedOutput output) {
+        var event = new io.mateu.workflow.dtos.events.integration.MessageReceived("paid", "order-7",
+                java.util.List.of(new io.mateu.workflow.dtos.Variable("document", "x".repeat(1_500_000))));
+
+        publisher.park(event, new IllegalStateException("too large"), "upstream");
+
+        assertThat(output.getAll()).contains("MessageReceived", "order-7", "too large");
+        assertThat(output.getAll().lines().mapToInt(String::length).max().orElse(0)).isLessThan(10_000);
+        assertThat(sent().getPayload()).isSameAs(event);
+    }
 
     private final StreamBridge streamBridge = mock(StreamBridge.class);
 

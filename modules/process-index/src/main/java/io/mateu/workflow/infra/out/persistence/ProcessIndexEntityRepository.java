@@ -43,7 +43,7 @@ public interface ProcessIndexEntityRepository extends JpaRepository<ProcessIndex
             where (:onlyErrors = false or p.status = 'ERROR')
               and (:pattern is null
                    or lower(concat(coalesce(p.name, ''), ' ', coalesce(p.businessKey, ''))) like :pattern escape '!')
-            order by p.created desc nulls last
+            order by p.created desc nulls last, p.processId desc
             """)
     List<ProcessIndexEntity> search(@Param("onlyErrors") boolean onlyErrors,
                                     @Param("pattern") String pattern,

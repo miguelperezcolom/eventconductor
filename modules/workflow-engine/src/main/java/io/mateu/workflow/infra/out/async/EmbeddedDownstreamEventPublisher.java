@@ -2,7 +2,9 @@ package io.mateu.workflow.infra.out.async;
 
 import io.mateu.workflow.application.out.DownstreamEventPublisher;
 import io.mateu.workflow.application.out.EmbeddedTaskExecutor;
+import io.mateu.workflow.application.services.EventDelivery;
 import io.mateu.workflow.application.services.EventFailures;
+import io.mateu.workflow.application.services.UnstoredAnswer;
 import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionCommand;
 import io.mateu.workflow.application.usecases.stepexecution.update.UpdateStepExecutionUseCase;
 import io.mateu.workflow.ddd.DomainEvent;
@@ -112,6 +114,20 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         this.httpWorkers = httpWorkers;
     }
 
+    /** Tells the operator when the database takes no writes. Optional: an instance built by hand has none. */
+    private io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void writesWatch(io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch) {
+        this.writesWatch = writesWatch;
+    }
+
+    private void observe(Throwable failure) {
+        if (writesWatch != null) {
+            writesWatch.observe(failure);
+        }
+    }
+
     public EmbeddedDownstreamEventPublisher(
             EmbeddedTaskExecutor embeddedTaskExecutor,
             // @Lazy because the host's worker is itself built with the use case this publisher
@@ -159,6 +175,12 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
     @PreDestroy
     void stop() {
         reports.shutdown();
+        // Their answers go with this node: their events are kept, for another one to deliver.
+        for (var task : List.copyOf(untold)) {
+            if (untold.remove(task)) {
+                task.over(false);
+            }
+        }
         var pool = executor;
         if (pool == null) {
             return;
@@ -236,7 +258,7 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
                     + queueCapacity + " tasks waiting)");
         }
         pool.execute(new Prioritized(request.effectivePriority(), sequence.getAndIncrement(),
-                () -> executeOffTheCallingThread(request)));
+                () -> executeOffTheCallingThread(new Waiting(request, null))));
     }
 
     private boolean takenByRoute(DomainEvent event, String topic) {
@@ -275,19 +297,38 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
      */
     private final ThreadLocal<InlineRun> inlineRun = new ThreadLocal<>();
 
+    /**
+     * A task waiting for its turn, and the delivery that dispatched it: a store that would forget the event keeps it
+     * until the task has run, so a node that dies meanwhile does not take the task with it. Null when there is none.
+     */
+    private record Waiting(TaskExecutionRequested request, EventDelivery.Postponed delivery) {
+
+        void over(boolean done) {
+            if (delivery == null) {
+                return;
+            }
+            try {
+                delivery.over(done);
+            } catch (RuntimeException e) {
+                // Delivered again, it finds the task done.
+                log.warn("Could not record that the task of step execution {} has run: {}", request.taskExecutionId(), e.toString());
+            }
+        }
+    }
+
     /** The tasks waiting for the worker this thread is running to return. */
     private static final class InlineRun {
         /** What is left to run, next first. */
-        private final java.util.ArrayDeque<TaskExecutionRequested> waiting = new java.util.ArrayDeque<>();
+        private final java.util.ArrayDeque<Waiting> waiting = new java.util.ArrayDeque<>();
         /** What the task being run has dispatched so far, in the order it did. */
-        private final java.util.ArrayList<TaskExecutionRequested> dispatched = new java.util.ArrayList<>();
+        private final java.util.ArrayList<Waiting> dispatched = new java.util.ArrayList<>();
 
         /**
          * The next task. Those the last one dispatched go ahead of the ones that were already waiting:
          * that is the order they ran in when each was executed where it was dispatched — a branch, and
          * everything after it that answers inline, before its sibling.
          */
-        private TaskExecutionRequested next() {
+        private Waiting next() {
             for (int i = dispatched.size() - 1; i >= 0; i--) {
                 waiting.addFirst(dispatched.get(i));
             }
@@ -299,32 +340,32 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
     private void executeInline(TaskExecutionRequested request) {
         var running = inlineRun.get();
         if (running != null) {
-            running.dispatched.add(request);
+            running.dispatched.add(new Waiting(request, EventDelivery.postpone()));
             return;
         }
         var run = new InlineRun();
         inlineRun.set(run);
         Throwable retryable = null;
         try {
-            try {
-                embeddedTaskExecutor.execute(request);
-            } catch (Throwable failure) {
-                if (EventFailures.isRetryable(failure)) {
+            try (var unstored = UnstoredAnswer.whileRunning(request.taskExecutionId())) {
+                Throwable failure = null;
+                try {
+                    embeddedTaskExecutor.execute(request);
+                } catch (Throwable thrown) {
+                    failure = thrown;
+                }
+                if (failure != null && unstored.isRetryable(failure)) {
                     // The environment, not the step. It goes up so the message is redelivered — once
                     // the tasks this one had already set in motion have run, which nothing else will do.
                     retryable = failure;
-                } else {
-                    failStep(request, failure);
+                } else if (failure != null) {
+                    failStep(new Waiting(request, null), failure);
                 }
             }
             for (var next = run.next(); next != null; next = run.next()) {
-                try {
-                    embeddedTaskExecutor.execute(next);
-                } catch (Throwable failure) {
-                    // Its dispatch returned long ago, so there is no one to hand a retryable failure
-                    // back to: like a task run off the calling thread, every failure is the step's.
-                    failStep(next, failure);
-                }
+                // Its dispatch returned long ago, so there is no one to hand a retryable failure back to: like a
+                // task run off the calling thread, every failure is the step's — unless its event is still kept.
+                executeOffTheCallingThread(next);
             }
         } finally {
             inlineRun.remove();
@@ -339,31 +380,60 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         throw (T) failure;
     }
 
-    private void executeOffTheCallingThread(TaskExecutionRequested request) {
-        try {
-            embeddedTaskExecutor.execute(request);
-        } catch (Throwable failure) {
-            // Nothing above this frame belongs to the dispatch any more — the message was
-            // delivered the moment it was queued — so every failure has to become the step's.
-            failStep(request, failure);
+    /**
+     * Runs the task and says when it is over: once how it ended is stored, not before. Until then the event that
+     * dispatched it is kept, where there is one, and a node that stops leaves the task to be run again.
+     */
+    private void executeOffTheCallingThread(Waiting task) {
+        var request = task.request();
+        try (var unstored = UnstoredAnswer.whileRunning(request.taskExecutionId())) {
+            Throwable failure = null;
+            try {
+                embeddedTaskExecutor.execute(request);
+            } catch (Throwable thrown) {
+                failure = thrown;
+            }
+            if (unstored.get() != null && (failure == null || unstored.isRetryable(failure))) {
+                // The worker did its work and said how it ended; it is the store that was away. Failing the step
+                // for that would undo, or repeat, what was done: its answer is told again until the store takes it.
+                log.warn("The answer of step '{}' of process {} could not be stored yet; it is kept and told again",
+                        request.stepId(), request.processId());
+                report(task, unstored.get(), FIRST_REPORT_DELAY_MS);
+            } else if (failure != null && task.delivery() != null && unstored.isRetryable(failure)) {
+                // The environment, not the step.
+                log.warn("The task of step execution {} could not be done now; it will be delivered again",
+                        request.taskExecutionId(), failure);
+                task.over(false);
+            } else if (failure != null) {
+                // Nothing above this frame belongs to the dispatch any more — the message was
+                // delivered the moment it was queued — so every failure has to become the step's.
+                failStep(task, failure);
+            } else {
+                task.over(true);
+            }
         }
     }
 
-    private void failStep(TaskExecutionRequested request, Throwable failure) {
+    private void failStep(Waiting task, Throwable failure) {
+        var request = task.request();
         log.error("Embedded worker threw while executing step '{}' of process {}; failing the step "
                         + "execution {}", request.stepId(), request.processId(),
                 request.taskExecutionId(), failure);
-        report(new UpdateStepExecutionCommand(
+        report(task, new UpdateStepExecutionCommand(
                 request.taskExecutionId(),
                 List.of(),
                 describe(failure),
                 StepExecutionStatus.ERROR, false, request.attempt(), request.invocationId(), false, null), FIRST_REPORT_DELAY_MS);
     }
 
+    /** The tasks whose outcome waits to be told again. */
+    private final java.util.Set<Waiting> untold = java.util.Collections.newSetFromMap(
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>()));
+
     private static final long FIRST_REPORT_DELAY_MS = 500;
     private static final long MAX_REPORT_DELAY_MS = 30_000;
 
-    /** Records failures the store could not take when they happened; a daemon, started by the first of them. */
+    /** Records outcomes the store could not take when they happened; a daemon, started by the first of them. */
     private final java.util.concurrent.ScheduledThreadPoolExecutor reports = lateReports();
 
     private static java.util.concurrent.ScheduledThreadPoolExecutor lateReports() {
@@ -376,29 +446,40 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         return scheduler;
     }
 
-    private void report(UpdateStepExecutionCommand outcome, long retryInMillis) {
+    private void report(Waiting task, UpdateStepExecutionCommand outcome, long retryInMillis) {
+        untold.remove(task);
         try {
             updateStepExecution.handle(outcome);
+            task.over(true);
         } catch (Throwable reportingFailure) {
             if (EventFailures.isRetryable(reportingFailure) && !reports.isShutdown()) {
                 // Usually the very reason the worker failed: the database is away, and its answer could not be
                 // stored. Nobody else knows how the task ended, so it is told again until the store takes it.
-                log.warn("Could not record the failure of step execution {} yet; trying again in {}ms",
+                observe(reportingFailure);
+                log.warn("Could not record the outcome of step execution {} yet; trying again in {}ms",
                         outcome.stepId(), retryInMillis, reportingFailure);
                 try {
-                    reports.schedule(() -> report(outcome, Math.min(retryInMillis * 2, MAX_REPORT_DELAY_MS)),
+                    untold.add(task);
+                    reports.schedule(() -> report(task, outcome, Math.min(retryInMillis * 2, MAX_REPORT_DELAY_MS)),
                             retryInMillis, TimeUnit.MILLISECONDS);
                     return;
                 } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
-                    // Falls through: said below.
+                    untold.remove(task);
                 }
+            }
+            if (task.delivery() != null && (reports.isShutdown() || EventFailures.isRetryable(reportingFailure))) {
+                log.warn("This node stops before the outcome of step execution {} could be recorded; its task will be "
+                        + "delivered again", outcome.stepId(), reportingFailure);
+                task.over(false);
+                return;
             }
             // Best effort by construction: if this cannot be written the step keeps waiting, and
             // only its timeout will free it. Said out loud rather than swallowed. Throwable, because
             // an Error escaping here would surface in whatever called the dispatch — the worker of
             // another step, when that step's answer is what dispatched this one.
-            log.error("Could not record the failure of step execution {}; it stays in flight until "
+            log.error("Could not record the outcome of step execution {}; it stays in flight until "
                     + "its timeout", outcome.stepId(), reportingFailure);
+            task.over(true);
         }
     }
 

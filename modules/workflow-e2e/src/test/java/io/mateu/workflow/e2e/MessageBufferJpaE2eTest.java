@@ -50,6 +50,24 @@ class MessageBufferJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(worker.invocationsOf("confirm")).isEqualTo(1);
     }
 
+    /** Delivered again while it is kept it is still one; delivered again once a wait took it, nothing is kept. */
+    @Test
+    void aMessageDeliveredAgainIsKeptOnceAndNotAfterItWasTaken() {
+        worker.on("check", TestWorker.succeed());
+        worker.on("confirm", TestWorker.succeed());
+        var message = new ProcessUpstreamEventCommand(new MessageReceived("deposit-paid", "bufj-again",
+                List.of(new Variable("paymentId", "P-1"))).withDeliveryId("upstream-0@12/1"));
+
+        processUpstreamEventUseCase.handle(message);
+        processUpstreamEventUseCase.handle(message);
+        assertThat(rows.findAll()).filteredOn(row -> "bufj-again".equals(row.getCorrelationKey())).hasSize(1);
+
+        createProcess("message-buffered", "bufj-again");
+        awaitStatus("bufj-again", ProcessStatus.COMPLETED);
+        processUpstreamEventUseCase.handle(message);
+        assertThat(rows.findAll()).noneSatisfy(row -> assertThat(row.getCorrelationKey()).isEqualTo("bufj-again"));
+    }
+
     /** More refused messages than one page of candidates: they stay, and the older one behind them is taken. */
     @Test
     void theMessagesATakerMayNotHaveDoNotHideAnOlderOneInTheTable() {
@@ -58,10 +76,10 @@ class MessageBufferJpaE2eTest extends AbstractJpaE2eTest {
             sendMessage("deposit-paid", "bufj-refused", new Variable("paymentId", "other"));
         }
 
-        var taken = messageBuffer.take("deposit-paid", "bufj-refused", java.time.Duration.ofHours(1),
+        var taken = messageBuffer.find("a-step", "deposit-paid", "bufj-refused", java.time.Duration.ofHours(1),
                 message -> message.variables().stream().anyMatch(v -> "mine".equals(v.value())));
 
-        assertThat(taken).isPresent();
+        assertThat(messageBuffer.claim(taken.orElseThrow(), "a-step")).isTrue();
         assertThat(rows.findAll()).filteredOn(row -> "bufj-refused".equals(row.getCorrelationKey())).hasSize(12);
         rows.deleteAll();
     }

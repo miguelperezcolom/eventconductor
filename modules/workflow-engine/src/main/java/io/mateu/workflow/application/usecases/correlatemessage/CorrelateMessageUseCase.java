@@ -37,6 +37,10 @@ import java.time.Instant;
  * arrived before the step was waiting is dropped without a receipt, so its redelivery (the documented
  * remedy) is correlated again instead of being refused as a duplicate. A redelivery of an event a step
  * already took is dropped here, before it could complete a later wait on the same message and key.
+ *
+ * <p>Any other message is recognised by its delivery id: who it is for is recorded before they get it (see
+ * {@link io.mateu.workflow.application.out.MessageDeliveryRepository}), and delivered again it goes to them and
+ * to nobody else, so it never completes the next wait for the same name and key.
  */
 @Service
 @RequiredArgsConstructor
@@ -85,6 +89,21 @@ public class CorrelateMessageUseCase {
             bufferIfDeclared(command);
             return;
         }
+        var deliveryKey = deliveryKey(command);
+        if (deliveryKey != null) {
+            // Read after the waiting steps, never before: whoever took it meanwhile recorded it with what made the
+            // next wait start, so a wait seen above that is not this delivery's comes with its record.
+            var takenBy = messageDeliveries.takenBy(deliveryKey);
+            if (takenBy.isEmpty()) {
+                messageDeliveries.take(deliveryKey, matched.stream().map(
+                        io.mateu.workflow.domain.aggregates.StepExecution::id).toList(), EngineClock.instant());
+            } else {
+                var itsOwn = java.util.Set.copyOf(takenBy.get());
+                matched = matched.stream().filter(se -> itsOwn.contains(se.id())).toList();
+                log.info("Message '{}' with key '{}' was delivered again: {}", command.messageName(),
+                        command.correlationKey(), matched.isEmpty() ? "ignored" : "completing the steps it was for");
+            }
+        }
         deliver(command, matched, receiver, receiptKey);
     }
 
@@ -105,6 +124,17 @@ public class CorrelateMessageUseCase {
         if (receiptKey != null && takenBy.get() != null) {
             saveReceipt(command, receiver, receiptKey, takenBy.get());
         }
+    }
+
+    /** The deliveries already taken; absent in hand-built instances (tests): a message delivered again is a new one. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.MessageDeliveryRepository messageDeliveries;
+
+    /** What a message is recognised by when it is delivered again; null when nothing does, or its event's receipt does. */
+    private String deliveryKey(CorrelateMessageCommand command) {
+        return messageDeliveries == null || command.origin() != null || command.deliveryId() == null
+                || command.deliveryId().isBlank() ? null
+                : InboundEvents.deliveryKey(command.messageName(), command.correlationKey(), command.deliveryId());
     }
 
     private void saveReceipt(CorrelateMessageCommand command, String receiver, String receiptKey, String workflowId) {
@@ -131,7 +161,16 @@ public class CorrelateMessageUseCase {
                     + " it declares a buffer)", command.messageName(), command.correlationKey());
             return;
         }
-        messageBuffer.keep(command, ttl);
+        var deliveryKey = deliveryKey(command);
+        if (deliveryKey == null) {
+            messageBuffer.keep(command, ttl);
+        } else if (messageDeliveries.takenBy(deliveryKey).isPresent()) {
+            log.info("Message '{}' with correlation key '{}' was delivered again: ignored", command.messageName(),
+                    command.correlationKey());
+            return;
+        } else {
+            messageBuffer.keep(command, ttl, deliveryKey);
+        }
         log.info("Message '{}' with correlation key '{}' matched no waiting step — kept for {} for a step that"
                 + " declares a buffer", command.messageName(), command.correlationKey(), ttl);
         var waitingNow = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
@@ -167,44 +206,112 @@ public class CorrelateMessageUseCase {
             return false;
         }
         // A kept message that turns out to be a redelivery of an event a step already took is dropped, and the
-        // next one is looked at; bounded, so a buffer full of duplicates cannot keep this loop going.
-        for (int attempt = 0; attempt < 16; attempt++) {
+        // next one is looked at; so is one another step takes first. Either way there is one less each time round.
+        var seen = new java.util.HashSet<String>();
+        while (true) {
             // The newest one this step may take: what was kept from a sender that may not reach it does not stand
             // in the way, and stays for a wait that sender may reach.
-            var taken = messageBuffer.take(name, key, ttl,
-                    kept -> !receivableBy(kept.sender(), java.util.List.of(stepExecution), kept).isEmpty());
-            if (taken.isEmpty()) {
+            var candidate = messageBuffer.find(stepExecution.id(), name, key, ttl,
+                    message -> !receivableBy(message.sender(), java.util.List.of(stepExecution), message).isEmpty(), seen);
+            if (candidate.isEmpty()) {
                 return false;
             }
-            var message = taken.get().message();
+            var kept = candidate.get();
+            seen.add(kept.stored().id());
+            var message = kept.message();
             var receiver = "wait:" + name + "/" + key;
             var receiptKey = message.origin() == null ? null : InboundEvents.receiptKey(receiver, asEvent(message.origin()));
             if (receiptKey != null && eventReceiptRepository.exists(receiptKey)) {
                 log.info("Buffered event {} from {} was already taken by a step waiting for message '{}' with key"
                         + " '{}': dropped", message.origin().id(), message.origin().source(), name, key);
+                if (messageBuffer.claim(kept, stepExecution.id())) {
+                    messageBuffer.used(kept);
+                }
                 continue;
             }
-            var completed = new java.util.concurrent.atomic.AtomicBoolean();
-            workflowTracing.continuing(processTrace.contextFor(stepExecution.getProcessId()),
-                    "eventconductor.correlate-buffered-message",
-                    java.util.Map.of("eventconductor.process.id", String.valueOf(stepExecution.getProcessId()),
-                            "eventconductor.message.name", String.valueOf(name)),
-                    () -> completed.set(completeMessageStepHandler.handle(new CompleteMessageStepCommand(
-                            stepExecution.id(), name, key, message.variables()))));
-            if (!completed.get()) {
-                // The step moved on (cancelled, timed out, another message won) between the read and the lock:
-                // the message stays for the next wait.
-                messageBuffer.putBack(taken.get());
-                return false;
+            var deliveryKey = deliveryKey(message);
+            if (deliveryKey != null && messageDeliveries.takenBy(deliveryKey)
+                    .filter(takers -> !takers.contains(stepExecution.id())).isPresent()) {
+                log.info("Buffered message '{}' with key '{}' had been delivered already: dropped", name, key);
+                if (messageBuffer.claim(kept, stepExecution.id())) {
+                    messageBuffer.used(kept);
+                }
+                continue;
             }
-            log.info("Message '{}' with correlation key '{}', kept since {}, taken by step {} of process {}", name, key,
-                    taken.get().stored().receivedAt(), stepExecution.getStepId(), stepExecution.getProcessId());
-            if (receiptKey != null) {
-                saveReceipt(message, receiver, receiptKey, String.valueOf(stepExecution.getWorkflowDefinitionId()));
+            switch (completeWith(kept, stepExecution, name, key, deliveryKey)) {
+                case NOT_WAITING -> {
+                    // The step moved on (cancelled, timed out, another message won) between the read and the lock:
+                    // the message stays for the next wait.
+                    return false;
+                }
+                case TAKEN_BY_ANOTHER -> {
+                }
+                case COMPLETED -> {
+                    log.info("Message '{}' with correlation key '{}', kept since {}, taken by step {} of process {}", name,
+                            key, kept.stored().receivedAt(), stepExecution.getStepId(), stepExecution.getProcessId());
+                    if (receiptKey != null) {
+                        saveReceipt(message, receiver, receiptKey, String.valueOf(stepExecution.getWorkflowDefinitionId()));
+                    }
+                    messageBuffer.used(kept);
+                    return true;
+                }
             }
-            return true;
         }
-        return false;
+    }
+
+    private CompleteMessageStepHandler.Outcome completeWith(io.mateu.workflow.application.services.MessageBuffer.Kept kept,
+                                                            io.mateu.workflow.domain.aggregates.StepExecution step,
+                                                            String name, String key, String deliveryKey) {
+        var outcome = new java.util.concurrent.atomic.AtomicReference<CompleteMessageStepHandler.Outcome>();
+        try {
+            workflowTracing.continuing(processTrace.contextFor(step.getProcessId()),
+                    "eventconductor.correlate-buffered-message",
+                    java.util.Map.of("eventconductor.process.id", String.valueOf(step.getProcessId()),
+                            "eventconductor.message.name", String.valueOf(name)),
+                    () -> outcome.set(completeMessageStepHandler.handle(new CompleteMessageStepCommand(
+                                    step.id(), name, key, kept.message().variables()),
+                            new CompleteMessageStepHandler.KeptMessage(kept.stored().id(),
+                                    () -> messageBuffer.claim(kept, step.id()) && recorded(deliveryKey, step.id())))));
+        } catch (RuntimeException e) {
+            settle(kept, step.id(), deliveryKey);
+            throw e;
+        }
+        return outcome.get();
+    }
+
+    /**
+     * Records who a kept message is for before the step is completed with it, as for one that did not have to wait:
+     * all that the completion sets in motion may run, and fail, before it returns.
+     */
+    private boolean recorded(String deliveryKey, String stepExecutionId) {
+        if (deliveryKey != null && messageDeliveries.takenBy(deliveryKey).isEmpty()) {
+            messageDeliveries.take(deliveryKey, java.util.List.of(stepExecutionId), EngineClock.instant());
+        }
+        return true;
+    }
+
+    /**
+     * Completing the step failed, before it was stored or after (what the completion set in motion runs inside it, in
+     * a store that delivers its events on the saving thread). In the first case the message is given back. Where that
+     * cannot be done now, it is set aside for this same step, which looks again when its event is delivered again.
+     */
+    private void settle(io.mateu.workflow.application.services.MessageBuffer.Kept kept, String stepExecutionId,
+                        String deliveryKey) {
+        try {
+            var stored = stepExecutionRepository.findById(stepExecutionId);
+            if (stored.isPresent() && kept.stored().id().equals(stored.get().getTakenMessageId())) {
+                messageBuffer.used(kept);
+            } else {
+                if (deliveryKey != null && messageDeliveries.takenBy(deliveryKey)
+                        .filter(java.util.List.of(stepExecutionId)::equals).isPresent()) {
+                    messageDeliveries.forget(deliveryKey);
+                }
+                messageBuffer.release(kept);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not give back message '{}', kept for a step that was not completed with it: {}",
+                    kept.message().messageName(), e.toString());
+        }
     }
 
     /** Namespace isolation (workflow.security.namespaces.enabled); absent in hand-built instances (tests): off. */

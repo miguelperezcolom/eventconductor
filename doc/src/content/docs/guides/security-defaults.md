@@ -294,7 +294,7 @@ and value — to a partition another replica reads, or produced again after a re
 registered producer really signed — never a message of their own. Two things bound it: the envelope's lifetime
 (the producer's `workflow.security.signing.ttl`, ten minutes by default — keep it as short as the topic's delay
 allows) and the engine's own idempotence (a creation's idempotency key or business key, a report for a step
-already settled). A message that is not idempotent by nature — a signal, a correlated message — is delivered
+already settled). A message that is not idempotent by nature — a signal, or a correlated message without a `deliveryId` — is delivered
 once more. Broker ACLs on the command topics remain the control against it.
 
 On the engine, the producers and the mode of each topic:

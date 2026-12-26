@@ -65,7 +65,7 @@ public class MongoOutboxRelay {
             if (row.isEmpty()) {
                 break;
             }
-            if (outbox.deliverClaimed(row.get())) {
+            if (outbox.deliverClaimed(row.get(), claimLeaseMs)) {
                 delivered++;
             }
         }

@@ -97,6 +97,19 @@ class JdbcProcessLockServiceTest {
         verify(transactionManager).rollback(any());
     }
 
+    /** The driver closed the connection over the failure, so the rollback fails too: the reason is still the action's. */
+    @Test
+    void aFailedRollbackDoesNotHideWhatTheActionFailedWith() {
+        org.mockito.Mockito.doThrow(new org.springframework.orm.jpa.JpaSystemException(
+                        new RuntimeException("Unable to rollback against JDBC Connection")))
+                .when(transactionManager).rollback(any());
+        var defect = new IllegalStateException("the statement was at fault");
+
+        assertThatThrownBy(() -> lockService.runExclusively("p-1", () -> {
+            throw defect;
+        })).isSameAs(defect);
+    }
+
     @Test
     void aTransientFailureOfTheActionPropagatesAndStaysRetryable() {
         var deadlock = new CannotAcquireLockException("deadlock detected");

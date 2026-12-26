@@ -65,9 +65,21 @@ public class KafkaDownstreamEventPublisher implements DownstreamEventPublisher {
             }
             throw new io.mateu.workflow.kafka.PermanentSendFailures.InvalidDestinationException(topicName);
         }
-        PartitionedEvents.send(streamBridge, binding, asserted(event, topic),
-                workflowTracing.currentTraceContext());
+        var task = asserted(event, topic);
+        try {
+            io.mateu.workflow.kafka.TopicReach.send(reach, binding, () ->
+                    PartitionedEvents.send(streamBridge, binding, task, workflowTracing.currentTraceContext()));
+        } catch (io.mateu.workflow.kafka.PermanentSendFailures.UnreachableTopicException e) {
+            if (task instanceof io.mateu.workflow.dtos.events.integration.TaskExecutionRequested) {
+                throw e;
+            }
+            // A cancellation, as above.
+        }
     }
+
+    /** Whether a step's topic is there and may be written to; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.kafka.TopicReach reach;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.core.env.Environment environment;

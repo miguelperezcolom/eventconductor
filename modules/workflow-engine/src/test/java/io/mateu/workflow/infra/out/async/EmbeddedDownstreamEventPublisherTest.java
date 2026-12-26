@@ -120,6 +120,34 @@ class EmbeddedDownstreamEventPublisherTest {
         }
     }
 
+    /** The worker did its work and the store was away when it said so: the step ends as the worker said, not in ERROR. */
+    @Test
+    void anAnswerTheStoreCouldNotTakeIsToldAgainInsteadOfFailingTheStep() throws Exception {
+        var asked = new java.util.concurrent.atomic.AtomicInteger();
+        var told = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            UpdateStepExecutionCommand command = invocation.getArgument(0);
+            assertThat(command.status()).isEqualTo(StepExecutionStatus.COMPLETED);
+            if (asked.incrementAndGet() < 3) {
+                io.mateu.workflow.application.services.UnstoredAnswer.notStored(command);
+                throw new org.springframework.dao.DataAccessResourceFailureException("the database is away");
+            }
+            told.countDown();
+            return null;
+        }).when(updateStepExecution).handle(any());
+        var ran = new java.util.concurrent.atomic.AtomicInteger();
+        var publisher = pooled(request -> {
+            ran.incrementAndGet();
+            updateStepExecution.handle(new UpdateStepExecutionCommand(request.taskExecutionId(), List.of(), "",
+                    StepExecutionStatus.COMPLETED));
+        }, 1, 10);
+
+        publisher.publish(aTask(), null);
+
+        assertThat(told.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        assertThat(ran).as("the work is not done twice").hasValue(1);
+    }
+
     @Test
     void aBlockedWorkerNoLongerStopsTheNextTaskFromBeingDispatched() throws Exception {
         var release = new CountDownLatch(1);

@@ -89,7 +89,7 @@ public class StartStepExecutionUseCase {
             var declared = pojoFromJson(stepExecution.getStepJson(), Step.class);
             if (!limiter.admitOrDefer(stepExecution.id(), stepExecution.getProcessId(), stepExecution.topic(),
                     declared.effectivePriority())) {
-                stepExecutionRepository.save(stepExecution.deferredByRateLimit());
+                stepExecutionRepository.saveIfUnchanged(stepExecution.deferredByRateLimit());
                 return;
             }
         }
@@ -112,8 +112,14 @@ public class StartStepExecutionUseCase {
         // The engine already holds this principle elsewhere: pausing a process shifts startedAt by
         // the pause duration, precisely so that time a step could not be running does not count
         // against it. Queue time is the same thing, and was the case left out.
+        //
+        // Written without the process lock, so only over what was read: a cancel that came in between stands, and the
+        // task is not sent. The dispatch is made again, and finds the step cancelled.
         stepExecution = stepExecution.withStartedAt(EngineClock.now());
-        stepExecutionRepository.save(stepExecution);
+        if (stepExecution.getStatus() != StepExecutionStatus.PENDING) {
+            return; // changed in memory since it was looked at above, by whoever is about to save it
+        }
+        stepExecutionRepository.saveIfUnchanged(stepExecution);
 
         // The built-in task's id, or an ACTION's pinned task contract — the same one start() dispatched.
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);

@@ -55,6 +55,16 @@ public interface StepExecutionRepository extends CrudStore<StepExecution> {
     }
 
     /**
+     * Saves an execution that was read, and changed, without the process lock: only if nobody has saved it since, this
+     * JVM included. A store that keeps a version on every row does that on any save.
+     *
+     * @throws org.springframework.dao.OptimisticLockingFailureException somebody did; worth doing again from a new read
+     */
+    default String saveIfUnchanged(StepExecution stepExecution) {
+        return save(stepExecution);
+    }
+
+    /**
      * Drops whatever instances of these executions the store would hand out again: their caller changed them
      * and failed before writing them. Nothing to do for a store that reads a new instance every time, nor for
      * the memory store, whose instances are the data.

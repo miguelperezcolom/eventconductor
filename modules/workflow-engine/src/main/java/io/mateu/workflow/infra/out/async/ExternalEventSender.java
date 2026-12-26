@@ -25,6 +25,12 @@ final class ExternalEventSender {
     /** With the W3C trace headers of {@code trace} on the record; null sends none. */
     static void send(StreamOperations streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event,
                      io.mateu.workflow.dtos.TraceContext trace) {
+        send(streamBridge, destinations, event, trace, null);
+    }
+
+    /** As the one above, through {@code reach} when there is one: a destination whose topic is missing holds nothing else back. */
+    static void send(StreamOperations streamBridge, EventDestinationsProperties destinations, ExternalEventRequested event,
+                     io.mateu.workflow.dtos.TraceContext trace, io.mateu.workflow.kafka.TopicReach reach) {
         var destination = destinations.getDestinations().get(event.destination());
         if (destination == null || destination.getTopic() == null || destination.getTopic().isBlank()) {
             // Validated when the step ran, so only a configuration changed underneath can land here. It
@@ -34,9 +40,11 @@ final class ExternalEventSender {
                             + " (workflow.events.destinations." + event.destination() + ".topic)");
         }
         var message = PartitionedEvents.withTraceHeaders(messageFor(event, formatOf(event, destination)), trace);
-        if (!streamBridge.send(destination.getTopic(), message)) {
-            throw new PartitionedEvents.EventPublicationRefusedException(destination.getTopic(), event);
-        }
+        io.mateu.workflow.kafka.TopicReach.send(reach, destination.getTopic(), () -> {
+            if (!streamBridge.send(destination.getTopic(), message)) {
+                throw new PartitionedEvents.EventPublicationRefusedException(destination.getTopic(), event);
+            }
+        });
     }
 
     static String formatOf(ExternalEventRequested event, EventDestinationsProperties.Destination destination) {

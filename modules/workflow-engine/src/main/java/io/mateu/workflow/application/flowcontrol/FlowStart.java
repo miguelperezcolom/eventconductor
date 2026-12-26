@@ -47,6 +47,12 @@ public record FlowStart(String scope, String flowKey, String workflowId, String 
         return START + ":" + workflowId;
     }
 
+    /** The same start with these variables. */
+    public FlowStart withVariables(Map<String, String> newVariables) {
+        return new FlowStart(scope, flowKey, workflowId, businessKey, newVariables, caller, door, triggerId, policy,
+                debounced);
+    }
+
     /** The same start, past its debounce. */
     public FlowStart asDebounced() {
         return new FlowStart(scope, flowKey, workflowId, businessKey, variables, caller, door, triggerId, policy, true);

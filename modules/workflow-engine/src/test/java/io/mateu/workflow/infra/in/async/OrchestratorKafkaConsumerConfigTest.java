@@ -159,6 +159,44 @@ class OrchestratorKafkaConsumerConfigTest {
         assertThat(seen).containsExactly("b0");
     }
 
+    /** The statement never fits, and the driver's closed connection fails the rollback too: the step is told. */
+    @Test
+    void anAnswerTooLargeForTheDatabaseFailsItsStepInsteadOfBeingParked() {
+        var handled = new CopyOnWriteArrayList<io.mateu.workflow.dtos.events.integration.TaskStatusChanged>();
+        doAnswer(invocation -> {
+            if (!(invocation.getArgument(0, ProcessUpstreamEventCommand.class).event()
+                    instanceof io.mateu.workflow.dtos.events.integration.TaskStatusChanged event)) {
+                return null; // the line that says why
+            }
+            if (!event.variables().isEmpty()) {
+                throw new org.springframework.dao.DataAccessResourceFailureException("could not execute batch",
+                        new java.sql.SQLNonTransientConnectionException(
+                                "Got a packet bigger than 'max_allowed_packet' bytes", "08000", 1153));
+            }
+            handled.add(event);
+            return null;
+        }).when(upstream).handle(any());
+        var consumer = config(1);
+        doAnswer(invocation -> {
+            try {
+                invocation.getArgument(0, Consumer.class).accept(null);
+            } catch (RuntimeException e) {
+                throw new org.springframework.orm.jpa.JpaSystemException(new RuntimeException("Unable to rollback"));
+            }
+            return null;
+        }).when(transactionTemplate).executeWithoutResult(any());
+        var answer = new io.mateu.workflow.dtos.events.integration.TaskStatusChanged("se-1",
+                io.mateu.workflow.dtos.events.integration.TaskStatus.COMPLETED,
+                List.of(new io.mateu.workflow.dtos.Variable("doc", "large")), "p-1", false);
+
+        consumer.consumeUpstream().accept(org.springframework.messaging.support.MessageBuilder
+                .withPayload(List.<DomainEvent>of(answer)).build());
+
+        assertThat(handled).isNotEmpty();
+        assertThat(handled.getLast().status()).isEqualTo(io.mateu.workflow.dtos.events.integration.TaskStatus.ERROR);
+        verify(deadLetters, never()).park(any(), any(), any());
+    }
+
     @Test
     void withoutParallelismTheGroupsStillRunAndKeepOrder() {
         var seen = new CopyOnWriteArrayList<String>();

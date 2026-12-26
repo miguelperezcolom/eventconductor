@@ -61,6 +61,22 @@ public class MongoProcessLockService implements ProcessLockService {
         }
     }
 
+    /** Runs the action holding all of these processes; false, without running it, when any of them is in use now. */
+    boolean runIfFree(java.util.Collection<String> processIds, java.util.function.BooleanSupplier action) {
+        // One order for everybody who takes several, though nobody waits here.
+        var ids = new java.util.ArrayDeque<>(new java.util.TreeSet<>(processIds));
+        return runIfFree(ids, action);
+    }
+
+    private boolean runIfFree(java.util.Deque<String> ids, java.util.function.BooleanSupplier action) {
+        var id = ids.poll();
+        if (id == null) {
+            return action.getAsBoolean();
+        }
+        var held = mutex.tryWith(id, 0, TimeUnit.SECONDS, () -> runIfFree(ids, action));
+        return held != null && held.value();
+    }
+
     @Override
     public boolean runExclusively(String processId, Runnable action) {
         var held = mutex.tryWith(processId, lockTimeoutSeconds, TimeUnit.SECONDS, () -> {

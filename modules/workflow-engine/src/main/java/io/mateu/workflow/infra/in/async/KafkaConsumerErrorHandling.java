@@ -56,12 +56,14 @@ public class KafkaConsumerErrorHandling {
         log.info("Engine Kafka consumers redeliver retryable failures with back-off {} x{} up to {}, {}",
                 settings.initialInterval(), settings.multiplier(), settings.maxInterval(),
                 settings.unlimited() ? "without limit" : "at most " + settings.maxAttempts() + " attempts");
+        var writesWatch = new io.mateu.workflow.application.services.DatabaseWritesWatch(metrics);
         return KafkaRedelivery.errorHandler("engine", settings,
                 (record, failure) -> park(deadLetterPublisher, record, failure),
                 new KafkaRedelivery.Observer() {
                     @Override
                     public void redelivered(String topic, Throwable cause, int attempt) {
                         metrics.eventRedelivered(topic, cause.getClass().getSimpleName(), attempt);
+                        writesWatch.observe(cause);
                     }
                 },
                 PoisonEventException.class);

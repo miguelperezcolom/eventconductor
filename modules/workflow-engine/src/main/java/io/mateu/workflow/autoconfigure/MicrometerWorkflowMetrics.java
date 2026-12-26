@@ -35,6 +35,7 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
     public static final String COMPENSATIONS_FAILED = "eventconductor.compensations.failed";
     public static final String CONCURRENT_WRITES_REJECTED = "eventconductor.process.concurrent.writes.rejected";
     public static final String EVENTS_DEAD_LETTERED = "eventconductor.events.dead.lettered";
+    public static final String DATABASE_WRITES_REFUSED = "eventconductor.database.writes.refused";
     public static final String EVENTS_REDELIVERED = "eventconductor.events.redelivered";
 
     public static final String STALLED_STEPS = "eventconductor.steps.stalled";
@@ -323,6 +324,17 @@ public class MicrometerWorkflowMetrics implements WorkflowMetrics {
                 .description("Kafka records redelivered by the consumer error handler after a retryable failure")
                 .tag("topic", tagValue(topic))
                 .tag("cause", tagValue(cause))
+                .register(registry)
+                .increment();
+    }
+
+    @Override
+    public void databaseWritesRefused(String reason) {
+        var registry = registry();
+        if (registry == null) return;
+        Counter.builder(DATABASE_WRITES_REFUSED)
+                .description("Writes the database refused for being read-only or out of space; the work is tried again")
+                .tag("reason", tagValue(reason))
                 .register(registry)
                 .increment();
     }

@@ -366,6 +366,7 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 - **Dependencies.** Next to `flyway-core`, add `org.flywaydb:flyway-mysql` (Flyway's MariaDB support) and the driver, `org.mariadb.jdbc:mariadb-java-client`. Without `flyway-mysql` startup fails and says so. The standalone images ship both.
 - **`READ COMMITTED`.** MariaDB defaults to `REPEATABLE READ`, whose gap locks make the engine's concurrent claims (`FOR UPDATE SKIP LOCKED` on the outbox and the HTTP task queue) deadlock each other under load. Set `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`, or `transaction-isolation=READ-COMMITTED` on the server; the engine warns at startup otherwise. The standalone apps set it (`DB_TRANSACTION_ISOLATION`).
 - **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL, but for one case: MariaDB ignores spaces at the end when it compares, so `R-1` and `R-1` followed by a space are the same key. A database whose default character set or collation is another does not affect them.
+- **`max_allowed_packet`.** MariaDB takes no statement larger than this, 16 MB by default, and the variables of a process are written in one. A result that makes them larger cannot be stored: its step fails with `WORKER_REPLY_REJECTED`, naming this setting. If your processes gather large documents, raise it on the server (`max_allowed_packet=64M`) or, better, keep the documents elsewhere and put a reference in the process.
 - **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone. That includes their column types: text columns `ddl-auto` made `TEXT` hold 64 KB, and a longer value is refused. To store more, change them to `LONGTEXT`.
 
 ### Oracle
@@ -388,9 +389,9 @@ The standalone apps keep their historical history-table names (`flyway_schema_hi
 How the engine keeps two pods off the same process depends on the mode:
 
 - **`workflow.mode=kafka`** — no per-process lock. Events are keyed by process, so a consumer group hands each process's partition to exactly one orchestrator: a process has a single writer by construction. An optimistic-locking `version` on the `process_entity` and `step_execution_entity` aggregates fences the brief window a Kafka rebalance leaves uncovered (the outgoing pod finishing a record the incoming one now owns) and worker replies that arrive unkeyed — a stale write is rejected instead of overwriting the new owner's work.
-- **`workflow.mode=embedded` + `workflow.persistence=jpa`** — a **row lock**. The action runs in a transaction that opens with `SELECT … FOR UPDATE` on the process row and releases on commit; waiting is bounded by `workflow.process-lock-timeout-seconds` (default `10`). Embedded pods share no partitioning, so this is what keeps two of them off the same process. No separate connection and no watchdog are involved.
+- **`workflow.mode=embedded` + `workflow.persistence=jpa`** — a **row lock**. The action runs in a transaction that opens with `SELECT … FOR UPDATE` on the process row and releases on commit; waiting is bounded by `workflow.process-lock-timeout-seconds` (default `10`; on Oracle the statement carries it too, as `WAIT n`, so it holds behind a proxy or a port forward). Embedded pods share no partitioning, so this is what keeps two of them off the same process. No separate connection and no watchdog are involved.
 - **`workflow.mode=embedded` + `workflow.persistence=memory`** — an in-JVM lock (single process only).
-- **`workflow.mode=embedded` + `workflow.persistence=mongo`** — an in-JVM lock plus a **lease document** in `ec_process_lock` naming its holder until a deadline (`workflow.mongo.process-lock-lease-seconds`, default `300`), so nodes sharing the database stay off each other's processes; waiting is bounded by `workflow.process-lock-timeout-seconds`. A node that dies holding a process gives it up when the lease runs out.
+- **`workflow.mode=embedded` + `workflow.persistence=mongo`** — an in-JVM lock plus a **lease document** in `ec_process_lock` naming its holder until a deadline (`workflow.mongo.process-lock-lease-seconds`, default `300`), so nodes sharing the database stay off each other's processes; waiting is bounded by `workflow.process-lock-timeout-seconds`. The lease is renewed while the work goes on. A node that dies holding a process gives it up when the lease runs out; one that only lost its connection as it let go goes on with the process as soon as the database answers.
 
 Separately, the **singleton background jobs** — the timeout/timer scan, cron-scheduled starts, the embedded outbox relay, and the serialization-lock lease reaper (below) — take a short-lived **database advisory lock** so only one pod runs each. The lock dialect is auto-detected from the JDBC connection:
 
@@ -402,17 +403,26 @@ Separately, the **singleton background jobs** — the timeout/timer scan, cron-s
 
 With `workflow.persistence=mongo` (since 2.55) the lease reaper, the batch operations runner and the retention purge run on one node at a time through a lease document in `ec_scheduler_lock`, renewed while the pass works; the cron scan has one of its own. Every node runs the timeout scan and the outbox relay there: a due step is judged again under its process's lock, and an outbox row is claimed by one node.
 
+**Several installations on one server.** Each has its own locks: PostgreSQL's belong to the database, and on MariaDB and Oracle, where a lock's name is the whole server's, the name carries the database or the schema. Up to 2.58.4 it did not there, and one installation's slow job held up the others'.
+
+**Upgrading MariaDB or Oracle from 2.58.5 or earlier** can be done node by node: a node also takes the name the earlier versions use, so an old node and a new one never run the same job at once. Two things to know:
+
+- While any node of an earlier version runs on the server, of any installation, it and the new ones still wait for each other.
+- On **MariaDB**, if **another** installation on the server already runs the new version and yours has several `embedded` nodes, stop all of yours and start them again instead. Otherwise an old node of yours can run the relay together with a new one, and a task can reach its worker twice. Oracle does not need this, nor does MariaDB with one installation on the server.
+
 These database locks are held only for the length of one scan and are session-scoped, so a crashed pod's locks are released automatically by the database when its JDBC connection closes — no watchdog needed.
 
 ### Serialization locks (`workflow.lock.*`)
 
-A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/step-types/#lock) steps around a critical section, or a process-level `processLock`. The held lock is a row keyed by `(name, key)`; whoever cannot take it waits its turn (FIFO). A **lease** bounds how long a hold survives if the process that took it dies without releasing — the crash backstop — and a reaper frees expired holds and admits the next waiter.
+A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/step-types/#lock) steps around a critical section, or a process-level `processLock`. The held lock is a row keyed by `(name, key)`; whoever cannot take it waits its turn (FIFO). A process keeps its lock for as long as it needs it, however long that is. The **lease** is the backstop for a lock whose process ended, or was removed, without letting it go: when it runs out, a reaper renews it if the process still needs the lock, and otherwise frees it and admits the next waiter. A process that is stuck keeps its lock: cancel it to let the next one in.
 
 | Property | Default | Description |
 |---|---|---|
-| `workflow.lock.lease-ms` | `900000` | How long a hold lasts (ms) before the reaper may evict it, **whether or not its process is still working**: a hold is not renewed. It must be longer than your longest critical section, waits included (a `USER_TASK`, a `TIMER`, a slow worker): one that lasts longer loses its lock, and the next process enters while the first is still inside. |
+| `workflow.lock.lease-ms` | `900000` | How long (ms) before the reaper looks at whether the process that holds a lock still needs it. It does not limit how long a critical section can last. **In 2.58.5 and earlier it did**: a lock was lost after this time with its process still inside. While nodes of those versions run, they still take it away. |
 | `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (`jpa`, and `mongo` since 2.55; one pod at a time). |
 | `workflow.lock.wait-timeout-seconds` | `10` | How long an acquire/release waits for the per-key row lock before giving up (jpa mode). |
+
+A lock key can be up to 255 characters with `jpa`; a longer one fails its `LOCK` step, or the process for a `processLock`, with the reason in its log.
 
 Only relevant to definitions that declare locks; one that uses none pays nothing. See [Step types — LOCK / UNLOCK](/reference/step-types/#lock).
 
@@ -516,7 +526,9 @@ variables of its process. Raise it on the producer (`spring.cloud.stream.kafka.b
 the engine and in the workers, and on the broker (`message.max.bytes`) if your processes carry large documents; better,
 keep the document elsewhere and carry its reference. A task that does not fit fails its step with
 `TASK_NOT_DELIVERABLE`, and so does one whose `topic` is not a name Kafka accepts; a worker's result that does not fit fails
-it with `WORKER_REPLY_REJECTED`. Both are final failures: compensation runs as usual, and the work is not repeated.
+it with `WORKER_REPLY_REJECTED`. Both are final failures: compensation runs as usual, and the work is not repeated. A `topic` that
+does not exist, or that the engine may not write to, ends the same way: see
+[Topics that cannot be written to](#topics-that-cannot-be-written-to).
 
 ### Workers over HTTP (`workflow.workers.http.*`)
 
@@ -594,6 +606,7 @@ With `workflow.persistence=jpa` the state is in `flow_control_key`, `flow_contro
 | `workflow.events.receipts.retention` | `P7D` | How long an event's receipts — the protection against a redelivery — are kept. |
 | `workflow.events.receipts.purge-interval` | `PT10M` | How often old receipts are purged. |
 | `workflow.messages.buffer.purge-interval` | `PT1M` | How often the messages kept for a `WAIT_FOR_MESSAGE` with a [`buffer`](/reference/step-types/#messages-that-arrive-early) that nobody took before they expired are forgotten (`0` turns the background purge off). |
+| `workflow.messages.delivery-retention` | `P1D` | How long the engine remembers which deliveries of a message it has used, so that the same delivery repeated by Kafka completes nothing else. Purged with the buffered messages, at `buffer.purge-interval`. |
 
 The `workflow.events.consumer.*` properties take effect only with the `io.mateu.workflow:inbound-events-kafka` module on the classpath — it holds the Kafka consumer of domain events. `orchestrator-standalone-app` includes it; an application embedding the engine in kafka mode adds it to receive domain events over Kafka.
 
@@ -755,10 +768,17 @@ end-to-end suite on MongoDB in CI — and makes it durable and shareable by seve
   announces (one atomic write, no transaction needed), then moved to `ec_outbox` before it is handled, and
   deleted once handled. If the database goes away between the save and the move, the relay moves it later.
   One whose handling never finished (the JVM died, or it failed retryably) is delivered again by the relay of any node after `workflow.mongo.outbox.inline-grace-ms` (default `60000`),
-  at least once; one that can never be handled is parked as `Error`.
+  at least once; one that can never be handled is parked as `Error`. The grace is only for a node that died: it is
+  renewed while the handling goes on, so an embedded worker may take longer than that and its task still runs once.
+- **A write never undoes another node's.** A process or a step that another node saved since it was read is not
+  written over: the event or the request that was changing it is done again from what is stored.
 - **Uniqueness and coordination** come from MongoDB itself: unique indexes for a business key's holder and for
   idempotency keys; lease documents for the per-process lock, serialization locks, flow-control keys and the
   cron scan, so one node fires each cron occurrence and remembers it across restarts.
+- **A document holds 16 MB at most**, a limit of MongoDB. A step is stored with the variables of its process and,
+  until it is delivered, with the task it sends, which carries them again: about 8 MB of variables in a process is
+  the most that works. A step that does not fit fails, without retries, with `VARIABLES_TOO_LARGE` in its log.
+  Keep files and large results elsewhere and pass a reference.
 - **Indexes** are created at startup, idempotently — there are no migrations to run.
 - **Acknowledged means durable.** The engine answers a start, a completion or a message once it is written, so
   it writes with `w: majority, j: true` on a replica set or a sharded cluster, and with `w: 1, j: true` on a
@@ -785,9 +805,9 @@ works too).
 
 | Property | Default | Description |
 |---|---|---|
-| `workflow.mongo.outbox.inline-grace-ms` | `60000` | How long an event's own delivery owns its outbox row before the relay may deliver it again |
-| `workflow.mongo.outbox.claim-lease-ms` | `60000` | How long the relay owns a row it claimed |
-| `workflow.mongo.process-lock-lease-seconds` | `300` | How long a node's hold on a process lasts if it never lets go (it died); longer than any single step |
+| `workflow.mongo.outbox.inline-grace-ms` | `60000` | How long an event's own delivery owns its outbox row before the relay may deliver it again, if the node dies; renewed while it goes on |
+| `workflow.mongo.outbox.claim-lease-ms` | `60000` | How long the relay owns a row it claimed; renewed while it delivers it |
+| `workflow.mongo.process-lock-lease-seconds` | `300` | How long a node's hold on a process lasts if it never lets go (it died); renewed while it works |
 | `workflow.outbox-poll-interval-ms`, `workflow.outbox.batch-size`, `workflow.outbox.relay-enabled` | `500`, `100`, `true` | The relay's pace, as in JPA mode |
 
 Also kept in MongoDB in this mode:
@@ -811,8 +831,7 @@ Also kept in MongoDB in this mode:
 expired lock was never passed on, the stalled gauges were not measured, each node ran the batch operations and the
 retention purge, and a rate-limited task was lost if its node died while dispatching it. Upgrade if you use locks,
 batch operations or several nodes. A start held back by a `startPolicy` was also lost if its node died while
-releasing it. After the upgrade, `workflow.lock.lease-ms` applies here too: a critical section that
-lasts longer loses its lock, as with `jpa`.
+releasing it. After the upgrade, `workflow.lock.lease-ms` applies here too, as with `jpa`.
 
 What `mongo` does not cover:
 
@@ -823,6 +842,9 @@ What `mongo` does not cover:
   LOCKED`), and the Kafka consumer's offsets follow that transaction. Doing the same on MongoDB would need
   multi-document transactions on a replica set threaded through every use case, for no gain over the
   relational databases the mode already supports (PostgreSQL, MariaDB, Oracle, H2).
+- **A start is several writes.** A node that dies between storing the steps of a new process and the process itself
+  leaves those steps in `ec_step_execution`, with a `processId` nothing has. They do nothing and the start is made
+  again; the retention purge does not remove them.
 - **Version history of a definition** (the admin UI's version pages, deploying a version other than the
   latest): MongoDB keeps the latest version of each definition, as memory mode does.
 - **Analytics are computed from the stores** on every request, as in memory mode: there are no daily
@@ -922,7 +944,7 @@ spring.cloud.stream.bindings.deadLetter.destination=dead-letter
 
 ### Consumer redelivery (`workflow.consumer.retry.*`)
 
-A Kafka consumer that fails with a **retryable** error — an optimistic-lock conflict or a deadlock between two consumers writing the same process, the database or the broker being away — has the record redelivered with exponential back-off, **without limit**, until it succeeds. It is never discarded and its offset is not committed until it has been processed, or deliberately parked on the `dead-letter` topic. Only a failure that will fail the same way forever (a defective event, a record that cannot be converted) is parked. Batches are retried from the failed record: the records before it are committed, so a conflict on one process does not redo the whole poll.
+A Kafka consumer that fails with a **retryable** error — an optimistic-lock conflict or a deadlock between two consumers writing the same process, the database or the broker being away, or a database that takes no writes for now because it is read-only or out of space — has the record redelivered with exponential back-off, **without limit**, until it succeeds. It is never discarded and its offset is not committed until it has been processed, or deliberately parked on the `dead-letter` topic. Only a failure that will fail the same way forever (a defective event, a record that cannot be converted) is parked. Batches are retried from the failed record: the records before it are committed, so a conflict on one process does not redo the whole poll.
 
 The engine names this error handler on every one of its consumer bindings (`consumeOutbox-in-0`, `consumeUpstream-in-0`, `consumeMessages-in-0`) itself, with `spring.cloud.stream.kafka.bindings.<binding>.consumer.common-error-handler-bean-name=eventconductorEngineErrorHandler` and `spring.cloud.stream.bindings.<binding>.consumer.max-attempts=1` (so the binder's own in-memory retry, which ends in a discard, is not in front of it). Both are lowest-precedence defaults: an application that names its own handler still wins.
 
@@ -935,6 +957,29 @@ The engine names this error handler on every one of its consumer bindings (`cons
 | `workflow.consumer.retry.warn-after` | `10` | A record still failing after this many attempts is logged at WARN, and again every this many attempts |
 
 Each redelivery is counted in `eventconductor.events.redelivered` (tags `topic`, `cause`) — see [Observability](/reference/observability/). The same behaviour, with the same properties under `eventconductor.worker.consumer.retry.*`, applies to every consumer that answers tasks — `consumeWorkerEvent-in-0` (`worker-kafka`, the standalone, HTTP and LLM workers), `consumeWorkerEventForRuleRuntime-in-0` (rule runtime) and `consumeWorkerEventForFormsEngine-in-0` (forms engine), whose handler `eventconductorWorkerErrorHandler` comes from the `shared` module: a task whose reply the broker refused is redelivered rather than committed unanswered, counted in `eventconductor.worker.tasks.redelivered`. The projector's consumer uses `projector.consumer.retry.*`. The inbound domain-event consumer keeps its own fixed back-off (`workflow.events.consumer.retry-backoff`), also unlimited.
+
+### Topics that cannot be written to
+
+A definition can name a topic (a step's `topic`) and the configuration another (`workflow.events.destinations.<name>.topic`).
+Where only the administrators create topics (`spring.cloud.stream.kafka.binder.auto-create-topics=false`) or there are
+ACLs, one of them can be missing or closed to the engine. It does not hold up the other processes:
+
+- The engine asks the brokers for such a topic before its first send to it, for a second at most.
+- When the brokers answer that it does not exist, or that the engine may not write to it, and they still say so after
+  `workflow.kafka.unreachable-topic-grace`, the step fails with `TASK_NOT_DELIVERABLE` (`EVENT_DESTINATION` for a `PUBLISH_EVENT`).
+  It is a final failure: create the topic or correct the ACL, and retry the step. Until the grace is over it is asked for
+  again, so a topic created a moment ago gets its task.
+- A broker that is down or does not answer is not that case: the task waits for it, without limit.
+- The engine's own topics (`outbox`, `upstream`, `dead-letter`…) are not in this case either: without them nothing works,
+  and what is to be sent waits.
+
+| Property | Default | Description |
+|---|---|---|
+| `workflow.kafka.unreachable-topic-grace` | `5s` | How long the brokers must go on refusing a topic before what is sent to it fails for good. Raise it if your topics or ACLs take longer to reach every broker; the partition of the refused task waits meanwhile. |
+
+With `auto-create-topics=true`, the default, a missing topic is created on the first send, as always. The engine does not
+ask for topics either when the binder has several clusters (`spring.cloud.stream.binders.*`); an ACL that refuses a
+write is still told apart. With `workflow.consumer.retry.max-attempts` set, leave it enough attempts to outlast the grace.
 
 ### Startup resilience (broker down at startup)
 

@@ -82,6 +82,30 @@ class OracleReadStoresTest {
         assertThat(store.countByStatus()).containsExactly(java.util.Map.entry("COMPLETED", 1L));
     }
 
+    /** Processes created at the same moment: every page takes up where the one before left off. */
+    @Test
+    void pagesOfProcessesWithTheSameTimeShowEachOnce() {
+        var store = new JdbcProcessIndexStore(dataSource);
+        for (int i = 0; i < 60; i++) {
+            store.upsert(row("p" + i, "order-" + i, "RUNNING", T0, T0));
+        }
+        var ids = new java.util.ArrayList<String>();
+        for (int page = 0; page < 6; page++) {
+            store.search(null, false, page, 10).orElseThrow().content().forEach(found -> ids.add(found.processId()));
+        }
+        assertThat(ids).doesNotHaveDuplicates().hasSize(60);
+    }
+
+    /** An empty key, which Oracle stores as NULL: the wait is found by it like by any other. */
+    @Test
+    void aSubscriptionToAnEmptyKeyIsFound() {
+        var store = new JdbcMessageSubscriptionStore(dataSource);
+        store.subscribe(new MessageSubscription("se-1", "paid", "", "s1", T0));
+        store.subscribe(new MessageSubscription("se-1", "paid", "", "s2", T0));
+        assertThat(store.shardsWaitingFor("paid", "")).containsExactly("s2");
+        assertThat(store.shardsWaitingFor("paid", "K-1")).isEmpty();
+    }
+
     @Test
     void forgetsPurgedProcessesOnOracle() {
         var store = new JdbcProcessIndexStore(dataSource);

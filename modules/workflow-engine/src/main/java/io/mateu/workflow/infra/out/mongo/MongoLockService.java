@@ -161,13 +161,14 @@ public class MongoLockService implements LockService {
     }
 
     /**
-     * Passes on every expired lock, then wakes every holder that was handed one and not woken yet: by this pass,
+     * Renews or passes on every expired lock, then wakes every holder that was handed one and not woken yet: by this pass,
      * or by a release or an earlier pass whose wake a fault prevented. There is no transaction to put the hand-over
      * and the wake in, so the hand-over leaves {@link #UNWOKEN} on the lock, in the same write, until the wake is
      * done. An unwoken holder's lease does not expire: it never got to run.
      */
     @Override
-    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
+    public void expireLeases(LocalDateTime now, java.util.function.Predicate<String> stillNeedsIt,
+                             java.util.function.Consumer<Grant> wake) {
         var expired = Criteria.where("leaseDeadline").lt(MongoDocuments.bson(now)).and(UNWOKEN).ne(true);
         for (var held : mongo.find(Query.query(expired), Document.class, HOLDERS)) {
             var id = held.getString("_id");
@@ -175,6 +176,14 @@ public class MongoLockService implements LockService {
                 var current = holder(id);
                 var deadline = current == null ? null : MongoDocuments.localDateTime(current.getDate("leaseDeadline"));
                 if (deadline != null && deadline.isBefore(now) && !current.getBoolean(UNWOKEN, false)) {
+                    if (stillNeedsIt.test(current.getString("processId"))) {
+                        // Only while it is still its lock: a release does not wait for a mutex whose time ran out.
+                        mongo.updateFirst(Query.query(Criteria.where("_id").is(id)
+                                        .and("processId").is(current.getString("processId"))
+                                        .and("leaseDeadline").is(current.getDate("leaseDeadline"))),
+                                new Update().set("leaseDeadline", MongoDocuments.bson(newLease())), HOLDERS);
+                        return null;
+                    }
                     log.warn("The lease on lock '{}' on '{}' expired; process {} loses it", current.getString("lockName"),
                             current.getString("lockKey"), current.getString("processId"));
                     reassignOrFree(current);

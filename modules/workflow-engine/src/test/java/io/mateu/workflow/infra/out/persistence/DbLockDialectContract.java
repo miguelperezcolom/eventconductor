@@ -103,6 +103,52 @@ abstract class DbLockDialectContract {
         }
     }
 
+    /**
+     * What a node of 2.58.4 or earlier does to take a lock, where that name was the whole server's; null where the
+     * lock has always been the database's own.
+     */
+    Boolean tryLockAsAnEarlierVersion(Connection con, long lockId) throws Exception {
+        return null;
+    }
+
+    void unlockAsAnEarlierVersion(Connection con, long lockId) throws Exception {
+    }
+
+    /** Two installations on one server, each with its own database or schema: neither holds up the other's jobs. */
+    @Test
+    void anotherInstallationsLockOnTheSameServerIsNotOurs() throws Exception {
+        try (var others = newMigratedDatabase(); var a = dataSource.getConnection(); var b = others.getConnection()) {
+            assertThat(dialect.tryLock(a, 9004L)).isTrue();
+            assertThat(newDialect().tryLock(b, 9004L)).as("the other installation's").isTrue();
+            try (var second = dataSource.getConnection(); var othersSecond = others.getConnection()) {
+                assertThat(dialect.tryLock(second, 9004L)).as("still one node at a time here").isFalse();
+                assertThat(dialect.tryLock(othersSecond, 9004L)).as("and there").isFalse();
+            }
+            dialect.unlock(a, 9004L);
+            dialect.unlock(b, 9004L);
+            assertThat(dialect.tryLock(a, 9004L)).isTrue();
+            dialect.unlock(a, 9004L);
+        }
+    }
+
+    /** A rolling upgrade: only this lock keeps two nodes from dispatching one outbox row, so both versions honour it. */
+    @Test
+    void aNodeOfAnEarlierVersionAndOneOfThisNeverHoldALockTogether() throws Exception {
+        try (var before = dataSource.getConnection(); var now = dataSource.getConnection()) {
+            var taken = tryLockAsAnEarlierVersion(before, 9005L);
+            org.junit.jupiter.api.Assumptions.assumeTrue(taken != null, "the lock's name did not change here");
+            assertThat(taken).isTrue();
+            assertThat(dialect.tryLock(now, 9005L)).as("the earlier version has it").isFalse();
+            unlockAsAnEarlierVersion(before, 9005L);
+
+            assertThat(dialect.tryLock(now, 9005L)).as("nothing was left behind").isTrue();
+            assertThat(tryLockAsAnEarlierVersion(before, 9005L)).as("this version has it").isFalse();
+            dialect.unlock(now, 9005L);
+            assertThat(tryLockAsAnEarlierVersion(before, 9005L)).isTrue();
+            unlockAsAnEarlierVersion(before, 9005L);
+        }
+    }
+
     // ─────────────────────────── outbox claims ───────────────────────────
 
     private void outbox(String id, String status, LocalDateTime timestamp) {

@@ -561,7 +561,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                                                StepExecution compensation, boolean runsAgain, List<StepExecution> units,
                                                java.util.function.Consumer<StepExecution> mark) {
         var started = new StepExecution[1];
-        underLock(process.getId(), () -> {
+        failingWhatDoesNotFit(process.getId(), compensation, () -> underLock(process.getId(), () -> {
             var stored = stepExecutionRepository.findById(compensation.getId()).orElse(null);
             if (alreadyStarted(stored, runsAgain)) {
                 return;
@@ -583,7 +583,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                         io.mateu.workflow.domain.services.StepExecutions.compensationScope(units.get(i), run), units.get(i).getItemLabel()));
             }
             started[0] = run;
-        });
+        }));
         return started[0];
     }
 
@@ -639,14 +639,32 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
     /** Starts {@code execution}, a step only the engine starts, unless another delivery did; whether it started it. */
     private boolean startOnce(Process process, StepExecution execution) {
         var started = new boolean[1];
-        underLock(process.getId(), () -> {
+        failingWhatDoesNotFit(process.getId(), execution, () -> underLock(process.getId(), () -> {
             if (alreadyStarted(stepExecutionRepository.findById(execution.getId()).orElse(null), false)) {
                 return;
             }
             stepOverProcessUseCase.startOnItsOwn(process, execution);
             started[0] = true;
-        });
+        }));
         return started[0];
+    }
+
+    /** Absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.StepTooLargeService stepTooLarge;
+
+    /** Starting {@code execution} fails it when what it is given does not fit in the store: what is undone says so. */
+    private void failingWhatDoesNotFit(String processId, StepExecution execution, Runnable start) {
+        try {
+            start.run();
+        } catch (io.mateu.workflow.application.out.TooLargeToStoreException e) {
+            // Moved in place, and never written.
+            stepExecutionRepository.forget(stepExecutionRepository.findByProcessId(processId).stream()
+                    .map(StepExecution::getId).toList());
+            if (stepTooLarge == null || !stepTooLarge.failed(execution.getId(), e)) {
+                throw e;
+            }
+        }
     }
 
     private void underLock(String processId, Runnable action) {

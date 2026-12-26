@@ -19,6 +19,8 @@ import java.util.function.Predicate;
 public class InMemoryBufferedMessageRepository implements BufferedMessageRepository {
 
     private final Map<String, BufferedMessage> messages = new ConcurrentHashMap<>();
+    /** Message id to the step execution that is taking it. */
+    private final Map<String, String> claims = new ConcurrentHashMap<>();
 
     @Override
     public void save(BufferedMessage message) {
@@ -26,23 +28,39 @@ public class InMemoryBufferedMessageRepository implements BufferedMessageReposit
     }
 
     @Override
-    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+    public Optional<BufferedMessage> find(String takerId, String subscriptionKey, Instant receivedAfter, Instant now,
                                           Predicate<BufferedMessage> mayTake) {
-        while (true) {
-            var newest = messages.values().stream()
-                    .filter(m -> m.subscriptionKey().equals(subscriptionKey))
-                    .filter(m -> !m.receivedAt().isBefore(receivedAfter) && m.expiresAt().isAfter(now))
-                    .sorted(Comparator.comparing(BufferedMessage::receivedAt).reversed())
-                    .filter(mayTake)
-                    .findFirst();
-            if (newest.isEmpty()) {
-                return Optional.empty();
-            }
-            // remove(key, value) is the claim: a concurrent taker of the same one loses and looks again.
-            if (messages.remove(newest.get().id(), newest.get())) {
-                return newest;
-            }
+        return messages.values().stream()
+                .filter(m -> m.subscriptionKey().equals(subscriptionKey))
+                .filter(m -> !m.receivedAt().isBefore(receivedAfter) && m.expiresAt().isAfter(now))
+                .filter(m -> claims.getOrDefault(m.id(), takerId).equals(takerId))
+                .sorted(Comparator.comparing(BufferedMessage::receivedAt).reversed())
+                .filter(mayTake)
+                .findFirst();
+    }
+
+    @Override
+    public boolean claim(BufferedMessage message, String takerId) {
+        var claimed = claims.putIfAbsent(message.id(), takerId);
+        if (claimed != null && !claimed.equals(takerId)) {
+            return false;
         }
+        if (!messages.containsKey(message.id())) {
+            claims.remove(message.id()); // used between the find and here
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public void used(BufferedMessage message) {
+        messages.remove(message.id());
+        claims.remove(message.id());
+    }
+
+    @Override
+    public void release(BufferedMessage message) {
+        claims.remove(message.id());
     }
 
     @Override

@@ -142,6 +142,7 @@ class SyncInvocationServiceTest {
     void aBusyLockRefusesWhenTheDefinitionSaysFail() {
         when(definitions.findById("wd")).thenReturn(Optional.of(definition(
                 new SyncInvocation(true, null, SyncInvocation.LockBusyPolicy.FAIL, 0)).withProcessLock(new ProcessLock(null, "a", null))));
+        when(locks.maxKeyLength()).thenReturn(255);
         when(locks.tryAcquire(anyString(), anyString(), anyString())).thenReturn(LockService.Outcome.BUSY);
         assertThatThrownBy(() -> service.start(request("k", Map.of("a", "B1"), null)))
                 .isInstanceOf(SyncInvocationRejectedException.class).hasMessageContaining("holds the lock");
