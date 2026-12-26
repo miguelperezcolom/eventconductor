@@ -36,12 +36,24 @@ class SyncReplyWaitersTest {
         return process;
     }
 
+    /**
+     * The scheduler's thread answers the future first and forgets the caller right after, so the
+     * caller can be back from {@code get()} a moment before the count drops: wait for it, briefly.
+     */
+    private void assertNobodyIsWaiting() throws InterruptedException {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (waiters.waitingCount() > 0 && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertThat(waiters.waitingCount()).isZero();
+    }
+
     @Test
     void aReplyAlreadyThereAnswersAtOnce() throws Exception {
         process("p1").recordReply(ProcessReply.replied("r", "{}"));
         var result = waiters.await("p1", Duration.ofSeconds(5)).get(1, TimeUnit.SECONDS);
         assertThat(result).isPresent();
-        assertThat(waiters.waitingCount()).isZero();
+        assertNobodyIsWaiting();
     }
 
     @Test
@@ -69,7 +81,7 @@ class SyncReplyWaitersTest {
         process("p4");
         var result = waiters.await("p4", Duration.ofMillis(50)).get(2, TimeUnit.SECONDS);
         assertThat(result).isEmpty();
-        assertThat(waiters.waitingCount()).isZero();
+        assertNobodyIsWaiting();
     }
 
     @Test
