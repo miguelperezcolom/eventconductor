@@ -1,0 +1,9 @@
+id: sensitive-throttled
+name: A payment every two seconds, the others wait
+version: 1
+sensitiveVariables: [cardNumber]
+startPolicy: { key: "${customerId}", throttle: { limit: 1, period: PT2S } }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pay, type: ACTION, name: Pay, topic: work, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

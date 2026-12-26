@@ -22,7 +22,7 @@ import java.util.TreeSet;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-/** Variables as MongoDB holds them, and what becomes of a step whose variables do not fit. */
+/** What MongoDB holds: a sensitive variable is never there in clear, and variables that do not fit fail their step. */
 class MongoStoredVariablesTest {
 
     static final String CARD = "4111111111111111";
@@ -68,6 +68,17 @@ class MongoStoredVariablesTest {
                 "card-given", "card-1", List.of(new io.mateu.workflow.dtos.Variable("cardNumber", CARD)))));
         assertThat(MongoNodes.database(database).getCollection("ec_buffered_message").countDocuments()).isEqualTo(1);
         assertThat(collectionsWithTheCardInClear()).isEmpty();
+    }
+
+    @Test
+    void aStartThatWaitsForItsDebounce() {
+        node.getBean(ProcessOperationsService.class).start("sensitive-debounced", null,
+                List.of(new Variable("customerId", "C-1"), new Variable("cardNumber", CARD)), ANN, null);
+        assertThat(MongoNodes.database(database).getCollection("ec_flow_pending").countDocuments()).isEqualTo(1);
+        assertThat(collectionsWithTheCardInClear()).isEmpty();
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(MongoNodes.worker(node).received()).singleElement()
+                .satisfies(task -> assertThat(task.variables()).as("read back opened")
+                        .contains(new io.mateu.workflow.dtos.Variable("cardNumber", CARD))));
     }
 
     /** Two steps that each leave {@code megabytes} values of a million characters: each within the input limits (8 MiB). */
