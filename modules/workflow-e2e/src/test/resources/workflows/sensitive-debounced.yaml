@@ -1,0 +1,9 @@
+id: sensitive-debounced
+name: A payment that waits for its edits to settle
+version: 1
+sensitiveVariables: [cardNumber]
+startPolicy: { key: "${customerId}", debounce: PT2S }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pay, type: ACTION, name: Pay, topic: work, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

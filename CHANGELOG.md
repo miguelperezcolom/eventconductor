@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.59.0] - 2026-12-26
 
+### Security
+
+- **A start that waits for a `startPolicy` (debounce, or a throttle's queue) keeps its sensitive variables encrypted.** They were stored in clear, in `flow_control_pending` or `ec_flow_pending`, until the start was released, although the definition declares them in `sensitiveVariables` and encryption is on. Every database is affected. Starts stored before the upgrade are still read and leave the table as they are released. Backups made before may hold values in clear.
+- **A start waiting for its `startPolicy` that cannot be read back does not hold up the ones behind it.** Whoever could start a workflow could stop the later starts of the same key.
+
 ### Added
 
 - **`eventconductor.database.writes.refused{reason}`** counts the writes the database refuses because it is read-only or out of space, and the engine logs it once a minute with what to do. Alert on it: processes do not advance meanwhile.
@@ -34,7 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MongoDB: starts that lose the race for a business key leave no steps behind.**
 - **MongoDB: a worker's answer that cannot be stored during an outage is not lost if its node stops.** Its task is delivered again by another node. While the node runs, the worker is not run again by it, however long the outage lasts.
 - **A child process that fails on its `processLock` key tells its parent.** The parent stayed `RUNNING`.
-- **A start waiting for its `startPolicy` that cannot be read back does not hold up the ones behind it.** It stays waiting, with the reason in the engine's log.
 - **A process keeps its lock for as long as it works.** A `LOCK` or a `processLock` was lost after `workflow.lock.lease-ms` (15 minutes) with its process still inside, on a person's task or a long timer for example, and the next process went in with it. The lease is now renewed while the process runs, is paused or is being rolled back, and only frees the lock of a process that is over. **If you relied on the lease to get past a stuck process, cancel that process instead.** While nodes of an earlier version run, they still take the lock away.
 - **The log line of a parked event is cut to 4,000 characters.** It carried the whole event, up to megabytes. It now starts with the event's type and process; the event is whole on the `dead-letter` topic.
 - **The process index no longer keeps a finished process as running when the clocks of two pods differ.** The index keeps the latest state by its time, and the end written by a pod whose clock was behind looked older than the start. The process now remembers when it was last announced and the next time is always later (migration `V73`, column `process_entity.announced_at`). A row that is already wrong stays so until its process changes state again.

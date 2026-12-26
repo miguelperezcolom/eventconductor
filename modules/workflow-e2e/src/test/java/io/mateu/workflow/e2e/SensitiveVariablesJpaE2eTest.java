@@ -76,4 +76,50 @@ class SensitiveVariablesJpaE2eTest extends AbstractJpaE2eTest {
                     .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD).doesNotContain("4000000000000002"));
         }
     }
+
+    @Autowired io.mateu.workflow.application.services.ProcessOperationsService operations;
+
+    private void startSensitive(String definitionId, String businessKey) {
+        operations.start(definitionId, businessKey, java.util.List.of(
+                new io.mateu.workflow.domain.aggregates.Variable("customerId", "C-1"),
+                new io.mateu.workflow.domain.aggregates.Variable("cardNumber", CARD)),
+                new io.mateu.workflow.security.AuthorizationContext("ann", java.util.List.of(), java.util.List.of()), null);
+    }
+
+    private String waitingStart() {
+        return jdbc.queryForObject("select request_json from flow_control_pending", String.class);
+    }
+
+    @Test
+    void aStartThatWaitsForItsDebounceIsSealed() {
+        worker.on("pay", TestWorker.succeed());
+        startSensitive("sensitive-debounced", "wait-1");
+        assertThat(waitingStart()).contains("ec:enc:v1:e2e-test:").contains("C-1").doesNotContain(CARD);
+
+        awaitStatus("wait-1", ProcessStatus.COMPLETED);
+        assertThat(worker.received().getFirst().variables()).contains(dto("cardNumber", CARD));
+    }
+
+    @Test
+    void aStartThatWaitsInTheThrottlesQueueIsSealed() {
+        worker.on("pay", TestWorker.succeed());
+        startSensitive("sensitive-throttled", "queue-1");
+        startSensitive("sensitive-throttled", "queue-2");
+        assertThat(waitingStart()).contains("ec:enc:v1:e2e-test:").doesNotContain(CARD);
+
+        awaitStatus("queue-2", ProcessStatus.COMPLETED);
+        assertThat(worker.received().getLast().variables()).contains(dto("cardNumber", CARD));
+    }
+
+    /** As every version before kept it. */
+    @Test
+    void aWaitingStartStoredInClearIsStillStarted() {
+        worker.on("pay", TestWorker.succeed());
+        startSensitive("sensitive-debounced", "clear-1");
+        var clear = waitingStart().replaceAll("ec:enc:v1:[^\"]+", CARD);
+        assertThat(jdbc.update("update flow_control_pending set request_json = ?", clear)).isEqualTo(1);
+
+        awaitStatus("clear-1", ProcessStatus.COMPLETED);
+        assertThat(worker.received().getFirst().variables()).contains(dto("cardNumber", CARD));
+    }
 }

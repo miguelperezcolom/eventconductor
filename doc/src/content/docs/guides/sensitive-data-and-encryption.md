@@ -67,8 +67,8 @@ The header (`ec:enc:v1:<keyId>`) is authenticated with the value, so the key id 
 
 1. Generate the new key and add it **next to** the current one; keep `active-key` on the current key. Roll the change out to every engine, forms engine and worker that holds keys — they must all be able to *open* the new key before anyone *seals* with it.
 2. Switch `workflow.encryption.active-key` to the new key and roll out again. From now on every value written is sealed with it; values already stored keep their old key id and keep opening with the old key.
-3. Keep the old key until nothing references it. A row is re-sealed with the active key the next time it is written, so a process that is still running moves to the new key at its next step; a finished one keeps the old key until the [retention purge](/guides/workflow-definitions/#process-retention) deletes it. Count what is left with SQL, e.g. `select count(*) from process_entity where variables like '%ec:enc:v1:2026-04:%'` (and the same over `step_execution_entity.variables` and `outbox_message_entity.payload`).
-4. Remove the old key. A value sealed with a key that is no longer configured fails to open with an error naming the key id (never the value) — the process cannot be read until the key is back.
+3. Keep the old key until nothing references it. A row is re-sealed with the active key the next time it is written, so a process that is still running moves to the new key at its next step; a finished one keeps the old key until the [retention purge](/guides/workflow-definitions/#process-retention) deletes it. Count what is left with SQL, e.g. `select count(*) from process_entity where variables like '%ec:enc:v1:2026-04:%'` (and the same over `step_execution_entity.variables`, `outbox_message_entity.payload` and `flow_control_pending.request_json`).
+4. Remove the old key. A value sealed with a key that is no longer configured fails to open with an error naming the key id (never the value) — the process cannot be read until the key is back, and a waiting start stays waiting.
 
 Never reuse a key id for different key material: values sealed under the old material would fail authentication.
 
@@ -101,6 +101,7 @@ The engine, the forms engine and the workers all build their codec the same way 
 | `step_execution_entity.variables` | each sensitive value sealed — including the rendered `__http` / `__llm` requests, which embed rendered values |
 | `step_execution_entity.scope_json` / `output_json` (forEach) | sealed whole when the process has sensitive variables |
 | `outbox_message_entity.payload` | every `{name, value}` of the event sealed by the process's policy; the relay opens them before delivery |
+| `flow_control_pending.request_json` (`ec_flow_pending` in MongoDB): a start waiting for its `startPolicy` | each sensitive value of the start sealed, since 2.59.0; earlier versions stored it in clear. The policy's key is always in clear: do not build it from a sensitive variable |
 | Kafka (`upstream*`, task topics, `messages`, downstream, dead letters) | every `{name, value}` of the message sealed before it reaches the broker; the engine opens what comes back in one place, before any handler sees it |
 | HTTP task queue (`http_task`) and its leases | sealed: an HTTP worker gets ciphertext unless it has the keys |
 | Forms engine (`form_execution.variables`) | every value sealed whenever the forms engine has keys (it is a worker and does not know the policy) |
