@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.58.4] - 2026-12-26
 
+### Security
+
+- **The admin console asks the same authorization as REST and MCP for every action on a process.** Namespace isolation and `requiredRoles`/`requiredScopes` apply to the list's Retry, Restart and Cancel, to the Steps page's Retry, and to the process page's actions, Copy state and dialogs. In a bulk action on processes, the rows you may not operate on are reported and the others are carried out.
+- **Buffered messages respect namespace isolation on both sides.** A wait takes the newest kept message it may receive, and a message is kept for its sender's own wait even when another namespace waits for the same name and key.
+- **The event signature (`ecauth`) covers all of the data.** The signature changes only for data that is not one single JSON value: if you send such data, upgrade producers and consumers together.
+
 ### Changed
 
 - **`jsonParse` and `json:parse` fail on text with anything after the first JSON value**, instead of returning that first value.
