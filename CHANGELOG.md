@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.3] - 2026-12-26
+
 ### Changed
 
 - **Spring Cloud 2026.0.1.** Its `StreamOperations` has two new methods, `sendToBinding(…)`; the engine's implementations have them too. An implementation of your own (a test double, for example) needs them to compile with this version.
