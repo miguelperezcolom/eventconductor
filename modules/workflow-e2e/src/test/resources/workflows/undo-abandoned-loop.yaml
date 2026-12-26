@@ -1,0 +1,15 @@
+id: undo-abandoned-loop
+name: A looping branch the end cuts short
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fork, type: FORK, name: Fork, preconditionStepId: start }
+  - { id: base, type: ACTION, name: Base, topic: work, preconditionStepId: fork, compensable: true, compensationStepId: undo-base }
+  - { id: extra, type: ACTION, name: Extra, topic: work, preconditionStepId: base, compensable: true, compensationStepId: undo-extra }
+  - { id: check, type: ACTION, name: Check, topic: work, preconditionStepId: extra, loopBack: { to: base, while: "again == 'yes'", maxIterations: 3 } }
+  - { id: hang, type: ACTION, name: Hang, topic: work, preconditionStepId: check }
+  - { id: never, type: END, name: Never, preconditionStepId: hang }
+  - { id: quick, type: WAIT_FOR_MESSAGE, name: Quick, messageName: go, correlationExpression: businessKey, preconditionStepId: fork }
+  - { id: end, type: END, name: End, preconditionStepId: quick, compensateAbandoned: true }
+  - { id: undo-base, type: ACTION, name: Release base, topic: work }
+  - { id: undo-extra, type: ACTION, name: Release extra, topic: work }

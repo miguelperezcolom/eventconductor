@@ -431,6 +431,32 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         return resumed == this ? this : resumed.toBuilder().clocksMovedTo(now).build();
     }
 
+    /** Relative clocks move with the pause. A business deadline follows the current process data. */
+    public StepExecution resumedFor(Process process, LocalDateTime now) {
+        var shifted = resumedAt(process.getPausedAt(), now);
+        if (shifted == this || startedAt == null || status == StepExecutionStatus.AWAITING_RETRY) {
+            return shifted;
+        }
+        var step = pojoFromJson(stepJson, Step.class);
+        if (step.deadline() != null) {
+            // Never reuse a relative limit as the absolute fallback: it moved with the pause. The date the
+            // step started with still bounds it, if the process no longer has one.
+            var group = groupDeadline();
+            boolean relative = deadlineAt != null && ((step.timeout() > 0 && deadlineAt.equals(timeoutAt()))
+                    || deadlineAt.equals(group));
+            shifted.deadlineAt = shifted.deadlineFollowing(process, relative ? deadlineAtStart(step) : deadlineAt);
+        }
+        return shifted;
+    }
+
+    private LocalDateTime deadlineAtStart(Step step) {
+        try {
+            return variables == null ? null : local(Step.onTheEngineClock(step.deadline().resolveZoned(variables)));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /** This step with its clocks moved {@code pause} on, or itself when none is running. */
     public StepExecution resumedAfter(java.time.Duration pause) {
         if (startedAt != null) {
@@ -509,6 +535,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      * already armed is kept: a waiting step is never silently disarmed.
      */
     private LocalDateTime deadlineFollowing(Process process) {
+        return deadlineFollowing(process, deadlineAt);
+    }
+
+    private LocalDateTime deadlineFollowing(Process process, LocalDateTime previous) {
         if (!StepExecutionStatus.PENDING.equals(status) && !StepExecutionStatus.RUNNING.equals(status)) {
             return deadlineAt;
         }
@@ -518,8 +548,14 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             current = io.mateu.workflow.domain.services.MultiInstance.overlay(current, scope());
         }
         try {
-            var recomputed = local(pojoFromJson(stepJson, Step.class).dueMoment(startedMoment(), current));
-            return recomputed == null ? deadlineAt : recomputed;
+            var step = pojoFromJson(stepJson, Step.class);
+            if (StepType.TIMER.equals(step.type())) {
+                var due = step.dueMoment(startedMoment(), current);
+                return due == null ? deadlineAt : local(due);
+            }
+            var limit = step.timeLimit(startedMoment(), current,
+                    () -> previous == null ? null : momentOf(step, previous));
+            return local(boundedByGroup(limit));
         } catch (IllegalArgumentException e) {
             return deadlineAt;
         }
@@ -578,7 +614,10 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         if (StepType.TIMER.equals(step.type())) {
             return limit;
         }
-        // Its group's timeout bounds it too (see computeDeadline).
+        return boundedByGroup(limit);
+    }
+
+    private ZonedDateTime boundedByGroup(ZonedDateTime limit) {
         var group = groupDeadlineMoment();
         return group != null && (limit == null || group.isBefore(limit)) ? group : limit;
     }
@@ -685,9 +724,8 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         }
         // The step's group's own timeout bounds it too: the earlier of the two is when it times out. Not a
         // TIMER's: its moment is when it completes, and the timer path would fire it early.
-        var group = isTimer() ? null : groupDeadlineMoment();
-        if (group != null && (limit == null || group.isBefore(limit))) {
-            limit = group;
+        if (!isTimer()) {
+            limit = boundedByGroup(limit);
         }
         // A USER_TASK's next escalation needs the engine's attention as much as its time limit does:
         // the earlier of the two is what the deadline scan finds it by (CheckTimeoutUseCase tells
@@ -925,7 +963,7 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
         // A forEach iteration sees the process with its item and index laid over the variables — its
         // own scope, which nothing it does writes back. Everything below reads this view.
         var scope = scope();
-        var typedScope = io.mateu.workflow.domain.services.MultiInstance.typed(scope);
+        var typedScope = typedScope();
         if (!scope.isEmpty() && parentExecutionId != null) {
             process = process.withVariables(io.mateu.workflow.domain.services.MultiInstance.overlay(
                     process.getVariables(), scope));
@@ -1555,7 +1593,25 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
 
     /** This execution's scope (see {@link #scopeJson}), as strings; empty when it has none. */
     public java.util.Map<String, String> scope() {
-        return io.mateu.workflow.domain.services.MultiInstance.stringMap(scopeJson);
+        var scope = io.mateu.workflow.domain.services.MultiInstance.stringMap(scopeJson);
+        if (scope.containsKey(PLAIN_SCOPE)) {
+            scope = new java.util.LinkedHashMap<>(scope);
+            scope.remove(PLAIN_SCOPE);
+        }
+        return scope;
+    }
+
+    /** In a scope: its names are process variables as they stood, not an iteration's item and index. */
+    public static final String PLAIN_SCOPE = "__plain";
+
+    /**
+     * This scope as templates read it: an iteration's JSON as structure. Empty when the scope is made of
+     * process variables as they stood: a template reads those as it reads any variable of the process.
+     */
+    public java.util.Map<String, Object> typedScope() {
+        var scope = io.mateu.workflow.domain.services.MultiInstance.stringMap(scopeJson);
+        return scope.containsKey(PLAIN_SCOPE) ? java.util.Map.of()
+                : io.mateu.workflow.domain.services.MultiInstance.typed(scope);
     }
 
     /** What this iteration reported (see {@link #outputJson}); empty when nothing yet. */
@@ -1616,6 +1672,23 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 ? "Cleanup (" + reason + "): step " + stepId + " goes on undoing the completed work of an abandoned branch."
                 : "Cleanup compensation of step " + compensatedStepId()
                 + " (" + reason + "): undoing the completed work of an abandoned branch."));
+    }
+
+    /**
+     * Marks a compensation run that undoes the one run of an ordinary step: what it reports goes to the
+     * process, as what any step reports does. A run over several units keeps its reports to itself.
+     */
+    public void reportToProcess() {
+        var scope = new java.util.LinkedHashMap<String, Object>(scope());
+        scope.put("reports", "process");
+        this.scopeJson = io.mateu.workflow.domain.services.MultiInstance.toJson(scope);
+    }
+
+    /** Whether this is a compensation run marked with {@link #reportToProcess()}. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean reportsToProcess() {
+        return parentExecutionId == null && scopeJson != null && compensatedStepId() != null
+                && scope().containsKey("reports");
     }
 
     /** Whether this is a cleanup compensation run (see {@link #markCleanup(String)}). */

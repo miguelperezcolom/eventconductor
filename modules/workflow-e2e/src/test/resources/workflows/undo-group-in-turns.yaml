@@ -1,0 +1,15 @@
+id: undo-group-in-turns
+name: A group with two branches that take turns
+version: 1
+groups: [ { id: g, name: Bookings, onError: other-way } ]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: fork, type: FORK, name: Fork, preconditionStepId: start }
+  - { id: rooms, type: ACTION, name: Rooms, topic: work, group: g, preconditionStepId: fork, compensable: true, compensationStepId: undo-room, forEach: { items: "[1,2]", as: n, maxConcurrency: 1 } }
+  - { id: car, type: ACTION, name: Car, topic: work, group: g, preconditionStepId: fork, compensable: true, compensationStepId: undo-car }
+  - { id: pay, type: ACTION, name: Pay, topic: work, group: g, joinType: AND, preconditions: [ { stepId: rooms }, { stepId: car } ] }
+  - { id: end, type: END, name: End, preconditionStepId: pay }
+  - { id: other-way, type: ACTION, name: Other way, topic: work }
+  - { id: end2, type: END, name: End 2, preconditionStepId: other-way }
+  - { id: undo-room, type: ACTION, name: Release room, topic: work }
+  - { id: undo-car, type: ACTION, name: Release car, topic: work }

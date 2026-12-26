@@ -1,0 +1,7 @@
+id: deadline-and-timeout
+name: A wait with a date and an earlier timeout
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: ask, type: WAIT_FOR_MESSAGE, name: Ask, messageName: never, correlationExpression: businessKey, preconditionStepId: start, timeout: 30000, deadline: { date: "${due}" } }
+  - { id: end, type: END, name: End, preconditionStepId: ask }

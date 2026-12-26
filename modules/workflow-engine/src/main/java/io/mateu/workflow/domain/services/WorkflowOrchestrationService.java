@@ -189,6 +189,7 @@ public class WorkflowOrchestrationService {
                     }
                 }
             }
+            createMissingPasses(pass, stepCache);
         }
 
         // From here on the flow is judged on the CURRENT executions — one per step — exactly as it
@@ -339,7 +340,7 @@ public class WorkflowOrchestrationService {
                     return;
                 }
                 added.add(StepExecution.iterationOf(container, container.getStepJson(), i,
-                        StepExecutions.compensationScope(unit), unit.getItemLabel()));
+                        StepExecutions.compensationScope(unit, container), unit.getItemLabel()));
             }
         } else {
             var forEach = getStep(container, cache).forEach();
@@ -497,6 +498,13 @@ public class WorkflowOrchestrationService {
             output = MultiInstance.output(forEach, iterations, total);
             pass.process = withVariable(pass.process, forEach.output(), output);
         }
+        if (container.reportsToProcess()) {
+            for (var iteration : iterations) {
+                for (var reported : iteration.output().entrySet()) {
+                    pass.process = withVariable(pass.process, reported.getKey(), reported.getValue());
+                }
+            }
+        }
         container.completeIterations(output, why);
         pass.save(container);
     }
@@ -583,10 +591,23 @@ public class WorkflowOrchestrationService {
         var to = step.loopBack().to();
         execution.logInfo("Step " + step.id() + " loops back to " + to + " (pass " + (runs + 1) + ")"
                 + (condition == null || condition.isBlank() ? "." : ": '" + condition + "' holds."));
-        for (var member : section) {
+        // The looping step last: until it is stored as gone round, an engine that stops halfway decides again.
+        var lastOneLoops = new ArrayList<>(section);
+        if (lastOneLoops.remove(step.id())) {
+            lastOneLoops.add(step.id());
+        }
+        for (var member : lastOneLoops) {
             var currentExecution = StepExecutions.currentOf(member, pass.working);
             if (currentExecution == null) {
+                var left = StepExecutions.leftWithoutNextPass(member, pass.working);
+                if (left != null) {
+                    createNextPass(left, member.equals(to) ? wakeAt : null, pass);
+                }
                 continue;
+            }
+            if (currentExecution.getStatus() == StepExecutionStatus.CREATED && currentExecution.getStartedAt() == null
+                    && currentExecution.getIteration() == execution.getIteration() + 1) {
+                continue; // reopened already, before the engine stopped
             }
             reopen(currentExecution, member.equals(step.id()), member.equals(to) ? wakeAt : null, pass);
         }
@@ -605,6 +626,27 @@ public class WorkflowOrchestrationService {
         }
         execution.supersede(isTheLoopingStep ? StepExecution.LOOP_LOOPED : null);
         pass.save(execution);
+        createNextPass(execution, wakeAt, pass);
+    }
+
+    /** The passes the engine stopped before storing: a step that went round and has none in force. */
+    private void createMissingPasses(Pass pass, Map<String, Step> cache) {
+        var inForce = new java.util.HashSet<String>();
+        pass.current().forEach(execution -> inForce.add(execution.getStepId()));
+        var stepIds = new java.util.LinkedHashSet<String>();
+        pass.working.stream().filter(StepExecution::isSuperseded).map(StepExecution::getStepId)
+                .filter(stepId -> !inForce.contains(stepId)).forEach(stepIds::add);
+        for (var stepId : stepIds) {
+            var left = StepExecutions.leftWithoutNextPass(stepId, pass.working);
+            if (left != null && StepExecution.LOOP_LOOPED.equals(left.getLoopDecision())) {
+                var step = getStep(left, cache);
+                createNextPass(left, step.repeat() != null && delayOf(step) > 0
+                        ? EngineClock.after(java.time.Duration.ofMillis(delayOf(step))) : null, pass);
+            }
+        }
+    }
+
+    private static void createNextPass(StepExecution execution, LocalDateTime wakeAt, Pass pass) {
         var next = StepExecution.nextPassOf(execution);
         if (wakeAt != null) {
             next.parkUntil(wakeAt);
@@ -679,10 +721,20 @@ public class WorkflowOrchestrationService {
 
     /** The steps a loopBack re-opens, from the steps this process actually has (injected ones included). */
     private List<String> sectionOf(Step step, Pass pass) {
+        // With the steps an interrupted engine superseded and left without their next pass: they are in it too.
+        var steps = new java.util.LinkedHashMap<String, StepExecution>();
+        pass.current().forEach(execution -> steps.put(execution.getStepId(), execution));
+        pass.working.stream().filter(StepExecution::isSuperseded).map(StepExecution::getStepId).distinct()
+                .filter(stepId -> !steps.containsKey(stepId)).toList().forEach(stepId -> {
+                    var left = StepExecutions.leftWithoutNextPass(stepId, pass.working);
+                    if (left != null) {
+                        steps.put(stepId, left);
+                    }
+                });
         var nodes = new ArrayList<io.mateu.workflow.analysis.LoopRules.Node>();
         var known = new HashMap<String, Object>();
         var timeoutRoutesTo = new HashMap<String, List<String>>();
-        for (var execution : pass.current()) {
+        for (var execution : steps.values()) {
             try {
                 var s = pojoFromJson(execution.getStepJson(), Step.class);
                 var targets = new java.util.LinkedHashSet<>(s.escalationTargets());
@@ -694,7 +746,7 @@ public class WorkflowOrchestrationService {
                 // An unreadable step routes nowhere.
             }
         }
-        for (var execution : pass.current()) {
+        for (var execution : steps.values()) {
             Step s;
             try {
                 s = pojoFromJson(execution.getStepJson(), Step.class);
@@ -1130,7 +1182,8 @@ public class WorkflowOrchestrationService {
                     fallback.markCleanup("end:" + endSteps.getFirst().getStepId());
                     stepsToSave.add(fallback);
                 });
-        recovering.forEach(execution -> {
+        // One that is such a fallback too is marked already.
+        recovering.stream().filter(execution -> !execution.isCleanupCompensation()).forEach(execution -> {
             execution.markCleanup("end:" + endSteps.getFirst().getStepId());
             stepsToSave.add(execution);
         });

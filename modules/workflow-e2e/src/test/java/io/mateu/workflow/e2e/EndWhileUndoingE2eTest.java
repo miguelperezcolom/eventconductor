@@ -96,7 +96,7 @@ class EndWhileUndoingE2eTest extends AbstractE2eTest {
 
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(worker.invocationsOf("release-room")).isEqualTo(1));
         assertThat(steps("group-end-fallback")).filteredOn(s -> s.getStepId().equals("release-table-by-hand")
-                && !s.isSuperseded()).singleElement().satisfies(s -> assertThat(s.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED));
+                && !s.isSuperseded() && !s.isIteration()).singleElement().satisfies(s -> assertThat(s.getStatus()).isEqualTo(StepExecutionStatus.COMPLETED));
         assertThat(process("group-end-fallback").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
     }
 }

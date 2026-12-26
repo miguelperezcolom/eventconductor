@@ -1,0 +1,12 @@
+id: undo-own-output
+name: Two bookings that write the same variable
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: base, type: ACTION, name: Base, topic: work, preconditionStepId: start, compensable: true, compensationStepId: undo-base }
+  - { id: extra, type: ACTION, name: Extra, topic: work, preconditionStepId: base, compensable: true, compensationStepId: undo-extra }
+  - { id: pay, type: ACTION, name: Pay, topic: work, preconditionStepId: extra }
+  - { id: undo-base, type: ACTION, name: Release base, topic: work, onErrorStepId: by-hand }
+  - { id: undo-extra, type: ACTION, name: Release extra, topic: work }
+  - { id: by-hand, type: ACTION, name: By hand, topic: work }
+  - { id: end, type: END, name: End, preconditionStepId: pay }

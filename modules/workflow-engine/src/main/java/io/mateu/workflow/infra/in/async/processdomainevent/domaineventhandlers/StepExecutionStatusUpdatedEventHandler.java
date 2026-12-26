@@ -267,7 +267,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             if (plan.fallback() != null) {
                 var fallback = plan.fallback();
                 fallback.logInfo("Started: a compensation of group '" + plan.groupId() + "' failed, and this is its fallback.");
-                if (!startOnce(process, fallback)) {
+                if (!startFallback(process, fallback, executions)) {
                     continue;
                 }
                 log.info("Process {}: a compensation of group '{}' failed; running its fallback {}.",
@@ -392,6 +392,15 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                     // compensation runs once per run, newest first, each seeing the run it undoes
                     // (its item and index, and what it reported). The step-over below starts the first.
                     if (startCompensationRun(process, compensation, false, decision.units(), null) == null) {
+                        return;
+                    }
+                } else if (decision.isSingleWithOutput()) {
+                    if (startCompensationRun(process, compensation, false, decision.units(),
+                            StepExecution::reportToProcess) == null) {
+                        return;
+                    }
+                } else if (decision.units().isEmpty()) {
+                    if (!startFallback(process, compensation, executions)) {
                         return;
                     }
                 } else {
@@ -571,7 +580,7 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             stepExecutionRepository.save(run);
             for (int i = 0; i < units.size(); i++) {
                 stepExecutionRepository.save(StepExecution.iterationOf(run, run.getStepJson(), i,
-                        compensationScope(units.get(i)), units.get(i).getItemLabel()));
+                        io.mateu.workflow.domain.services.StepExecutions.compensationScope(units.get(i), run), units.get(i).getItemLabel()));
             }
             started[0] = run;
         });
@@ -584,6 +593,14 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
                 stepExecutionRepository.findByProcessId(compensation.getProcessId()));
         var fallback = io.mateu.workflow.domain.services.StepGroups.fallbackOf(compensation,
                 io.mateu.workflow.domain.services.StepGroups.byStepId(current));
+        if (fallback == null) {
+            // Superseded for this same pass, and the engine stopped before storing the fresh one.
+            var step = io.mateu.core.infra.JsonSerializer.pojoFromJson(compensation.getStepJson(),
+                    io.mateu.workflow.domain.aggregates.Step.class);
+            fallback = !step.hasCompensationFallback() ? null
+                    : io.mateu.workflow.domain.services.StepExecutions.leftWithoutNextPass(step.onErrorStepId(),
+                            stepExecutionRepository.findByProcessId(compensation.getProcessId()));
+        }
         if (fallback == null || fallback.getStatus() != StepExecutionStatus.COMPLETED) {
             return;
         }
@@ -597,9 +614,26 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
      * never run, or finished when it is to run again — and not against the execution in hand: MongoDB and memory
      * give both deliveries the same instance, which always equals itself, and the compensation ran twice.
      */
-    private static boolean alreadyStarted(StepExecution stored, boolean runsAgain) {
+    private boolean alreadyStarted(StepExecution stored, boolean runsAgain) {
+        if (stored != null && stored.isSuperseded() && runsAgain) {
+            // Unless the engine stopped between superseding it and storing the pass that replaces it.
+            return io.mateu.workflow.domain.services.StepExecutions.leftWithoutNextPass(stored.getStepId(),
+                    stepExecutionRepository.findByProcessId(stored.getProcessId())) == null;
+        }
         return stored != null && (stored.isSuperseded()
                 || (runsAgain ? !stored.getStatus().isTerminal() : stored.getStatus() != StepExecutionStatus.CREATED));
+    }
+
+    /**
+     * Starts the fallback of a compensation that failed, once, giving it what the failed run was given: the
+     * booking it could not cancel, not the last one the process holds. Whether it started it.
+     */
+    private boolean startFallback(Process process, StepExecution fallback, List<StepExecution> executions) {
+        var unit = io.mateu.workflow.domain.services.StepGroups.failedUnitFor(fallback, executions);
+        if (unit == null) {
+            return startOnce(process, fallback);
+        }
+        return startCompensationRun(process, fallback, false, List.of(unit), StepExecution::reportToProcess) != null;
     }
 
     /** Starts {@code execution}, a step only the engine starts, unless another delivery did; whether it started it. */
@@ -640,11 +674,6 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             processUpdateStepExecutionUpdateUseCase.handle(new ProcessStepExecutionUpdateCommand(processId), settled.get());
         });
         return settled.get();
-    }
-
-    /** See {@link io.mateu.workflow.domain.services.StepExecutions#compensationScope}. */
-    private static java.util.Map<String, String> compensationScope(StepExecution unit) {
-        return io.mateu.workflow.domain.services.StepExecutions.compensationScope(unit);
     }
 
     /**

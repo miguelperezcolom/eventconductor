@@ -58,8 +58,8 @@ public class CompensationService {
      *              an ordinary step (then {@code next} runs once, as it always did), one per completed
      *              iteration of a forEach or per completed pass of a loop (then {@code next} runs once
      *              per unit, see {@link #isMultiUnit()})
-     * @param shared whether {@code next} is the compensation of several steps: it then runs once per
-     *              step it undoes, a pass each, every pass seeing the run it undoes
+     * @param shared whether several steps or separate segments use this compensation. Each pass must
+     *              record exactly which units it undoes, even when it undoes only one.
      */
     public record Decision(Outcome outcome, StepExecution next, List<StepExecution> units, boolean shared) {
         public Decision(Outcome outcome, StepExecution next, List<StepExecution> units) {
@@ -82,6 +82,15 @@ public class CompensationService {
          */
         public boolean isMultiUnit() {
             return shared || units.size() > 1 || units.stream().anyMatch(StepExecution::isIteration);
+        }
+
+        /**
+         * Whether the compensation undoes one ordinary run that reported something. It runs once, as for a
+         * run that reported nothing, but it must be given that report: a later step can have written over
+         * it in the process.
+         */
+        public boolean isSingleWithOutput() {
+            return !isMultiUnit() && units.size() == 1 && !units.get(0).output().isEmpty();
         }
     }
 
@@ -140,20 +149,20 @@ public class CompensationService {
         }
         // A compensation run over several units is itself a container; its iterations are not units.
         executions.stream()
-                .filter(e -> e.isContainer() && !e.isIteration() && e.compensatedStepId() != null)
+                .filter(e -> unitsByStep.containsKey(e.getStepId()) && !e.isIteration() && e.compensatedStepId() != null)
                 .forEach(e -> unitsByStep.remove(e.getStepId()));
 
         // Steps that COMPLETED successfully and declare a compensation, ordered latest-completed
         // first so we undo them in reverse. A step that failed (ERROR/TIMEOUT) is deliberately
         // excluded: it committed nothing to undo, so compensating it would reverse work that never
         // happened — but the iterations of a forEach that did complete did commit theirs.
-        var toCompensate = unitsByStep.values().stream()
+        var compensableSteps = unitsByStep.values().stream()
                 .map(units -> new Compensable(newestFirst(units), step(units.get(0))))
                 .filter(c -> c.step().compensable()
                         && c.step().compensationStepId() != null
                         && !c.step().compensationStepId().isBlank())
-                .sorted(REVERSE_EXECUTION_ORDER)
                 .toList();
+        var toCompensate = reverseRuns(compensableSteps);
 
         // A compensation several steps name: it undoes each of them in a run of its own (see Decision).
         var namedBy = new HashMap<String, Integer>();
@@ -186,9 +195,18 @@ public class CompensationService {
                 .anyMatch(c -> c != null && (IN_FLIGHT.contains(c.getStatus())
                         || IN_FLIGHT.contains(java.util.Optional.ofNullable(StepGroups.fallbackOf(c, byStepId))
                                 .map(StepExecution::getStatus).orElse(StepExecutionStatus.CREATED))));
+        var undone = new Undone(executions, toCompensate.stream()
+                .map(c -> c.step().compensationStepId()).collect(java.util.stream.Collectors.toSet()));
         for (var compensable : toCompensate) {
             var compensation = byStepId.get(compensable.step().compensationStepId());
             if (compensation == null) {
+                // About to run again when the engine stopped: what it was to undo is still there.
+                var left = StepExecutions.leftWithoutNextPass(compensable.step().compensationStepId(), executions);
+                var notUndone = left == null ? List.<StepExecution>of() : notYetUndone(compensable, undone);
+                if (!notUndone.isEmpty()) {
+                    return compensationInFlight ? Decision.of(Outcome.WAITING)
+                            : new Decision(Outcome.RUN_AGAIN, left, notUndone);
+                }
                 // Dangling link (validated against at load time): skip defensively so one bad
                 // reference cannot wedge the whole rollback.
                 continue;
@@ -196,7 +214,7 @@ public class CompensationService {
             switch (compensation.getStatus()) {
                 case COMPLETED -> {
                     // Undone — unless an iteration completed after the run was decided.
-                    var notUndone = notYetUndone(compensable, executions);
+                    var notUndone = notYetUndone(compensable, undone);
                     if (!notUndone.isEmpty()) {
                         return compensationInFlight ? Decision.of(Outcome.WAITING)
                                 : new Decision(Outcome.RUN_AGAIN, compensation, notUndone);
@@ -204,7 +222,8 @@ public class CompensationService {
                 }
                 case CREATED -> {
                     return new Decision(Outcome.RUN, compensation, compensable.units(),
-                            sharedCompensations.contains(compensable.step().compensationStepId()));
+                            sharedCompensations.contains(compensable.step().compensationStepId())
+                                    || compensable.units().size() < unitsByStep.get(compensable.execution().getStepId()).size());
                 }
                 // AWAITING_RETRY is a compensation waiting out its own backoff before retrying —
                 // still in flight, so wait for it, exactly like PENDING/RUNNING.
@@ -216,7 +235,7 @@ public class CompensationService {
                     // Only that: a unit that had completed before the compensation was cancelled was
                     // there to undo, and an operator's cancel stopped the rollback short of it.
                     var notUndone = compensation.getStartedAt() == null
-                            ? notYetUndone(compensable, executions).stream()
+                            ? notYetUndone(compensable, undone).stream()
                                     .filter(unit -> !completedBefore(unit, compensation)).toList()
                             : List.<StepExecution>of();
                     if (notUndone.isEmpty()) {
@@ -240,7 +259,7 @@ public class CompensationService {
                             case COMPLETED -> {
                                 // It settles what the failed run was to undo, and only that: the work of
                                 // another step that names this compensation is still there.
-                                var notUndone = notYetUndone(compensable, executions);
+                                var notUndone = notYetUndone(compensable, undone);
                                 if (notUndone.isEmpty()) {
                                     continue;
                                 }
@@ -270,24 +289,57 @@ public class CompensationService {
      * by an engine that did not record them covered every unit that had completed by the time it
      * started. A run that failed and whose fallback completed counts as one that undid its units.
      */
-    static List<StepExecution> notYetUndone(Compensable compensable, List<StepExecution> executions) {
-        var units = compensable.units();
-        if (units.isEmpty()) {
-            return List.of();
+    private static List<StepExecution> notYetUndone(Compensable compensable, Undone undone) {
+        return compensable.units().stream()
+                .filter(unit -> !undone.covers(compensable.step().compensationStepId(), unit))
+                .toList();
+    }
+
+    /**
+     * What the compensation runs of a process have undone, read once per decision: a long loop has a run
+     * per pass, and reading them all again for each pass made its rollback slower with every one.
+     */
+    private static final class Undone {
+        /** By compensation: the runs that did their work, with what each says it undid. */
+        private final Map<String, Runs> byCompensation = new HashMap<>();
+
+        /** The units recorded by id, and the runs that recorded none and are told by their timing. */
+        private record Runs(java.util.Set<String> unitIds, List<Timed> timed) {
         }
-        var compensationStepId = compensable.step().compensationStepId();
-        var stepId = compensable.execution().getStepId();
-        var byStepId = StepGroups.byStepId(StepExecutions.current(executions));
-        var runs = executions.stream()
-                .filter(e -> compensationStepId.equals(e.getStepId()) && !e.isIteration()
-                        && (e.getStatus() == StepExecutionStatus.COMPLETED || StepGroups.settledByFallback(e, byStepId))
-                        && (stepId.equals(e.compensatedStepId())
-                            // a single run: the compensation step's own execution, run once
-                            || (!e.isContainer() && e.compensatedStepId() == null)))
-                .toList();
-        return units.stream()
-                .filter(unit -> runs.stream().noneMatch(run -> covers(run, unit)))
-                .toList();
+
+        /** @param of the step it compensated; null for a single run, which covers any step that names it */
+        private record Timed(StepExecution run, String of) {
+        }
+
+        Undone(List<StepExecution> executions, java.util.Set<String> compensations) {
+            var byStepId = StepGroups.byStepId(StepExecutions.current(executions));
+            for (var run : executions) {
+                if (!compensations.contains(run.getStepId()) || run.isIteration() || run.getStatus() != StepExecutionStatus.COMPLETED
+                        && !StepGroups.settledByFallback(run, byStepId)) {
+                    continue;
+                }
+                var of = run.compensatedStepId();
+                boolean container = run.isContainer();
+                if (of == null && container) {
+                    continue;
+                }
+                var runs = byCompensation.computeIfAbsent(run.getStepId(),
+                        k -> new Runs(new java.util.HashSet<>(), new java.util.ArrayList<>()));
+                var ids = container ? run.compensatedUnitIds() : null;
+                if (ids != null) {
+                    runs.unitIds().addAll(ids);
+                } else {
+                    runs.timed().add(new Timed(run, of));
+                }
+            }
+        }
+
+        boolean covers(String compensationStepId, StepExecution unit) {
+            var runs = byCompensation.get(compensationStepId);
+            return runs != null && (runs.unitIds().contains(unit.getId()) || runs.timed().stream()
+                    .anyMatch(timed -> (timed.of() == null || timed.of().equals(unit.getStepId()))
+                            && CompensationService.coversByTime(timed.run(), unit)));
+        }
     }
 
     private static boolean completedBefore(StepExecution unit, StepExecution cancelled) {
@@ -295,11 +347,7 @@ public class CompensationService {
                 && unit.getFinishedAt().isBefore(cancelled.getFinishedAt());
     }
 
-    private static boolean covers(StepExecution run, StepExecution unit) {
-        var ids = run.isContainer() ? run.compensatedUnitIds() : null;
-        if (ids != null) {
-            return ids.contains(unit.getId());
-        }
+    private static boolean coversByTime(StepExecution run, StepExecution unit) {
         if (!run.isContainer() && (run.getStartedAt() == null || unit.getFinishedAt() == null)) {
             // A single run whose timing cannot be compared: taken as covering, as every completed
             // compensation was before late completions were kept.
@@ -326,9 +374,9 @@ public class CompensationService {
         return newestFirst(executions.stream().filter(e -> stepId.equals(e.getStepId()) && isUnit(e)).toList());
     }
 
-    /** {@link #notYetUndone(Compensable, List)} for a step and its units, outside a rollback decision. */
+    /** The same, for a step and its units, outside a rollback decision. */
     static List<StepExecution> notYetUndone(List<StepExecution> units, Step step, List<StepExecution> executions) {
-        return units.isEmpty() ? List.of() : notYetUndone(new Compensable(units, step), executions);
+        return units.isEmpty() ? List.of() : notYetUndone(new Compensable(units, step), new Undone(executions, java.util.Set.of(step.compensationStepId())));
     }
 
     private static List<StepExecution> newestFirst(List<StepExecution> units) {
@@ -340,8 +388,32 @@ public class CompensationService {
                 .toList();
     }
 
+    /**
+     * A loop can complete A1 B1 A2 B2. Only adjacent units of one step can share a run:
+     * undoing B2 and B1 together would skip over A2. Keep the existing per-step tie breakers.
+     */
+    static List<Compensable> reverseRuns(List<Compensable> steps) {
+        if (steps.size() < 2) {
+            return steps;
+        }
+        var ordered = steps.stream()
+                .flatMap(c -> c.units().stream().map(unit -> new Compensable(List.of(unit), c.step())))
+                .sorted(REVERSE_EXECUTION_ORDER)
+                .toList();
+        var runs = new java.util.ArrayList<Compensable>();
+        for (int i = 0; i < ordered.size();) {
+            var first = ordered.get(i);
+            var units = new java.util.ArrayList<StepExecution>();
+            do {
+                units.add(ordered.get(i++).execution());
+            } while (i < ordered.size() && first.execution().getStepId().equals(ordered.get(i).execution().getStepId()));
+            runs.add(new Compensable(List.copyOf(units), first.step()));
+        }
+        return runs;
+    }
+
     /** A compensable step and its completed units, newest first — the first is the one ordered by. */
-    private record Compensable(List<StepExecution> units, Step step) {
+    record Compensable(List<StepExecution> units, Step step) {
         StepExecution execution() {
             return units.get(0);
         }

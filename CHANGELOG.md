@@ -7,7 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.58.5] - 2026-12-26
+
+### Fixed
+
+- **A compensation gets what its own step reported even when a later step wrote the same variable.** With two steps that report a `bookingId`, both compensations got the second one, and the first booking was left standing. The same goes for a compensation's fallback, and for a compensation that is a `TRANSFORM`, `PUBLISH_EVENT`, `REPLY`, `LOCK` or `UNLOCK` step.
+- **A loop over several steps is undone in the reverse of the order it ran.** Two passes over a room and a car were undone car, car, room, room; now car, room, car, room. A step group that recovers and an abandoned branch are undone in that order too.
+- **A wait keeps its date when the process is paused and resumed after the date was changed.** It went back to the date it started with.
+- **A wait with a `timeout` and a `deadline` keeps the deadline when the variable it reads is removed.**
+- **Changing the date of a wait no longer takes it past its group's timeout.**
+- **On MongoDB, an engine that stops while it starts the next pass of a loop goes on with that pass when it comes back.** The process could skip steps, or end `COMPLETED` without having done them.
+- **On MongoDB, an engine that stops while it starts a compensation again undoes what was left.** The process could end `COMPENSATED` with work still done.
+- **On MongoDB, a `TRANSFORM`, `PUBLISH_EVENT`, `REPLY`, `LOCK` or `UNLOCK` that undoes several runs, and was interrupted while it started, no longer runs on its own account with the process's variables.**
+
 ## [2.58.4] - 2026-12-26
+
+### Security
+
+- **The admin console asks the same authorization as REST and MCP for every action on a process.** Namespace isolation and `requiredRoles`/`requiredScopes` apply to the list's Retry, Restart and Cancel, to the Steps page's Retry, and to the process page's actions, Copy state and dialogs. In a bulk action on processes, the rows you may not operate on are reported and the others are carried out.
+- **Buffered messages respect namespace isolation on both sides.** A wait takes the newest kept message it may receive, and a message is kept for its sender's own wait even when another namespace waits for the same name and key.
+- **The event signature (`ecauth`) covers all of the data.** The signature changes only for data that is not one single JSON value: if you send such data, upgrade producers and consumers together.
 
 ### Changed
 

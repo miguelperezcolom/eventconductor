@@ -7,7 +7,6 @@ import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -83,9 +82,7 @@ public class GroupRecoveryService {
     /** The next compensation or fallback to start for a failed group, or null when there is none to start now. */
     private Plan nextUndo(StepGroups.Failure failure, List<StepExecution> executions, List<StepExecution> current,
                           java.util.Map<String, StepExecution> byStepId) {
-        record Entry(io.mateu.workflow.domain.aggregates.Step step, List<StepExecution> notUndone) {
-        }
-        var entries = new ArrayList<Entry>();
+        var left = new ArrayList<CompensationService.Compensable>();
         for (var member : StepGroups.members(failure.groupId(), current)) {
             var step = StepGroups.step(member);
             if (!StepGroups.compensable(step)) {
@@ -95,27 +92,27 @@ public class GroupRecoveryService {
             var notUndone = units.isEmpty() ? List.<StepExecution>of()
                     : CompensationService.notYetUndone(units, step, executions);
             if (!notUndone.isEmpty()) {
-                entries.add(new Entry(step, notUndone));
+                left.add(new CompensationService.Compensable(notUndone, step));
             }
         }
-        // Newest work first, across the group's steps; steps that finished at the same instant (a frozen test
-        // clock, a coarse one) by definition order, the later first — as a whole-process rollback does.
-        entries.sort(Comparator.comparing((Entry e) -> e.notUndone().get(0).getFinishedAt(),
-                        Comparator.nullsFirst(Comparator.naturalOrder()))
-                .thenComparingLong(e -> e.notUndone().get(0).getOrder())
-                .reversed());
-        for (var entry : entries) {
+        // Newest work first, across the group's steps, in the same order as a whole-process rollback.
+        for (var entry : CompensationService.reverseRuns(left)) {
             var compensation = byStepId.get(entry.step().compensationStepId());
             if (compensation == null) {
+                // About to run again when the engine stopped (see StepExecutions#leftWithoutNextPass).
+                var interrupted = StepExecutions.leftWithoutNextPass(entry.step().compensationStepId(), executions);
+                if (interrupted != null) {
+                    return new Plan(failure.groupId(), List.of(), interrupted, entry.units(), null);
+                }
                 continue;
             }
             switch (compensation.getStatus()) {
                 case CREATED, COMPLETED -> {
-                    return new Plan(failure.groupId(), List.of(), compensation, entry.notUndone(), null);
+                    return new Plan(failure.groupId(), List.of(), compensation, entry.units(), null);
                 }
                 case CANCELLED -> {
                     if (compensation.getStartedAt() == null) {
-                        return new Plan(failure.groupId(), List.of(), compensation, entry.notUndone(), null);
+                        return new Plan(failure.groupId(), List.of(), compensation, entry.units(), null);
                     }
                 }
                 case ERROR, TIMEOUT -> {
@@ -131,7 +128,7 @@ public class GroupRecoveryService {
                         case COMPLETED -> {
                             // It settled what the failed run was to undo, and only that (notYetUndone leaves it
                             // out): what is left here is other work of this compensation, so it runs again.
-                            return new Plan(failure.groupId(), List.of(), compensation, entry.notUndone(), null);
+                            return new Plan(failure.groupId(), List.of(), compensation, entry.units(), null);
                         }
                         default -> {
                             return null;

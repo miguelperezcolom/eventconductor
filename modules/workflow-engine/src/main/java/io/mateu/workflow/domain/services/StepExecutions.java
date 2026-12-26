@@ -29,9 +29,19 @@ public final class StepExecutions {
     /**
      * What one run of a compensation over several units sees laid over the process: for a forEach
      * iteration, its item and index and everything it reported (the reservation id to release); for a
-     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass.
+     * loop's pass, everything that pass reported and {@code iteration}, the 1-based number of the pass;
+     * for an ordinary step that ran once, what it reported and nothing else.
+     *
+     * @param run the compensation's container (see {@link StepExecution#reportsToProcess()})
      */
-    public static java.util.Map<String, String> compensationScope(StepExecution unit) {
+    public static java.util.Map<String, String> compensationScope(StepExecution unit, StepExecution run) {
+        if (run.reportsToProcess() && !unit.isIteration()) {
+            // The one run of an ordinary step: there is no pass to number, and `iteration` may be a
+            // variable of the process.
+            var reported = new java.util.LinkedHashMap<String, String>(unit.output());
+            reported.put(StepExecution.PLAIN_SCOPE, "true");
+            return reported;
+        }
         var scope = new java.util.LinkedHashMap<String, String>();
         if (unit.isIteration()) {
             scope.putAll(unit.scope());
@@ -61,6 +71,27 @@ public final class StepExecutions {
                 .filter(e -> isCurrent(e) && Objects.equals(stepId, e.getStepId()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * The last pass of a step that was superseded and has no next one, or null. Each pass is its own document:
+     * without a transaction around both writes (MongoDB) the engine can stop between superseding a pass and
+     * storing the next. The next one is still due. A pass a restart or a migration discarded has none.
+     */
+    public static StepExecution leftWithoutNextPass(String stepId, List<StepExecution> executions) {
+        StepExecution last = null;
+        for (var execution : executions) {
+            if (execution.getParentExecutionId() != null || !Objects.equals(stepId, execution.getStepId())) {
+                continue;
+            }
+            if (!execution.isSuperseded()) {
+                return null;
+            }
+            if (last == null || execution.getIteration() > last.getIteration()) {
+                last = execution;
+            }
+        }
+        return last == null || StepExecution.LOOP_DISCARDED.equals(last.getLoopDecision()) ? null : last;
     }
 
     private StepExecutions() {

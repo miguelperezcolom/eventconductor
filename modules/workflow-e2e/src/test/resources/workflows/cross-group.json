@@ -1,0 +1,37 @@
+{
+  "id": "cross-group",
+  "name": "Deadline group",
+  "version": 1,
+  "groups": [
+    {
+      "id": "g",
+      "name": "Window",
+      "timeout": "PT1H"
+    }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": "START"
+    },
+    {
+      "id": "wait",
+      "name": "Wait",
+      "type": "WAIT_FOR_MESSAGE",
+      "messageName": "pay",
+      "correlationExpression": "businessKey",
+      "deadline": {
+        "date": "${due}"
+      },
+      "preconditionStepId": "start",
+      "group": "g"
+    },
+    {
+      "id": "end",
+      "name": "End",
+      "type": "END",
+      "preconditionStepId": "wait"
+    }
+  ]
+}
