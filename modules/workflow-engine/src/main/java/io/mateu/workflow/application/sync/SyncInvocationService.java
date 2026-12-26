@@ -390,6 +390,9 @@ public class SyncInvocationService {
         if (key == null) {
             return false; // the process itself will run unserialized, as the step-over decides
         }
+        if (key.length() > lockService.maxKeyLength()) {
+            return false; // the step-over fails the process, with the reason
+        }
         var name = processLock.resolvedName(definition.id());
         if (lockService.tryAcquire(name, key, invocation.processId()) == io.mateu.workflow.application.out.LockService.Outcome.BUSY) {
             throw reject(definition.id(), SyncInvocationRejectedException.Reason.LOCK_BUSY,

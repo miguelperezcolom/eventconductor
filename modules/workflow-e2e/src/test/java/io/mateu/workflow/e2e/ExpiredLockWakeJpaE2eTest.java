@@ -1,6 +1,7 @@
 package io.mateu.workflow.e2e;
 
 import io.mateu.workflow.application.usecases.lock.ExpireLockLeasesUseCase;
+import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.dtos.Variable;
 import io.mateu.workflow.e2e.support.AbstractJpaE2eTest;
@@ -124,7 +125,10 @@ class ExpiredLockWakeJpaE2eTest extends AbstractJpaE2eTest {
                 assertThat(step(businessKey, workStep).getStatus()).isEqualTo(StepExecutionStatus.PENDING));
     }
 
+    /** The holders end without letting their locks go, which is when a lease takes them away. */
     private void expireLeasesWhileTheDatabaseGoesAway() {
+        jdbc.query("SELECT holder_process_id FROM process_lock", (rs, i) -> rs.getString(1)).forEach(holder ->
+                processRepository.save(processRepository.findById(holder).orElseThrow().withStatus(ProcessStatus.CANCELLED)));
         jdbc.update("UPDATE process_lock SET lease_deadline_at = ?", Timestamp.valueOf(LocalDateTime.now().minusMinutes(1)));
         DATABASE_GONE.set(true);
         try {

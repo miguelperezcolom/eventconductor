@@ -74,9 +74,11 @@ class HoldLockOnErrorJpaE2eTest extends AbstractJpaE2eTest {
                 steps("hoej-B").stream().noneMatch(s -> "post".equals(s.getStepId())
                         && s.getStatus() == StepExecutionStatus.PENDING));
 
-        // Retried, it runs again under the lock with a lease of its own: past it, the reaper passes the key on.
+        // Retried, it runs again under the lock with a lease of its own: the reaper passes the key on if the run ends
+        // without letting it go.
         retryProcessUseCase.handle(new RetryProcessCommand(process("hoej-A").getId()));
         awaitStep("hoej-A", "post", StepExecutionStatus.PENDING);
+        processRepository.save(process("hoej-A").withStatus(ProcessStatus.CANCELLED));
         reapTwoDaysLater();
         awaitStep("hoej-B", "post", StepExecutionStatus.PENDING);
     }

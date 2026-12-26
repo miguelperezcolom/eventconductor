@@ -225,7 +225,16 @@ public class CreateProcessUseCase {
         var stepExecutions = workflowDefinition.steps().stream()
                 .map(step -> StepExecution.create(workflowDefinition.runtimeStep(step), command.processId(), position.getAndIncrement())).toList();
 
-        stepExecutions.forEach(stepExecutionRepository::save);
+        var saved = new java.util.ArrayList<String>();
+        try {
+            stepExecutions.forEach(stepExecution -> {
+                saved.add(stepExecution.getId());
+                stepExecutionRepository.save(stepExecution);
+            });
+        } catch (RuntimeException e) {
+            removeStepsWithoutProcess(command.processId(), saved, e);
+            throw e;
+        }
 
         var process = Process
                 .create(
@@ -289,7 +298,12 @@ public class CreateProcessUseCase {
         if (command.continuedFromProcessId() != null) {
             process.continues(command.continuedFromProcessId());
         }
-        processRepository.save(process);
+        try {
+            processRepository.save(process);
+        } catch (RuntimeException e) {
+            removeStepsWithoutProcess(process.getId(), saved, e);
+            throw e;
+        }
 
         // Joined before anything reads the process's anchor: the step-over this creation triggers
         // must continue the caller's trace, not the derived one.
@@ -305,6 +319,24 @@ public class CreateProcessUseCase {
         // enviar evento proceso creado (para step over)
 
         return null;
+    }
+
+    /**
+     * The process could not be stored (another start took its business key first): its steps, stored before it, go
+     * too. A database transaction does that by itself. Left alone when the process is there — it was stored, and
+     * what failed is what came after — or when that cannot be told.
+     */
+    private void removeStepsWithoutProcess(String processId, List<String> stepExecutionIds, RuntimeException failure) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            return;
+        }
+        try {
+            if (processRepository.findById(processId).isEmpty()) {
+                stepExecutionRepository.deleteAllById(stepExecutionIds);
+            }
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 
     /**

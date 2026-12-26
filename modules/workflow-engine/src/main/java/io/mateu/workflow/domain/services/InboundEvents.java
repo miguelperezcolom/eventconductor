@@ -168,6 +168,11 @@ public final class InboundEvents {
         return sha256(receiver + "\n" + event.source() + "\n" + event.id());
     }
 
+    /** What identifies one delivery of a message to those waiting for its name and key. */
+    public static String deliveryKey(String messageName, String correlationKey, String deliveryId) {
+        return sha256("message\n" + messageName + "\n" + correlationKey + "\n" + deliveryId);
+    }
+
     static String sha256(String text) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));

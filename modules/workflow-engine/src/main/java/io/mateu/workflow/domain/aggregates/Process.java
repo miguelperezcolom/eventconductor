@@ -171,6 +171,58 @@ public class Process extends AggregateRoot implements Identifiable {
     @Hidden
     private List<String> transformsApplied;
 
+    /** What the store read or last saved this process as; its own, never part of the state. Copies carry it. */
+    @Hidden
+    @With(lombok.AccessLevel.NONE)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient Object storeStamp;
+
+    public void storeStamp(Object stamp) {
+        this.storeStamp = stamp;
+    }
+
+    /**
+     * When the read model was last told of this process: the {@code occurredAt} of its last
+     * {@code ProcessStatusChanged}. Null when it never was. See {@link #announcedNow()}.
+     */
+    @Hidden
+    private LocalDateTime announcedAt;
+
+    /**
+     * The moment to stamp the next announcement with: now, or just after the last one when this pod's clock is
+     * behind the one of the pod that made it. The read model keeps the latest, so the order must be that of the
+     * process's own changes and not of the clocks. A millisecond, the least every store tells apart.
+     */
+    public LocalDateTime announcedNow() {
+        var now = EngineClock.now();
+        var next = announcedAt == null ? null : announcedAt.plus(1, java.time.temporal.ChronoUnit.MILLIS);
+        announcedAt = next == null || now.isAfter(next) ? now : next;
+        return announcedAt;
+    }
+
+    /** This process, last announced at {@code announcedAt}: what a store reads back. */
+    public Process announcedAt(LocalDateTime announcedAt) {
+        this.announcedAt = announcedAt;
+        return this;
+    }
+
+    /** Source compatibility for the shape before {@code storeStamp}. */
+    public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
+                   String workflowDefinitionJson, String businessKey, List<Variable> variables,
+                   ProcessStatus status, int completionPercentage, LocalDateTime created,
+                   LocalDateTime started, LocalDateTime finished, LocalDateTime pausedAt,
+                   String parentStepExecutionId, Integer version, ProcessReply reply,
+                   String continuedFromProcessId, String continuedAsProcessId, boolean businessKeyReleased,
+                   String initiatingActor, boolean testRun, String testRunRequestDigest, String rollbackReason,
+                   String inheritedBusinessKey, String structuredVariables,
+                   io.mateu.workflow.security.Initiator initiator, List<String> transformsApplied) {
+        this(id, name, workflowDefinitionId, workflowDefinitionVersion, workflowDefinitionJson, businessKey,
+                variables, status, completionPercentage, created, started, finished, pausedAt,
+                parentStepExecutionId, version, reply, continuedFromProcessId, continuedAsProcessId,
+                businessKeyReleased, initiatingActor, testRun, testRunRequestDigest, rollbackReason,
+                inheritedBusinessKey, structuredVariables, initiator, transformsApplied, null, null);
+    }
+
     /** Source compatibility for the shape before {@code transformsApplied}. */
     public Process(String id, String name, String workflowDefinitionId, int workflowDefinitionVersion,
                    String workflowDefinitionJson, String businessKey, List<Variable> variables,

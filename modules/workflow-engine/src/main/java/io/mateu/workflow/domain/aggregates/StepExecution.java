@@ -271,6 +271,44 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
      */
     private LocalDateTime clocksMovedTo;
 
+    /**
+     * The message kept in the buffer that completed this wait. Only a store that keeps the whole step carries it
+     * (MongoDB): there the message is taken and the step stored in two writes, and a take cut short between the two is
+     * told by this from one that was used. Null otherwise.
+     */
+    @With(AccessLevel.NONE)
+    private String takenMessageId;
+
+    /** What the store read or last saved this execution as; its own, never part of the state. Copies carry it. */
+    @With(AccessLevel.NONE)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient Object storeStamp;
+
+    public void storeStamp(Object stamp) {
+        this.storeStamp = stamp;
+    }
+
+    /** Records the kept message that is about to complete this wait. */
+    public void takesMessage(String messageId) {
+        this.takenMessageId = messageId;
+    }
+
+    /** Source compatibility for the constructor shape before {@code takenMessageId}. */
+    public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
+            String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
+            long order, LocalDateTime startedAt, LocalDateTime finishedAt, int attemptCount,
+            LocalDateTime deadlineAt, String awaitingMessageName, String awaitingCorrelationKey, Integer version,
+            String injectedByStepExecutionId, String invocationId, String agentRequest, String agentHoldReason,
+            Long lastAgentStateSequence, boolean failureNonRetryable, int dispatchCount, int iteration,
+            boolean superseded, String loopDecision, String parentExecutionId, Integer itemIndex,
+            String scopeJson, String outputJson, String itemLabel, String actor, LocalDateTime clocksMovedTo) {
+        this(id, processId, workflowDefinitionId, stepId, stepJson, variables, status, workerId,
+                order, startedAt, finishedAt, attemptCount, deadlineAt, awaitingMessageName, awaitingCorrelationKey, version,
+                injectedByStepExecutionId, invocationId, agentRequest, agentHoldReason, lastAgentStateSequence,
+                failureNonRetryable, dispatchCount, iteration, superseded, loopDecision, parentExecutionId, itemIndex,
+                scopeJson, outputJson, itemLabel, actor, clocksMovedTo, null, null);
+    }
+
     /** Source compatibility for the constructor shape before {@code clocksMovedTo}. */
     public StepExecution(String id, String processId, String workflowDefinitionId, String stepId,
             String stepJson, List<Variable> variables, StepExecutionStatus status, String workerId,
@@ -503,6 +541,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             return this;
         }
         var rearmed = toBuilder().build();
+        if (rearmed.failedOnItsKey(step, correlationKey)) {
+            return rearmed;
+        }
         rearmed.deadlineAt = deadline;
         rearmed.awaitingMessageName = messageName;
         rearmed.awaitingCorrelationKey = correlationKey;
@@ -1064,8 +1105,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // Materialise what this step is waiting for, so an arriving message can find it by
             // index. A correlation expression that will not evaluate yields a null key, which
             // matches nothing — the same fail-closed outcome as evaluating it on arrival.
+            var expectedKey = MessageCorrelation.expectedKey(step, process);
+            if (failedOnItsKey(step, expectedKey)) {
+                return this;
+            }
             this.awaitingMessageName = step.messageName();
-            this.awaitingCorrelationKey = MessageCorrelation.expectedKey(step, process);
+            this.awaitingCorrelationKey = expectedKey;
             send(new TaskLogEmitted(id, MessageType.Info,
                     "Waiting for message '" + step.messageName() + "' on step " + step.name() + "."));
             // Announce the subscription so a sharded router can send a matching message straight to
@@ -1104,7 +1149,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                             .filter(variable -> step.messageVariables().contains(variable.name()))
                             .map(variable -> new io.mateu.workflow.dtos.Variable(variable.name(), variable.value()))
                             .toList();
-            send(new MessageReceived(step.messageName(), correlationKey, messageVariables));
+            send(new MessageReceived(step.messageName(), correlationKey, messageVariables)
+                    // Rides the outbox: relayed twice, it is still one message.
+                    .withDeliveryId(java.util.UUID.randomUUID().toString()));
             send(new TaskLogEmitted(id, MessageType.Info,
                     "Message '" + step.messageName() + "' sent with correlation key '" + correlationKey + "'."));
             updateStatus(StepExecutionStatus.COMPLETED);
@@ -1314,8 +1361,12 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             updateStatus(StepExecutionStatus.ERROR);
             return false;
         }
+        var expectedKey = MessageCorrelation.expectedKey(wait, process);
+        if (failedOnItsKey(step, expectedKey)) {
+            return false;
+        }
         this.awaitingMessageName = wait.messageName();
-        this.awaitingCorrelationKey = MessageCorrelation.expectedKey(wait, process);
+        this.awaitingCorrelationKey = expectedKey;
         send(new TaskLogEmitted(id, MessageType.Info,
                 "Waiting for reply '" + wait.messageName() + "' on step " + step.name()
                         + (this.awaitingCorrelationKey == null ? " (its correlation expression could not be evaluated:"
@@ -1324,6 +1375,17 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             send(new io.mateu.workflow.dtos.events.domain.MessageSubscriptionChanged(
                     id, this.awaitingMessageName, this.awaitingCorrelationKey, true, processId));
         }
+        return true;
+    }
+
+    /** Fails this step, saying why, when it cannot wait for {@code key}: the same key would fail it on every retry. */
+    private boolean failedOnItsKey(Step step, String key) {
+        var why = MessageCorrelation.unusable(key);
+        if (why == null) {
+            return false;
+        }
+        send(new TaskLogEmitted(id, MessageType.Error, "Step " + step.name() + ": " + why + "."));
+        updateStatus(StepExecutionStatus.ERROR, true);
         return true;
     }
 
@@ -2011,6 +2073,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
                 && wait.messageName() != null && !wait.messageName().isBlank();
         var name = waiting ? wait.messageName() : null;
         var key = waiting && process != null ? MessageCorrelation.expectedKey(wait, process) : null;
+        if (MessageCorrelation.unusable(key) != null) {
+            key = null; // the rearm that follows the migration fails the step for it (rearmedFor)
+        }
         if (Objects.equals(name, awaitingMessageName) && Objects.equals(key, awaitingCorrelationKey)) {
             return;
         }

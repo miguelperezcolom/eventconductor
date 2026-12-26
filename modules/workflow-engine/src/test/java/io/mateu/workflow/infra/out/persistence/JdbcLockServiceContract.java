@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.concurrent.Executors;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -196,6 +197,56 @@ abstract class JdbcLockServiceContract {
                 Timestamp.valueOf(LocalDateTime.now().minusMinutes(1)), LockRowId.of("booking", "B-7"));
         assertThat(locks.expireLeases(LocalDateTime.now())).isEmpty();
         assertThat(locks.tryAcquire("booking", "B-7", "newcomer")).isEqualTo(Outcome.ACQUIRED);
+    }
+
+    /** Oracle stores an empty text as NULL: the key could not be inserted there, and worked everywhere else. */
+    @Test
+    void anEmptyKeyIsAKeyLikeAnyOther() {
+        assertThat(locks.acquire("booking", "", "p1", "s1")).isEqualTo(Outcome.ACQUIRED);
+        assertThat(locks.acquire("booking", "", "p1", "s1")).as("reentrant").isEqualTo(Outcome.ACQUIRED);
+        assertThat(locks.acquire("booking", "", "p2", "s2")).isEqualTo(Outcome.ENQUEUED);
+        assertThat(locks.acquire("booking", "", "p2", "s2")).as("queued once").isEqualTo(Outcome.ENQUEUED);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM process_lock_waiter", Integer.class)).isEqualTo(1);
+        assertThat(locks.acquire("booking", "B-9", "p3", null)).isEqualTo(Outcome.ACQUIRED);
+
+        assertThat(locks.release("booking", "", "p1")).contains(new Grant("booking", "", "p2", "s2"));
+        jdbc.update("UPDATE process_lock SET lease_deadline_at = ? WHERE holder_process_id = 'p2'",
+                Timestamp.valueOf(LocalDateTime.now().minusMinutes(1)));
+        locks.acquire("booking", "", "p4", "s4");
+        assertThat(locks.expireLeases(LocalDateTime.now())).containsExactly(new Grant("booking", "", "p4", "s4"));
+        locks.acquire("booking", "", "p5", "s5");
+        assertThat(locks.releaseAll("p4")).containsExactly(new Grant("booking", "", "p5", "s5"));
+        assertThat(locks.release("booking", "", "p5")).isEmpty();
+    }
+
+    /** A row refused for another reason is not another acquirer's row: the caller is told what is wrong with it. */
+    @Test
+    void onlyADuplicateKeyIsTakenForALostRace() {
+        assertThatThrownBy(() -> locks.acquire("booking", "B-10", "x".repeat(300), null))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .isNotInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    }
+
+    /** The process's row held by a session that never lets go: the wait ends at the timeout, on every database. */
+    @Test
+    void theWaitForAProcessRowIsBounded() throws Exception {
+        jdbc.update("DELETE FROM process_entity WHERE id = 'held'");
+        jdbc.update("INSERT INTO process_entity (id, status) VALUES ('held', 'RUNNING')");
+        var service = new JdbcProcessLockService(jdbc, tx, io.mateu.workflow.application.out.WorkflowMetrics.NOOP);
+        service.lockTimeoutSeconds = 2;
+        try (var other = dataSource.getConnection(); var pool = Executors.newSingleThreadExecutor()) {
+            other.setAutoCommit(false);
+            try (var st = other.createStatement(); var rs = st.executeQuery("SELECT id FROM process_entity WHERE id = 'held' FOR UPDATE")) {
+                rs.next();
+                var waiting = pool.submit(() -> service.runExclusively("held", () -> { }));
+                try {
+                    assertThat(waiting.get(12, TimeUnit.SECONDS)).isFalse();
+                } finally {
+                    other.rollback();
+                }
+            }
+        }
+        assertThat(service.runExclusively("held", () -> { })).isTrue();
     }
 
     @Test

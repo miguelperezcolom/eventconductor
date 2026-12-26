@@ -33,8 +33,26 @@ public class CompleteMessageStepHandler {
     final MessageSubscriptionService messageSubscriptionService;
     final WorkflowMetrics workflowMetrics;
 
+    /** What became of a message kept in the buffer that a step was to be completed with. */
+    public enum Outcome {
+        COMPLETED,
+        /** The step moved on: the message is untouched. */
+        NOT_WAITING,
+        /** Another step has it. */
+        TAKEN_BY_ANOTHER
+    }
+
+    /** A message kept in the buffer, to be taken in the same go as the step is completed. */
+    public record KeptMessage(String id, java.util.function.BooleanSupplier claim) {
+    }
+
     /** Completes the step if it is still waiting for this message; whether it did. */
     public boolean handle(CompleteMessageStepCommand command) {
+        return handle(command, null) == Outcome.COMPLETED;
+    }
+
+    /** The same with a kept message: claimed once the step is known to be waiting for it, before anything changes. */
+    public Outcome handle(CompleteMessageStepCommand command, KeptMessage kept) {
         var processId = stepExecutionRepository.findById(command.stepExecutionId())
                 .orElseThrow().getProcessId();
 
@@ -42,18 +60,30 @@ public class CompleteMessageStepHandler {
         // scheduler re-scans timers, so dropping it here would lose the message for good and leave
         // the step waiting forever. Failing makes the delivery come round again; doHandle is
         // idempotent under redelivery.
-        var completed = new java.util.concurrent.atomic.AtomicBoolean();
-        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> completed.set(doHandle(command)));
-        return completed.get();
+        var outcome = new java.util.concurrent.atomic.AtomicReference<Outcome>();
+        try {
+            ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> outcome.set(doHandle(command, kept)));
+        } catch (io.mateu.workflow.application.out.TooLargeToStoreException e) {
+            // With what the message carries the process does not fit in the store, and never will: its step says so.
+            if (stepTooLarge == null || !stepTooLarge.failed(command.stepExecutionId(), e)) {
+                throw e;
+            }
+            return Outcome.COMPLETED;
+        }
+        return outcome.get();
     }
 
-    private boolean doHandle(CompleteMessageStepCommand command) {
+    /** Absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.StepTooLargeService stepTooLarge;
+
+    private Outcome doHandle(CompleteMessageStepCommand command, KeptMessage kept) {
         // Re-read inside the lock to avoid TOCTOU: another pod (or a duplicate
         // delivery of the same message) may have already completed the step.
         var stepExecution = stepExecutionRepository.findById(command.stepExecutionId()).orElseThrow();
 
         if (!StepExecutionStatus.PENDING.equals(stepExecution.getStatus())) {
-            return false;
+            return Outcome.NOT_WAITING;
         }
 
         var definedStep = pojoFromJson(stepExecution.getStepJson(), Step.class);
@@ -64,12 +94,19 @@ public class CompleteMessageStepHandler {
 
         if (!definedStep.awaitsMessage() || stepExecution.getStartedAt() == null
                 || !command.messageName().equals(step.messageName())) {
-            return false;
+            return Outcome.NOT_WAITING;
         }
 
         var process = processRepository.findById(stepExecution.getProcessId()).orElseThrow();
         if (!MessageCorrelation.matches(step, process, command.correlationKey())) {
-            return false;
+            return Outcome.NOT_WAITING;
+        }
+
+        if (kept != null) {
+            if (!kept.claim().getAsBoolean()) {
+                return Outcome.TAKEN_BY_ANOTHER;
+            }
+            stepExecution.takesMessage(kept.id());
         }
 
         // The message payload becomes process state before the step completes, so
@@ -109,7 +146,7 @@ public class CompleteMessageStepHandler {
         ));
         // The COMPLETED status change event drives the process forward centrally
         // (StepExecutionStatusUpdatedEventHandler → step over).
-        return true;
+        return Outcome.COMPLETED;
     }
 
 }

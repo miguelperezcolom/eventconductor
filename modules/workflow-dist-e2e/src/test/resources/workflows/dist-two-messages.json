@@ -1,0 +1,8 @@
+{ "id": "dist-two-messages", "name": "Deposit, balance, ship", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "deposit", "type": "WAIT_FOR_MESSAGE", "name": "Deposit", "messageName": "dist-payment", "correlationExpression": "businessKey", "preconditionStepId": "start" },
+    { "id": "balance", "type": "WAIT_FOR_MESSAGE", "name": "Balance", "messageName": "dist-payment", "correlationExpression": "businessKey", "preconditionStepId": "deposit" },
+    { "id": "ship", "type": "ACTION", "name": "Ship", "topic": "work", "preconditionStepId": "balance" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "ship" }
+  ] }

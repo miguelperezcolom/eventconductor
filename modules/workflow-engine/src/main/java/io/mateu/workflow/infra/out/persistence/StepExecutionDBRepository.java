@@ -67,7 +67,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 entity.getAttemptCount(),
                 entity.getDeadlineAt(),
                 entity.getAwaitingMessageName(),
-                entity.getAwaitingCorrelationKey(),
+                EmptyKey.fromColumn(entity.getAwaitingCorrelationKey()),
                 entity.getVersion(),
                 entity.getInjectedByStepExecutionId(),
                 entity.getInvocationId(), protection().openBlob(entity.getAgentRequest()), entity.getAgentHoldReason(), entity.getLastAgentStateSequence(), entity.isFailureNonRetryable(),
@@ -105,6 +105,16 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         this.rowWithItsEvents = unique == null ? null : new org.springframework.transaction.support.TransactionTemplate(unique);
     }
 
+    /** Not final either, for the same reason: an empty correlation key needs a stand-in on Oracle ({@link EmptyKey}). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient boolean emptyTextIsNull;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void database(org.springframework.beans.factory.ObjectProvider<DbLockDialect> dialect) {
+        var known = dialect.getIfAvailable();
+        this.emptyTextIsNull = known != null && known.emptyTextIsNull();
+    }
+
     @Override
     public String save(StepExecution stepExecution) {
         var transactions = rowWithItsEvents;
@@ -134,7 +144,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 stepExecution.getAttemptCount(),
                 stepExecution.getDeadlineAt(),
                 stepExecution.getAwaitingMessageName(),
-                stepExecution.getAwaitingCorrelationKey(),
+                EmptyKey.toColumn(stepExecution.getAwaitingCorrelationKey(), emptyTextIsNull),
                 null, null,
                 stepExecution.getVersion(),
                 stepExecution.getInjectedByStepExecutionId(),
@@ -261,7 +271,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         }
         return stepExecutionEntityRepository
                 .findAllByStatusAndAwaitingMessageNameAndAwaitingCorrelationKey(
-                        PENDING.name(), messageName, correlationKey)
+                        PENDING.name(), messageName, EmptyKey.toColumn(correlationKey, emptyTextIsNull))
                 .stream().map(this::map).toList();
     }
 

@@ -159,7 +159,7 @@ public class ProcessIndexDBRepository implements ProcessIndexRepository {
         long total = count.getSingleResult();
         var served = ServedPage.of(page, size, total);
         var select = entityManager.createQuery("select p from ProcessIndexEntity p" + where
-                + " order by p.created desc nulls last", ProcessIndexEntity.class);
+                + " order by p.created desc nulls last, p.processId desc", ProcessIndexEntity.class);
         params.forEach(select::setParameter);
         select.setFirstResult((int) served.offset());
         select.setMaxResults(served.size());

@@ -100,13 +100,18 @@ class MongoScheduledJobsE2eTest extends AbstractE2eTest {
         failedWakes.set(0);
     }
 
-    /** The pod holding it died: nobody will ever release the lock, and somebody is waiting for it. */
+    /** Its process ended and the lock was not let go: nobody else will, and somebody is waiting for it. */
+    private void endsWithoutReleasing(String businessKey) {
+        processRepository.save(process(businessKey).withStatus(ProcessStatus.CANCELLED));
+    }
+
     @Test
     void anExpiredLockIsPassedOnToTheStepWaitingForIt() {
         worker.on("work", TestWorker.deferForever());
         createProcess("lock-serialization", "mongo-lock-A", new Variable("bookingId", "BK-1"));
         createProcess("lock-serialization", "mongo-lock-B", new Variable("bookingId", "BK-1"));
         assertThat(step("mongo-lock-B", "lock").getStatus()).isEqualTo(StepExecutionStatus.WAITING_ON_LOCK);
+        endsWithoutReleasing("mongo-lock-A");
 
         await().atMost(TIMEOUT).untilAsserted(() ->
                 assertThat(step("mongo-lock-B", "work").getStatus()).isEqualTo(StepExecutionStatus.PENDING));
@@ -117,6 +122,7 @@ class MongoScheduledJobsE2eTest extends AbstractE2eTest {
         worker.on("pwork", TestWorker.deferForever());
         createProcess("process-lock-serialization", "mongo-lock-C", new Variable("bookingId", "BK-2"));
         createProcess("process-lock-serialization", "mongo-lock-D", new Variable("bookingId", "BK-2"));
+        endsWithoutReleasing("mongo-lock-C");
 
         await().atMost(TIMEOUT).untilAsserted(() ->
                 assertThat(step("mongo-lock-D", "pwork").getStatus()).isEqualTo(StepExecutionStatus.PENDING));
@@ -129,6 +135,7 @@ class MongoScheduledJobsE2eTest extends AbstractE2eTest {
         createProcess("lock-serialization", "mongo-lock-E", new Variable("bookingId", "BK-3"));
         createProcess("lock-serialization", "mongo-lock-F", new Variable("bookingId", "BK-3"));
         failWakes = true;
+        endsWithoutReleasing("mongo-lock-E");
         await().atMost(TIMEOUT).until(() -> failedWakes.get() >= 1);
         failWakes = false;
 

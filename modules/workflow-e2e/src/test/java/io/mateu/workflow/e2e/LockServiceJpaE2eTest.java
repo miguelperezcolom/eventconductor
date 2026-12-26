@@ -84,6 +84,8 @@ class LockServiceJpaE2eTest extends AbstractJpaE2eTest {
         locks.release("reservation", "MRU01/ABC123", "p1");
     }
 
+    // PostgreSQL holds no NUL in a text, so it never had such an id.
+    @org.junit.jupiter.api.condition.DisabledIfSystemProperty(named = "e2e.database", matches = "postgres")
     @Test
     void a_lock_held_under_the_old_nul_separated_id_still_excludes_after_the_upgrade() {
         // What an H2 database kept from before the fix: the holder's row keyed lockName + NUL + lockKey.

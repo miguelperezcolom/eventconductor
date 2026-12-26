@@ -35,6 +35,14 @@ public class VendorDatabaseInitializer implements ApplicationContextInitializer<
         var name = "e2e_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         var properties = new HashMap<String, Object>();
         switch (vendor) {
+            case "postgres" -> {
+                execute(url, user, password, "CREATE DATABASE " + name);
+                properties.put("spring.datasource.url", url.replaceAll("/[^/]*$", "/") + name);
+                properties.put("spring.datasource.username", user);
+                properties.put("spring.datasource.password", password);
+                properties.put("spring.datasource.driver-class-name", "org.postgresql.Driver");
+                properties.put("spring.jpa.database-platform", "org.hibernate.dialect.PostgreSQLDialect");
+            }
             case "mariadb" -> {
                 execute(url, user, password, "CREATE DATABASE " + name + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
                 properties.put("spring.datasource.url", url.replaceAll("/[^/]*$", "/") + name);

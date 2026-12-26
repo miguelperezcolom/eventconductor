@@ -41,10 +41,8 @@ public class PartitionOwnedProcessLockService implements ProcessLockService {
     @Override
     public boolean runExclusively(String processId, Runnable action) {
         try {
-            return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
-                action.run();
-                return true;
-            }));
+            io.mateu.workflow.application.services.TransactionReason.run(transactionTemplate, action);
+            return true;
         } catch (org.springframework.dao.OptimisticLockingFailureException e) {
             workflowMetrics.concurrentWriteRejected(processId);
             // Rethrown rather than reported. Returning false here would let the handler finish

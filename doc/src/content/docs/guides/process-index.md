@@ -72,7 +72,9 @@ flowchart LR
   node can dispatch a freshly-created process's events *out of order* — an in-process creation cascade can
   run the process to completion before the creation's own seed event is dispatched — and a consume-time
   stamp would let the stale seed clobber the final state. `occurredAt` also advances monotonically across
-  restarts, as wall-clock time does, where a reset in-memory counter would not.
+  restarts, as wall-clock time does, where a reset in-memory counter would not. The clocks of the pods need
+  not agree: the process remembers the stamp of its last event (`process_entity.announced_at`), and the next
+  one is always later, even when a pod whose clock is behind emits it.
 
 ### Cost when disabled
 

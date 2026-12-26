@@ -36,19 +36,22 @@ public class JpaBufferedMessageRepository implements BufferedMessageRepository {
                 utc(message.receivedAt()), utc(message.expiresAt())));
     }
 
+    /**
+     * Read in a transaction of its own: where one sees the database as it was when it began (REPEATABLE READ,
+     * MariaDB's default), the caller's may have begun before the message was kept.
+     */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public Optional<BufferedMessage> find(String takerId, String subscriptionKey, Instant receivedAfter, Instant now,
                                           Predicate<BufferedMessage> mayTake) {
-        // Newest first; the delete is the claim, so of two pods taking at once exactly one gets each row and
-        // the other moves on to the next candidate (or finds none). Read a page at a time: the rows this taker
-        // may not have stay where they are, however many there are before one it may.
-        // Each page starts after the last row read, not at an offset, which other takers' deletes would move.
+        // Newest first, a page at a time: the rows this taker may not have stay where they are, however many there
+        // are before one it may. Each page starts after the last row read, not at an offset, which other takers'
+        // deletes would move.
         var rows = repository.findTakeable(subscriptionKey, utc(receivedAfter), utc(now), PageRequest.of(0, CANDIDATES));
         while (true) {
             for (var row : rows) {
                 var message = toMessage(row);
-                if (mayTake.test(message) && repository.deleteOne(row.getId()) == 1) {
+                if (mayTake.test(message)) {
                     return Optional.of(message);
                 }
             }
@@ -59,6 +62,16 @@ public class JpaBufferedMessageRepository implements BufferedMessageRepository {
             rows = repository.findTakeableAfter(subscriptionKey, utc(receivedAfter), utc(now), last.getReceivedAt(),
                     last.getId(), PageRequest.of(0, CANDIDATES));
         }
+    }
+
+    /**
+     * The delete is the claim, in the transaction that completes the step: they are committed together or not at all.
+     * A second taker waits for that commit, and then finds nothing to delete.
+     */
+    @Override
+    @Transactional
+    public boolean claim(BufferedMessage message, String takerId) {
+        return repository.deleteOne(message.id()) == 1;
     }
 
     @Override

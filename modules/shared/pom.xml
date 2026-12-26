@@ -101,6 +101,12 @@
             <optional>true</optional>
         </dependency>
         <dependency>
+            <!-- Optional for the same reason: TopicReach asks the brokers with the binder's own settings. -->
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-stream-binder-kafka-core</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>
             <scope>test</scope>

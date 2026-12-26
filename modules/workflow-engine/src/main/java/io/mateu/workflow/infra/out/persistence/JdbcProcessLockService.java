@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.out.persistence;
 
+import io.mateu.workflow.application.services.TransactionReason;
 import io.mateu.workflow.application.out.ProcessLockService;
 import io.mateu.workflow.application.out.WorkflowMetrics;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * commit rather than by remembering to, queues fairly in the database instead of sleeping and
  * retrying, and is reentrant within a transaction. Waiting is bounded by a statement timeout,
  * which is portable across the supported databases in a way that per-vendor lock-timeout
- * settings are not.
+ * settings are not; on Oracle the statement says it too ({@link RowLockWait}).
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -45,6 +46,8 @@ public class JdbcProcessLockService implements ProcessLockService {
     final JdbcTemplate jdbcTemplate;
     final TransactionTemplate transactionTemplate;
     final WorkflowMetrics workflowMetrics;
+
+    private final RowLockWait rowLockWait = new RowLockWait();
 
     @Value("${workflow.process-lock-timeout-seconds:10}")
     int lockTimeoutSeconds;
@@ -58,8 +61,9 @@ public class JdbcProcessLockService implements ProcessLockService {
         // a poison event's PoisonEventException included — into a cause-less, retryable
         // ConcurrentProcessAccessException, so the relay retried defective events forever.
         var notLocked = new java.util.concurrent.atomic.AtomicReference<RuntimeException>();
+        var failed = new java.util.concurrent.atomic.AtomicReference<RuntimeException>();
         try {
-            return Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            return Boolean.TRUE.equals(executeKeepingTheFailure(failed, status -> {
                 try {
                     lockRow(processId);
                 } catch (RuntimeException e) {
@@ -67,7 +71,7 @@ public class JdbcProcessLockService implements ProcessLockService {
                     status.setRollbackOnly();
                     return false;
                 }
-                action.run();
+                TransactionReason.keeping(failed, action);
                 return true;
             }));
         } catch (org.springframework.dao.OptimisticLockingFailureException e) {
@@ -89,9 +93,19 @@ public class JdbcProcessLockService implements ProcessLockService {
         }
     }
 
+    private Boolean executeKeepingTheFailure(java.util.concurrent.atomic.AtomicReference<RuntimeException> failed,
+            org.springframework.transaction.support.TransactionCallback<Boolean> work) {
+        try {
+            return transactionTemplate.execute(work);
+        } catch (RuntimeException e) {
+            throw TransactionReason.reasonOr(failed, e);
+        }
+    }
+
     private void lockRow(String processId) {
         jdbcTemplate.execute((ConnectionCallback<Void>) con -> {
-            try (var ps = con.prepareStatement("SELECT id FROM process_entity WHERE id = ? FOR UPDATE")) {
+            try (var ps = con.prepareStatement("SELECT id FROM process_entity WHERE id = ? FOR UPDATE"
+                    + rowLockWait.clause(con, lockTimeoutSeconds))) {
                 ps.setQueryTimeout(lockTimeoutSeconds);
                 ps.setString(1, processId);
                 try (var rs = ps.executeQuery()) {

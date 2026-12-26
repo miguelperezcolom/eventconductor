@@ -17,6 +17,11 @@ public interface DbLockDialect {
     }
     void unlock(Connection con, long lockId) throws SQLException;
 
+    /** True where the database stores an empty text as NULL (Oracle): see {@link EmptyKey}. */
+    default boolean emptyTextIsNull() {
+        return false;
+    }
+
     /**
      * Selects the ids of at most {@code ?} pending outbox messages, taking a row lock on each and
      * skipping the ones another pod already holds, so several relays drain disjoint slices of the

@@ -1,5 +1,10 @@
 package io.mateu.workflow.application.usecases.stepexecution.update;
 
+import io.mateu.workflow.application.services.DatabaseRefusals;
+import io.mateu.workflow.application.services.EventFailures;
+import io.mateu.workflow.application.services.RefusedWorkerReply;
+import io.mateu.workflow.application.services.UnstoredAnswer;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.LogMessageRepository;
 import io.mateu.workflow.application.out.ProcessLockService;
@@ -97,7 +102,36 @@ public class UpdateStepExecutionUseCase {
         handle(command, processId, true);
     }
 
+    /** Absent in hand-built instances (tests). */
+    @Autowired(required = false)
+    io.mateu.workflow.application.services.StepTooLargeService stepTooLarge;
+
     private void handle(UpdateStepExecutionCommand command, String reportedProcessId, boolean reply) {
+        try {
+            store(command, reportedProcessId, reply);
+            UnstoredAnswer.stored(command);
+        } catch (RuntimeException e) {
+            if (EventFailures.isRetryable(e)) {
+                UnstoredAnswer.notStored(command);
+                throw e;
+            }
+            if (!DatabaseRefusals.statementTooLarge(e) || command.variables() == null || command.variables().isEmpty()
+                    || TransactionSynchronizationManager.isActualTransactionActive()) {
+                throw e; // inside a caller's transaction, which is lost: the caller's to answer (OrchestratorKafkaConsumerConfig)
+            }
+            log.error("The answer for step execution {} cannot be stored; failing the step", command.stepId(), e);
+            store(new UpdateStepExecutionCommand(command.stepId(), java.util.List.of(),
+                    RefusedWorkerReply.reasonOf(TOO_LARGE_TO_STORE), StepExecutionStatus.ERROR, true, command.attempt(),
+                    command.invocationId(), false, command.stateSequence(), command.workerId(), command.actor()),
+                    reportedProcessId, reply);
+        }
+    }
+
+    /** Why an answer the database has no room for in one statement fails its step. */
+    public static final String TOO_LARGE_TO_STORE = "with it, the process's variables no longer fit in one statement of"
+            + " the database: raise max_allowed_packet, or return a reference instead of the document";
+
+    private void store(UpdateStepExecutionCommand command, String reportedProcessId, boolean reply) {
         if (io.mateu.workflow.application.detached.DetachedTasks.isDetached(command.stepId())) {
             // Not a step's: no process to lock, no step execution to update.
             if (detachedTaskReplies != null) {
@@ -123,7 +157,14 @@ public class UpdateStepExecutionUseCase {
         // back unacquired (a lost race / rebalance) the worker's result must not be dropped —
         // that would leave the step PENDING/RUNNING forever. It fails with a retryable exception
         // so whoever delivered the event redelivers it, exactly as for a lost concurrent write.
-        ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doUpdate(command, reply));
+        try {
+            ProcessLockService.runExclusivelyOrThrow(processLockService, processId, () -> doUpdate(command, reply));
+        } catch (io.mateu.workflow.application.out.TooLargeToStoreException e) {
+            // Reported again, it would be refused again: with what this step returned the process does not fit.
+            if (stepTooLarge == null || !stepTooLarge.failed(command.stepId(), e)) {
+                throw e;
+            }
+        }
     }
 
     /**

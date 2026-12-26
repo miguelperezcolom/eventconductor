@@ -1,0 +1,6 @@
+{ "id": "dist-forbidden-topic", "name": "One action on a topic that is forbidden", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "s1", "type": "ACTION", "name": "One", "topic": "dist-forbidden", "retries": 0, "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "s1" }
+  ] }

@@ -90,11 +90,32 @@ public class MongoInvocationRepository implements InvocationRepository {
         try {
             creation.run();
         } catch (RuntimeException e) {
-            mongo.remove(MongoDocuments.byId(invocation.id()), COLLECTION);
+            giveUp(invocation, e);
             throw e;
         }
+        created(invocation);
+    }
+
+    private void created(Invocation invocation) {
         mongo.getCollection(COLLECTION).updateOne(new Document("_id", invocation.id()),
                 new Document("$unset", new Document(CREATING, "")));
+    }
+
+    /**
+     * The creation failed. Before the process was stored, the key goes back; after it — its first steps run inside
+     * the creation, and one of them failed — the process is there and the key is its own: given back, the caller's
+     * retry would start another. When neither can be told the key is kept, and answers as {@link #abandoned} says.
+     */
+    private void giveUp(Invocation invocation, RuntimeException failure) {
+        try {
+            if (mongo.exists(MongoDocuments.byId(invocation.processId()), MongoProcessRepository.COLLECTION)) {
+                created(invocation);
+            } else {
+                mongo.remove(MongoDocuments.byId(invocation.id()), COLLECTION);
+            }
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 
     public int deleteByProcessIds(Collection<String> processIds) {

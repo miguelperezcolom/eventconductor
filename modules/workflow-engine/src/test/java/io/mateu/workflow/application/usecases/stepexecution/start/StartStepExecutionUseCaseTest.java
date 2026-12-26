@@ -218,7 +218,7 @@ class StartStepExecutionUseCaseTest {
         useCase.handle(new StartStepExecutionCommand("se-1"));
 
         var saved = ArgumentCaptor.forClass(StepExecution.class);
-        verify(stepExecutionRepository).save(saved.capture());
+        verify(stepExecutionRepository).saveIfUnchanged(saved.capture());
         assertThat(saved.getValue().getStartedAt()).isAfter(markedStartedTenMinutesAgo);
         // The whole thirty seconds are still ahead of it, so the timeout scan cannot claim it.
         assertThat(saved.getValue().getDeadlineAt()).isAfter(java.time.LocalDateTime.now());
@@ -233,7 +233,7 @@ class StartStepExecutionUseCaseTest {
         useCase.handle(new StartStepExecutionCommand("se-1"));
 
         var saved = ArgumentCaptor.forClass(StepExecution.class);
-        verify(stepExecutionRepository).save(saved.capture());
+        verify(stepExecutionRepository).saveIfUnchanged(saved.capture());
         assertThat(saved.getValue().getDeadlineAt()).isNull();
     }
 
@@ -245,7 +245,7 @@ class StartStepExecutionUseCaseTest {
 
         useCase.handle(new StartStepExecutionCommand("se-1"));
 
-        verify(stepExecutionRepository, never()).save(any());
+        verify(stepExecutionRepository, never()).saveIfUnchanged(any());
     }
 
     @Test

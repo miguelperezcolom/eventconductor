@@ -70,7 +70,7 @@ public interface StepExecutionEntityRepository extends JpaRepository<StepExecuti
               and (:pattern is null
                    or lower(concat(s.id, ' ', coalesce(s.processId, ''), ' ', coalesce(s.stepId, ''))) like :pattern escape '!')
               and (:anyDefinition = true or s.workflowDefinitionId in :definitionIds)
-            order by s.startedAt desc nulls last
+            order by s.startedAt desc nulls last, s.id desc
             """)
     List<StepExecutionSummaryView> searchSummaries(@Param("onlyErrors") boolean onlyErrors,
                                                    @Param("pattern") String pattern,

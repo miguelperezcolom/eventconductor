@@ -3,7 +3,9 @@ package io.mateu.workflow.application.flowcontrol;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.WorkflowMetrics;
+import io.mateu.workflow.application.services.DeferredEvents;
 import io.mateu.workflow.application.services.IngressRouter;
+import io.mateu.workflow.application.services.VariableProtection;
 import io.mateu.workflow.application.usecases.process.cancel.CancelProcessCommand;
 import io.mateu.workflow.application.usecases.process.cancel.CancelProcessUseCase;
 import io.mateu.workflow.domain.aggregates.BusinessKeyPolicy;
@@ -105,6 +107,14 @@ public class FlowControlService {
         this.stepExecutions = stepExecutions;
     }
 
+    /** Optional, as above. */
+    private VariableProtection protection = VariableProtection.none();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProtection(VariableProtection protection) {
+        this.protection = protection;
+    }
+
     public FlowControlService(FlowControlStore store, ProcessRepository processes,
                               ObjectProvider<CancelProcessUseCase> cancelProcessUseCase,
                               ObjectProvider<IngressRouter> ingressRouter, WorkflowMetrics metrics) {
@@ -129,13 +139,18 @@ public class FlowControlService {
     /** Decides one start under its policy, starting it now through {@code starter} when it may run. */
     public Decision admit(FlowStart start, Starter starter, Mode mode) {
         var policy = start.policy();
-        var decision = store.withKey(keyId(start.scope(), start.flowKey()), start.scope(), start.flowKey(), tx -> {
+        var decided = new Decision[1];
+        // A store that acts on its events on the saving thread (memory, MongoDB) runs the first steps of the process
+        // once the key is free and says that it started: under the key, a worker that took its time held up every
+        // other start of it, and a step that failed took the record of the start back with it.
+        DeferredEvents.after(() -> decided[0] = store.withKey(keyId(start.scope(), start.flowKey()), start.scope(), start.flowKey(), tx -> {
             var now = EngineClock.now();
             if (policy.debounce() != null && !start.debounced() && mode == Mode.DEFAULT) {
                 return debounce(tx, start, now);
             }
             return admitNow(tx, start, starter, now, false, mode == Mode.DEFAULT);
-        });
+        }));
+        var decision = decided[0];
         metrics.flowControlDecision(start.workflowId(), start.scope(), decision.outcome().text());
         log.info("startPolicy of '{}' (key '{}'): {} — {}", start.scope(), start.flowKey(), decision.outcome(),
                 decision.detail());
@@ -294,7 +309,7 @@ public class FlowControlService {
      * once it has run for {@link #FAILING_PASS_BUDGET}: during an outage every key would wait out its timeout.
      */
     public int releaseDue() {
-        int released = 0;
+        var released = new int[1];
         var startedAt = System.nanoTime();
         var failed = false;
         for (var keyId : store.dueKeys(EngineClock.now(), 500)) {
@@ -302,14 +317,19 @@ public class FlowControlService {
                 log.warn("Stopping this release pass early: starts are failing to go out; the rest stay waiting");
                 break;
             }
+            int before = released[0];
             try {
-                released += store.withKey(keyId, null, null, tx -> release(tx, EngineClock.now()));
+                DeferredEvents.after(() -> released[0] += store.withKey(keyId, null, null, tx -> release(tx, EngineClock.now())));
             } catch (RuntimeException e) {
                 failed = true;
+                if (released[0] > before) {
+                    log.warn("A start released from flow-control key {} was started, and its first steps failed", keyId, e);
+                    continue;
+                }
                 log.warn("Could not release the waiting start(s) of flow-control key {}; they stay waiting", keyId, e);
             }
         }
-        return released;
+        return released[0];
     }
 
     /** The earliest moment something waiting falls due. */
@@ -320,7 +340,7 @@ public class FlowControlService {
     private int release(FlowControlStore.KeyTx tx, LocalDateTime now) {
         int released = 0;
         var debounce = tx.debounce();
-        if (debounce.isPresent() && !debounce.get().dueAt().isAfter(now)) {
+        if (debounce.isPresent() && !debounce.get().dueAt().isAfter(now) && readable(tx, debounce.get(), now)) {
             var start = read(debounce.get().requestJson()).asDebounced()
                     .withFoldedStarts(debounce.get().absorbed(), debounce.get().enqueuedAt());
             var decision = admitNow(tx, start, routeThenForget(tx, debounce.get().id()), now, false, true);
@@ -329,6 +349,9 @@ public class FlowControlService {
             released++;
         }
         for (var queued : tx.queued()) {
+            if (!readable(tx, queued, now)) {
+                continue;
+            }
             var start = read(queued.requestJson());
             var throttle = start.policy().throttle();
             var state = tx.state();
@@ -371,25 +394,56 @@ public class FlowControlService {
 
     /** A released start goes through the ingress, as cron and the triggers start processes. */
     private Started route(FlowStart start) {
-        var variables = start.variables().entrySet().stream().map(e -> new Variable(e.getKey(), e.getValue())).toList();
+        var variables = asList(start.variables());
         ingressRouter.getObject().route(new ProcessCreationRequested(start.workflowId(), start.businessKey(), variables,
                 null, start.caller()));
         return new Started(null, start.businessKey());
     }
 
-    private static String write(FlowStart start) {
+    /** A start as it is stored while it waits. */
+    private String write(FlowStart start) {
         try {
-            return JSON.writeValueAsString(start);
+            var names = protection.policies().ofDefinitionId(start.workflowId());
+            return JSON.writeValueAsString(start.withVariables(asMap(protection.sealDtos(asList(start.variables()), names))));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("Could not write a waiting start", e);
         }
     }
 
-    private static FlowStart read(String json) {
+    /**
+     * Whether a waiting start can be read back. One that cannot is set aside
+     * for a while and does not hold back those behind it: it goes when it can be read.
+     */
+    private boolean readable(FlowControlStore.KeyTx tx, FlowControlStore.Pending waiting, LocalDateTime now) {
         try {
-            return JSON.readValue(json, FlowStart.class);
+            read(waiting.requestJson());
+            return true;
+        } catch (RuntimeException e) {
+            log.error("Waiting start {} cannot be read and stays waiting; the ones behind it go on", waiting.id(), e);
+            tx.savePending(waiting.withDueAt(EngineClock.plus(now, UNREADABLE_RETRY)));
+            return false;
+        }
+    }
+
+    private static final java.time.Duration UNREADABLE_RETRY = java.time.Duration.ofMinutes(5);
+
+    /** A waiting start, as it was before {@link #write}. */
+    private FlowStart read(String json) {
+        try {
+            var start = JSON.readValue(json, FlowStart.class);
+            return start.withVariables(asMap(protection.openDtos(asList(start.variables()))));
         } catch (java.io.IOException e) {
             throw new IllegalStateException("Unreadable waiting start", e);
         }
+    }
+
+    private static java.util.List<Variable> asList(java.util.Map<String, String> variables) {
+        return variables.entrySet().stream().map(e -> new Variable(e.getKey(), e.getValue())).toList();
+    }
+
+    private static java.util.Map<String, String> asMap(java.util.List<Variable> variables) {
+        var map = new java.util.LinkedHashMap<String, String>();
+        variables.forEach(v -> map.put(v.name(), v.value()));
+        return map;
     }
 }

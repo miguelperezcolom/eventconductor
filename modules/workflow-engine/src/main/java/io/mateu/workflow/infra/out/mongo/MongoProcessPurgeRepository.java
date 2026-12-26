@@ -24,10 +24,9 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * The retention purge over the heap stores of memory mode — the same rules as the JPA store
- * ({@code JdbcProcessPurgeRepository}), so a long-running embedded engine does not grow without bound
- * either. One JVM: the checks and the removal run under this repository's monitor, and the process
- * statuses are read again right before anything is removed.
+ * The retention purge in MongoDB, by the same rules as the JPA store ({@code JdbcProcessPurgeRepository}). The checks
+ * and the removal run holding the process lock of every process of the tree, so nobody, on this node or another one,
+ * takes one of them up again (an operator's retry) between the two. A tree in use is left for a later pass.
  */
 @Repository
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "mongo")
@@ -41,6 +40,7 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
     final ProcessTraceContextRepository traceContexts;
     final MongoInvocationRepository invocations;
     final MongoLockService locks;
+    final MongoProcessLockService processLocks;
 
     /** Optional, so a hand-built purge repository keeps compiling: the updates of a purged process go with it. */
     io.mateu.workflow.application.out.ProcessUpdateRepository updates;
@@ -98,9 +98,10 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
     @Override
     public synchronized boolean purge(List<PurgeCandidate> tree) {
         var ids = tree.stream().map(PurgeCandidate::id).distinct().toList();
-        if (ids.isEmpty()) {
-            return false;
-        }
+        return !ids.isEmpty() && processLocks.runIfFree(ids, () -> purgeHeld(ids));
+    }
+
+    private boolean purgeHeld(List<String> ids) {
         for (var id : ids) {
             var process = processes.findById(id).orElse(null);
             if (process == null || !ProcessRetention.isTerminal(process.getStatus()) || process.getFinished() == null) {

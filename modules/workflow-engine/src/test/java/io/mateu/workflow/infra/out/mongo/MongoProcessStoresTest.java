@@ -100,6 +100,7 @@ class MongoProcessStoresTest {
     @Test
     void aProcessComesBackWithItsStateAndTheSameInstanceWhileUnchanged() {
         var p = process("p1", "bk-1", ProcessStatus.RUNNING);
+        var announced = p.announcedNow();
         processes.save(p);
         assertThat(processes.findById("p1")).containsSame(p);
         assertThat(processes.findByBusinessKey("bk-1")).containsSame(p);
@@ -111,6 +112,7 @@ class MongoProcessStoresTest {
                 new org.springframework.data.mongodb.core.query.Update().set("rev", "elsewhere"), MongoProcessRepository.COLLECTION);
         var fresh = processes.findById("p1").orElseThrow();
         assertThat(fresh).isNotSameAs(p);
+        assertThat(fresh.getAnnouncedAt()).isEqualTo(announced);
         assertThat(fresh.getVariables()).extracting(Variable::name).containsExactly("amount");
         assertThat(fresh.getBusinessKey()).isEqualTo("bk-1");
         assertThat(processes.findAll()).hasSize(1);

@@ -1,0 +1,14 @@
+{ "id": "dist-chaos-saga", "name": "Reserve twice in parallel, wait, charge (fails), undo", "version": 1,
+  "steps": [
+    { "id": "start", "type": "START", "name": "Start" },
+    { "id": "fork", "type": "FORK", "name": "Fork", "preconditionStepId": "start" },
+    { "id": "a", "type": "ACTION", "name": "A", "topic": "work", "compensable": true, "compensationStepId": "undo-a", "preconditionStepId": "fork" },
+    { "id": "b", "type": "ACTION", "name": "B", "topic": "work", "compensable": true, "compensationStepId": "undo-b", "preconditionStepId": "fork" },
+    { "id": "join", "type": "JOIN", "name": "Join", "preconditionStepIds": ["a", "b"] },
+    { "id": "pause", "type": "TIMER", "name": "Pause", "duration": 1500, "preconditionStepId": "join" },
+    { "id": "retried", "type": "ACTION", "name": "Fails once", "topic": "work", "retries": 2, "preconditionStepId": "pause" },
+    { "id": "charge", "type": "ACTION", "name": "Charge", "topic": "work", "retries": 0, "preconditionStepId": "retried" },
+    { "id": "undo-a", "type": "ACTION", "name": "Undo A", "topic": "work", "preconditionExpression": "false", "preconditionStepId": "start" },
+    { "id": "undo-b", "type": "ACTION", "name": "Undo B", "topic": "work", "preconditionExpression": "false", "preconditionStepId": "start" },
+    { "id": "end", "type": "END", "name": "End", "preconditionStepId": "charge" }
+  ] }

@@ -78,6 +78,14 @@ public interface WorkflowMetrics {
     default void eventRedelivered(String topic, String cause, int attempt) {}
 
     /**
+     * The database refused a write of the engine's for a reason that passes — it is read-only, or out of space — and
+     * the work will be tried again. Above zero, processes are not advancing and only the database's operator can help.
+     *
+     * @param reason {@code read-only} or {@code no-space}
+     */
+    default void databaseWritesRefused(String reason) {}
+
+    /**
      * How many live steps are waiting on a worker with no deadline that could ever fire.
      *
      * <p>The one gauge to alert on. Everything else here counts things happening; this counts

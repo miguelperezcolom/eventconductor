@@ -115,7 +115,7 @@ public interface ProcessEntityRepository extends JpaRepository<ProcessEntity, St
               and (:anyStatus = true or p.status in :statuses)
               and (cast(:createdFrom as LocalDateTime) is null or p.created >= :createdFrom)
               and (cast(:createdTo as LocalDateTime) is null or p.created <= :createdTo)
-            order by p.created desc nulls last
+            order by p.created desc nulls last, p.id desc
             """)
     List<ProcessSummaryView> searchSummaries(@Param("onlyErrors") boolean onlyErrors,
                                              @Param("pattern") String pattern,

@@ -1,0 +1,8 @@
+id: sensitive-buffered
+name: A payment that waits for its card
+version: 1
+sensitiveVariables: [cardNumber]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait, type: WAIT_FOR_MESSAGE, name: Wait, messageName: card-given, correlationExpression: businessKey, buffer: PT1H, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: wait }

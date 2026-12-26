@@ -23,6 +23,27 @@ class OracleDbLockDialectOracleTest extends DbLockDialectContract {
         return new OracleDbLockDialect();
     }
 
+    @Override
+    Boolean tryLockAsAnEarlierVersion(java.sql.Connection con, long lockId) throws java.sql.SQLException {
+        try (var call = con.prepareCall("DECLARE l_h VARCHAR2(128); BEGIN "
+                + "DBMS_LOCK.ALLOCATE_UNIQUE_AUTONOMOUS(?, l_h); "
+                + "? := DBMS_LOCK.REQUEST(l_h, DBMS_LOCK.X_MODE, 0, FALSE); END;")) {
+            call.setString(1, String.valueOf(lockId));
+            call.registerOutParameter(2, java.sql.Types.INTEGER);
+            call.execute();
+            return call.getInt(2) == 0;
+        }
+    }
+
+    @Override
+    void unlockAsAnEarlierVersion(java.sql.Connection con, long lockId) throws java.sql.SQLException {
+        try (var call = con.prepareCall("DECLARE l_h VARCHAR2(128); l_r INTEGER; BEGIN "
+                + "DBMS_LOCK.ALLOCATE_UNIQUE_AUTONOMOUS(?, l_h); l_r := DBMS_LOCK.RELEASE(l_h); END;")) {
+            call.setString(1, String.valueOf(lockId));
+            call.execute();
+        }
+    }
+
     /**
      * Without the DBMS_LOCK grant every lock call fails, so the outbox relay and every scheduler fail on each pass:
      * the engine took processes (201) and never ran one (the pre-2.53 chaos campaign's Oracle cell). It must refuse

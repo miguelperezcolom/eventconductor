@@ -127,21 +127,35 @@ public class InMemoryLockService implements LockService {
     }
 
     @Override
-    public void expireLeases(LocalDateTime now, java.util.function.Consumer<Grant> wake) {
-        // Outside the monitor: waking a process takes that process's own lock.
-        expire(now).forEach(wake);
+    public void expireLeases(LocalDateTime now, java.util.function.Predicate<String> stillNeedsIt,
+                             java.util.function.Consumer<Grant> wake) {
+        // Outside the monitor: both look at a process, and waking one takes that process's own lock.
+        for (var entry : expired(now).entrySet()) {
+            boolean needed = stillNeedsIt.test(entry.getValue().processId());
+            expire(entry.getKey(), entry.getValue(), needed).ifPresent(wake);
+        }
     }
 
-    private synchronized List<Grant> expire(LocalDateTime now) {
-        List<Grant> grants = new ArrayList<>();
-        List<String> expired = held.entrySet().stream()
-                .filter(e -> e.getValue().leaseDeadline() != null && e.getValue().leaseDeadline().isBefore(now))
-                .map(Map.Entry::getKey)
-                .toList();
-        for (String id : expired) {
-            reassignOrFree(id, nameOf(id), keyOf(id)).ifPresent(grants::add);
+    private synchronized Map<String, Holder> expired(LocalDateTime now) {
+        var expired = new HashMap<String, Holder>();
+        held.forEach((id, holder) -> {
+            if (holder.leaseDeadline() != null && holder.leaseDeadline().isBefore(now)) {
+                expired.put(id, holder);
+            }
+        });
+        return expired;
+    }
+
+    /** Renews or passes on one expired lock, unless it changed since it was looked at. */
+    private synchronized Optional<Grant> expire(String id, Holder seen, boolean needed) {
+        if (held.get(id) != seen) {
+            return Optional.empty();
         }
-        return grants;
+        if (needed) {
+            held.put(id, new Holder(seen.processId(), seen.stepExecutionId(), newLease()));
+            return Optional.empty();
+        }
+        return reassignOrFree(id, nameOf(id), keyOf(id));
     }
 
     /** Hand the lock to the earliest waiter (a {@link Grant}) or free it if none wait. */

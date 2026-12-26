@@ -31,8 +31,11 @@ public class MongoRateLimitStore implements RateLimitStore {
     /** Until when a claimed task is its claimer's; past it, it waits again. */
     static final String CLAIMED_UNTIL = "claimedUntil";
 
-    /** Far longer than a dispatch takes; a node that dies during one delays its task this much. */
+    /** How much a node that dies during a dispatch delays its task; renewed while the dispatch, and its worker, goes on. */
     long claimLeaseMs = 60_000;
+
+    /** The dispatches under way here, each with the renewal of its claim. */
+    private final java.util.Map<String, java.util.concurrent.Future<?>> dispatching = new java.util.concurrent.ConcurrentHashMap<>();
 
     final MongoTemplate mongo;
 
@@ -79,6 +82,7 @@ public class MongoRateLimitStore implements RateLimitStore {
 
     @Override
     public void defer(Deferred task) {
+        stopRenewing(task.stepExecutionId());
         try {
             mongo.insert(MongoDocuments.of(task.stepExecutionId(), task, "topic", task.topic(),
                     "priority", task.priority(), "deferredAt", task.deferredAt()), DEFERRED);
@@ -116,13 +120,27 @@ public class MongoRateLimitStore implements RateLimitStore {
      */
     @Override
     public boolean claim(String stepExecutionId) {
-        return mongo.updateFirst(Query.query(waiting().and("_id").is(stepExecutionId)),
+        boolean claimed = mongo.updateFirst(Query.query(waiting().and("_id").is(stepExecutionId)),
                 Update.update(CLAIMED_UNTIL, new Date(System.currentTimeMillis() + claimLeaseMs)), DEFERRED)
                 .getModifiedCount() > 0;
+        if (claimed) {
+            dispatching.put(stepExecutionId, MongoLeases.renewing(claimLeaseMs, "held-back task " + stepExecutionId,
+                    () -> mongo.updateFirst(Query.query(Criteria.where("_id").is(stepExecutionId).and(CLAIMED_UNTIL).ne(null)),
+                            Update.update(CLAIMED_UNTIL, new Date(System.currentTimeMillis() + claimLeaseMs)), DEFERRED)));
+        }
+        return claimed;
+    }
+
+    private void stopRenewing(String stepExecutionId) {
+        var renewal = dispatching.remove(stepExecutionId);
+        if (renewal != null) {
+            renewal.cancel(false);
+        }
     }
 
     @Override
     public void dispatched(String stepExecutionId) {
+        stopRenewing(stepExecutionId);
         mongo.remove(MongoDocuments.byId(stepExecutionId), DEFERRED);
     }
 

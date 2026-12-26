@@ -29,7 +29,11 @@ class HoldLockOnErrorE2eTest extends AbstractE2eTest {
 
     /** A reaper pass two days from now: every ordinary lease has run out. */
     private void reapTwoDaysLater() {
-        EngineClock.set(java.time.Clock.offset(EngineClock.system(), Duration.ofDays(2)));
+        reapLater(2);
+    }
+
+    private void reapLater(int days) {
+        EngineClock.set(java.time.Clock.offset(EngineClock.system(), Duration.ofDays(days)));
         try {
             expireLeases.handle();
         } finally {
@@ -91,8 +95,12 @@ class HoldLockOnErrorE2eTest extends AbstractE2eTest {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(step("hoe-E", "post").getStatus()).isEqualTo(StepExecutionStatus.PENDING));
 
-        // Running again, it is a holder like any other: past its lease, the reaper passes the lock on.
+        // Running again, it is a holder like any other: it keeps the lock while it runs, and the reaper passes it on
+        // if the run ends without letting it go.
         reapTwoDaysLater();
+        assertThat(step("hoe-F", "post").getStatus()).isEqualTo(StepExecutionStatus.CREATED);
+        processRepository.save(process("hoe-E").withStatus(ProcessStatus.CANCELLED));
+        reapLater(3);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(step("hoe-F", "post").getStatus()).isEqualTo(StepExecutionStatus.PENDING));
     }

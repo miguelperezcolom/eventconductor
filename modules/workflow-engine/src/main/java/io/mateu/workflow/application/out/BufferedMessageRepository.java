@@ -19,11 +19,28 @@ public interface BufferedMessageRepository {
 
     /**
      * The newest message kept under {@code subscriptionKey} that arrived at or after {@code receivedAfter}, has not
-     * expired at {@code now} and {@code mayTake} accepts, removed from the store — atomically: two callers never take
-     * the same one. A message {@code mayTake} refuses is not touched: it stays for whoever may take it.
+     * expired at {@code now} and {@code mayTake} accepts, for the step execution {@code takerId}. It stays in the
+     * store: taking it is {@link #claim}. One another step has claimed is not offered.
      */
-    Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+    Optional<BufferedMessage> find(String takerId, String subscriptionKey, Instant receivedAfter, Instant now,
                                    Predicate<BufferedMessage> mayTake);
+
+    /**
+     * Takes a message for the step execution {@code takerId}; false when another step has it. Atomic: a message
+     * completes one wait. Called while the step is being completed, and one with it: in its transaction where there is
+     * one, so that a completion that is not committed leaves the message where it was; where there is none, the message
+     * is only set aside for that step, until {@link #used} or {@link #release}, or until the node that did it is taken
+     * for dead.
+     */
+    boolean claim(BufferedMessage message, String takerId);
+
+    /** The step that claimed the message is stored as completed by it: it can be forgotten. */
+    default void used(BufferedMessage message) {
+    }
+
+    /** The step that claimed the message was not completed by it after all: it is there for the next one again. */
+    default void release(BufferedMessage message) {
+    }
 
     /** The most recent messages kept first, at most {@code limit}; only one message name's when it is not null. */
     List<BufferedMessage> recent(int limit, String messageName);

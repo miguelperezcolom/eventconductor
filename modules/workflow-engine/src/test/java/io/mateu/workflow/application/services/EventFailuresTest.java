@@ -45,6 +45,54 @@ class EventFailuresTest {
                 new com.mongodb.ServerAddress("db", 27017), java.util.Set.of()))).isFalse();
     }
 
+    private static RuntimeException refused(String message, String state, int code) {
+        return new org.springframework.orm.jpa.JpaSystemException(new RuntimeException("could not execute statement",
+                new java.sql.SQLException(message, state, code)));
+    }
+
+    @Test
+    void aDatabaseThatTakesNoWritesForNowIsWorthRetrying() {
+        for (var readOnly : java.util.List.of(
+                refused("ERROR: cannot execute INSERT in a read-only transaction", "25006", 0),
+                refused("ORA-16000: database or pluggable database open for read-only access", "72000", 16000),
+                refused("The MariaDB server is running with the --read-only option so it cannot execute this statement", "HY000", 1290),
+                refused("Server is running in read-only mode", "HY000", 1836))) {
+            assertThat(EventFailures.isRetryable(readOnly)).as(readOnly.toString()).isTrue();
+            assertThat(DatabaseRefusals.writesRefused(readOnly)).isEqualTo(DatabaseRefusals.Reason.READ_ONLY);
+        }
+        for (var full : java.util.List.of(
+                refused("ERROR: could not extend file: No space left on device", "53100", 0),
+                refused("ORA-01536: space quota exceeded for tablespace 'USERS'", "72000", 1536),
+                refused("ORA-01653: unable to extend table EC.PROCESS_ENTITY by 128 in tablespace USERS", "72000", 1653),
+                refused("The table 'process_entity' is full", "HY000", 1114),
+                refused("Got error 28 \"No space left on device\" from storage engine InnoDB", "HY000", 1030))) {
+            assertThat(EventFailures.isRetryable(full)).as(full.toString()).isTrue();
+            assertThat(DatabaseRefusals.writesRefused(full)).isEqualTo(DatabaseRefusals.Reason.NO_SPACE);
+        }
+    }
+
+    @Test
+    void whatTheDatabaseRefusesForWhatItIsStaysDefective() {
+        // The code of --read-only is also that of any other option in the way.
+        assertThat(EventFailures.isRetryable(refused(
+                "The MariaDB server is running with the --secure-file-priv option so it cannot execute this statement", "HY000", 1290))).isFalse();
+        // Another vendor's number is not this one's: ORA-01114 is an I/O error, not MariaDB's full table.
+        assertThat(DatabaseRefusals.writesRefused(refused("ORA-01114: IO error writing block to file", "72000", 1114))).isNull();
+        assertThat(EventFailures.isRetryable(refused("ORA-01400: cannot insert NULL", "23000", 1400))).isFalse();
+    }
+
+    /** The driver closes the connection over it and says so; tried again, it closed the next one, for ever. */
+    @Test
+    void aStatementTooLargeForTheServerIsNotALostConnection() {
+        var packet = new java.sql.SQLNonTransientConnectionException(
+                "Packet too big for current server max_allowed_packet value", "08000");
+        assertThat(EventFailures.isRetryable(new DataAccessResourceFailureException("could not execute", packet))).isFalse();
+        var overridden = new org.springframework.transaction.TransactionSystemException("Could not roll back",
+                new java.sql.SQLException("Connection is closed"));
+        overridden.initApplicationException(new RuntimeException(packet));
+        assertThat(EventFailures.isRetryable(overridden)).isFalse();
+    }
+
     @Test
     void aDefectiveEventIsNot() {
         // A report for a step execution that no longer exists will fail the same way forever.

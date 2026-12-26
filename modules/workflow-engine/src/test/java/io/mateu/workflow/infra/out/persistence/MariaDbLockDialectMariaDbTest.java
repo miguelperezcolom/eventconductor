@@ -24,6 +24,21 @@ class MariaDbLockDialectMariaDbTest extends DbLockDialectContract {
     }
 
     @Override
+    Boolean tryLockAsAnEarlierVersion(java.sql.Connection con, long lockId) throws java.sql.SQLException {
+        try (var statement = con.createStatement(); var rs = statement.executeQuery("SELECT GET_LOCK('" + lockId + "', 0)")) {
+            rs.next();
+            return rs.getInt(1) == 1;
+        }
+    }
+
+    @Override
+    void unlockAsAnEarlierVersion(java.sql.Connection con, long lockId) throws java.sql.SQLException {
+        try (var statement = con.createStatement()) {
+            statement.execute("SELECT RELEASE_LOCK('" + lockId + "')");
+        }
+    }
+
+    @Override
     void lockTimeout(Statement statement, int seconds) throws java.sql.SQLException {
         statement.execute("SET SESSION innodb_lock_wait_timeout = " + seconds);
     }

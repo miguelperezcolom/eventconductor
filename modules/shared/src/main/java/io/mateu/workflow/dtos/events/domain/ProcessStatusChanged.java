@@ -17,7 +17,8 @@ import java.time.LocalDateTime;
  *                   so it stays correct even when a single node dispatches events out of that order
  *                   (an in-process cascade can run a just-created process to completion before the
  *                   creation's own seed event is dispatched), and it advances monotonically across
- *                   restarts as wall-clock time does — where a reset in-memory counter would not.
+ *                   restarts as wall-clock time does — where a reset in-memory counter would not. It is
+ *                   never before the process's previous one, whichever pod's clock that was stamped with.
  * @param name      the process's own name, carried so the read model can show and search what the
  *                  operator listing shows and searches. Null on rows projected before 2.7.1, which
  *                  is why the listing falls back to the business key rather than showing a blank.

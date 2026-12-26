@@ -47,7 +47,11 @@ public class KafkaDeadLetterPublisher implements DeadLetterPublisher {
 
     @Override
     public void park(DomainEvent event, Throwable cause, String source) {
-        log.error("Parking unprocessable event from {} on the dead-letter topic: {}", source, protection.describe(event), cause);
+        // Its type and process first, then as much of it as a log line can take: the whole is on the topic.
+        log.error("Parking unprocessable {} of process {} from {} on the dead-letter topic: {}",
+                event.getClass().getSimpleName(), event.partitionKey(), source,
+                io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase
+                        .abbreviated(protection.describe(event)), cause);
         event = protection.sealEvent(event);
         workflowMetrics.eventDeadLettered(source);
         var message = MessageBuilder.withPayload(event)

@@ -119,6 +119,28 @@ public class ProcessEntity {
     @Column(columnDefinition = "TEXT")
     private String initiatorJson;
 
+    /** When the read model was last told of the process; null when it never was (V73). */
+    private LocalDateTime announcedAt;
+
+    /** The row before announcements were kept: none. */
+    public ProcessEntity(String id, String businessKey, String name, String variables, String status,
+                         int completionPercentage, String log, String workflowDefinitionId,
+                         int workflowDefinitionVersion, String workflowDefinitionJson,
+                         LocalDateTime created, LocalDateTime started, LocalDateTime finished,
+                         LocalDateTime pausedAt, String parentStepExecutionId, Integer version,
+                         String replyStepId, String replyJson, String replyOutcome, String replyCompensation,
+                         String replyError, LocalDateTime repliedAt, String continuedFromProcessId,
+                         String continuedAsProcessId, String releasedBusinessKey, String initiatingActor,
+                         boolean testRun, String testRunRequestDigest, String rollbackReason,
+                         String inheritedBusinessKey, String structuredVariables, String initiatorJson) {
+        this(id, businessKey, name, variables, status, completionPercentage, log, workflowDefinitionId,
+                workflowDefinitionVersion, workflowDefinitionJson, created, started, finished, pausedAt,
+                parentStepExecutionId, version, replyStepId, replyJson, replyOutcome, replyCompensation,
+                replyError, repliedAt, continuedFromProcessId, continuedAsProcessId, releasedBusinessKey,
+                initiatingActor, testRun, testRunRequestDigest, rollbackReason, inheritedBusinessKey,
+                structuredVariables, initiatorJson, null);
+    }
+
     /** The row before initiators were kept: none. */
     public ProcessEntity(String id, String businessKey, String name, String variables, String status,
                          int completionPercentage, String log, String workflowDefinitionId,

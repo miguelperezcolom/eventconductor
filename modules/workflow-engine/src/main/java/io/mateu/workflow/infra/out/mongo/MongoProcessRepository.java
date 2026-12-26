@@ -39,7 +39,7 @@ public class MongoProcessRepository implements ProcessRepository {
     static final String COLLECTION = "ec_process";
 
     final MongoTemplate mongo;
-    final MongoIdentityMap<Process> identities = new MongoIdentityMap<>();
+    final MongoIdentityMap<Process> identities = new MongoIdentityMap<>(Process::storeStamp, Process::getStoreStamp);
     private final java.util.concurrent.atomic.AtomicInteger saves = new java.util.concurrent.atomic.AtomicInteger();
     final MongoOutbox outbox;
 
@@ -88,13 +88,14 @@ public class MongoProcessRepository implements ProcessRepository {
         var sensitive = protection.policies().of(process);
         var document = write(process, sensitive);
         var staged = outbox.stage(events, sensitive);
-        identities.saving(process.id(), process, document);
+        var over = identities.over(process.id(), process);
+        var before = identities.saving(process.id(), process, document);
         try {
-            outbox.write(COLLECTION, document, staged);
+            outbox.write(COLLECTION, document, staged, over);
         } catch (RuntimeException e) {
             // Not written, or not known to be: the instance in hand may carry changes the database does not have,
             // and must not be handed out as if it were stored. The next read takes what the database holds.
-            identities.forget(List.of(process.id()));
+            identities.notSaved(process.id(), process, before);
             throw e;
         }
         if (saves.incrementAndGet() % 1000 == 0) {

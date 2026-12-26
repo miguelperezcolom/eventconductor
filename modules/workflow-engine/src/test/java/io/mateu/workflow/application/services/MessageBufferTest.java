@@ -45,11 +45,14 @@ class MessageBufferTest {
         buffer.keep(new CorrelateMessageCommand("deposit-paid", "res-1", List.of(new Variable("amount", "120")), origin),
                 Duration.ofHours(1));
 
-        var taken = buffer.take("deposit-paid", "res-1", Duration.ofHours(1)).orElseThrow();
+        var taken = buffer.find("s1", "deposit-paid", "res-1", Duration.ofHours(1), m -> true).orElseThrow();
+        assertThat(buffer.claim(taken, "s1")).isTrue();
+        assertThat(buffer.claim(taken, "s2")).as("while s1 is completing with it").isFalse();
+        buffer.used(taken);
 
         assertThat(taken.message().variables()).containsExactly(new Variable("amount", "120"));
         assertThat(taken.message().origin()).isEqualTo(origin);
-        assertThat(buffer.take("deposit-paid", "res-1", Duration.ofHours(1))).isEmpty();
+        assertThat(buffer.find("s2", "deposit-paid", "res-1", Duration.ofHours(1), m -> true)).isEmpty();
     }
 
     @Test
@@ -57,8 +60,20 @@ class MessageBufferTest {
         buffer.keep(new CorrelateMessageCommand("deposit-paid", "res-2", List.of()), Duration.ofHours(1));
         Thread.sleep(20);
 
-        assertThat(buffer.take("deposit-paid", "res-2", Duration.ofMillis(5))).isEmpty();
-        assertThat(buffer.take("deposit-paid", "res-2", Duration.ofHours(1))).isPresent();
+        assertThat(buffer.find("s2", "deposit-paid", "res-2", Duration.ofMillis(5), m -> true)).isEmpty();
+        assertThat(buffer.find("s2", "deposit-paid", "res-2", Duration.ofHours(1), m -> true)).isPresent();
+    }
+
+    @Test
+    void aClaimedMessageThatCompletedNothingIsThereForTheNextStep() {
+        buffer.keep(new CorrelateMessageCommand("deposit-paid", "res-4", List.of()), Duration.ofHours(1));
+        var kept = buffer.find("s1", "deposit-paid", "res-4", Duration.ofHours(1), m -> true).orElseThrow();
+        assertThat(buffer.claim(kept, "s1")).isTrue();
+        assertThat(buffer.find("s2", "deposit-paid", "res-4", Duration.ofHours(1), m -> true)).isEmpty();
+
+        buffer.release(kept);
+
+        assertThat(buffer.find("s2", "deposit-paid", "res-4", Duration.ofHours(1), m -> true)).isPresent();
     }
 
     @Test
