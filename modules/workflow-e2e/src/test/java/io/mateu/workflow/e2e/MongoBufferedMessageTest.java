@@ -83,14 +83,15 @@ class MongoBufferedMessageTest {
         node.close();
     }
 
-    private static long kept() {
-        return MongoNodes.database(database).getCollection("ec_buffered_message").countDocuments();
+    private static long kept(String key) {
+        return MongoNodes.database(database).getCollection("ec_buffered_message")
+                .countDocuments(new org.bson.Document("json", new org.bson.Document("$regex", "\"" + key + "\"")));
     }
 
     private void aMessageAndThenItsWait(String key, int cuts) {
         node.getBean(ProcessUpstreamEventUseCase.class).handle(new ProcessUpstreamEventCommand(
                 new MessageReceived("deposit-paid", key, List.of(new Variable("paymentId", "P-1")))));
-        assertThat(kept()).isEqualTo(1);
+        assertThat(kept(key)).isEqualTo(1);
         try {
             MongoNodes.start(node, "message-buffered", key);
         } catch (RuntimeException theCut) {
@@ -102,8 +103,10 @@ class MongoBufferedMessageTest {
                     MongoNodes.process(node, key).getStatus() == ProcessStatus.COMPLETED);
         } catch (org.awaitility.core.ConditionTimeoutException e) {
             throw new AssertionError("20 s later the wait is " + MongoNodes.step(node, key, "wait").getStatus()
-                    + " and the store keeps " + kept() + " messages");
+                    + " and the store keeps " + kept(key) + " messages");
         }
+        // It goes once everything the wait set in motion is over, the end of the process included.
+        await().atMost(Duration.ofSeconds(20)).until(() -> kept(key) == 0);
     }
 
     @Test
