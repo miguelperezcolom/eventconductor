@@ -1182,7 +1182,8 @@ public class WorkflowOrchestrationService {
                     fallback.markCleanup("end:" + endSteps.getFirst().getStepId());
                     stepsToSave.add(fallback);
                 });
-        recovering.forEach(execution -> {
+        // One that is such a fallback too is marked already.
+        recovering.stream().filter(execution -> !execution.isCleanupCompensation()).forEach(execution -> {
             execution.markCleanup("end:" + endSteps.getFirst().getStepId());
             stepsToSave.add(execution);
         });
