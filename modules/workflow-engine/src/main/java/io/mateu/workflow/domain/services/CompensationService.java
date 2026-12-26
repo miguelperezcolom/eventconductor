@@ -58,8 +58,8 @@ public class CompensationService {
      *              an ordinary step (then {@code next} runs once, as it always did), one per completed
      *              iteration of a forEach or per completed pass of a loop (then {@code next} runs once
      *              per unit, see {@link #isMultiUnit()})
-     * @param shared whether {@code next} is the compensation of several steps: it then runs once per
-     *              step it undoes, a pass each, every pass seeing the run it undoes
+     * @param shared whether several steps or separate segments use this compensation. Each pass must
+     *              record exactly which units it undoes, even when it undoes only one.
      */
     public record Decision(Outcome outcome, StepExecution next, List<StepExecution> units, boolean shared) {
         public Decision(Outcome outcome, StepExecution next, List<StepExecution> units) {
@@ -81,7 +81,9 @@ public class CompensationService {
          * having undone every step that names it).
          */
         public boolean isMultiUnit() {
-            return shared || units.size() > 1 || units.stream().anyMatch(StepExecution::isIteration);
+            // Even a single result must travel with its unit: a later step can overwrite it.
+            return shared || units.size() > 1
+                    || units.stream().anyMatch(unit -> unit.isIteration() || !unit.output().isEmpty());
         }
     }
 
@@ -147,13 +149,13 @@ public class CompensationService {
         // first so we undo them in reverse. A step that failed (ERROR/TIMEOUT) is deliberately
         // excluded: it committed nothing to undo, so compensating it would reverse work that never
         // happened — but the iterations of a forEach that did complete did commit theirs.
-        var toCompensate = unitsByStep.values().stream()
+        var compensableSteps = unitsByStep.values().stream()
                 .map(units -> new Compensable(newestFirst(units), step(units.get(0))))
                 .filter(c -> c.step().compensable()
                         && c.step().compensationStepId() != null
                         && !c.step().compensationStepId().isBlank())
-                .sorted(REVERSE_EXECUTION_ORDER)
                 .toList();
+        var toCompensate = reverseRuns(compensableSteps);
 
         // A compensation several steps name: it undoes each of them in a run of its own (see Decision).
         var namedBy = new HashMap<String, Integer>();
@@ -204,7 +206,8 @@ public class CompensationService {
                 }
                 case CREATED -> {
                     return new Decision(Outcome.RUN, compensation, compensable.units(),
-                            sharedCompensations.contains(compensable.step().compensationStepId()));
+                            sharedCompensations.contains(compensable.step().compensationStepId())
+                                    || compensable.units().size() < unitsByStep.get(compensable.execution().getStepId()).size());
                 }
                 // AWAITING_RETRY is a compensation waiting out its own backoff before retrying —
                 // still in flight, so wait for it, exactly like PENDING/RUNNING.
@@ -338,6 +341,30 @@ public class CompensationService {
                         .thenComparing(e -> e.getItemIndex() == null ? 0 : e.getItemIndex())
                         .reversed())
                 .toList();
+    }
+
+    /**
+     * A loop can complete A1 B1 A2 B2. Only adjacent units of one step can share a run:
+     * undoing B2 and B1 together would skip over A2. Keep the existing per-step tie breakers.
+     */
+    private static List<Compensable> reverseRuns(List<Compensable> steps) {
+        if (steps.size() < 2) {
+            return steps;
+        }
+        var ordered = steps.stream()
+                .flatMap(c -> c.units().stream().map(unit -> new Compensable(List.of(unit), c.step())))
+                .sorted(REVERSE_EXECUTION_ORDER)
+                .toList();
+        var runs = new java.util.ArrayList<Compensable>();
+        for (int i = 0; i < ordered.size();) {
+            var first = ordered.get(i);
+            var units = new java.util.ArrayList<StepExecution>();
+            do {
+                units.add(ordered.get(i++).execution());
+            } while (i < ordered.size() && first.execution().getStepId().equals(ordered.get(i).execution().getStepId()));
+            runs.add(new Compensable(List.copyOf(units), first.step()));
+        }
+        return runs;
     }
 
     /** A compensable step and its completed units, newest first — the first is the one ordered by. */
