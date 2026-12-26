@@ -1,3 +1,4 @@
 org.springframework.boot.EnvironmentPostProcessor=\
   io.mateu.workflow.worker.SynchronousProducerDefaults,\
-  io.mateu.workflow.kafka.TaskConsumerRedelivery$Defaults
+  io.mateu.workflow.kafka.TaskConsumerRedelivery$Defaults,\
+  io.mateu.workflow.kafka.BackgroundInputBindingsAutoConfiguration$BrokerAwayDefaults

@@ -931,7 +931,15 @@ Each redelivery is counted in `eventconductor.events.redelivered` (tags `topic`,
 
 ### Startup resilience (broker down at startup)
 
-The standalone apps set the following so an unreachable broker at startup fails fast and consumers bind as soon as the broker comes up, instead of blocking the context for ~2 minutes:
+An application starts without a broker. It waits for it `workflow.kafka.startup-wait` (default `10s`) and then goes on; its consumers are bound in the background as soon as the broker answers. `0` waits for every consumer in turn, as before 2.58.3.
+
+While the broker is away:
+
+- Liveness and readiness are `UP`: the consoles and the REST API work, and in the engine what is to be sent waits in the outbox.
+- `/actuator/health` is `DOWN` through its `binders` component. It gives the broker 5 s to answer (`spring.cloud.stream.kafka.binder.health-timeout`).
+- The logger `org.apache.kafka.clients.admin.internals.AdminMetadataManager` is at `WARN`: at `INFO` it repeats one line about a thousand times a second.
+
+The standalone apps also set the following, so that each attempt to bind a consumer gives up soon and is repeated:
 
 ```properties
 # Retry failed bindings every 10 s so consumers bind once the broker becomes available

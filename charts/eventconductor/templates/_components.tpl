@@ -65,10 +65,8 @@ livenessProbe:
 
 {{/*
 The startup probe of an application that binds Kafka consumers. Takes a dict: root, v (its values).
-Each binding waits for the broker on the main thread before the web server starts, so with the broker
-refusing connections the start goes from ~30 s to ~2 min at one CPU — past the liveness probe's
-budget, and the kubelet kills a container that was only waiting, again and again, for as long as the
-broker is away. Until the startup probe succeeds the liveness probe does not run. The component's own
+A start takes up to 10 s more with the broker away, which at one CPU is close to the liveness probe's budget;
+past it the kubelet kills a container that was only starting, again and again. Until the startup probe succeeds the liveness probe does not run. The component's own
 startupProbe values, when given, override the chart-wide ones.
 */}}
 {{- define "eventconductor.startupProbe" -}}

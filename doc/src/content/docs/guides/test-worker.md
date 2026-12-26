@@ -252,8 +252,7 @@ containers:
       - { name: WORKER_TASK_DURATION, value: "2s" }
     ports:
       - { name: http, containerPort: 8091 }
-    # Up to 5 minutes to start before liveness takes over: the worker's Kafka binding waits for the
-    # broker before the web server starts, so a restart while the broker is away is slow, not dead.
+    # Up to 5 minutes to start before liveness takes over, so a slow start is not taken for a dead one.
     startupProbe:
       httpGet: { path: /actuator/health/liveness,  port: 8091 }
       periodSeconds: 10
