@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Spring Cloud 2026.0.1.** Its `StreamOperations` has two new methods, `sendToBinding(…)`; the engine's implementations have them too. An implementation of your own (a test double, for example) needs them to compile with this version.
+
+### Fixed
+
+- **An application starts when the Kafka broker is down, without waiting for it ([#992](https://github.com/miguelperezcolom/eventconductor/issues/992)).** Each consumer waited for the broker in turn before the web server started, so the orchestrator answered nothing, health included, for more than a minute. The start now waits 10 s at most (`workflow.kafka.startup-wait`); the consumers are bound in the background when the broker is back. Meanwhile liveness and readiness are up and `/actuator/health` says `DOWN`, in 5 s instead of a minute.
+- **A broker that is down no longer floods the log.** The Kafka admin client repeated one INFO line about a thousand times a second; its logger is now at `WARN` unless you set it.
+
 ## [2.58.2] - 2026-12-25
 
 ### Fixed

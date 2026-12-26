@@ -235,11 +235,9 @@ nodeSelector: {}
 ## ── Startup probe ────────────────────────────────────────────────────────────
 # For every application that binds Kafka consumers: orchestrator, forms, rules, worker, httpWorker,
 # llmWorker. (The webhook gateway binds no consumer: it only produces.)
-# Each binding waits for the broker before the web server starts, so a container that restarts while
-# the broker refuses connections takes ~2 min to start at one CPU (measured on 2.56.0: 53 s with the
-# broker up, 122 s with it refusing) — longer than the liveness probe allows, which would kill it
-# before it ever answered, over and over, for as long as the broker is away. The liveness probe does
-# not run until this one succeeds; after that it takes over as before.
+# A start takes about 55 s at one CPU, and up to 10 s more with the broker away: close to what the liveness
+# probe allows, which would kill a container before it ever answered. The liveness probe does not run
+# until this one succeeds; after that it takes over as before.
 # periodSeconds × failureThreshold is the time a start may take: 10 × 30 = 5 minutes.
 # Override it for one application under its own key, e.g. orchestrator.startupProbe.failureThreshold.
 startupProbe:

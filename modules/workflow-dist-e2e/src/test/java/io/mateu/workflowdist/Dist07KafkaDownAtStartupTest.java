@@ -14,11 +14,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * DIST-07 — Orchestrator started while the Kafka broker is unavailable. Out of the box the
- * binder's startup topic provisioning blocks ~120s on the missing broker and loses its
- * AdminClient, so consumers never bind. With the binder's admin/request timeouts bounded and
- * binding retry enabled, the context boots promptly with the broker paused; once the broker
- * resumes the consumers bind and a process created through the upstream topic completes.
+ * DIST-07 — Orchestrator started while the Kafka broker is unavailable. The consumers are bound on
+ * a thread of their own, so the context boots promptly with the broker paused; once the broker
+ * resumes they are bound and a process created through the upstream topic completes.
  */
 class Dist07KafkaDownAtStartupTest extends AbstractDistTest {
 
@@ -55,11 +53,8 @@ class Dist07KafkaDownAtStartupTest extends AbstractDistTest {
         orchestrator = DistInfra.startOrchestrator(RESILIENT_BINDER);
         long bootMs = System.currentTimeMillis() - t0;
         System.out.println("[chaos] orchestrator booted in " + bootMs + "ms with Kafka paused");
-        // Each binding's provisioning gives up after default.api.timeout.ms (15s) with the broker gone,
-        // and the orchestrator has a third consumer binding now — its built-in workers' topics — so a
-        // boot under a dead broker takes about a minute. Still nothing like the ~120s per binding of
-        // an unbounded provisioning, which is what this guards against.
-        assertThat(bootMs).as("boot must not block ~120s on the missing broker").isLessThan(90_000);
+        // The start waits 10 s for the broker, not 15 s for each of the orchestrator's consumer bindings.
+        assertThat(bootMs).as("boot must not wait for each binding's broker timeout").isLessThan(30_000);
 
         DistInfra.resumeKafka();
 

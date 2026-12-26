@@ -5,3 +5,4 @@ io.mateu.workflow.security.headers.SecurityHeadersAutoConfiguration
 io.mateu.workflow.security.signing.ProducerSigningAutoConfiguration
 io.mateu.workflow.security.browser.CrossSiteRequestGuardAutoConfiguration
 io.mateu.workflow.kafka.TopicStreamOperationsAutoConfiguration
+io.mateu.workflow.kafka.BackgroundInputBindingsAutoConfiguration
