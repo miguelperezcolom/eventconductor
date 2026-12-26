@@ -195,5 +195,15 @@ class RuleTaskKafkaConsumerConfigTest {
         public boolean send(String binding, String contentType, Object payload, MimeType mimeType) {
             return send(binding, payload);
         }
+
+        @Override
+        public boolean sendToBinding(String bindingName, Object data) {
+            return send(bindingName, data);
+        }
+
+        @Override
+        public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+            return send(bindingName, data);
+        }
     }
 }

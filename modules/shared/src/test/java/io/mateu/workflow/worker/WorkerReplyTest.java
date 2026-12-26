@@ -198,6 +198,16 @@ class WorkerReplyTest {
             public boolean send(String b, String c, Object p, MimeType m) {
                 return send(b, p);
             }
+
+            @Override
+            public boolean sendToBinding(String bindingName, Object data) {
+                return send(bindingName, data);
+            }
+
+            @Override
+            public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+                return send(bindingName, data);
+            }
         };
 
         assertThatThrownBy(() -> WorkerReply.completed(bridge, TASK, List.of()))
@@ -289,6 +299,16 @@ class WorkerReplyTest {
         @Override
         public boolean send(String binding, String channel, Object payload, MimeType mimeType) {
             return send(binding, payload);
+        }
+
+        @Override
+        public boolean sendToBinding(String bindingName, Object data) {
+            return send(bindingName, data);
+        }
+
+        @Override
+        public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+            return send(bindingName, data);
         }
     }
 }

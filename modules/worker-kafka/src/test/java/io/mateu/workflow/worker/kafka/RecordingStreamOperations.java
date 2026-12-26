@@ -33,4 +33,14 @@ class RecordingStreamOperations implements StreamOperations {
     public boolean send(String channelName, String bindingName, Object data, MimeType contentType) {
         return send(bindingName, data);
     }
+
+    @Override
+    public boolean sendToBinding(String bindingName, Object data) {
+        return send(bindingName, data);
+    }
+
+    @Override
+    public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+        return send(bindingName, data);
+    }
 }
