@@ -20,7 +20,7 @@ export const RUNNER_RELEASES = "https://github.com/miguelperezcolom/eventconduct
  * The engine release whose runner is downloaded when `eventconductor.localRunner.version` is empty. The runner is
  * attached to releases from this one on; keep it on a release that has the asset.
  */
-export const DEFAULT_RUNNER_VERSION = "2.58.2";
+export const DEFAULT_RUNNER_VERSION = "2.58.3";
 
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$/;
 

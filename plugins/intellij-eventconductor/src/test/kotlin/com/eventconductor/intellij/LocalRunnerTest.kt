@@ -25,7 +25,7 @@ class LocalRunnerTest : TestCase() {
     }
 
     fun testTheDefaultRunnerIsTheFirstReleaseThatShipsIt() {
-        assertEquals("2.58.2", ReleaseJar.defaultRunnerVersion)
+        assertEquals("2.58.3", ReleaseJar.defaultRunnerVersion)
     }
 
     fun testARunnerDownloadIsCheckedAndCachedLikeTheEngine() {
