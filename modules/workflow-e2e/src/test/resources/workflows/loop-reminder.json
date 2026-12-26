@@ -1,0 +1,9 @@
+{ "id": "loop-reminder", "name": "Ask, remind on timeout, ask again", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "ask", "type": "ACTION", "name": "Ask the guest", "topic": "ask", "preconditionStepId": "start",
+    "timeout": "PT1S", "onTimeoutStepId": "remind" },
+  { "id": "remind", "type": "ACTION", "name": "Send a reminder", "topic": "remind" },
+  { "id": "either", "type": "JOIN", "joinType": "XOR", "name": "Answered or reminded", "preconditionStepIds": ["ask", "remind"] },
+  { "id": "check", "type": "ACTION", "name": "Check", "topic": "check", "preconditionStepId": "either",
+    "loopBack": { "to": "ask", "while": "answered != 'yes'", "maxIterations": 5 } },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "check" } ] }

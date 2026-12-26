@@ -432,4 +432,66 @@ class CronStartsTest {
 
         assertThat(fired).singleElement().satisfies(p -> assertThat(p.businessKey()).contains("2029-06-01T10:00"));
     }
+
+    // --- overlap: skip, with the process created asynchronously ---
+
+    private final Map<String, Instant> requestedAt = new HashMap<>();
+    private final Map<String, io.mateu.workflow.domain.aggregates.ProcessStatus> created = new HashMap<>();
+
+    private void scanAsynchronously(List<WorkflowDefinition> definitions, String instant) {
+        var processes = org.mockito.Mockito.mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(processes.findByBusinessKey(org.mockito.ArgumentMatchers.anyString())).thenAnswer(call ->
+                java.util.Optional.ofNullable(created.get(call.<String>getArgument(0)))
+                        .map(status -> io.mateu.workflow.domain.aggregates.Process.builder().id("p").status(status).build()));
+        var state = new CronStarts.State(lastFireTimes, lastBusinessKeys, requestedAt);
+        var now = Instant.parse(instant);
+        CronStarts.fireDue(definitions, List.of(), java.util.Set.of(), fired::add, state,
+                CronStarts.unfinishedIn(processes, state, java.time.Duration.ofMinutes(5), now), now);
+    }
+
+    private static List<WorkflowDefinition> everyMinute(String misfire, String overlap) {
+        return List.of(definition("often", null, List.of(
+                new CronSchedule("often", "0 * * * * *", "UTC", null, misfire, null, overlap))));
+    }
+
+    @Test
+    void aProcessAskedForAndNotCreatedYetIsRunning() {
+        var defs = everyMinute(null, "skip");
+        scanAsynchronously(defs, "2026-10-14T08:00:30Z");
+        scanAsynchronously(defs, "2026-10-14T08:01:00Z");
+        scanAsynchronously(defs, "2026-10-14T08:02:00Z");
+        scanAsynchronously(defs, "2026-10-14T08:05:59Z");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey)
+                .containsExactly("often-cron-often-2026-10-14T08:01:00Z");
+    }
+
+    @Test
+    void aProcessThatWasNeverCreatedStopsHoldingTheScheduleAfterTheGrace() {
+        var defs = everyMinute(null, "skip");
+        scanAsynchronously(defs, "2026-10-14T08:00:30Z");
+        scanAsynchronously(defs, "2026-10-14T08:01:00Z");
+        scanAsynchronously(defs, "2026-10-14T08:05:00Z");
+        scanAsynchronously(defs, "2026-10-14T08:06:00Z");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey).containsExactly(
+                "often-cron-often-2026-10-14T08:01:00Z", "often-cron-often-2026-10-14T08:06:00Z");
+    }
+
+    @Test
+    void aProcessThatWasCreatedAndFinishedLetsTheNextOccurrenceStart() {
+        var defs = everyMinute(null, "skip");
+        scanAsynchronously(defs, "2026-10-14T08:00:30Z");
+        scanAsynchronously(defs, "2026-10-14T08:01:00Z");
+        created.put("often-cron-often-2026-10-14T08:01:00Z", io.mateu.workflow.domain.aggregates.ProcessStatus.COMPLETED);
+        scanAsynchronously(defs, "2026-10-14T08:02:00Z");
+        assertThat(fired).hasSize(2);
+    }
+
+    @Test
+    void aScanStartsOneOccurrenceAtMostWithOverlapSkip() {
+        var defs = everyMinute("fireAll", "skip");
+        scanAsynchronously(defs, "2026-10-14T08:00:30Z");
+        scanAsynchronously(defs, "2026-10-14T12:00:30Z");
+        assertThat(fired).extracting(ProcessCreationRequested::businessKey)
+                .containsExactly("often-cron-often-2026-10-14T08:01:00Z");
+    }
 }

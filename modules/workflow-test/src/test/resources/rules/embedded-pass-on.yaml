@@ -1,0 +1,6 @@
+id: embedded-pass-on
+name: Passes on what it is given
+type: expression
+then:
+  - { name: kept, expression: order }
+  - { name: note, expression: remark }

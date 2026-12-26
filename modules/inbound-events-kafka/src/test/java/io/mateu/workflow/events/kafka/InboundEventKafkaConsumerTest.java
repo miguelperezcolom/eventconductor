@@ -130,4 +130,27 @@ class InboundEventKafkaConsumerTest {
         consumer.stop();
         verify(triggers, never()).listenedDestinations();
     }
+
+    /** Retried, it would hold back every event behind it on its partition. */
+    @Test
+    void anEventThatCanNeverBeHandedOverIsParkedAndOneTheBrokerIsAwayForIsNot() throws Exception {
+        var field = InboundEventKafkaConsumer.class.getDeclaredField("destinationsByTopic");
+        field.setAccessible(true);
+        field.set(consumer, java.util.Map.of("booking-events", java.util.List.of("bookings")));
+        var parked = mock(io.mateu.workflow.application.out.DeadLetterPublisher.class);
+        consumer.deadLetters(parked);
+        var record = new ConsumerRecord<>("booking-events", 0, 7L, utf8("B-1"), utf8("{}"));
+        record.headers().add(new RecordHeader("ce_id", utf8("e-1")));
+        record.headers().add(new RecordHeader("ce_source", utf8("pms")));
+        record.headers().add(new RecordHeader("ce_type", utf8("com.acme.booking.created")));
+        var tooLarge = new IllegalStateException(new org.apache.kafka.common.errors.RecordTooLargeException("too large"));
+        var away = new IllegalStateException("away");
+        org.mockito.Mockito.doThrow(tooLarge).doThrow(away).when(inbound).receive(org.mockito.ArgumentMatchers.any());
+
+        consumer.onRecord(record);
+        verify(parked).parkUnreadable(record.value(), tooLarge, "booking-events");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> consumer.onRecord(record)).isSameAs(away);
+        org.mockito.Mockito.verifyNoMoreInteractions(parked);
+    }
 }

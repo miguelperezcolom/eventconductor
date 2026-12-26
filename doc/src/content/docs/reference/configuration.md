@@ -26,7 +26,7 @@ description: Complete reference for all EventConductor configuration properties.
 | `workflow.projection.datasource.url` / `.username` / `.password` / `.pool-size` | | — / — / — / `4` | The read database, in `remote` mode. Opened **read-only**: there the projector is the index's only writer |
 | `forms.tasks.admin-roles` | role names | `task-admin` | The roles that make a caller a **task admin**: they see, claim and reassign every human task whoever it names (the form's `requiredRoles`/`requiredScopes` still apply). A caller's groups are their roles — the same `workflow.security.claims.roles` the engine reads (add an identity provider's `groups` claim there). See [Human tasks: assignment and escalation](/guides/human-tasks-assignment-and-escalation/) |
 | `forms.persistence` | `jpa` \| `mongo` \| `memory` | `memory` | Forms state persistence mode. Read only by the forms engine — `workflow.persistence` does not cover it, so an app that embeds both engines has to set both. The standalone forms app overrides the default to `jpa` (`FORMS_PERSISTENCE`) |
-| `workflow.time.zone` | IANA zone | JVM zone | The zone in which a date without one is read — an `untilVariable` holding `2026-08-01`, a moment (`until` / `deadline`) that names no `zone` |
+| `workflow.time.zone` | IANA zone | JVM zone | The zone in which a date without one is read — an `untilVariable` holding `2026-08-01`, a moment (`until` / `deadline`) that names no `zone`. It is not the zone the engine stores its moments in: that is the JVM's, best left at UTC (see [The server's time zone](/guides/scheduling-and-deadlines/#the-servers-time-zone)) |
 | `workflow.timeout-scan-interval-ms` | ms | `10000` | How often the scheduler looks for expired step timeouts and due `TIMER` steps. The lookup is an indexed query on the step's materialised deadline, so its cost tracks the work that is due — normally none — and not how many steps are waiting; lowering it tightens firing latency without a scan penalty |
 | `workflow.retry.backoff-base-ms` | ms | `1000` | Auto-retry backoff for the first retry. A failed step with retries left is parked in `AWAITING_RETRY` and re-dispatched only after this delay, so a worker that fails fast is never hammered in a tight loop |
 | `workflow.retry.backoff-multiplier` | double | `2.0` | Exponential growth factor applied per attempt: the *n*-th retry waits `base × multiplier^(n-1)`, capped at `backoff-max-ms`. `1.0` = fixed delay |
@@ -365,7 +365,7 @@ Since 2.53 the engines carry MariaDB migrations of their own (`db/vendor/mariadb
 
 - **Dependencies.** Next to `flyway-core`, add `org.flywaydb:flyway-mysql` (Flyway's MariaDB support) and the driver, `org.mariadb.jdbc:mariadb-java-client`. Without `flyway-mysql` startup fails and says so. The standalone images ship both.
 - **`READ COMMITTED`.** MariaDB defaults to `REPEATABLE READ`, whose gap locks make the engine's concurrent claims (`FOR UPDATE SKIP LOCKED` on the outbox and the HTTP task queue) deadlock each other under load. Set `spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED`, or `transaction-isolation=READ-COMMITTED` on the server; the engine warns at startup otherwise. The standalone apps set it (`DB_TRANSACTION_ISOLATION`).
-- **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL. A database whose default collation is case-insensitive does not affect them.
+- **Tables** are created `utf8mb4` with the binary collation, so ids and business keys compare exactly, as on PostgreSQL, but for one case: MariaDB ignores spaces at the end when it compares, so `R-1` and `R-1` followed by a space are the same key. A database whose default character set or collation is another does not affect them.
 - **Coming from `ddl-auto`.** A schema `ddl-auto` built (the advice before 2.53) is adopted: turn `workflow.schema.enabled` (and `forms.`/`rules.`) back on and the baseline creates what is missing — the indexes — and leaves existing tables alone. That includes their column types: text columns `ddl-auto` made `TEXT` hold 64 KB, and a longer value is refused. To store more, change them to `LONGTEXT`.
 
 ### Oracle
@@ -410,7 +410,7 @@ A definition can serialize processes by a key — [`LOCK`/`UNLOCK`](/reference/s
 
 | Property | Default | Description |
 |---|---|---|
-| `workflow.lock.lease-ms` | `900000` | How long a hold lasts (ms) before the reaper may evict it. Generous by design — long enough that a merely-slow holder is never evicted. |
+| `workflow.lock.lease-ms` | `900000` | How long a hold lasts (ms) before the reaper may evict it, **whether or not its process is still working**: a hold is not renewed. It must be longer than your longest critical section, waits included (a `USER_TASK`, a `TIMER`, a slow worker): one that lasts longer loses its lock, and the next process enters while the first is still inside. |
 | `workflow.lock.lease-scan-interval-ms` | `60000` | How often (ms) the lease reaper scans for expired holds (`jpa`, and `mongo` since 2.55; one pod at a time). |
 | `workflow.lock.wait-timeout-seconds` | `10` | How long an acquire/release waits for the per-key row lock before giving up (jpa mode). |
 
@@ -511,6 +511,13 @@ An API call over them is refused (`400`). A worker's **completion** over them fa
 `422 REJECTED`; a Kafka worker's reply is no longer parked while its step waits); a failure **reason** over
 the value limit is cut to fit. An embedded worker's output is the application's own and is not limited.
 
+**With Kafka, a record has a limit too**, and it is lower than these: 1 MiB unless you raise it, and a task carries all the
+variables of its process. Raise it on the producer (`spring.cloud.stream.kafka.binder.producer-properties[max.request.size]`), in
+the engine and in the workers, and on the broker (`message.max.bytes`) if your processes carry large documents; better,
+keep the document elsewhere and carry its reference. A task that does not fit fails its step with
+`TASK_NOT_DELIVERABLE`, and so does one whose `topic` is not a name Kafka accepts; a worker's result that does not fit fails
+it with `WORKER_REPLY_REJECTED`. Both are final failures: compensation runs as usual, and the work is not repeated.
+
 ### Workers over HTTP (`workflow.workers.http.*`)
 
 Serve the tasks of some topics to workers in any language that long-poll `/workflow/api/workers`. See [Workers over HTTP](/guides/http-workers/) and the [HTTP worker API](/reference/http-worker-api/).
@@ -555,7 +562,7 @@ See [Flow control](/guides/flow-control/).
 | Property | Default | Description |
 |---|---|---|
 | `workflow.flow-control.release-interval` | `PT1S` | How often due debounces and queued (throttled) starts are released (a scheduler pass). |
-| `workflow.flow-control.creation-grace` | `PT5M` | How long a singleton counts a start whose process is not visible yet (created asynchronously) as running. |
+| `workflow.flow-control.creation-grace` | `PT5M` | How long a singleton, or a schedule with `overlap: skip`, counts a start whose process is not visible yet (created asynchronously) as running. |
 | `workflow.workers.rate-limits.<topic>.permits` | — | Tasks of the topic dispatched per period (Kafka, HTTP queue and embedded alike); over it they wait `PENDING`. |
 | `workflow.workers.rate-limits.<topic>.period` | `PT1S` | The fixed window the permits are counted in. |
 | `workflow.workers.rate-limit-interval` | `PT0.2S` | How often waiting tasks are dispatched as permits free up (priority first, then one per process in turn). |

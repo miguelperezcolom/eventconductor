@@ -136,7 +136,7 @@ public class RollBackProcessUseCase {
         return cancelled;
     }
 
-    /** The steps that compensate another: they are the rollback, never cut short by it. */
+    /** The steps that compensate another, and their fallbacks: they are the rollback, never cut short by it. */
     private static Set<String> compensationStepIdsOf(List<StepExecution> executions) {
         var ids = new java.util.HashSet<String>();
         for (var execution : executions) {
@@ -148,6 +148,9 @@ public class RollBackProcessUseCase {
                         io.mateu.workflow.domain.aggregates.Step.class);
                 if (step.compensationStepId() != null && !step.compensationStepId().isBlank()) {
                     ids.add(step.compensationStepId());
+                }
+                if (step.hasCompensationFallback()) {
+                    ids.add(step.onErrorStepId());
                 }
             } catch (RuntimeException e) {
                 // An unreadable step names no compensation.

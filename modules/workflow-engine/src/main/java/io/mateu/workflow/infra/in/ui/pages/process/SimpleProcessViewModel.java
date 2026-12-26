@@ -101,6 +101,14 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
 
+    /**
+     * The gate REST and the MCP tools go through, asked by every action of the page before it does anything: the id
+     * an action acts on arrives from the browser, so having rendered the page is not enough.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Hidden
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessOperationsService> processOperations;
+
     final io.mateu.workflow.application.services.CommandDispatcher commandDispatcher;
     final ProcessRepository processRepository;
     final StepExecutionRepository stepExecutionRepository;
@@ -331,6 +339,11 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorize(
                         process.getWorkflowDefinitionId(), caller, "view process '" + process.getId() + "'"));
             }
+            // A test run is of no stored definition: what it requires is in its own document.
+            var operations = processOperations == null ? null : processOperations.getIfAvailable();
+            if (operations != null && process.isTestRun()) {
+                io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> operations.authorizeRead(process, caller));
+            }
         }
         this.name = process.getName();
         this.processStatus = process.getStatus();
@@ -444,7 +457,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         var children = processRepository.findChildIdsByParentStepExecutionIds(failed.keySet());
         children.entrySet().stream().limit(CHILD_ERROR_RUNS).forEach(link -> {
             var child = processRepository.findById(link.getValue()).orElse(null);
-            if (child == null) {
+            if (child == null || !readable(child)) {
                 return;
             }
             var where = prefix + rowName(failed.get(link.getKey())) + " › ";
@@ -459,6 +472,12 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                     .forEach(into::add);
             childErrors(rootId, where, childSteps, depth + 1, into);
         });
+    }
+
+    /** Whether the caller may read a run other than the one on screen (a child run of another workflow). */
+    private boolean readable(Process process) {
+        var gate = processAccess == null ? null : processAccess.getIfAvailable();
+        return gate == null || !gate.enforcing() || gate.permits(process.getWorkflowDefinitionId(), caller());
     }
 
     /** The AI usage tab: the process total, then one line per record, oldest first; empty without usage. */
@@ -680,6 +699,21 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
         return triggers;
     }
 
+    /** Refuses unless the caller may {@code operation} this process, as REST and the MCP tools would. */
+    private void authorize(String operation) {
+        var gate = processOperations == null ? null : processOperations.getIfAvailable();
+        if (gate == null) {
+            return;
+        }
+        var caller = caller();
+        io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorizeCommand(id, operation, caller));
+    }
+
+    private io.mateu.workflow.security.AuthorizationContext caller() {
+        var resolver = callers == null ? null : callers.getIfAvailable();
+        return resolver == null ? null : resolver.current();
+    }
+
     /**
      * What a toolbar action that only requests something (cancel, pause, resume, retry, restart) answers:
      * the process loaded again.
@@ -700,6 +734,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
             confirmationDenialText = "Keep running")
     //@Hidden("state.status.type == 'SUCCESS' || state.status.type == 'DANGER'")
     public Object cancelProcess(HttpRequest httpRequest) {
+        authorize("cancel");
         // Requested, not performed here: this pod is whichever one served the click, and the
         // process belongs to the pod holding its partition. The view polls, so the state shows
         // up on the next refresh. Cancellation was always a notification anyway — whether a
@@ -711,6 +746,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Toolbar(order = 20, buttonStyle = ButtonStyle.secondary)
     @Action
     public Object pauseProcess(HttpRequest httpRequest) {
+        authorize("pause");
         commandDispatcher.dispatch(new PauseProcessRequested(id));
         return redrawn(httpRequest);
     }
@@ -718,6 +754,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Toolbar(order = 30, buttonStyle = ButtonStyle.secondary)
     @Action
     public Object resumeProcess(HttpRequest httpRequest) {
+        authorize("resume");
         commandDispatcher.dispatch(new ResumeProcessRequested(id));
         return redrawn(httpRequest);
     }
@@ -731,6 +768,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
     @Label("Retry from failure")
     @Action
     public Object retryProcess(HttpRequest httpRequest) {
+        authorize("retry");
         // Requested, not performed here: like cancel/pause/resume, the retry runs on the pod that
         // owns the process, so an operator can re-drive a failed process from its detail view
         // without dropping to the cross-process Steps page.
@@ -749,6 +787,7 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
             confirmationMessage = "Every step runs again, including the ones that already "
                     + "succeeded. Continue?")
     public Object restartProcess(HttpRequest httpRequest) {
+        authorize("restart");
         commandDispatcher.dispatch(new RestartProcessRequested(id));
         return redrawn(httpRequest);
     }
@@ -842,6 +881,12 @@ public class SimpleProcessViewModel implements TriggersSupplier, VisibilitySuppl
                 .orElse(processRepository.findByBusinessKey(processId).orElse(null));
         if (process == null) {
             return new State(this);
+        }
+        // The id came from the browser: the process it names is judged, whatever page the request says it is on.
+        var gate = processOperations == null ? null : processOperations.getIfAvailable();
+        if (gate != null) {
+            var caller = caller();
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> gate.authorizeRead(process, caller));
         }
         return UICommand.builder()
                 .type(UICommandType.DispatchEvent)

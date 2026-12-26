@@ -96,8 +96,16 @@ public class RetryStepExecutionUseCase {
             // which is what the analytics read model keys the retraction of the ERROR fact on
             // (CountedProcessRepository.reopened) and what the duration metrics measure up to.
             // A paused process stays paused: the revived step waits for the resume.
-            operationId = processRepository.saveUnfinished(
-                    process.withStatus(ProcessStatus.RUNNING).withFinished(null), false);
+            var reopened = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                    .restartExpiredGroupClocks(process.withStatus(ProcessStatus.RUNNING).withFinished(null),
+                            java.util.List.of(stepExecution));
+            operationId = processRepository.saveUnfinished(reopened, false);
+        } else {
+            var restarted = io.mateu.workflow.application.usecases.process.operate.ProcessOperationRules
+                    .restartExpiredGroupClocks(process, java.util.List.of(stepExecution));
+            if (restarted != process) {
+                processRepository.save(restarted);
+            }
         }
         stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         processRepository.operationFinished(process.getId(), operationId);

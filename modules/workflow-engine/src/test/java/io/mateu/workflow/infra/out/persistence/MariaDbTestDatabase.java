@@ -65,7 +65,8 @@ final class MariaDbTestDatabase {
         var name = "t" + DATABASES.incrementAndGet();
         try (var con = DriverManager.getConnection(c.getJdbcUrl(), c.getUsername(), c.getPassword());
              var statement = con.createStatement()) {
-            statement.execute("CREATE DATABASE " + name + " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+            // Not the collation the tables need: they must ask for it themselves, whatever the database's default is.
+            statement.execute("CREATE DATABASE " + name + " CHARACTER SET latin1 COLLATE latin1_swedish_ci");
         } catch (Exception e) {
             throw new IllegalStateException("Could not create test database " + name, e);
         }

@@ -1,6 +1,5 @@
 package io.mateu.workflow.template;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.analysis.TemplateSyntax;
 import io.mateu.workflow.expression.ExpressionGuard;
 import io.mateu.workflow.expression.LinearTimeRegexArithmetic;
@@ -44,8 +43,6 @@ public final class Templates {
             .namespaces(io.mateu.workflow.expression.JsonFunctions.NAMESPACES)
             .features(FEATURES)
             .create();
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** A template that could not be parsed or evaluated. */
     public static final class TemplateException extends RuntimeException {
@@ -164,7 +161,7 @@ public final class Templates {
     /** The rendered structured template as JSON text. */
     public static String renderJson(Object template, Map<String, ?> context) {
         try {
-            return JSON.writeValueAsString(render(template, context));
+            return io.mateu.workflow.json.WholeJson.write(render(template, context));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new TemplateException("The rendered template is not representable as JSON", e);
         }
@@ -261,12 +258,12 @@ public final class Templates {
     private static String textOf(Object value) {
         if (value instanceof Map<?, ?> || value instanceof Collection<?>) {
             try {
-                return JSON.writeValueAsString(value);
+                return io.mateu.workflow.json.WholeJson.write(value);
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 return String.valueOf(value);
             }
         }
-        return String.valueOf(value);
+        return value instanceof Number number ? io.mateu.workflow.json.WholeJson.plain(number) : String.valueOf(value);
     }
 
     /**

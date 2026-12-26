@@ -1,7 +1,7 @@
 package io.mateu.workflow.template.functions;
 
+import io.mateu.workflow.json.WholeJson;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.re2j.Pattern;
 import io.mateu.workflow.expression.ExpressionBudget;
 import io.mateu.workflow.expression.ExpressionSandbox;
@@ -61,8 +61,6 @@ public final class TemplateFunctions {
 
     /** Every function of the library: the names a lambda may be an argument of. */
     public static final Set<String> NAMES = io.mateu.workflow.analysis.FunctionLibrary.NAMES;
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JexlContext context;
 
@@ -156,7 +154,7 @@ public final class TemplateFunctions {
     public Map<String, List<Object>> groupBy(Object items, JexlScript fn) {
         var groups = new LinkedHashMap<String, List<Object>>();
         for (var item : list(items, "groupBy")) {
-            groups.computeIfAbsent(String.valueOf(call(fn, item)), key -> new ArrayList<>()).add(item);
+            groups.computeIfAbsent(keyText(call(fn, item)), key -> new ArrayList<>()).add(item);
         }
         return groups;
     }
@@ -194,7 +192,14 @@ public final class TemplateFunctions {
 
     /** The items without repeats, first occurrence kept. */
     public List<Object> distinct(Object items) {
-        return new ArrayList<>(new LinkedHashSet<>(list(items, "distinct")));
+        var seen = new java.util.HashSet<>();
+        var out = new ArrayList<>();
+        for (var item : list(items, "distinct")) {
+            if (seen.add(key(item))) {
+                out.add(item);
+            }
+        }
+        return out;
     }
 
     /** The items without repeats of {@code fn}, first occurrence kept. */
@@ -202,11 +207,27 @@ public final class TemplateFunctions {
         var seen = new LinkedHashSet<>();
         var out = new ArrayList<>();
         for (var item : list(items, "distinct")) {
-            if (seen.add(call(fn, item))) {
+            if (seen.add(key(call(fn, item)))) {
                 out.add(item);
             }
         }
         return out;
+    }
+
+    /** What an item is told apart by: a decimal by its value ({@code 1.10} is {@code 1.1}), anything else as it is. */
+    private static Object key(Object value) {
+        return value instanceof BigDecimal decimal ? decimal.stripTrailingZeros() : value;
+    }
+
+    /** The name of a group: the same, as text. */
+    private static String keyText(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            var stripped = decimal.stripTrailingZeros();
+            // At least one decimal, as the key of a decimal has always read (5.0).
+            return io.mateu.workflow.json.WholeJson.plain(stripped.scale() < 1 && stripped.scale() > -MAX_NUMBER_DIGITS
+                    ? stripped.setScale(1) : stripped);
+        }
+        return String.valueOf(value);
     }
 
     /** A list of lists made one list (one level); an item that is not a list is kept as it is. */
@@ -518,14 +539,18 @@ public final class TemplateFunctions {
 
     // ----------------------------------------------------------------------------------------- json
 
-    /** JSON text read as a value (a map, a list, a number, …). */
-    public Object jsonParse(String text) {
-        if (text == null) {
-            return null;
+    /**
+     * JSON text read as a value (a map, a list, a number, …); the whole text must be that one value. What is structure already is returned as it is:
+     * a template reads a variable that holds a JSON object or array as that structure.
+     */
+    public Object jsonParse(Object value) {
+        if (!(value instanceof CharSequence)) {
+            return value;
         }
+        var text = value.toString();
         ExpressionBudget.text(text.length());
         try {
-            return JSON.readValue(text, Object.class);
+            return WholeJson.read(text);
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("jsonParse: not valid JSON (" + e.getOriginalMessage() + ")", e);
         }
@@ -561,7 +586,7 @@ public final class TemplateFunctions {
      */
     private static String json(Object value) throws JsonProcessingException {
         ExpressionBudget.weighed(value);
-        return ExpressionBudget.produced(JSON.writeValueAsString(value));
+        return ExpressionBudget.produced(io.mateu.workflow.json.WholeJson.write(value));
     }
 
     static boolean truthy(Object value) {
@@ -780,7 +805,7 @@ public final class TemplateFunctions {
                 return String.valueOf(value);
             }
         }
-        return String.valueOf(value);
+        return value instanceof Number number ? io.mateu.workflow.json.WholeJson.plain(number) : String.valueOf(value);
     }
 
     private static DateTimeFormatter formatter(String pattern, String function) {
@@ -828,6 +853,11 @@ public final class TemplateFunctions {
             }
             return LocalDate.parse(text);
         } catch (DateTimeParseException e) {
+            // A process variable is text, epoch milliseconds included. Thirteen digits (2001 to 2286) and no fewer:
+            // 20261206 or a count of seconds is a mistake to report, not a day in 1970.
+            if (text.length() == 13 && text.chars().allMatch(c -> c >= '0' && c <= '9')) {
+                return Instant.ofEpochMilli(Long.parseLong(text));
+            }
             throw new IllegalArgumentException(function + ": '" + text + "' is not an ISO date, date-time or instant", e);
         }
     }

@@ -203,4 +203,53 @@ class TemplateFunctionsTest {
         assertThatThrownBy(() -> Templates.render("${count(notes)}", vars))
                 .hasMessageContaining("expected a list");
     }
+
+    @Test
+    void jsonParseTakesWhatIsStructureAlready() {
+        assertThat(eval("jsonParse(booking).guest")).isEqualTo("Ada");
+        assertThat(eval("count(jsonParse(items))")).isEqualTo(3);
+        assertThat(Templates.render("${jsonParse(booking).guest}", Map.of("booking", Map.of("guest", "Ada")))).isEqualTo("Ada");
+        assertThat(Templates.render("${jsonParse(text)}", Map.of("text", "[1,2]"))).isEqualTo(List.of(1, 2));
+    }
+
+    @Test
+    void aTextOfDigitsIsEpochMilliseconds() {
+        var vars = Map.<String, Object>of("millis", "1796549400000", "number", 1796549400000L);
+        assertThat(Templates.render("${formatDate(millis, 'yyyy-MM-dd HH:mm', 'UTC')}", vars)).isEqualTo("2026-12-06T09:30".replace('T', ' '));
+        assertThat(Templates.render("${formatDate(millis, 'yyyy-MM-dd', 'UTC')}", vars))
+                .isEqualTo(Templates.render("${formatDate(number, 'yyyy-MM-dd', 'UTC')}", vars));
+        assertThatThrownBy(() -> eval("formatDate('12.5', 'yyyy')")).hasMessageContaining("not an ISO date");
+        assertThatThrownBy(() -> eval("formatDate('tomorrow', 'yyyy')")).hasMessageContaining("not an ISO date");
+    }
+
+    @Test
+    void aDecimalIsTheSameWhateverItsTrailingZeros() {
+        var vars = Map.<String, Object>of("prices", "[1.10,1.1,5.00,5.0,2]");
+        assertThat(Templates.render("${distinct(prices)}", vars))
+                .isEqualTo(List.of(new BigDecimal("1.10"), new BigDecimal("5.00"), 2));
+        assertThat(Templates.render("${keys(groupBy(prices, p -> p))}", vars)).isEqualTo(List.of("1.1", "5.0", "2"));
+    }
+
+    @Test
+    void decimalsAreWrittenAsTheyWereSent() {
+        var vars = Map.<String, Object>of("text", "{\"total\":12500000.50}");
+        assertThat(Templates.render("Total: ${jsonParse(text).total}", vars)).isEqualTo("Total: 12500000.50");
+        assertThat(Templates.render("Sent: ${jsonStringify(jsonParse(text))}", vars)).isEqualTo("Sent: {\"total\":12500000.50}");
+    }
+
+    /** Digits that are not epoch milliseconds are a mistake to report, not a day in 1970. */
+    @org.junit.jupiter.api.Test
+    void aCompactDateIsNotReadAsEpochMilliseconds() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> io.mateu.workflow.template.Templates.render(
+                "${formatDate(day, 'yyyy-MM-dd')}", java.util.Map.of("day", "20261206")))
+                .hasStackTraceContaining("20261206");
+        org.assertj.core.api.Assertions.assertThat(io.mateu.workflow.template.Templates.render(
+                "${formatDate(day, 'yyyy-MM-dd')}", java.util.Map.of("day", "1765013400000"))).isEqualTo("2025-12-06");
+    }
+
+    /** A text and a number are two items, as they were; the decimals of a value are one, whatever their zeros. */
+    @org.junit.jupiter.api.Test
+    void distinctTellsATextFromTheDecimalItLooksLike() {
+        org.assertj.core.api.Assertions.assertThat((java.util.List<?>) eval("distinct(jsonParse('[\"1.1\", 1.1, 1.10]'))")).hasSize(2);
+    }
 }

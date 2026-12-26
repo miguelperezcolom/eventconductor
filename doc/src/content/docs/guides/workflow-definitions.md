@@ -720,9 +720,14 @@ so a few things a JEXL expression can normally do are refused here.
 
 An expression that breaks one of these does not evaluate, and a step whose guard did not evaluate
 **does not run**. Failing closed is deliberate: a guard nobody could evaluate is not a guard that
-passes.
+passes. The process's log says so, as an error, once per step: *"The guard 'amount > 1000' of step
+approve could not be evaluated, so it counts as false: …"*.
 
 #### Numbers in expressions
+
+Process variables are text. A text in decimal notation compared with a number (`<`, `<=`, `>`, `>=`, `==`, `!=`, on
+either side) is compared with it as an exact decimal: with `amount` = `1200.50`, `amount > 1000` is true, and so is
+`amount == 1200.5`. Two texts are compared as texts: `'1.10' == '1.1'` is false.
 
 A text is read as a number from **at most 1,000 characters**, and exact arithmetic (`BigInteger`, `BigDecimal`)
 keeps **at most 1,000 digits** before or after the point. A longer text compared with a number or used in arithmetic

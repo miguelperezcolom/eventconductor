@@ -79,6 +79,10 @@ public class MigrateInstancesForm implements OptionsSupplier {
         if ((!"fromVersion".equals(fieldName) && !"targetVersion".equals(fieldName)) || workflowDefinitionId == null) {
             return List.of();
         }
+        var gate = OperationForms.bean(io.mateu.workflow.application.services.ProcessAccess.class);
+        if (gate != null && !gate.permits(workflowDefinitionId, OperationForms.caller())) {
+            return List.of();
+        }
         return OperationForms.bean(ProcessOperationsService.class).migrationVersions(workflowDefinitionId).stream()
                 .map(v -> new Option(String.valueOf(v), "v" + v)).toList();
     }

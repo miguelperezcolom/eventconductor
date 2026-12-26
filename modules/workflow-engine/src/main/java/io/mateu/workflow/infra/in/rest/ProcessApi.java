@@ -37,7 +37,7 @@ public final class ProcessApi {
                     example = "ORDER-1001")
             String businessKey,
             @Schema(description = "Initial process variables. A non-string value is stored as its JSON.")
-            Map<String, Object> variables) {
+            @ExactDecimals Map<String, Object> variables) {
     }
 
     @Schema(name = "Process", description = "A process, with its variables (a sensitive variable's value reads as ••••).")
@@ -255,7 +255,7 @@ public final class ProcessApi {
     @Schema(name = "SetVariablesRequest", description = "A manual change of a live process's variables.")
     public record SetVariablesRequest(
             @Schema(description = "Variables to write — created, or overwritten. A non-string value is stored as its JSON.")
-            Map<String, Object> set,
+            @ExactDecimals Map<String, Object> set,
             @Schema(description = "Names of variables to delete.") java.util.List<String> remove,
             @Schema(description = "Why — mandatory, recorded in the process's audit trail.",
                     requiredMode = Schema.RequiredMode.REQUIRED, example = "Customer corrected the delivery date by phone")
@@ -266,7 +266,7 @@ public final class ProcessApi {
     public record CompleteStepRequest(
             @Schema(description = "What the step returns — written onto the process as a worker's reply would be."
                     + " A non-string value is stored as its JSON.")
-            Map<String, Object> variables,
+            @ExactDecimals Map<String, Object> variables,
             @Schema(description = "Why — mandatory, recorded in the process's audit trail.",
                     requiredMode = Schema.RequiredMode.REQUIRED, example = "Payment taken by phone, ref 8812")
             String reason) {

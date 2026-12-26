@@ -111,7 +111,7 @@ public class JdbcLockService implements LockService {
     }
 
     private Timestamp newLease() {
-        return Timestamp.valueOf(EngineClock.now().plusNanos(leaseMs * 1_000_000));
+        return Timestamp.valueOf(EngineClock.after(java.time.Duration.ofMillis(leaseMs)));
     }
 
     @Override

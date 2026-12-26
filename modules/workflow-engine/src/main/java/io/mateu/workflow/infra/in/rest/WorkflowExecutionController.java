@@ -71,7 +71,7 @@ public class WorkflowExecutionController {
     }
 
     public record TestRunRequest(String runId, @Schema(type = "object") Map<String, Object> definition,
-                                 Map<String, Object> variables) {}
+                                 @ExactDecimals Map<String, Object> variables) {}
 
     public record GraphView(ProcessApi.ProcessView process, boolean testRun, String parentProcessId,
                             @Schema(type = "object", description = "Frozen graph topology; request, credential and prompt blocks are omitted.")

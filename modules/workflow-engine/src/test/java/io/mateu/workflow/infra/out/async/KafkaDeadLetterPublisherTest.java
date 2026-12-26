@@ -130,4 +130,47 @@ class KafkaDeadLetterPublisherTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("did not accept a dead letter");
     }
+
+    /** Refused for its size, it would be redelivered for ever and hold back every record behind it. */
+    @Test
+    void aDeadLetterTheBrokerWillNeverTakeIsReplacedByAnOutline() {
+        org.mockito.Mockito.when(streamBridge.send(any(), any())).thenThrow(new org.springframework.messaging.MessageHandlingException(
+                org.springframework.messaging.support.MessageBuilder.withPayload("x").build(),
+                new org.apache.kafka.common.errors.RecordTooLargeException("too large"))).thenReturn(true);
+
+        publisher.park(new Keyed("process-7"), new IllegalStateException("x".repeat(5_000)), "upstream");
+
+        var outline = lastSent();
+        assertThat(new String((byte[]) outline.getPayload(), StandardCharsets.UTF_8))
+                .contains(Keyed.class.getName()).contains("upstream").contains("process-7");
+        assertThat(outline.getHeaders().get("x-dead-letter-truncated")).isEqualTo("true");
+        assertThat(outline.getHeaders().get("x-dead-letter-process")).isEqualTo("process-7");
+        assertThat((String) outline.getHeaders().get("x-dead-letter-message")).hasSizeLessThan(2_100);
+    }
+
+    @Test
+    void anUnreadableRecordTheBrokerWillNeverTakeIsReplacedByAnOutlineToo() {
+        org.mockito.Mockito.when(streamBridge.send(any(), any())).thenThrow(new org.springframework.messaging.MessageHandlingException(
+                org.springframework.messaging.support.MessageBuilder.withPayload("x").build(),
+                new org.apache.kafka.common.errors.RecordTooLargeException("too large"))).thenReturn(true);
+
+        publisher.parkUnreadable(new byte[]{1, 2, 3}, null, "outbox");
+
+        assertThat(new String((byte[]) lastSent().getPayload(), StandardCharsets.UTF_8)).contains("3 bytes");
+    }
+
+    @Test
+    void aBrokerThatIsAwayStillThrows() {
+        org.mockito.Mockito.when(streamBridge.send(any(), any())).thenThrow(new IllegalStateException("away"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> publisher.park(new Keyed("p"), new RuntimeException("boom"), "upstream")).hasMessage("away");
+    }
+
+    private Message<?> lastSent() {
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArgumentCaptor<Message<?>> captor = (ArgumentCaptor) ArgumentCaptor.forClass(Message.class);
+        verify(streamBridge, org.mockito.Mockito.times(2)).send(eq(KafkaDeadLetterPublisher.BINDING), captor.capture());
+        return captor.getValue();
+    }
 }

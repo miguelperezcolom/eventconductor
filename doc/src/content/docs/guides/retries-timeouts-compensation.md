@@ -181,6 +181,11 @@ to compensate. Reach for `onTimeoutStepId` when a deadline has a defined next mo
 take the default); reach for compensation when a failure must unwind committed work. A step can carry
 both a `timeout` and a `compensationStepId` for the steps *before* it.
 
+**A worker that finishes late.** A timeout says the engine stopped waiting, not that the work was not done. When a
+step with a `compensationStepId` reports `COMPLETED` after its timeout failed the process, the engine keeps the
+report and compensates that step too, even if the rollback had already ended. Not when the step, or its group,
+routed the timeout: the flow went on from it, so what to do about a late answer is that route's business.
+
 In the graph editor, draw an on-timeout line with **shift+alt+drag** from the timing-out step to its
 target (it renders amber with a ⏱ clock chip showing the timeout).
 

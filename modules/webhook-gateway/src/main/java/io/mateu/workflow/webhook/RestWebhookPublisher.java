@@ -1,5 +1,7 @@
 package io.mateu.workflow.webhook;
 
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URI;
@@ -22,6 +24,8 @@ import java.util.LinkedHashMap;
 public class RestWebhookPublisher implements WebhookPublisher {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** Refuses a body with anything after its first JSON value, which a plain read would silently drop. */
+    private static final ObjectReader ONE_VALUE = JSON.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     /** Engine answers that a redelivery of the same event would get again: passed on, not turned into a 502. */
     static final java.util.Set<Integer> DETERMINISTIC = java.util.Set.of(400, 404, 413, 422);
     private static final org.apache.commons.logging.Log log =
@@ -71,7 +75,10 @@ public class RestWebhookPublisher implements WebhookPublisher {
         }
     }
 
-    /** The structured CloudEvent the engine's inject endpoint reads; {@code data} as parsed JSON when it is JSON. */
+    /**
+     * The structured CloudEvent the engine's inject endpoint reads; {@code data} as parsed JSON when all of the body
+     * is one JSON value, the body as text otherwise.
+     */
     static String envelope(WebhookEvent event) {
         var envelope = new LinkedHashMap<String, Object>();
         envelope.put("specversion", "1.0");
@@ -91,7 +98,7 @@ public class RestWebhookPublisher implements WebhookPublisher {
         Object data = event.data();
         if (event.data() != null && !event.data().isBlank()) {
             try {
-                data = JSON.readTree(event.data());
+                data = ONE_VALUE.readTree(event.data());
             } catch (Exception notJson) {
                 data = event.data();
             }

@@ -199,8 +199,28 @@ public final class WorkerReply {
      *                                   bug this class exists to prevent.
      */
     public static void send(StreamOperations streamBridge, TaskStatusChanged reply) {
-        publish(streamBridge, reply,
-                cause -> new ReplyNotAcceptedException(reply, cause));
+        try {
+            publish(streamBridge, reply,
+                    cause -> new ReplyNotAcceptedException(reply, cause));
+        } catch (ReplyNotAcceptedException e) {
+            if (!io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e) || reply.variables() == null
+                    || reply.variables().isEmpty()) {
+                throw e;
+            }
+            // The work is done and its result will never fit in a record: redelivering the task would only do the
+            // work again. The step fails, finally and with the reason, as when the engine refuses a result.
+            failWithoutResult(streamBridge, reply.taskExecutionId(), reply.processId(), reply.attempt(),
+                    reply.invocationId(), "its " + reply.status() + " reply", e);
+        }
+    }
+
+    private static void failWithoutResult(StreamOperations streamBridge, String taskExecutionId, String processId,
+                                          Integer attempt, String invocationId, String what, RuntimeException cause) {
+        send(streamBridge, new TaskLogEmitted(taskExecutionId, MessageType.Error, FailureMarkers.nonRetryable(
+                "WORKER_REPLY_REJECTED: the task ran, but the broker will not take " + what + " — "
+                        + io.mateu.workflow.kafka.PermanentSendFailures.reason(cause))));
+        send(streamBridge, new TaskStatusChanged(taskExecutionId, TaskStatus.ERROR, List.of(), processId, true, attempt,
+                invocationId, false, null));
     }
 
     /**
@@ -221,8 +241,16 @@ public final class WorkerReply {
      * redelivered rather than the injection lost.
      */
     public static void send(StreamOperations streamBridge, StepsInjected reply) {
-        publish(streamBridge, reply,
-                cause -> new ReplyNotAcceptedException(reply, cause));
+        try {
+            publish(streamBridge, reply,
+                    cause -> new ReplyNotAcceptedException(reply, cause));
+        } catch (ReplyNotAcceptedException e) {
+            if (!io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                throw e;
+            }
+            failWithoutResult(streamBridge, reply.taskExecutionId(), reply.processId(), reply.attempt(), null,
+                    "the steps it injects", e);
+        }
     }
 
     /**
@@ -251,6 +279,9 @@ public final class WorkerReply {
                 // A synchronous binding surfaces broker failures as exceptions as readily as it
                 // does with a false return; both mean the same thing here.
                 lastFailure = e;
+                if (io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                    break;
+                }
             }
             if (attempt < ATTEMPTS && !backoff(attempt)) {
                 break;

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /** Buffered messages for memory persistence: one JVM, a map is the whole store. */
 @Service
@@ -25,12 +26,15 @@ public class InMemoryBufferedMessageRepository implements BufferedMessageReposit
     }
 
     @Override
-    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now) {
+    public Optional<BufferedMessage> take(String subscriptionKey, Instant receivedAfter, Instant now,
+                                          Predicate<BufferedMessage> mayTake) {
         while (true) {
             var newest = messages.values().stream()
                     .filter(m -> m.subscriptionKey().equals(subscriptionKey))
                     .filter(m -> !m.receivedAt().isBefore(receivedAfter) && m.expiresAt().isAfter(now))
-                    .max(Comparator.comparing(BufferedMessage::receivedAt));
+                    .sorted(Comparator.comparing(BufferedMessage::receivedAt).reversed())
+                    .filter(mayTake)
+                    .findFirst();
             if (newest.isEmpty()) {
                 return Optional.empty();
             }

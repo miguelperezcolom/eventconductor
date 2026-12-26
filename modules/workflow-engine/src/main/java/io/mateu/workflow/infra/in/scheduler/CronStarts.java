@@ -61,7 +61,9 @@ import java.util.function.Consumer;
  * replay what fell due during the pause.
  *
  * <p>With {@code overlap: skip}, an occurrence is skipped (and counts as fired) while the process the
- * schedule started last has not finished.
+ * schedule started last has not finished. A process asked for and not there yet — with Kafka it is created
+ * asynchronously — has not finished either, for {@code workflow.flow-control.creation-grace}: after that its
+ * creation is taken for lost. A scan starts one occurrence at most.
  */
 @Slf4j
 class CronStarts {
@@ -73,11 +75,19 @@ class CronStarts {
             io.mateu.workflow.domain.aggregates.ProcessStatus.PAUSED,
             io.mateu.workflow.domain.aggregates.ProcessStatus.ERROR);
 
-    /** Whether the process with a business key has not finished — none found: it has. */
+    /**
+     * Whether the process with a business key has not finished — none found: it is still to be created, until
+     * {@code creationGrace} after it was asked for.
+     */
     static java.util.function.Predicate<String> unfinishedIn(
-            io.mateu.workflow.application.out.ProcessRepository processes) {
+            io.mateu.workflow.application.out.ProcessRepository processes, State state,
+            java.time.Duration creationGrace, Instant now) {
         return businessKey -> processes != null && processes.findByBusinessKey(businessKey)
-                .map(process -> UNFINISHED.contains(process.getStatus())).orElse(false);
+                .map(process -> UNFINISHED.contains(process.getStatus()))
+                .orElseGet(() -> {
+                    var requestedAt = state.requestedAt().get(businessKey);
+                    return requestedAt != null && now.isBefore(requestedAt.plus(creationGrace));
+                });
     }
 
     /** The most processes one schedule starts in one scan, catching up with {@code misfire: fireAll}. */
@@ -85,9 +95,14 @@ class CronStarts {
 
     /**
      * What a scan remembers between scans, per tracking key: the occurrence fired last, and the business key
-     * of the process it started last (for {@code overlap: skip}).
+     * of the process it started last (for {@code overlap: skip}); and, per business key, when it was asked for.
      */
-    record State(Map<String, ZonedDateTime> lastFireTimes, Map<String, String> lastBusinessKeys) {
+    record State(Map<String, ZonedDateTime> lastFireTimes, Map<String, String> lastBusinessKeys,
+                 Map<String, Instant> requestedAt) {
+
+        State(Map<String, ZonedDateTime> lastFireTimes, Map<String, String> lastBusinessKeys) {
+            this(lastFireTimes, lastBusinessKeys, new java.util.HashMap<>());
+        }
 
         static State of(Map<String, ZonedDateTime> lastFireTimes) {
             return new State(lastFireTimes, new java.util.HashMap<>());
@@ -191,6 +206,7 @@ class CronStarts {
         // A schedule that is gone (edited, removed, paused, its definition disabled) stops being tracked.
         state.lastFireTimes().keySet().retainAll(seen);
         state.lastBusinessKeys().keySet().retainAll(seen);
+        state.requestedAt().keySet().retainAll(state.lastBusinessKeys().values());
     }
 
     /**
@@ -254,14 +270,14 @@ class CronStarts {
                 break;
             }
             missed = null;  // an on-time occurrence makes up for the missed ones
-            start(start, occurrence, sink, state, running);
+            start(start, occurrence, sink, state, running, now);
             started++;
             last = occurrence;
         }
         if (missed != null) {
             log.info("Schedule {} of workflow definition '{}' missed occurrences up to {}: starting the latest once"
                     + " (misfire: fireOnce)", start.schedule().id(), start.definitionId(), missed);
-            start(start, missed, sink, state, running);
+            start(start, missed, sink, state, running, now);
         }
         lastFireTimes.put(start.trackingKey(), last);
     }
@@ -306,11 +322,12 @@ class CronStarts {
     }
 
     private static void start(ScheduledStart start, ZonedDateTime occurrence, Consumer<ProcessCreationRequested> sink,
-                              State state, java.util.function.Predicate<String> running) {
+                              State state, java.util.function.Predicate<String> running, Instant now) {
         var businessKey = start.businessKey(occurrence);
         if (start.schedule().schedule().skipsWhileRunning()) {
             var previous = state.lastBusinessKeys().get(start.trackingKey());
-            if (previous != null && running.test(previous)) {
+            // Asked for in this very scan: running, whatever the repository says of it.
+            if (previous != null && (now.equals(state.requestedAt().get(previous)) || running.test(previous))) {
                 log.info("Cron start for workflow definition '{}' (schedule {}, occurrence {}) skipped: process {}"
                         + " it started last has not finished (overlap: skip)",
                         start.definitionId(), start.schedule().id(), occurrence, previous);
@@ -324,6 +341,7 @@ class CronStarts {
         sink.accept(new ProcessCreationRequested(start.definitionId(), businessKey, start.variables(),
                 null, AuthorizationContext.SYSTEM));
         state.lastBusinessKeys().put(start.trackingKey(), businessKey);
+        state.requestedAt().put(businessKey, now);
     }
 
     static List<ScheduledStart> scheduledStarts(Collection<WorkflowDefinition> definitions,

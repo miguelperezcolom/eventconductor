@@ -1,0 +1,11 @@
+{ "id": "group-lock", "name": "A group that fails while queued for a lock", "version": 1,
+  "groups": [ { "id": "g", "name": "G", "onError": "ask-person" } ],
+  "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "fork", "type": "FORK", "name": "Fork", "preconditionStepId": "start" },
+  { "id": "lock", "type": "LOCK", "name": "Lock", "lockName": "hotel", "lockKey": "hotel", "preconditionStepId": "fork", "group": "g" },
+  { "id": "check", "type": "ACTION", "name": "Check", "topic": "c", "retries": 0, "preconditionStepId": "fork", "group": "g" },
+  { "id": "join", "type": "JOIN", "name": "Join", "preconditionStepIds": ["lock", "check"], "group": "g" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "join" },
+  { "id": "ask-person", "type": "ACTION", "name": "Ask a person", "topic": "p" },
+  { "id": "end2", "type": "END", "name": "End 2", "preconditionStepId": "ask-person" } ] }

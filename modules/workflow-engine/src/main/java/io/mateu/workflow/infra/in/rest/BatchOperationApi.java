@@ -41,7 +41,7 @@ public final class BatchOperationApi {
             @Schema(requiredMode = Schema.RequiredMode.REQUIRED) FilterBody filter,
             @Schema(description = "SET_VARIABLES: the variables to set; MIGRATE: the variables the migration sets — by name"
                     + " (a non-string value is kept as its JSON).")
-            Map<String, Object> variables,
+            @ExactDecimals Map<String, Object> variables,
             @Schema(description = "SET_VARIABLES: the variables to remove.") List<String> remove,
             @Schema(description = "RETRY_FROM_STEP: the step (a definition step id) to run each process again from.")
             String stepId,

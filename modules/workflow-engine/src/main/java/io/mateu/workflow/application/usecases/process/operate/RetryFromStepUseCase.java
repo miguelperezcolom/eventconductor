@@ -162,6 +162,7 @@ public class RetryFromStepUseCase {
         var reopenedProcess = ProcessStatus.ERROR.equals(process.getStatus())
                 ? process.withStatus(ProcessStatus.RUNNING).withFinished(null)
                 : process;
+        reopenedProcess = ProcessOperationRules.restartExpiredGroupClocks(reopenedProcess, plan.executions());
         reopenedProcess = reopenedProcess.withCompletionPercentage(
                 completion(io.mateu.workflow.domain.services.StepExecutions.current(steps)));
         var operationId = processRepository.saveUnfinished(reopenedProcess, false);

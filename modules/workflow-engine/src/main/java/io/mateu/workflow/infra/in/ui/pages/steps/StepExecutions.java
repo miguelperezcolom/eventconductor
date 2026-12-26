@@ -29,12 +29,12 @@ public class StepExecutions extends FilteredAutoCrud<StepExecutionFilters, StepE
     final StepExecutionsCrudAdapter stepExecutionsCrudAdapter;
     final RetryStepExecutionUseCase retryStepExecutionUseCase;
 
-    /** Who may operate on a process (namespace isolation, flow authorization); absent in hand-built instances. */
+    /** The gate REST and the MCP tools go through; absent in hand-built instances. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessAccess> processAccess;
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.services.ProcessOperationsService> operations;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+    org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.StepExecutionRepository> steps;
 
     @Override
     public Class filtersClass() {
@@ -58,18 +58,25 @@ public class StepExecutions extends FilteredAutoCrud<StepExecutionFilters, StepE
 
     @ListToolbarButton(rowsSelectedRequired = true)
     public void retry(List<StepExecutionRow> selectedRows) {
-        // Requested, not performed here. The process id comes along so the event reaches the
-        // pod that owns it — a step id alone does not say which partition that is.
-        // And only for the steps of processes the caller may operate on, as the process page and the API do.
-        var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
-        var access = processAccess == null ? null : processAccess.getIfAvailable();
-        var store = processes == null ? null : processes.getIfAvailable();
-        if (access != null && access.enforcing() && store != null) {
-            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> selectedRows.forEach(row ->
-                    store.findById(row.processId()).ifPresent(process -> access.authorize(
-                            process.getWorkflowDefinitionId(), caller, "retry a step of process '" + row.processId() + "'"))));
+        // Requested, not performed here: the event goes to the pod that owns the process, so it carries the process
+        // id. Both that id and who may retry come from the step as stored: the rows arrive from the browser, and
+        // the engine retries the step a row names whatever process the row says it is of.
+        var store = steps == null ? null : steps.getIfAvailable();
+        var gate = operations == null ? null : operations.getIfAvailable();
+        var requests = new java.util.ArrayList<RetryStepExecutionRequested>();
+        for (var row : selectedRows) {
+            if (store == null) {
+                requests.add(new RetryStepExecutionRequested(row.id(), row.processId()));
+            } else {
+                store.findById(row.id()).ifPresent(step ->
+                        requests.add(new RetryStepExecutionRequested(row.id(), step.getProcessId())));
+            }
         }
-        selectedRows.forEach(row -> upstreamEventPublisher.publish(
-                new RetryStepExecutionRequested(row.id(), row.processId())));
+        if (gate != null) {
+            var caller = io.mateu.workflow.infra.in.ui.pages.process.operate.OperationForms.caller();
+            io.mateu.workflow.infra.in.ui.ConsoleRefusals.shown(() -> requests.forEach(request ->
+                    gate.authorizeCommand(request.processId(), "retry a step of", caller)));
+        }
+        requests.forEach(upstreamEventPublisher::publish);
     }
 }

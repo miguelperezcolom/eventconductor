@@ -1,0 +1,6 @@
+{ "id": "oversized-order", "name": "Place an order over HTTP", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "order", "type": "HTTP_CALL", "name": "Order", "preconditionStepId": "start",
+    "http": { "connection": "shop", "method": "POST", "path": "/orders/${lines}", "body": { "id": "${orderId}" },
+              "output": { "confirmation": "body" } } },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "order" } ] }

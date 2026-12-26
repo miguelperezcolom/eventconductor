@@ -1,6 +1,7 @@
 package io.mateu.workflow.infra.out.persistence;
 
 import io.mateu.workflow.application.ratelimit.RateLimitStore;
+import io.mateu.workflow.time.EngineClock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,8 +42,11 @@ public class JdbcRateLimitStore implements RateLimitStore {
     @Override
     public boolean tryAcquire(String topic, int permits, Duration period, LocalDateTime now) {
         ensureRow(topic);
+        if (EngineClock.inSecondRound()) {
+            return tryAcquireInARepeatedHour(topic, permits, period, now);
+        }
         var at = Timestamp.valueOf(now);
-        var windowOpenedAfter = Timestamp.valueOf(now.minus(period));
+        var windowOpenedAfter = Timestamp.valueOf(EngineClock.plus(now, period.negated()));
         // Twice at most: a pod that lost the race to open the new window finds it open the second time round.
         for (int attempt = 0; attempt < 2; attempt++) {
             if (jdbc.update("UPDATE rate_limit_window SET used = used + 1 WHERE topic = ? AND window_start > ? AND used < ?",
@@ -52,6 +56,25 @@ public class JdbcRateLimitStore implements RateLimitStore {
             // The window is over: open a new one with this permit (only one pod's update matches the old start).
             if (jdbc.update("UPDATE rate_limit_window SET window_start = ?, used = 1 WHERE topic = ? AND window_start <= ?",
                     at, topic, windowOpenedAfter) == 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The same while an hour is repeated because the clocks went back: a window opened just before starts, by its
+     * local time, after now, and the comparison above would keep it open for up to an hour. Whether it is over is
+     * worked out here, and the update is made on the window that was read.
+     */
+    private boolean tryAcquireInARepeatedHour(String topic, int permits, Duration period, LocalDateTime now) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var start = jdbc.queryForObject("SELECT window_start FROM rate_limit_window WHERE topic = ?", Timestamp.class, topic);
+            var over = EngineClock.elapsed(start.toLocalDateTime(), period, now);
+            if (over ? jdbc.update("UPDATE rate_limit_window SET window_start = ?, used = 1 WHERE topic = ? AND window_start = ?",
+                    Timestamp.valueOf(now), topic, start) == 1
+                    : jdbc.update("UPDATE rate_limit_window SET used = used + 1 WHERE topic = ? AND window_start = ? AND used < ?",
+                    topic, start, permits) == 1) {
                 return true;
             }
         }
@@ -76,7 +99,7 @@ public class JdbcRateLimitStore implements RateLimitStore {
     @Override
     public Optional<LocalDateTime> windowEnd(String topic, Duration period) {
         return jdbc.queryForList("SELECT window_start FROM rate_limit_window WHERE topic = ?", Timestamp.class, topic)
-                .stream().findFirst().map(start -> start.toLocalDateTime().plus(period));
+                .stream().findFirst().map(start -> EngineClock.plus(start.toLocalDateTime(), period));
     }
 
     @Override

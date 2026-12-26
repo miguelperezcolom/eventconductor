@@ -285,6 +285,12 @@ public class OrchestratorKafkaConsumerConfig {
                 // repeating the slices that did commit is harmless.
                 throw e;
             }
+            if (group.size() > 1) {
+                // One of them is defective, and the transaction they shared took the others down with it.
+                // Each goes again on its own, so only the one that fails by itself is parked.
+                group.forEach(event -> processGroup(List.of(event), handle, source));
+                return;
+            }
             // This slice will fail the same way forever. Park its events where someone can look at
             // them and replay them, and let the rest of the batch through — the alternative is a
             // poison event stalling a partition for good.

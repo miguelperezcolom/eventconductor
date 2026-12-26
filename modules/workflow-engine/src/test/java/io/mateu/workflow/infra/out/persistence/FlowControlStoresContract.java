@@ -226,4 +226,30 @@ abstract class FlowControlStoresContract {
         })).isInstanceOf(IllegalStateException.class);
         assertThat(flow.pending(FlowControlStore.Kind.DEBOUNCE)).isEqualTo(1);
     }
+
+    /** 02:59:30 in Madrid and, a minute and a half later, 02:01 again: the window of a minute is over. */
+    @Test
+    void aWindowEndsOnTimeWhenTheClocksGoBack() {
+        var madrid = java.time.ZoneId.of("Europe/Madrid");
+        var period = Duration.ofMinutes(1);
+        EngineClock.set(java.time.Clock.fixed(java.time.Instant.parse("2027-10-31T00:59:30Z"), madrid));
+        assertThat(limits.tryAcquire("clocks", 1, period, EngineClock.now())).isTrue();
+        assertThat(limits.tryAcquire("clocks", 1, period, EngineClock.now())).isFalse();
+        EngineClock.set(java.time.Clock.fixed(java.time.Instant.parse("2027-10-31T01:01:00Z"), madrid));
+        assertThat(limits.tryAcquire("clocks", 1, period, EngineClock.now())).isTrue();
+        assertThat(limits.tryAcquire("clocks", 1, period, EngineClock.now())).isFalse();
+    }
+
+    /** 01:50 in Madrid and, a quarter of an hour later, 03:05: the window of an hour is still open. */
+    @Test
+    void aWindowIsNotCutShortWhenTheClocksGoForward() {
+        var madrid = java.time.ZoneId.of("Europe/Madrid");
+        var period = Duration.ofHours(1);
+        EngineClock.set(java.time.Clock.fixed(java.time.Instant.parse("2027-03-28T00:50:00Z"), madrid));
+        assertThat(limits.tryAcquire("clocks-spring", 1, period, EngineClock.now())).isTrue();
+        EngineClock.set(java.time.Clock.fixed(java.time.Instant.parse("2027-03-28T01:05:00Z"), madrid));
+        assertThat(limits.tryAcquire("clocks-spring", 1, period, EngineClock.now())).isFalse();
+        EngineClock.set(java.time.Clock.fixed(java.time.Instant.parse("2027-03-28T01:51:00Z"), madrid));
+        assertThat(limits.tryAcquire("clocks-spring", 1, period, EngineClock.now())).isTrue();
+    }
 }

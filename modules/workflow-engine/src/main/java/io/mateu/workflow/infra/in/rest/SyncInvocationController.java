@@ -257,7 +257,7 @@ public class SyncInvocationController {
     }
 
     /** The request body. Variables may be any JSON: strings pass through, anything else is kept as JSON text. */
-    public record StartBody(String businessKey, Map<String, Object> variables) {
+    public record StartBody(String businessKey, @ExactDecimals Map<String, Object> variables) {
     }
 
     /** What a caller receives, whatever the status. {@code reply} is the REPLY's JSON, verbatim. */
@@ -415,7 +415,7 @@ public class SyncInvocationController {
             return (String) value;
         }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             return String.valueOf(value);
         }

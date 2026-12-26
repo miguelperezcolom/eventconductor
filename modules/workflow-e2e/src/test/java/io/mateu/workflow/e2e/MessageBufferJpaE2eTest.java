@@ -50,6 +50,22 @@ class MessageBufferJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(worker.invocationsOf("confirm")).isEqualTo(1);
     }
 
+    /** More refused messages than one page of candidates: they stay, and the older one behind them is taken. */
+    @Test
+    void theMessagesATakerMayNotHaveDoNotHideAnOlderOneInTheTable() {
+        sendMessage("deposit-paid", "bufj-refused", new Variable("paymentId", "mine"));
+        for (int i = 0; i < 12; i++) {
+            sendMessage("deposit-paid", "bufj-refused", new Variable("paymentId", "other"));
+        }
+
+        var taken = messageBuffer.take("deposit-paid", "bufj-refused", java.time.Duration.ofHours(1),
+                message -> message.variables().stream().anyMatch(v -> "mine".equals(v.value())));
+
+        assertThat(taken).isPresent();
+        assertThat(rows.findAll()).filteredOn(row -> "bufj-refused".equals(row.getCorrelationKey())).hasSize(12);
+        rows.deleteAll();
+    }
+
     @Test
     void aMessageArrivingWhileAnEarlierStepRunsIsKeptForTheWait() {
         var check = new AtomicReference<TestWorker.WorkerCallback>();

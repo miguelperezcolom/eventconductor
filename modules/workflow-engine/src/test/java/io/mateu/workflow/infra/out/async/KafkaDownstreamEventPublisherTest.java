@@ -74,4 +74,27 @@ class KafkaDownstreamEventPublisherTest {
 
         verify(streamBridge).send(eq("order-validator"), any());
     }
+
+    /** Kafka would answer the first send with the reason and every later one as if it were away. */
+    @Test
+    void aTaskForANameNoTopicCanHaveIsRefusedAndItsCancellationIsNotSent() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> publisher.publish(aTask(), "my workers"))
+                .isInstanceOf(io.mateu.workflow.kafka.PermanentSendFailures.InvalidDestinationException.class)
+                .hasMessageContaining("'my workers'");
+
+        publisher.publish(new TaskCancellationRequested("se-1"), "my workers");
+
+        org.mockito.Mockito.verifyNoInteractions(streamBridge);
+    }
+
+    @Test
+    void aBindingOfThatNameWithATopicOfItsOwnIsUsed() {
+        when(streamBridge.send(anyString(), any())).thenReturn(true);
+        publisher.environment = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("spring.cloud.stream.bindings.[my workers].destination", "my-workers");
+
+        publisher.publish(aTask(), "my workers");
+
+        verify(streamBridge).send(eq("my workers"), any());
+    }
 }

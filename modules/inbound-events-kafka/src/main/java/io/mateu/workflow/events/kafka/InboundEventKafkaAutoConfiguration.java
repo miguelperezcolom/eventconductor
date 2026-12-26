@@ -30,8 +30,11 @@ public class InboundEventKafkaAutoConfiguration {
                                                                EventTriggerService eventTriggerService,
                                                                EventDestinationsProperties properties,
                                                                Environment environment,
-                                                               ObjectProvider<KafkaProperties> springKafka) {
-        return new InboundEventKafkaConsumer(inboundEventService, eventTriggerService, properties, environment,
+                                                               ObjectProvider<KafkaProperties> springKafka,
+                                                               ObjectProvider<io.mateu.workflow.application.out.DeadLetterPublisher> deadLetters) {
+        var consumer = new InboundEventKafkaConsumer(inboundEventService, eventTriggerService, properties, environment,
                 springKafka::getIfAvailable);
+        consumer.deadLetters(deadLetters.getIfAvailable());
+        return consumer;
     }
 }

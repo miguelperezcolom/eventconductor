@@ -1,6 +1,5 @@
 package io.mateu.workflow.application.usecases.checktimer;
 
-import io.mateu.workflow.time.EngineClock;
 import io.mateu.workflow.application.out.ProcessRepository;
 import io.mateu.workflow.application.out.StepExecutionRepository;
 import io.mateu.workflow.application.usecases.checktimer.completetimerstep.CompleteTimerStepCommand;
@@ -13,7 +12,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 
@@ -27,10 +25,9 @@ public class CheckTimerUseCase {
     final CompleteTimerStepHandler completeTimerStepHandler;
 
     public void handle(CheckTimerCommand command) {
-        var now = EngineClock.now();
         var due = stepExecutionRepository.findPendingOrRunningByProcessId(command.processId()).stream()
                 .filter(se -> se.getStartedAt() != null)
-                .filter(se -> isDue(se, now))
+                .filter(se -> isDue(se))
                 .toList();
         if (due.isEmpty()) {
             return;
@@ -50,14 +47,13 @@ public class CheckTimerUseCase {
                 .orElse(false);
     }
 
-    private boolean isDue(StepExecution stepExecution, LocalDateTime now) {
+    private boolean isDue(StepExecution stepExecution) {
         var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
         if (!StepType.TIMER.equals(step.type())) {
             return false;
         }
-        // Null for a misconfigured timer, which already failed at start(): nothing to fire here.
-        var dueAt = stepExecution.currentDeadline();
-        return dueAt != null && !dueAt.isAfter(now);
+        // False for a misconfigured timer, which already failed at start(): nothing to fire here.
+        return stepExecution.deadlineReached();
     }
 
 }

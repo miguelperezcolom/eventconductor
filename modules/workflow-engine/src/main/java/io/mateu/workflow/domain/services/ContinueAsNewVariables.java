@@ -19,8 +19,6 @@ import java.util.function.Consumer;
  */
 public final class ContinueAsNewVariables {
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
-
     private ContinueAsNewVariables() {
     }
 
@@ -59,7 +57,7 @@ public final class ContinueAsNewVariables {
             return (String) value;
         }
         try {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             return String.valueOf(value);
         }

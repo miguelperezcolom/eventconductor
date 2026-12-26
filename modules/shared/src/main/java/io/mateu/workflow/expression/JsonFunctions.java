@@ -1,6 +1,6 @@
 package io.mateu.workflow.expression;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.json.WholeJson;
 import org.apache.commons.jexl3.introspection.JexlPermissions;
 
 /**
@@ -22,13 +22,14 @@ public final class JsonFunctions {
         namespaces.put(null, io.mateu.workflow.template.functions.TemplateFunctions.class);
         return java.util.Collections.unmodifiableMap(namespaces);
     }
-    private static final ObjectMapper JSON = new ObjectMapper();
 
-    public Object parse(String text) {
-        if (text == null) return null;
+    /** JSON text read as a value; what is structure already (a variable that holds JSON is) is returned as it is. */
+    public Object parse(Object value) {
+        if (!(value instanceof CharSequence)) return value;
+        var text = value.toString();
         ExpressionBudget.text(text.length());
         try {
-            return JSON.readValue(text, Object.class);
+            return WholeJson.read(text);
         } catch (Exception error) {
             throw new IllegalArgumentException("Invalid JSON", error);
         }

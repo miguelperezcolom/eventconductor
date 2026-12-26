@@ -199,6 +199,16 @@ public class ProcessOperationRules {
             throw new Refused("a step downstream of '" + stepId + "' is waiting in a lock queue; wait for it or retry"
                     + " from a step after it");
         }
+        var undoneGroups = io.mateu.workflow.domain.services.StepGroups.failures(steps).values().stream()
+                .filter(failure -> steps.stream().anyMatch(se -> stepIds.contains(se.getStepId())
+                        && stepOf(se) != null && failure.groupId().equals(stepOf(se).group())))
+                .map(io.mateu.workflow.domain.services.StepGroups.Failure::groupId).toList();
+        if (!undoneGroups.isEmpty()) {
+            // What the group had done is undone and the flow is on its route: running its steps again would
+            // build on work that is gone, beside that route.
+            throw new Refused("group(s) " + undoneGroups + " failed, what they had done was compensated and the flow went"
+                    + " on by their route; retry from a step after them, or restart the process");
+        }
         var reopened = executions.stream().map(StepExecution::getId).collect(java.util.stream.Collectors.toSet());
         var inFlight = agentInFlight(allSteps.stream().filter(se -> reopened.contains(se.getId())
                 || reopened.contains(se.getParentExecutionId())).toList());
@@ -400,6 +410,36 @@ public class ProcessOperationRules {
             case CANCELLED -> se.getStartedAt() != null;
             default -> true;
         };
+    }
+
+    /**
+     * Forgets the clocks of these steps' groups that ran out: run again by an operator, the group gets its whole
+     * time from now — against the old clock the step would time out the moment it started, on every retry.
+     */
+    public static Process restartExpiredGroupClocks(Process process, java.util.Collection<StepExecution> executions) {
+        var expired = new LinkedHashSet<String>();
+        for (var execution : executions) {
+            var step = stepOf(execution);
+            if (step == null || !step.inGroup() || step.groupSpec() == null || !step.groupSpec().hasTimeout()
+                    || process.getVariables() == null) {
+                continue;
+            }
+            var name = io.mateu.workflow.domain.services.StepGroups.startedAtVariable(step.group());
+            process.getVariables().stream().filter(v -> name.equals(v.name()) && v.value() != null).findFirst()
+                    .ifPresent(v -> {
+                        try {
+                            if (io.mateu.workflow.time.EngineClock.elapsed(java.time.LocalDateTime.parse(v.value().trim()),
+                                    java.time.Duration.ofMillis(step.groupSpec().timeout()),
+                                    io.mateu.workflow.time.EngineClock.now())) {
+                                expired.add(name);
+                            }
+                        } catch (java.time.format.DateTimeParseException e) {
+                            expired.add(name);
+                        }
+                    });
+        }
+        return expired.isEmpty() ? process : process.withVariables(new java.util.ArrayList<>(process.getVariables().stream()
+                .filter(variable -> !expired.contains(variable.name())).toList()));
     }
 
     /** Whether the step is some other step's compensation. */

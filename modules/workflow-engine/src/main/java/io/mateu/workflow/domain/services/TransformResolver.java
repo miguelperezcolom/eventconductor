@@ -1,13 +1,11 @@
 package io.mateu.workflow.domain.services;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.domain.aggregates.Process;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.template.Templates;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -27,8 +25,6 @@ import java.util.Map;
  * and maps as JSON — so a later template reads {@code ${vipItems}} back as a list.
  */
 public final class TransformResolver {
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** What the step writes and removes, or why it could not be computed. */
     public record Result(List<Variable> written, List<String> removed, String error) {
@@ -70,14 +66,11 @@ public final class TransformResolver {
         if (value instanceof String text) {
             return text;
         }
-        if (value instanceof BigDecimal decimal) {
-            return decimal.toPlainString();
-        }
-        if (value instanceof Number || value instanceof Boolean) {
-            return String.valueOf(value);
+        if (value instanceof Number number) {
+            return io.mateu.workflow.json.WholeJson.plain(number);
         }
         if (value instanceof Map<?, ?> || value instanceof Collection<?> || value.getClass().isArray()) {
-            return JSON.writeValueAsString(value);
+            return io.mateu.workflow.json.WholeJson.write(value);
         }
         return String.valueOf(value);
     }

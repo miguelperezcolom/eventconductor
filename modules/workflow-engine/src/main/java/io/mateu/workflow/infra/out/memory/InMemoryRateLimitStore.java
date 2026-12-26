@@ -1,6 +1,7 @@
 package io.mateu.workflow.infra.out.memory;
 
 import io.mateu.workflow.application.ratelimit.RateLimitStore;
+import io.mateu.workflow.time.EngineClock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -25,7 +26,7 @@ public class InMemoryRateLimitStore implements RateLimitStore {
     @Override
     public synchronized boolean tryAcquire(String topic, int permits, Duration period, LocalDateTime now) {
         var window = windows.get(topic);
-        if (window == null || !now.isBefore(window.start().plus(period))) {
+        if (window == null || EngineClock.elapsed(window.start(), period, now)) {
             window = new Window(now, 0);
         }
         if (window.used() >= permits) {
@@ -38,7 +39,7 @@ public class InMemoryRateLimitStore implements RateLimitStore {
 
     @Override
     public Optional<LocalDateTime> windowEnd(String topic, Duration period) {
-        return Optional.ofNullable(windows.get(topic)).map(w -> w.start().plus(period));
+        return Optional.ofNullable(windows.get(topic)).map(w -> EngineClock.plus(w.start(), period));
     }
 
     @Override
