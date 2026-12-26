@@ -53,8 +53,31 @@ public class TopicStreamOperations implements StreamOperations {
         return bridge.send(channelFor(bindingName), binderName, data, outputContentType);
     }
 
+    @Override
+    public boolean sendToBinding(String bindingName, Object data) {
+        return bridge.sendToBinding(existingChannelFor(bindingName), data);
+    }
+
+    @Override
+    public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+        return bridge.sendToBinding(existingChannelFor(bindingName), data, outputContentType);
+    }
+
+    /** The bridge refuses a binding nobody declared; a bean of that name does not make it one. */
+    private String existingChannelFor(String bindingName) {
+        if (needsItsOwnChannel(bindingName)
+                && !beans.getBean(BindingServiceProperties.class).getBindings().containsKey(bindingName)) {
+            throw new IllegalArgumentException("There is no binding named '" + bindingName + "'.");
+        }
+        return channelFor(bindingName);
+    }
+
+    private boolean needsItsOwnChannel(String bindingName) {
+        return beans.containsBean(bindingName) && !beans.isTypeMatch(bindingName, MessageChannel.class);
+    }
+
     private String channelFor(String bindingName) {
-        if (!beans.containsBean(bindingName) || beans.isTypeMatch(bindingName, MessageChannel.class)) {
+        if (!needsItsOwnChannel(bindingName)) {
             return bindingName;
         }
         var name = PREFIX + bindingName;

@@ -81,6 +81,16 @@ public class InProcessStreamOperations implements StreamOperations {
         return send(bindingName, data);
     }
 
+    @Override
+    public boolean sendToBinding(String bindingName, Object data) {
+        return send(bindingName, data);
+    }
+
+    @Override
+    public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+        return send(bindingName, data);
+    }
+
     private static String describe(Object payload) {
         return payload == null ? "null" : payload.getClass().getSimpleName();
     }

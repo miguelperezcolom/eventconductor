@@ -39,6 +39,12 @@ class AgentWireCompatibilityTest {
             @Override public boolean send(String binding, String channel, Object payload, org.springframework.util.MimeType type) {
                 return send(binding, payload);
             }
+            @Override public boolean sendToBinding(String binding, Object payload) {
+                return send(binding, payload);
+            }
+            @Override public boolean sendToBinding(String binding, Object payload, org.springframework.util.MimeType type) {
+                return send(binding, payload);
+            }
         };
         var task = new TaskExecutionRequested("se", "p", "w", "s", "run-agent@1", List.of(), 3, null, "i");
         WorkerReply.running(bridge, task);

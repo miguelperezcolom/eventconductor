@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Whoever writes a workflow names its topics, and does not know the beans of the application: one called like a
@@ -83,6 +84,15 @@ class TopicNamedLikeABeanTest {
         for (int i = 0; i < 100; i++) {
             assertThat(received("incidents")).contains("\"n\"");
         }
+    }
+
+    @Test
+    void sentToAsABindingItHasToBeDeclared() {
+        assertThat(streams.sendToBinding("downstream", "{\"n\":1}")).isTrue();
+        assertThat(received("downstream")).contains("\"n\":1");
+
+        assertThatThrownBy(() -> streams.sendToBinding("incident", "{}")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> streams.sendToBinding("dataSource", "{}")).isInstanceOf(IllegalArgumentException.class);
     }
 
     private String received(String topic) {

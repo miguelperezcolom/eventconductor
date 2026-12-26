@@ -39,6 +39,16 @@ public class RecordingBroker implements StreamOperations {
         return send(bindingName, data);
     }
 
+    @Override
+    public boolean sendToBinding(String bindingName, Object data) {
+        return send(bindingName, data);
+    }
+
+    @Override
+    public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
+        return send(bindingName, data);
+    }
+
     public List<TaskStatusChanged> statuses() {
         return sent.stream().filter(TaskStatusChanged.class::isInstance)
                 .map(TaskStatusChanged.class::cast).toList();
