@@ -48,10 +48,18 @@ public class FlowControlPass implements SchedulerPass {
         releaser.scheduleWithFixedDelay(this::releaseQuietly, interval.toMillis(), interval.toMillis(), TimeUnit.MILLISECONDS);
     }
 
+    io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace = new io.mateu.workflow.infra.out.async.ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
+    /** With no transactional outbox, what it starts runs on its thread: it is let to end. */
     @PreDestroy
     void stop() {
         if (releaser != null) {
-            releaser.shutdownNow();
+            shutdownGrace.shutdown(log, releaser, "the release of waiting starts");
         }
     }
 

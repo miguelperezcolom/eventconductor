@@ -52,7 +52,7 @@ public class KafkaDeadLetterPublisher implements DeadLetterPublisher {
                 event.getClass().getSimpleName(), event.partitionKey(), source,
                 io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase
                         .abbreviated(protection.describe(event)), cause);
-        event = protection.sealEvent(event);
+        event = protection.sealEventAsReceived(event);
         workflowMetrics.eventDeadLettered(source);
         var message = MessageBuilder.withPayload(event)
                 .setHeader("x-dead-letter-source", source)

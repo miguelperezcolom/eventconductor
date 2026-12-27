@@ -4,20 +4,28 @@ import io.mateu.workflow.worker.api.TaskContext;
 import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.files.FilesWorkerProperties.Job;
 import io.mateu.workflow.worker.files.FilesWorkerProperties.Mode;
+import io.mateu.workflow.worker.sql.OverwriteTarget;
+import io.mateu.workflow.worker.sql.ResultReader;
 import io.mateu.workflow.worker.sql.SqlJobHandler;
+import io.mateu.workflow.worker.sql.SqlParameter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
-import java.io.InputStreamReader;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
+import java.time.LocalTime;
+import java.time.OffsetTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,14 +44,19 @@ final class ImportJob implements FileJob {
 
     private static final Pattern COLUMN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final int PROGRESS_EVERY_BATCHES = 50;
+    /** {@code microsoft.sql.Types.DATETIMEOFFSET}. */
+    private static final int SQL_SERVER_DATETIMEOFFSET = -155;
 
     private final String name;
     private final Job job;
     private final FileLocations locations;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private final OverwriteTarget overwrites;
 
-    ImportJob(String name, Job job, FileLocations locations, JdbcTemplate jdbc, TransactionTemplate transactions) {
+    ImportJob(String name, Job job, FileLocations locations, JdbcTemplate jdbc, TransactionTemplate transactions,
+              OverwriteTarget overwrites) {
+        this.overwrites = overwrites;
         this.name = name;
         this.job = job;
         this.locations = locations;
@@ -68,14 +81,22 @@ final class ImportJob implements FileJob {
 
     @Override
     public Map<String, Object> run(Map<String, Object> variables, TaskContext context) {
-        var file = locations.resolve(job.getLocation(), FileJob.fileName(variables, job.getFileVariable()));
+        var fileName = FileJob.fileName(variables, job.getFileVariable());
+        locations.readable(job.getLocation(), fileName); // a bad name fails before a connection is taken
         var charset = Charset.forName(job.getCharset());
         try {
             var output = transactions.execute(status -> {
-                try (var raw = Files.newInputStream(file);
-                     var in = file.getFileName().toString().endsWith(".gz") ? new GZIPInputStream(raw) : raw;
-                     var csv = new Csv.CsvReader(new InputStreamReader(in, charset), job.getDelimiter())) {
-                    return load(csv, context);
+                try (var raw = open(fileName);
+                     var in = fileName.endsWith(".gz") ? new GZIPInputStream(raw) : raw;
+                     var text = CsvText.of(in, charset);
+                     var csv = new Csv.CsvReader(text, job.getDelimiter())) {
+                    try {
+                        return load(csv, context);
+                    } catch (CharacterCodingException e) {
+                        throw new TaskFailure("BAD_FILE", "line " + csv.line() + " of '" + fileName + "' is not "
+                                + text.charset() + " text; nothing was imported. If the file is in another encoding,"
+                                + " set workflow.files.jobs." + name + ".charset", false);
+                    }
                 } catch (IOException e) {
                     throw new IllegalStateException(e);
                 }
@@ -83,13 +104,22 @@ final class ImportJob implements FileJob {
             return output;
         } catch (IllegalStateException e) {
             if (e.getCause() instanceof NoSuchFileException) {
-                throw new TaskFailure("FILE_NOT_FOUND", "no file '" + file.getFileName() + "' in location '"
+                throw new TaskFailure("FILE_NOT_FOUND", "no file '" + fileName + "' in location '"
                         + job.getLocation() + "'", false);
             }
             if (e.getCause() instanceof IOException io) {
                 throw new TaskFailure("BAD_FILE", io.getMessage(), false);
             }
             throw e;
+        }
+    }
+
+    /** Opens the file; once more when it has just been replaced, as Kubernetes does with a mounted ConfigMap. */
+    private InputStream open(String fileName) throws IOException {
+        try {
+            return Files.newInputStream(locations.readable(job.getLocation(), fileName), LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException replaced) {
+            return Files.newInputStream(locations.readable(job.getLocation(), fileName), LinkOption.NOFOLLOW_LINKS);
         }
     }
 
@@ -115,7 +145,7 @@ final class ImportJob implements FileJob {
             columns = new ArrayList<>(job.getColumns().values());
         }
         if (job.getMode() == Mode.OVERWRITE) {
-            jdbc.update("delete from " + job.getTable());
+            overwrites.empty(jdbc, job.getTable(), context, OverwriteTarget.DEFAULT_WAIT);
         }
         long rows = 0;
         if (!columns.isEmpty()) {
@@ -176,8 +206,12 @@ final class ImportJob implements FileJob {
             return jdbc.query("select " + String.join(", ", columns) + " from " + job.getTable() + " where 1 = 0", rs -> {
                 var meta = rs.getMetaData();
                 var types = new int[columns.size()];
+                var sqlServer = ResultReader.isSqlServer(rs.getStatement().getConnection().getMetaData().getDatabaseProductName());
                 for (int i = 0; i < types.length; i++) {
-                    types[i] = meta.getColumnType(i + 1);
+                    var type = meta.getColumnType(i + 1);
+                    types[i] = sqlServer && type == Types.TIME ? Types.VARCHAR // its driver rounds a time to 1/300 s
+                            : type != SQL_SERVER_DATETIMEOFFSET && ResultReader.isZoned(type, meta.getColumnTypeName(i + 1))
+                            ? Types.TIMESTAMP_WITH_TIMEZONE : type;
                 }
                 return types;
             });
@@ -218,8 +252,34 @@ final class ImportJob implements FileJob {
             };
             case Types.DATE -> LocalDate.parse(value);
             case Types.TIMESTAMP -> LocalDateTime.parse(value.replace(' ', 'T'));
-            case Types.TIMESTAMP_WITH_TIMEZONE -> OffsetDateTime.parse(value.replace(' ', 'T'));
+            // Without an offset, the time is the database session's, as the database itself reads it.
+            case Types.TIMESTAMP_WITH_TIMEZONE -> SqlParameter.dateTime(isoDateTime(value));
+            case SQL_SERVER_DATETIMEOFFSET -> datetimeoffset(text, value);
+            case Types.TIME -> time(text, value);
             default -> text;
         };
+    }
+
+    /** {@code 2026-07-01 10:00:00 +02:00} as {@code 2026-07-01T10:00:00+02:00}. */
+    private static String isoDateTime(String value) {
+        return value.replaceFirst(" ", "T").replace(" ", "");
+    }
+
+    /** SQL Server reads more ways to write it than ISO, a date alone for one: those it reads itself. */
+    private static Object datetimeoffset(String text, String value) {
+        try {
+            return SqlParameter.dateTime(isoDateTime(value));
+        } catch (DateTimeParseException e) {
+            return text;
+        }
+    }
+
+    /** MariaDB's TIME is also a length, past 24 hours or negative: the database reads that text itself. */
+    private static Object time(String text, String value) {
+        try {
+            return DateTimeFormatter.ISO_TIME.parseBest(value, OffsetTime::from, LocalTime::from);
+        } catch (DateTimeParseException e) {
+            return text;
+        }
     }
 }

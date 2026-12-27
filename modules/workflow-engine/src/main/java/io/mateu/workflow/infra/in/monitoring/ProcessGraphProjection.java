@@ -541,7 +541,8 @@ public final class ProcessGraphProjection {
             case TIMEOUT -> "Timed out" + (se.getDeadlineAt() != null ? " (deadline " + se.getDeadlineAt() + ")" : "");
             case COMPLETED -> "Completed";
             case CANCELLED -> "Cancelled";
-            case WAITING_ON_LOCK -> "Waiting for a lock";
+            case WAITING_ON_LOCK -> se.isRetakingItsLock()
+                    ? "Waiting to take its lock again: the process gave it up when it stopped" : "Waiting for a lock";
         };
     }
 

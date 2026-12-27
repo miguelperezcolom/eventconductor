@@ -39,6 +39,14 @@ public class LockLeaseReaper implements SchedulerPass {
 
     private volatile boolean running = true;
     private Thread thread;
+    private final java.util.concurrent.CountDownLatch stopping = new java.util.concurrent.CountDownLatch(1);
+
+    private io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace = new io.mateu.workflow.infra.out.async.ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
 
     @PostConstruct
     public void start() {
@@ -56,7 +64,7 @@ public class LockLeaseReaper implements SchedulerPass {
                         }
                     }
                     if (running) {
-                        Thread.sleep(scanIntervalMs);
+                        stopping.await(scanIntervalMs, java.util.concurrent.TimeUnit.MILLISECONDS);
                     }
                 }
             } catch (InterruptedException e) {
@@ -77,8 +85,11 @@ public class LockLeaseReaper implements SchedulerPass {
     @PreDestroy
     public void stop() {
         running = false;
+        stopping.countDown();
         if (thread != null) {
-            thread.interrupt();
+            // Not interrupted: on MongoDB the tasks of a process it admits run on this thread, and a pass cut short
+            // leaves its turn taken, with no node reaping leases until it runs out.
+            shutdownGrace.await(log, thread);
         }
     }
 }

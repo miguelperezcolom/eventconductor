@@ -34,6 +34,10 @@ public class InMemoryTimeoutScheduler implements SchedulerPass {
     @org.springframework.beans.factory.annotation.Value("${" + BACKGROUND_PROPERTY + ":true}")
     boolean background = true;
 
+    /** Which processes cannot be opened now; absent in an instance built by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.UnreadableProcesses unreadable;
+
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         var thread = new Thread(r, "workflow-timeout-scheduler");
         thread.setDaemon(true);
@@ -48,9 +52,17 @@ public class InMemoryTimeoutScheduler implements SchedulerPass {
         executor.scheduleWithFixedDelay(this::scan, scanIntervalMs, scanIntervalMs, TimeUnit.MILLISECONDS);
     }
 
+    io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace = new io.mateu.workflow.infra.out.async.ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
+    /** Without an outbox to hand it to, what it starts runs on this thread: it is let to end. */
     @PreDestroy
     public void stop() {
-        executor.shutdownNow();
+        shutdownGrace.shutdown(log, executor, "the deadline scan");
     }
 
     private void scan() {
@@ -64,6 +76,7 @@ public class InMemoryTimeoutScheduler implements SchedulerPass {
     /** One deadline scan: signals every process with an expired timeout, a due TIMER or a due retry. */
     @Override
     public int runOnce() {
-        return StepDeadlines.signal(stepExecutionRepository.findDue(EngineClock.now()), upstreamEventPublisher);
+        return StepDeadlines.signal(stepExecutionRepository.findDue(EngineClock.now()), upstreamEventPublisher,
+                processId -> unreadable == null || unreadable.canRead(processId), () -> !executor.isShutdown());
     }
 }

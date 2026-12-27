@@ -5,7 +5,66 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.60.0] - 2026-12-27
+
+### Added
+
+- **SQL and extract job parameters: `name:binary`** binds base64, and `name:timestamp` also takes a time without an offset, for a column that has none. `name:time` binds a time of day.
+
+### Changed
+
+What a SQL job hands to the process, and an extract writes, for some columns. The table is in *Batch Data Automation*:
+- **A time with its zone keeps it**: `2026-07-01T10:00Z`. It came as the worker's local time with no offset. On H2 it already came like this.
+- **Binary is base64.** It came as null, and an extract wrote an empty field. **A `select *` over a table of large documents now fails its step** with `RESULT_TOO_LARGE`, before it commits, where they used to be null: leave the column out. The limit is 768 KB for a binary value and 8,388,608 characters for the whole result.
+- **PostgreSQL `json`, `jsonb` and its other own types are their text**, in a SQL job. They came as `{"type":"jsonb","value":"…"}`: read `booking` where you read `booking.value`. Extracts already wrote the text.
+- **An extract fails on a character its `charset` does not have**, with the row and the column. It wrote a question mark.
+- **An import fails on a file that is not in its `charset`**, with the line. It stored `�` in place of those characters.
+- **An extract's query runs in a transaction**, committed once its file is in place. One that also changes data (`delete … returning`) is now undone when the file is not written.
+- **`worker-mail` sets SMTP timeouts when `spring.mail.properties` has none**: 10 seconds to connect, 60 to wait for a reply or a write. They apply to everything that sends with the application's mail sender. A server that takes longer to accept a message needs a longer `mail.smtp.timeout`.
+- **An event that would start a process over the engine's input limits is an `ERROR` receipt**, as one whose template fails already was. In embedded mode `POST /workflow/api/events/{destination}` answered 400, and the triggers after that one did not act.
+- The polling module has a migration, `V2` (three columns in `poll_trigger_state`). With `workflow.schema.enabled=false`, apply it before you start this version: `V2__poll_refused_items.sql`, in `db/migration/polling`, or `db/vendor/mariadb/polling` or `db/vendor/oracle/polling`, in the module's jar.
+- **Keep `workflow.consumer.process-parallelism` below the connection pool (`DB_POOL_SIZE`), not at it.** Some of the engine's transactions take a second connection for a moment. The documentation said "at or below".
+- **File drops, `claim: move`: `data.name` is the file's name in `claimed/`.** It is another than the one it arrived with only when a file of that name was still there: `orders-20261201095900000.csv`. A job that reads `claimed/` by `data.name` needs no change. **If a trigger's `filter` compares `data.name` with one exact name, compare `data.originalName`**, which is new, and a `businessKey` made of `data.name` alone is now a different one for that second file.
+- `GET /workflow/api/processes/{id}`, for a process whose encryption key is missing, answers 503 naming the key. It was a 500.
+
+### Fixed
+
+- **MariaDB: a result larger than `max_allowed_packet` always fails its step at once.** The server closes the connection over it, sometimes before saying why, and the engine took that for an outage: an embedded worker was run again every half second, hundreds of times. The engine now measures the variables before it sends them. It is the same when the engine itself makes them too large: a `forEach` whose collected results do not fit, or a `TRANSFORM`, fails with `VARIABLES_TOO_LARGE`, where its process stayed `RUNNING` with no reason in its log. A `forEach` on MongoDB too.
+- **A `forEach` that collects more than 20 million characters fails with `VARIABLES_TOO_LARGE`**, on every SQL database. The result was stored, and then its process could not be read any more.
+- **Embedded mode with a SQL database: a worker is not run again because its answer could not be stored.** When the connection was lost at that moment, the task was delivered again and the worker repeated its work. Its answer is now kept and stored when the database is back. If the node stops meanwhile, the task does run again.
+- **Two `overwrite` jobs for the same table at once leave one copy.** Both copies stayed, also when a task was delivered again with its first run still at work. The second now waits for the first, on PostgreSQL, MariaDB, MySQL, Oracle and SQL Server. On Oracle other writers to the table wait too. The wait ends with the task's cancellation, and fails the step with `OVERWRITE_TIMEOUT` after the job's `queryTimeout`, or 30 minutes for an import. On another database it only covers one worker process.
+- **A SQL job that returns an array, or a type that cannot be read, no longer fails after it has committed.** Each retry did its work again. An array arrives as a list; what cannot be read fails with `UNSUPPORTED_TYPE` and nothing is committed.
+- **A large extract does not fill the memory on PostgreSQL**, and neither does a `result: rows` over `maxRows` or a `result: first` on any database. The rows were all read first.
+- **A file with a byte order mark is imported**, as Excel's "CSV UTF-8" has. Its header was refused, or the mark was stored in the first value.
+- **A `CLOB` is extracted as its text**, and so are XML and Oracle's times with a zone. The file had the driver's name for them.
+- **A time with its offset is imported into a column with a zone** on PostgreSQL and Oracle.
+- **A time without a zone keeps its hour when the worker's own zone skips it**, on the night the clocks go forward. `02:30` came as `03:30`.
+- **A `TIME` keeps its fractions**, and a MariaDB one past 24 hours its value: `30:15:00` came as `06:15`. On PostgreSQL it can be imported too.
+- **A `move` between file systems that stopped between its copy and its delete is finished by the next delivery.** It failed with `FILE_EXISTS`.
+- **File drops, `claim: move`: a file is not replaced by the next one of the same name.** If the first had not been read yet, its content was lost and both processes read the second.
+- **File drops, `claim: move`: a node that dies between moving a file and starting its process does not lose it.** Another node, or the same one when it is back, hands it over. A file whose trigger is paused goes back to the drop instead of staying in `claimed/` without a process.
+- **File drops: new files start however many stay in the drop.** With `maxPerPoll` (100) files already handled in it, no new one started.
+- **File drops and polling triggers: one file or item the engine refuses does not hold back the ones behind it.**
+- **Polling triggers: an item is only remembered once its trigger has taken it.** One read while the trigger was being paused, or whose template failed, never started, not even after resuming or correcting the trigger. See *Items the trigger does not take*, in *Polling triggers*.
+- **`HTTP_CALL` and polls read the answer in the `charset` it declares**, and parse JSON that begins with a byte order mark.
+- **Remote workers over HTTP: an answer that stops halfway is given up after `request-timeout`.** The worker stopped asking for tasks, or stopped renewing the leases of the ones it was running. The same goes for a refused SSE stream, and for the standalone HTTP worker when it asks the engine for a credential.
+- **Every other HTTP request of the engine and its workers is given up when the answer stops halfway**, within the timeout it already had: tokens and keys of an identity provider, OAuth2 credentials, the rule catalog, the webhook gateway, the connector generator and the generated Java HTTP worker (regenerate yours).
+- **An email whose sender or recipient the server refuses for good (5xx) fails at once with `MAIL_REJECTED`**, as documented; it used its retries.
+- **A process brought back inside a `LOCK` … `UNLOCK` section takes its lock again before it goes on.** It had let the lock go when it failed or was cancelled, and a retry (of the process, of a step, or in a batch), or completing its failed step by hand, put it back inside without it, beside whoever had the lock by then. Its `LOCK` step now waits its turn in the queue, and the process graph says why. Retry from step already did this; it now also holds back a parallel branch inside the section, and takes the `processLock` before the locks of the steps.
+- **A process picked up after one branch failed does the `forEach` of the other branch too.** The failure stopped it, and nothing brought it back: after a retry, or completing the failed step by hand, the process ended `COMPLETED` with those iterations not done and the steps after them `CANCELLED`. It now goes on with the iterations it had left. A process that had already failed when you upgrade still leaves them out: run it again from a step before both branches.
+- **Retry from step is no longer refused because of a failure the flow had handled** by a group's `onError` route.
+- **A process rolled back while one of its steps queues for a lock shows that step `CANCELLED`.** It stayed `WAITING_ON_LOCK` for good, though the process had left the queue.
+- **MariaDB in `REPEATABLE READ`: a process no longer stops for good when it queues for a lock as it is let go, or starts waiting for a message as it is being kept.** `READ COMMITTED` is still the isolation the engine needs; the warning at startup now says what can happen without it.
+- **MariaDB 11.6.2 and later in `REPEATABLE READ`: "Record has changed since last read" (error 1020) is tried again**, like a deadlock. The event was parked as defective and its process stopped. An operator's command in embedded mode is tried again too, for this and for a deadlock.
+- **MongoDB: a lock taken by another step of the same process, because the one that queued first was cancelled, is not taken away a minute later.**
+- **MongoDB and memory: a worker's answer kept through an outage does not wait for the workers of other processes.** One thread told them all, and it also ran the workers of the next steps. There are four now; the answers of one process are still told in order.
+- **A missing encryption key stops only the processes sealed with it.** One of them with a timer or a timeout due stopped the timers, timeouts and retries of every process, and on MongoDB the lists of processes and incidents answered 500. Now the others go on, the lists show it with its values masked, and it goes on by itself when the key is back. On a SQL database, one that was given a lock meanwhile goes on when the lock's lease ends, 15 minutes at most by default.
+- **An event whose encryption key is missing waits for it.** It was set aside as `Error`, so its process never went on, even with the key back. It now stays `Pending` and is tried again, without holding up other processes. If this happened to you, put the key back and run `update outbox_message_entity set status = 'Pending' where status = 'Error'`, after looking at what else is there.
+- **A worker's answer with an encrypted value that can never be opened, altered or badly formed, fails its step** with `WORKER_REPLY_REJECTED`. The step waited for good, and over HTTP the worker was told to try again.
+- **File drops, `claim: move`: a file its trigger had already used is put away although the trigger is paused.** It went back to the drop at every look until the trigger was resumed.
+- **An engine that refuses to start for lack of encryption keys no longer touches stored work first.**
+- **A stopping engine waits for the embedded task in progress** also with `workflow.embedded.worker-threads=0`, the default. It abandoned the task at once and the next node ran it again. The wait is `workflow.embedded.worker-shutdown-grace-ms` (10 s) at most, and there is none when nothing is running.
+- **MongoDB: a node that stops while it looks at the locks no longer leaves them unattended for up to a minute.**
 
 ## [2.59.0] - 2026-12-26
 
@@ -56,7 +115,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A compensation gets what its own step reported even when a later step wrote the same variable.** With two steps that report a `bookingId`, both compensations got the second one, and the first booking was left standing. The same goes for a compensation's fallback, and for a compensation that is a `TRANSFORM`, `PUBLISH_EVENT`, `REPLY`, `LOCK` or `UNLOCK` step.
+- **A compensation gets what its own step reported even when a later step wrote the same variable.** With two steps that report a `bookingId`, both compensations got the second one, and the first booking was left standing. The same goes for a compensation's fallback, and for a compensation that is a `TRANSFORM`, `PUBLISH_EVENT`, `REPLY`, `LOCK` or `UNLOCK` step. It does not reach what a step reported while the engine was 2.52 or earlier: those versions did not keep each run's result, so a process started with them still compensates that work with the last value.
 - **A loop over several steps is undone in the reverse of the order it ran.** Two passes over a room and a car were undone car, car, room, room; now car, room, car, room. A step group that recovers and an abandoned branch are undone in that order too.
 - **A wait keeps its date when the process is paused and resumed after the date was changed.** It went back to the date it started with.
 - **A wait with a `timeout` and a `deadline` keeps the deadline when the variable it reads is removed.**

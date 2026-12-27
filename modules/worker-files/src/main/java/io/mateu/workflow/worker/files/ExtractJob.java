@@ -3,26 +3,28 @@ package io.mateu.workflow.worker.files;
 import io.mateu.workflow.worker.api.TaskContext;
 import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.files.FilesWorkerProperties.Job;
-import io.mateu.workflow.worker.sql.SqlJobHandler;
+import io.mateu.workflow.worker.sql.ResultReader;
 import io.mateu.workflow.worker.sql.SqlParameter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.UncheckedIOException;
-import java.math.BigDecimal;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetEncoder;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,14 +38,14 @@ import java.util.zip.GZIPOutputStream;
 final class ExtractJob implements FileJob {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
-    private static final int FETCH_SIZE = 1000;
 
     private final Job job;
     private final FileLocations locations;
-    private final NamedParameterJdbcTemplate named;
+    private final JdbcTemplate jdbc;
+    private final TransactionTemplate transactions;
     private final List<SqlParameter> parameters;
 
-    ExtractJob(String name, Job job, FileLocations locations, JdbcTemplate jdbc) {
+    ExtractJob(String name, Job job, FileLocations locations, JdbcTemplate jdbc, TransactionTemplate transactions) {
         this.job = job;
         this.locations = locations;
         var owner = "workflow.files.jobs." + name;
@@ -54,9 +56,8 @@ final class ExtractJob implements FileJob {
             throw new IllegalArgumentException(owner + ".fileName is required for an extract");
         }
         this.parameters = SqlParameter.parseAll(owner, job.getParameters());
-        var streaming = new JdbcTemplate(jdbc.getDataSource());
-        streaming.setFetchSize(FETCH_SIZE);
-        this.named = new NamedParameterJdbcTemplate(streaming);
+        this.jdbc = jdbc;
+        this.transactions = transactions;
     }
 
     @Override
@@ -70,9 +71,20 @@ final class ExtractJob implements FileJob {
         var temporary = FileJob.partFor(target);
         long rows;
         try {
-            rows = write(temporary, bound, context);
-            FileJob.verify(rows, job, "extracted");
-            move(temporary, target);
+            // In a transaction, or PostgreSQL reads the whole result into memory. The file is in its place
+            // before the commit: a query that also changes data is undone when there is no file.
+            rows = transactions.execute(status -> {
+                try {
+                    var written = write(temporary, bound, context);
+                    FileJob.verify(written, job, "extracted");
+                    move(temporary, target);
+                    return written;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
         } finally {
             Files.deleteIfExists(temporary);
         }
@@ -84,67 +96,56 @@ final class ExtractJob implements FileJob {
         return output;
     }
 
-    private long write(Path file, org.springframework.jdbc.core.namedparam.MapSqlParameterSource bound,
-                       TaskContext context) throws IOException {
+    private long write(Path file, MapSqlParameterSource bound, TaskContext context) throws IOException {
         var charset = Charset.forName(job.getCharset());
         var raw = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
         var stream = job.isGzip() ? new GZIPOutputStream(raw) : raw;
         try (var out = new BufferedWriter(new OutputStreamWriter(stream, charset))) {
-            var count = new long[1];
-            try {
-                named.query(job.getSql(), bound, rs -> {
-                    try {
-                        var meta = rs.getMetaData();
-                        var columns = meta.getColumnCount();
-                        if (count[0] == 0 && job.isHeader()) {
-                            var header = new ArrayList<String>(columns);
-                            for (int i = 1; i <= columns; i++) {
-                                header.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
-                            }
-                            Csv.write(out, header, job.getDelimiter());
+            var encoder = charset.newEncoder();
+            return new NamedParameterJdbcTemplate(ResultReader.streaming(jdbc)).query(job.getSql(), bound, (ResultSet rs) -> {
+                try {
+                    var reader = new ResultReader(rs);
+                    var labels = reader.labels();
+                    if (job.isHeader()) {
+                        for (var label : labels) {
+                            writable(label, encoder, "the header", label);
                         }
-                        var values = new ArrayList<Object>(columns);
-                        for (int i = 1; i <= columns; i++) {
-                            values.add(text(rs.getObject(i)));
+                        Csv.write(out, labels, job.getDelimiter());
+                    }
+                    long count = 0;
+                    while (reader.next()) {
+                        count++;
+                        var values = new ArrayList<Object>(labels.size());
+                        for (int i = 1; i <= labels.size(); i++) {
+                            var value = reader.text(i);
+                            writable(value, encoder, "row " + count, labels.get(i - 1));
+                            values.add(value);
                         }
                         Csv.write(out, values, job.getDelimiter());
-                        if (++count[0] % 10_000 == 0 && context != null) {
+                        if (count % 10_000 == 0 && context != null) {
                             if (context.isCancelled()) {
-                                throw new TaskFailure("CANCELLED", "the extract was cancelled after " + count[0] + " rows", false);
+                                throw new TaskFailure("CANCELLED", "the extract was cancelled after " + count + " rows", false);
                             }
-                            context.progress(count[0] + " rows extracted");
+                            context.progress(count + " rows extracted");
                         }
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e);
                     }
-                });
-            } catch (UncheckedIOException e) {
-                throw e.getCause();
-            }
-            if (count[0] == 0 && job.isHeader()) {
-                writeEmptyHeader(out, bound);
-            }
-            return count[0];
+                    return count;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
         }
     }
 
-    /** No rows: still a header, from the query's own metadata. */
-    private void writeEmptyHeader(BufferedWriter out,
-                                  org.springframework.jdbc.core.namedparam.MapSqlParameterSource bound) throws IOException {
-        List<String> header = named.query(job.getSql(), bound, rs -> {
-            var meta = rs.getMetaData();
-            var names = new ArrayList<String>();
-            for (int i = 1; i <= meta.getColumnCount(); i++) {
-                names.add(meta.getColumnLabel(i).toLowerCase(Locale.ROOT));
-            }
-            return names;
-        });
-        Csv.write(out, header, job.getDelimiter());
-    }
-
-    private static Object text(Object value) {
-        var plain = SqlJobHandler.plain(value);
-        return plain instanceof BigDecimal decimal ? decimal.toPlainString() : plain;
+    /** A character the file's charset does not have would be written as a question mark. */
+    private void writable(Object value, CharsetEncoder encoder, String where, String column) {
+        if (!(value instanceof String text) || encoder.canEncode(text)) {
+            return;
+        }
+        var character = text.codePoints().filter(c -> !encoder.canEncode(Character.toString(c))).findFirst().orElse(0xFFFD);
+        throw new TaskFailure("BAD_FILE", where + ", column '" + column + "': the character U+"
+                + String.format("%04X", character) + " cannot be written in " + encoder.charset()
+                + "; no file was written. UTF-8 has them all", false);
     }
 
     private static void move(Path from, Path to) throws IOException {

@@ -160,9 +160,25 @@ public class TestWorker implements EmbeddedTaskExecutor {
     /** Echoes the task's attempt (and an AGENT task's invocation), as a worker replying through {@code WorkerReply} does. */
     private WorkerCallback callbackFor(TaskExecutionRequested request) {
         return new WorkerCallback() {
+            /** An answer given while the engine moves the process is given again, as the engine does with a real one. */
+            private void report(UpdateStepExecutionCommand answer) {
+                for (int attempt = 1; ; attempt++) {
+                    try {
+                        updateStepExecution.handle(answer);
+                        return;
+                    } catch (RuntimeException e) {
+                        if (attempt == 5 || !io.mateu.workflow.application.services.EventFailures.lostARace(e)
+                                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+                            throw e;
+                        }
+                        java.util.concurrent.locks.LockSupport.parkNanos(20_000_000L * attempt);
+                    }
+                }
+            }
+
             @Override
             public void complete(List<Variable> variables) {
-                updateStepExecution.handle(new UpdateStepExecutionCommand(
+                report(new UpdateStepExecutionCommand(
                         request.taskExecutionId(), variables, "", StepExecutionStatus.COMPLETED, false, request.attempt(),
                         request.invocationId(), false, null));
             }
@@ -184,7 +200,7 @@ public class TestWorker implements EmbeddedTaskExecutor {
 
             @Override
             public void fail(List<Variable> variables, String reason) {
-                updateStepExecution.handle(new UpdateStepExecutionCommand(
+                report(new UpdateStepExecutionCommand(
                         request.taskExecutionId(), variables, reason, StepExecutionStatus.ERROR, false, request.attempt(),
                         request.invocationId(), false, null));
             }

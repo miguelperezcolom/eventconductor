@@ -24,8 +24,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -200,11 +202,18 @@ public final class SseTaskTransport implements RemoteTaskTransport {
     }
 
     private RemoteTransportException refused(HttpResponse<InputStream> response) {
-        String body;
+        var body = "";
         try (var in = response.body()) {
-            body = new String(in.readNBytes(4_096), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            body = "";
+            // Within the request's timeout, which itself ends with the headers; closing the stream frees the reader.
+            var read = new FutureTask<>(() -> new String(in.readNBytes(4_096), StandardCharsets.UTF_8));
+            var reader = new Thread(read, "ec-remote-sse-refusal");
+            reader.setDaemon(true);
+            reader.start();
+            body = read.get(config.requestTimeout().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | ExecutionException | TimeoutException e) {
+            // the status says it was refused
         }
         var status = response.statusCode();
         var retryable = status == 408 || status == 429 || status >= 500;

@@ -144,6 +144,29 @@ class PublishersTest {
         }
     }
 
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 20, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    void anAnswerThatStallsHalfwayIsOneTheSenderMayRedeliver() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/workflow/api/events/partner", exchange -> {
+            exchange.sendResponseHeaders(200, 40);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+        });
+        server.start();
+        try {
+            var engine = new WebhookGatewayProperties.Engine();
+            engine.setUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            engine.setTimeout(java.time.Duration.ofSeconds(1));
+            var publisher = new RestWebhookPublisher(HttpClient.newHttpClient(), engine);
+
+            assertThatThrownBy(() -> publisher.publish("partner", EVENT))
+                    .isInstanceOfSatisfying(WebhookRejectedException.class, e -> assertThat(e.status()).isEqualTo(502));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"400,400", "401,502", "403,502", "404,404", "413,413", "422,422",
             "409,502", "429,502", "500,502", "503,502"})

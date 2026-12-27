@@ -98,7 +98,14 @@ public class CreateProcessUseCase {
     @org.springframework.beans.factory.annotation.Value("${workflow.security.flow-authorization.enabled:false}")
     boolean flowAuthorizationEnabled;
 
+    /** Refuses values that only look encrypted; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.VariableProtection protection;
+
     public void handle(CreateProcessCommand command) {
+        if (protection != null && command.parentStepExecutionId() == null && command.continuedFromProcessId() == null) {
+            protection.refuseUnreadable(command.variables());
+        }
         if (isAPROCESSStepsChild(command) && command.continuedFromProcessId() == null) {
             // Under the parent's lock: whether the step still waits for this child, and the child's
             // creation, are one unit against everything that moves the parent. A cancel of the parent

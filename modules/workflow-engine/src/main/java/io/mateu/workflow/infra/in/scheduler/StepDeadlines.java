@@ -1,5 +1,6 @@
 package io.mateu.workflow.infra.in.scheduler;
 
+import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.application.out.UpstreamEventPublisher;
 import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepExecution;
@@ -12,6 +13,9 @@ import io.mateu.workflow.dtos.events.integration.TimerCheckRequested;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 
@@ -56,15 +60,32 @@ class StepDeadlines {
      * Classifies {@code due} and publishes the check each process needs — the body of one deadline
      * scan, shared by both scheduler variants.
      *
+     * @param readable whether a process can be opened now; one that cannot is passed over, and is found again by
+     *                 the next scan, since its step is still due
+     * @param goOn     asked before each check: false once the engine is stopping
      * @return how many checks were published
      */
-    static int signal(Collection<StepExecution> due, UpstreamEventPublisher publisher) {
+    static int signal(Collection<StepExecution> due, UpstreamEventPublisher publisher, Predicate<String> readable,
+                      BooleanSupplier goOn) {
         var deadlines = classify(due);
-        deadlines.timedOutProcessIds().forEach(processId -> publisher.publish(new TimeoutCheckRequested(processId)));
-        deadlines.dueTimerProcessIds().forEach(processId -> publisher.publish(new TimerCheckRequested(processId)));
-        deadlines.dueRetryProcessIds().forEach(processId -> publisher.publish(new RetryDueCheckRequested(processId)));
-        return deadlines.timedOutProcessIds().size() + deadlines.dueTimerProcessIds().size()
-                + deadlines.dueRetryProcessIds().size();
+        return publish(deadlines.timedOutProcessIds(), TimeoutCheckRequested::new, publisher, readable, goOn)
+                + publish(deadlines.dueTimerProcessIds(), TimerCheckRequested::new, publisher, readable, goOn)
+                + publish(deadlines.dueRetryProcessIds(), RetryDueCheckRequested::new, publisher, readable, goOn);
+    }
+
+    private static int publish(Set<String> processIds, Function<String, DomainEvent> check, UpstreamEventPublisher publisher,
+                               Predicate<String> readable, BooleanSupplier goOn) {
+        int published = 0;
+        for (var processId : processIds) {
+            if (!goOn.getAsBoolean()) {
+                break;
+            }
+            if (readable.test(processId)) {
+                publisher.publish(check.apply(processId));
+                published++;
+            }
+        }
+        return published;
     }
 
     private StepDeadlines() {

@@ -152,11 +152,14 @@ public class CompleteStepManuallyUseCase {
         // drives would otherwise keep ERROR (it is sticky there) and hold the successors.
         var otherFailures = io.mateu.workflow.domain.services.StepExecutions.current(steps).stream()
                 .filter(se -> !se.getId().equals(target.getId()))
-                .anyMatch(ProcessOperationRules::blocksTheFlow);
+                .anyMatch(ProcessOperationRules::holdsTheFlow);
         var updated = process;
         var reopens = ProcessStatus.ERROR.equals(process.getStatus()) && !otherFailures && !target.isIteration();
         if (reopens) {
             updated = process.withStatus(ProcessStatus.RUNNING).withFinished(null);
+            // It gave its locks up when it failed: before anything else, the ones what follows needs.
+            stepOverProcessUseCase.retakeLocks(process, steps.stream().map(se -> se.getId().equals(target.getId())
+                    ? target.withStatus(StepExecutionStatus.COMPLETED) : se).toList(), List.of());
         }
         var outputs = command.outputVariables() == null ? List.<Variable>of() : command.outputVariables();
         if (target.isIteration()) {

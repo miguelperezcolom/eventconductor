@@ -8,21 +8,25 @@ import io.mateu.workflow.worker.mail.MailWorkerProperties.Template;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailException;
 import org.springframework.mail.MailParseException;
 import org.springframework.mail.MailPreparationException;
+import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,11 +34,19 @@ import java.util.regex.Pattern;
 /**
  * Sends one email from a configured template. Addresses, subject and body are rendered over the process
  * variables; a missing variable, a malformed or disallowed recipient, or a too-large attachment is a
- * non-retryable failure. An SMTP outage is an ordinary exception, so the step's {@code retries} apply.
+ * non-retryable failure, and so is a message or a recipient the server refuses for good (a 5xx reply). An SMTP
+ * outage is an ordinary exception, so the step's {@code retries} apply.
+ *
+ * <p>JavaMail waits for a silent server for ever unless told otherwise: what {@code spring.mail.properties} does not
+ * set of {@link #DEFAULT_TIMEOUTS} is set here, on the application's mail sender.
  */
 public class SendMailHandler implements TaskHandler<Map<String, Object>, Map<String, Object>> {
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
+
+    /** Milliseconds to connect, to wait for a reply, and to have a write taken; by JavaMail property, less its protocol. */
+    static final Map<String, String> DEFAULT_TIMEOUTS =
+            Map.of("connectiontimeout", "10000", "timeout", "60000", "writetimeout", "60000");
 
     private final String name;
     private final Template template;
@@ -62,6 +74,20 @@ public class SendMailHandler implements TaskHandler<Map<String, Object>, Map<Str
         if (template.getAttach() != null && (locations == null || !locations.has(template.getAttach().getLocation()))) {
             throw new IllegalArgumentException(owner + ".attach.location names '"
                     + template.getAttach().getLocation() + "', which is not under workflow.files.locations");
+        }
+        if (sender instanceof JavaMailSenderImpl smtp) {
+            withDefaultTimeouts(smtp.getSession().getProperties());
+        }
+    }
+
+    private static void withDefaultTimeouts(Properties mail) {
+        for (var protocol : List.of("smtp", "smtps")) {
+            DEFAULT_TIMEOUTS.forEach((timeout, millis) -> {
+                var property = "mail." + protocol + "." + timeout;
+                if (mail.get(property) == null && mail.getProperty(property) == null) {
+                    mail.setProperty(property, millis);
+                }
+            });
         }
     }
 
@@ -105,6 +131,9 @@ public class SendMailHandler implements TaskHandler<Map<String, Object>, Map<Str
         } catch (MailAuthenticationException | MailParseException | MailPreparationException e) {
             throw new TaskFailure("MAIL_REJECTED", e.getMessage(), false);
         } catch (MailException e) {
+            if (refusedForGood(e)) {
+                throw new TaskFailure("MAIL_REJECTED", e.getMessage(), false);
+            }
             throw new IllegalStateException("could not send mail '" + name + "': " + e.getMessage(), e); // retryable
         }
         var output = new LinkedHashMap<String, Object>();
@@ -115,6 +144,40 @@ public class SendMailHandler implements TaskHandler<Map<String, Object>, Map<Str
         return output;
     }
 
+    /** Whether the server answered the message, its sender or one of its recipients with a permanent error (5xx). */
+    private static boolean refusedForGood(MailException failure) {
+        var pending = new ArrayDeque<Throwable>();
+        pending.add(failure);
+        if (failure instanceof MailSendException send) {
+            pending.addAll(List.of(send.getMessageExceptions()));
+        }
+        // Bounded: JavaMail chains one exception per recipient, and a chain can loop.
+        for (int seen = 0; !pending.isEmpty() && seen < 1000; seen++) {
+            var cause = pending.poll();
+            var code = replyCode(cause);
+            if (code / 100 == 5) {
+                return true;
+            }
+            // For a MessagingException the cause is the next of its chain.
+            if (cause.getCause() != null) {
+                pending.add(cause.getCause());
+            }
+        }
+        return false;
+    }
+
+    /** The SMTP reply an exception carries, 0 when none: JavaMail's SMTP exceptions are its provider's, not of its API. */
+    private static int replyCode(Throwable cause) {
+        if (!(cause instanceof MessagingException)) {
+            return 0;
+        }
+        try {
+            return cause.getClass().getMethod("getReturnCode").invoke(cause) instanceof Integer code ? code : 0;
+        } catch (ReflectiveOperationException none) {
+            return 0;
+        }
+    }
+
     private void attach(MimeMessageHelper helper, Map<String, Object> values) throws MessagingException {
         var attachment = template.getAttach();
         var fileName = values.get(attachment.getFileVariable());
@@ -122,19 +185,20 @@ public class SendMailHandler implements TaskHandler<Map<String, Object>, Map<Str
             throw new TaskFailure("MISSING_PARAMETER", "the process has no variable '" + attachment.getFileVariable()
                     + "' with the attachment's file name", false);
         }
-        var file = locations.resolve(attachment.getLocation(), String.valueOf(fileName).strip());
+        var name = locations.resolve(attachment.getLocation(), String.valueOf(fileName).strip()).getFileName().toString();
+        var file = locations.readable(attachment.getLocation(), name);
         long size;
         try {
             size = Files.size(file);
         } catch (IOException e) {
-            throw new TaskFailure("FILE_NOT_FOUND", "no file '" + file.getFileName() + "' in location '"
+            throw new TaskFailure("FILE_NOT_FOUND", "no file '" + name + "' in location '"
                     + attachment.getLocation() + "'", false);
         }
         if (size > attachment.getMaxBytes()) {
-            throw new TaskFailure("ATTACHMENT_TOO_LARGE", file.getFileName() + " is " + size + " bytes, more than "
+            throw new TaskFailure("ATTACHMENT_TOO_LARGE", name + " is " + size + " bytes, more than "
                     + attachment.getMaxBytes(), false);
         }
-        helper.addAttachment(file.getFileName().toString(), new FileSystemResource(file));
+        helper.addAttachment(name, () -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS));
     }
 
     private List<String> addresses(String spec, Map<String, Object> values, String field) {

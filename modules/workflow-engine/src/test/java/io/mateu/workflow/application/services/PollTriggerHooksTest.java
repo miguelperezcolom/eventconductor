@@ -136,9 +136,14 @@ class PollTriggerHooksTest {
         assertThat(again.duplicates()).containsExactly("trigger:guest-rows/new-rows");
 
         pauses.save(new TriggerPause(TriggerPause.keyOf("guest-rows", "new-rows"), Instant.now(), "ops"));
-        assertThat(inbound.receiveForTrigger("guest-rows", "new-rows", item("B-2", "[\"B-2\",\"Bo\"]")).receipts()).isEmpty();
+        assertThat(inbound.receiveForTrigger("guest-rows", "new-rows", item("B-2", "[\"B-2\",\"Bo\"]")))
+                .satisfies(r -> assertThat(r.receipts()).isEmpty()).satisfies(r -> assertThat(r.held()).isTrue());
+        assertThat(inbound.receiveForTrigger("guest-rows", "new-rows", item("B-1", "[\"B-1\",\"Ana\"]")))
+                .as("used before the pause: nothing is left for when it is resumed")
+                .satisfies(r -> assertThat(r.held()).isFalse()).satisfies(r -> assertThat(r.taken()).isTrue());
 
-        assertThat(inbound.receiveForTrigger("guest-rows", "gone", item("B-3", "[]")).receipts()).isEmpty();
+        assertThat(inbound.receiveForTrigger("guest-rows", "gone", item("B-3", "[]")))
+                .satisfies(r -> assertThat(r.receipts()).isEmpty()).satisfies(r -> assertThat(r.held()).isTrue());
         assertThatThrownBy(() -> inbound.receiveForTrigger("guest-rows", "new-rows", item(null, "[]")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -226,5 +231,27 @@ class PollTriggerHooksTest {
         assertThat(EventFormats.status(views.getFirst()).message()).isEqualTo("Failing");
         assertThat(views.get(1).health()).isNull();
         assertThat(EventFormats.status(views.get(1)).message()).isEqualTo("Active");
+    }
+
+    /** Over the engine's input limits: said in a receipt, as for a template that fails, and tried again if it comes again. */
+    @Test
+    void anEventTheEngineRefusesIsAnErrorReceipt() {
+        org.mockito.Mockito.doThrow(new io.mateu.workflow.input.InputLimits.InputRejectedException("businessKey is too long"))
+                .doNothing().when(ingress).route(org.mockito.ArgumentMatchers.any());
+        var refused = inbound.receiveForTrigger("guest-rows", "new-rows", item("B-1", "[\"B-1\",\"Ana\"]"));
+        assertThat(refused.receipts()).singleElement().satisfies(r -> {
+            assertThat(r.outcome()).isEqualTo(EventReceipt.Outcome.ERROR);
+            assertThat(r.detail()).isEqualTo("businessKey is too long");
+        });
+        assertThat(refused.refused()).isTrue();
+        assertThat(refused.held()).isFalse();
+        assertThat(inbound.receiveForTrigger("guest-rows", "new-rows", item("B-1", "[\"B-1\",\"Ana\"]")).started()).isEqualTo(1);
+    }
+
+    @Test
+    void whatAPausedTriggerLeavesIsNotPartOfTheApisAnswer() throws Exception {
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                new InboundEventService.Result("d", "e", "s", java.util.List.of(), java.util.List.of(), true)))
+                .isEqualTo("{\"destination\":\"d\",\"eventId\":\"e\",\"eventSource\":\"s\",\"receipts\":[],\"duplicates\":[]}");
     }
 }

@@ -119,9 +119,27 @@ public class InboundEventService {
      *
      * @param receipts   what each receiver that acted did: STARTED, DELIVERED or ERROR
      * @param duplicates the receivers that had already used this event, which did nothing this time
+     * @param held       whether a trigger that listens to this event could not take it for now: it is paused, its
+     *                   workflow does not accept new instances, or it is gone. A source that can hand the event over
+     *                   again later should. For callers in the engine's JVM: not part of the API's answer
      */
     public record Result(String destination, String eventId, String eventSource, List<EventReceipt> receipts,
-                         List<String> duplicates) {
+                         List<String> duplicates, @com.fasterxml.jackson.annotation.JsonIgnore boolean held) {
+
+        public Result(String destination, String eventId, String eventSource, List<EventReceipt> receipts,
+                      List<String> duplicates) {
+            this(destination, eventId, eventSource, receipts, duplicates, false);
+        }
+
+        /** Whether a receiver used the event, now or before: there is nothing left to hand over. */
+        public boolean taken() {
+            return !duplicates.isEmpty() || receipts.stream().anyMatch(r -> r.outcome() != EventReceipt.Outcome.ERROR);
+        }
+
+        /** Whether the receivers that listen to the event could not use it: every receipt is an ERROR. */
+        public boolean refused() {
+            return !receipts.isEmpty() && !taken();
+        }
 
         /** How many processes this delivery started (a singleton's replacement included). */
         public long started() {
@@ -192,13 +210,14 @@ public class InboundEventService {
         var acted = new ArrayList<EventReceipt>();
         var duplicates = new ArrayList<String>();
         var paused = pauses.findAll().keySet();
+        var held = false;
         var catalog = EventTriggerCatalog.of(definitions, fileTriggers == null ? List.of() : fileTriggers.findAll());
         for (var entry : catalog) {
             if (judged && (entry.definition() == null || !heard.contains(entry.definition().id()))) {
                 continue;
             }
             if (entry.fires() && matches(entry.trigger().destination(), entry.trigger().type(), event)) {
-                start(entry.definition(), entry.trigger(), event, context, paused, acted, duplicates);
+                held |= !start(entry.definition(), entry.trigger(), event, context, paused, acted, duplicates);
             }
         }
         // A step waiting inside a PROCESS step's inline body hears events as any other does.
@@ -209,7 +228,7 @@ public class InboundEventService {
         if (acted.isEmpty() && duplicates.isEmpty()) {
             log.debug("Event {} ({}) on '{}' matched no trigger and no waiting step", event.id(), event.type(), event.destination());
         }
-        return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates));
+        return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates), held);
     }
 
     /**
@@ -220,7 +239,8 @@ public class InboundEventService {
      * receipt under {@code (trigger:<workflow>/<trigger>, source, id)} makes a redelivery a duplicate, and the
      * trigger's filter, business key, variables and start policy apply over the event context.
      *
-     * @return what it did; no receipts and no duplicates when the trigger does not exist (any more)
+     * @return what it did; {@link Result#held()} when the trigger is paused, its workflow does not accept new
+     *         instances or it does not exist (any more)
      * @throws IllegalArgumentException when the event has no id or source
      */
     public Result receiveForTrigger(String workflowId, String triggerId, InboundEvent event) {
@@ -237,39 +257,53 @@ public class InboundEventService {
         if (trigger == null) {
             log.info("Event {} for trigger '{}' of workflow '{}': no such trigger, nothing started", event.id(),
                     triggerId, workflowId);
-            return new Result(event.destination(), event.id(), event.source(), List.of(), List.of());
+            return new Result(event.destination(), event.id(), event.source(), List.of(), List.of(), true);
         }
-        start(definition, trigger, event, InboundEvents.context(event), pauses.findAll().keySet(), acted, duplicates);
+        var held = !start(definition, trigger, event, InboundEvents.context(event), pauses.findAll().keySet(), acted, duplicates);
         acted.forEach(receipt -> count(event, receipt.outcome().name()));
         duplicates.forEach(receiver -> count(event, "DUPLICATE"));
-        return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates));
+        return new Result(event.destination(), event.id(), event.source(), List.copyOf(acted), List.copyOf(duplicates), held);
     }
 
-    private void start(WorkflowDefinition definition, EventTrigger trigger, InboundEvent event, Map<String, Object> context,
-                       Set<String> paused, List<EventReceipt> acted, List<String> duplicates) {
-        if (definition.id() == null || !definition.status().accceptsNewInstances()) {
-            log.info("Event {} matches trigger '{}' of workflow '{}', which is {}: nothing started",
-                    event.id(), trigger.id(), definition.id(), definition.status());
-            return;
+    /** False only when the filter says no: one that cannot be read is reported when the trigger takes the event. */
+    private static boolean mayAccept(EventTrigger trigger, Map<String, Object> context) {
+        try {
+            return InboundEvents.accepts(trigger.filter(), context);
+        } catch (Templates.TemplateException e) {
+            return true;
         }
-        if (paused.contains(TriggerPause.keyOf(definition.id(), trigger.id()))) {
-            log.info("Event {} matches trigger '{}' of workflow '{}', which is paused: nothing started",
-                    event.id(), trigger.id(), definition.id());
-            return;
+    }
+
+    /** @return false when the trigger takes no events for now: it is paused, or its workflow accepts no instances */
+    private boolean start(WorkflowDefinition definition, EventTrigger trigger, InboundEvent event, Map<String, Object> context,
+                       Set<String> paused, List<EventReceipt> acted, List<String> duplicates) {
+        if (!mayAccept(trigger, context)) {
+            return true; // not for this trigger, paused or not
         }
         var receiver = "trigger:" + definition.id() + "/" + trigger.id();
         var receiptKey = InboundEvents.receiptKey(receiver, event);
         if (receipts.exists(receiptKey)) {
+            // Asked before whether it takes events now: there is nothing to hand over again when it does.
             log.info("Event {} from {} already started a process through trigger '{}' of '{}': ignored",
                     event.id(), event.source(), trigger.id(), definition.id());
             duplicates.add(receiver);
-            return;
+            return true;
+        }
+        if (definition.id() == null || !definition.status().accceptsNewInstances()) {
+            log.info("Event {} matches trigger '{}' of workflow '{}', which is {}: nothing started",
+                    event.id(), trigger.id(), definition.id(), definition.status());
+            return false;
+        }
+        if (paused.contains(TriggerPause.keyOf(definition.id(), trigger.id()))) {
+            log.info("Event {} matches trigger '{}' of workflow '{}', which is paused: nothing started",
+                    event.id(), trigger.id(), definition.id());
+            return false;
         }
         String businessKey;
         Map<String, String> variables;
         try {
             if (!InboundEvents.accepts(trigger.filter(), context)) {
-                return;
+                return true;
             }
             businessKey = InboundEvents.text(trigger.businessKey(), context);
             if (businessKey == null) {
@@ -283,7 +317,7 @@ public class InboundEventService {
                     definition.id(), trigger.id(), null, null, null, e.getMessage());
             receipts.save(receipt);
             acted.add(receipt);
-            return;
+            return true;
         }
         if (io.mateu.workflow.input.ReservedBusinessKeys.isReserved(businessKey)) {
             // The event wrote the key, through the template: it cannot name itself the child of a PROCESS step.
@@ -296,7 +330,7 @@ public class InboundEventService {
                     definition.id(), trigger.id(), businessKey, null, null, detail);
             receipts.save(receipt);
             acted.add(receipt);
-            return;
+            return true;
         }
         var taken = takenByAnotherWorkflow(businessKey, definition.id());
         if (taken != null) {
@@ -311,25 +345,38 @@ public class InboundEventService {
                     definition.id(), trigger.id(), businessKey, null, null, detail);
             receipts.save(receipt);
             acted.add(receipt);
-            return;
+            return true;
         }
         var policy = definition.startPolicyFor(trigger);
         var flow = flowControl == null ? null : flowControl.getIfAvailable();
-        if (policy != null && flow != null) {
-            startUnderPolicy(flow, policy, definition, trigger, event, context, businessKey, variables, receiver, acted);
-            return;
+        try {
+            if (policy != null && flow != null) {
+                startUnderPolicy(flow, policy, definition, trigger, event, context, businessKey, variables, receiver, acted);
+                return true;
+            }
+            log.info("Event {} ({}) on '{}' starts workflow '{}' through trigger '{}' (business key {})",
+                    event.id(), event.type(), event.destination(), definition.id(), trigger.id(), businessKey);
+            // The engine acting for itself, as for cron: SYSTEM, so flow-authorization requirements do not
+            // stop a workflow from starting on the events it declares.
+            // On behalf of whoever the event's verified authcontext names, when it names someone.
+            ingressRouter.route(new ProcessCreationRequested(definition.id(), businessKey, toVariables(variables),
+                    null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
+        } catch (io.mateu.workflow.input.InputLimits.InputRejectedException e) {
+            // Over the engine's input limits: the same event is refused every time. Said here, so the other
+            // triggers of the event, and the events behind it, are not held back by one that can never start.
+            log.warn("Trigger '{}' of workflow '{}' did not start a process for event {}: {}", trigger.id(),
+                    definition.id(), event.id(), e.getMessage());
+            var receipt = receipt(receiver + "#error", receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.ERROR,
+                    definition.id(), trigger.id(), businessKey, null, null, e.getMessage());
+            receipts.save(receipt);
+            acted.add(receipt);
+            return true;
         }
-        log.info("Event {} ({}) on '{}' starts workflow '{}' through trigger '{}' (business key {})",
-                event.id(), event.type(), event.destination(), definition.id(), trigger.id(), businessKey);
-        // The engine acting for itself, as for cron: SYSTEM, so flow-authorization requirements do not
-        // stop a workflow from starting on the events it declares.
-        // On behalf of whoever the event's verified authcontext names, when it names someone.
-        ingressRouter.route(new ProcessCreationRequested(definition.id(), businessKey, toVariables(variables),
-                null, AuthorizationContext.SYSTEM).withOnBehalfOf(identityOf(event)));
         var receipt = receipt(receiver, receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.STARTED,
                 definition.id(), trigger.id(), businessKey, null, null, null);
         receipts.save(receipt);
         acted.add(receipt);
+        return true;
     }
 
     /**

@@ -5,8 +5,13 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.OffsetTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,13 +19,15 @@ import java.util.regex.Pattern;
 
 /**
  * A job parameter — {@code name} or {@code name:type} — and the conversion of its process variable
- * before binding. Types: string (default), integer, number, boolean, date, timestamp. A missing or
- * malformed value is a non-retryable failure ({@code MISSING_PARAMETER}, {@code BAD_PARAMETER}).
+ * before binding. Types: string (default), integer, number, boolean, date, time, timestamp (with its offset, or
+ * without one for a column that has none), binary (base64). A missing or malformed value is a non-retryable
+ * failure ({@code MISSING_PARAMETER}, {@code BAD_PARAMETER}).
  */
 public record SqlParameter(String name, String type) {
 
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
-    private static final List<String> TYPES = List.of("string", "integer", "number", "boolean", "date", "timestamp");
+    private static final List<String> TYPES = List.of("string", "integer", "number", "boolean", "date", "timestamp",
+            "time", "binary");
 
     /**
      * @param owner the configuration key of the job, for the error message
@@ -35,7 +42,7 @@ public record SqlParameter(String name, String type) {
         }
         if (!TYPES.contains(type)) {
             throw new IllegalArgumentException(owner + ": parameter " + name + " has type '" + type
-                    + "'; use string, integer, number, boolean, date or timestamp");
+                    + "'; use string, integer, number, boolean, date, time, timestamp or binary");
         }
         return new SqlParameter(name, type);
     }
@@ -58,6 +65,15 @@ public record SqlParameter(String name, String type) {
         return source;
     }
 
+    /** An ISO date and time: with its offset, {@code +02} included, or without one. */
+    public static Object dateTime(String text) {
+        try {
+            return OffsetDateTime.parse(text);
+        } catch (DateTimeParseException e) {
+            return DateTimeFormatter.ISO_DATE_TIME.parseBest(text, OffsetDateTime::from, LocalDateTime::from);
+        }
+    }
+
     public Object convert(Object value) {
         if (value == null) {
             return null;
@@ -74,7 +90,9 @@ public record SqlParameter(String name, String type) {
                     yield Boolean.valueOf(text);
                 }
                 case "date" -> LocalDate.parse(text);
-                case "timestamp" -> OffsetDateTime.parse(text);
+                case "timestamp" -> dateTime(text);
+                case "time" -> DateTimeFormatter.ISO_TIME.parseBest(text, OffsetTime::from, LocalTime::from);
+                case "binary" -> Base64.getDecoder().decode(text);
                 default -> String.valueOf(value);
             };
         } catch (IllegalArgumentException | DateTimeParseException e) {

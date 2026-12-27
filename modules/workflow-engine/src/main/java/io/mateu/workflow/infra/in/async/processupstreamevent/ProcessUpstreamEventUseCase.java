@@ -36,7 +36,20 @@ public class ProcessUpstreamEventUseCase {
         if (log.isInfoEnabled()) {
             log.info("Processing domain event: {}", abbreviated(protection.describe(command.event())));
         }
-        var event = protection.openEvent(command.event());
+        DomainEvent event;
+        try {
+            event = protection.openEvent(command.event());
+        } catch (io.mateu.workflow.crypto.UnknownEncryptionKeyException e) {
+            // Refused as it came. The cause is not chained: it is not a stored row that waits for its key.
+            throw doesNotOpen(e);
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+            // Altered, or never sealed at all: no key will ever open it, so sending the answer again is no way out.
+            var refused = doesNotOpen(e);
+            if (command.event() instanceof TaskStatusChanged reply && failed(reply, refused)) {
+                return;
+            }
+            throw refused;
+        }
         // Every channel from outside the engine converges here, so this is where "nothing enormous
         // gets in" is enforced — once, before any handler has allocated anything on the event's
         // behalf. A refusal is thrown for the same reason a handler failure is: what to do about it
@@ -52,6 +65,10 @@ public class ProcessUpstreamEventUseCase {
             return;
         }
         dispatch(event);
+    }
+
+    private static InputLimits.InputRejectedException doesNotOpen(io.mateu.workflow.crypto.VariableDecryptionException e) {
+        return new InputLimits.InputRejectedException("The event carries a value that does not open here: " + e.getMessage());
     }
 
     /** Fails the task of a refused final answer instead; false when that cannot be done either. */

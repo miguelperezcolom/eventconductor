@@ -38,7 +38,8 @@ public class InMemoryIncidentRepository implements IncidentRepository {
             // The current executions: a loop's superseded passes are history, and a forEach's failure is
             // its container's (retrying the container re-runs the failed iterations).
             var failed = io.mateu.workflow.domain.services.StepExecutions.current(
-                            stepExecutionRepository.findByProcessId(process.getId())).stream()
+                            stepExecutionRepository.findByProcessIds(List.of(process.getId()))
+                                    .getOrDefault(process.getId(), List.of())).stream()
                     .filter(se -> StepExecutionStatus.ERROR.equals(se.getStatus())
                             || StepExecutionStatus.TIMEOUT.equals(se.getStatus()))
                     .toList();

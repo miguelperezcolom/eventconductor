@@ -2,6 +2,7 @@ package io.mateu.workflow.integration.credentials;
 
 import io.mateu.workflow.schema.ManagedSchema;
 import io.mateu.workflow.schema.ManagedSchemaInitializer;
+import io.mateu.workflow.worker.api.credentials.CredentialUnavailableException;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,8 +14,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * OAuth2 against the shipped migrations (V1 + V2): apps and pending flows stored, a state taken once, and two
@@ -120,6 +123,38 @@ class JdbcOAuth2Test {
         assertThat(tokens).containsOnly(tokens.get(0));
         assertThat(credentials.get(0).get("sheets-acme").status()).isEqualTo(CredentialStatus.ACTIVE);
         assertThat(credentials.get(0).audit("sheets-acme", 10)).filteredOn(e -> e.action().equals("refreshed")).hasSize(1);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void aRefreshWhoseAnswerStallsHalfwayGivesTheLockToTheOtherNode() throws Exception {
+        var first = node();
+        first.createApp(new OAuth2Service.NewApp("google", null, provider.authorizationUri(), provider.tokenUri(),
+                List.of("sheets"), null, null, null, List.of("sheets.googleapis.com"), FakeOAuth2Provider.CLIENT_ID,
+                FakeOAuth2Provider.CLIENT_SECRET), "ana");
+        var start = first.startAuthorization(new OAuth2Service.AuthorizationRequest("sheets-acme", "google", null, null, null), "ana", null);
+        var back = provider.consent(start.authorizationUrl());
+        assertThat(first.complete(back.get("state"), back.get("code"), null, null, null).authorized()).isTrue();
+        clock.advance(Duration.ofHours(2));
+        provider.refreshMode = FakeOAuth2Provider.RefreshMode.STALL_ONCE;
+        var one = newNode().credentials();
+        var other = newNode().credentials();
+
+        try (var nodes = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var stalled = nodes.submit(() -> one.access("sheets-acme"));
+            org.awaitility.Awaitility.await().until(() -> provider.refreshes.get() == 1);
+            var waiting = nodes.submit(() -> other.access("sheets-acme").token());
+            try {
+                // Retried by the engine, as when the endpoint does not answer at all.
+                assertThatThrownBy(() -> stalled.get(20, TimeUnit.SECONDS)).cause()
+                        .isInstanceOfSatisfying(CredentialUnavailableException.class,
+                                e -> assertThat(e.reason()).isEqualTo("UNREACHABLE"));
+                assertThat(waiting.get(20, TimeUnit.SECONDS)).startsWith("at-");
+            } finally {
+                provider.close();
+                nodes.shutdownNow();
+            }
+        }
     }
 
     @Test

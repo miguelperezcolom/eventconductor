@@ -26,6 +26,7 @@ public class JpaBufferedMessageRepository implements BufferedMessageRepository {
     private static final int CANDIDATES = 8;
 
     final BufferedMessageEntityRepository repository;
+    final io.mateu.workflow.application.out.CommittedView committedView;
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -37,13 +38,17 @@ public class JpaBufferedMessageRepository implements BufferedMessageRepository {
     }
 
     /**
-     * Read in a transaction of its own: where one sees the database as it was when it began (REPEATABLE READ,
+     * Read as committed now: where a transaction sees the database as it was when it began (REPEATABLE READ,
      * MariaDB's default), the caller's may have begun before the message was kept.
      */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public Optional<BufferedMessage> find(String takerId, String subscriptionKey, Instant receivedAfter, Instant now,
                                           Predicate<BufferedMessage> mayTake) {
+        return committedView.call(() -> findCommitted(subscriptionKey, receivedAfter, now, mayTake));
+    }
+
+    private Optional<BufferedMessage> findCommitted(String subscriptionKey, Instant receivedAfter, Instant now,
+                                                    Predicate<BufferedMessage> mayTake) {
         // Newest first, a page at a time: the rows this taker may not have stay where they are, however many there
         // are before one it may. Each page starts after the last row read, not at an offset, which other takers'
         // deletes would move.

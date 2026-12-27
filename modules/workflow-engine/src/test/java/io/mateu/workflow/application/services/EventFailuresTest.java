@@ -244,4 +244,20 @@ class EventFailuresTest {
         assertThat(EventFailures.isRetryable(
                 new org.springframework.messaging.converter.MessageConversionException("unreadable payload"))).isFalse();
     }
+
+    /** MariaDB in REPEATABLE READ from 11.6.2 on, as Spring and Hibernate hand it over: no class of theirs says it. */
+    @Test
+    void aRowChangedSinceTheTransactionBeganIsALostRace() {
+        var changed = new java.sql.SQLException(
+                "(conn=42) Record has changed since last read in table 'process_entity'; try restarting transaction", "HY000", 1020);
+        for (var thrown : java.util.List.<RuntimeException>of(
+                new org.springframework.jdbc.UncategorizedSQLException("ConnectionCallback", "SELECT 1", changed),
+                new org.springframework.orm.jpa.JpaSystemException(new RuntimeException("could not execute statement", changed)))) {
+            assertThat(EventFailures.isRetryable(thrown)).as(thrown.toString()).isTrue();
+            assertThat(EventFailures.lostARace(thrown)).as(thrown.toString()).isTrue();
+        }
+        // Another vendor's number is not this one's.
+        assertThat(EventFailures.isRetryable(new RuntimeException(new java.sql.SQLException("ORA-01020", "72000", 1020)))).isFalse();
+        assertThat(EventFailures.lostARace(new DataAccessResourceFailureException("db down"))).isFalse();
+    }
 }

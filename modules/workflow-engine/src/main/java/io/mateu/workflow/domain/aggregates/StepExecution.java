@@ -1476,6 +1476,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             this.dispatchCount++;
             // And its next completion is a new one, whose loop condition has not been asked yet.
             this.loopDecision = null;
+            if (wasStoppedByTheFailure()) {
+                this.variables = without(STOPPED_BY_THE_FAILURE_VARIABLE, variables);
+            }
         }
         this.status = status;
         this.failureNonRetryable = nonRetryable;
@@ -1533,6 +1536,9 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
             // materialises new ones when it runs again.
             this.scopeJson = null;
             this.outputJson = null;
+        }
+        if (isRetakingItsLock()) {
+            this.variables = without(RETAKING_LOCK_VARIABLE, variables);
         }
         this.status = StepExecutionStatus.CREATED;
         this.startedAt = null;
@@ -2111,5 +2117,53 @@ public final class StepExecution extends AggregateRoot implements Identifiable {
     public void markWaitingOnLock() {
         this.status = StepExecutionStatus.WAITING_ON_LOCK;
         this.finishedAt = null;
+    }
+
+    /** The execution variable marking a LOCK that takes again the lock its process gave up (see {@link #retakeLock}). */
+    public static final String RETAKING_LOCK_VARIABLE = "__retakingLock";
+
+    /**
+     * Sends a LOCK that had completed back to wait for its lock: its process stopped inside the critical section, gave
+     * the lock up and goes on now. The step-over takes the lock, or queues for it, on the key it was taken on the first
+     * time; the steps of the section that had completed stay so, and the others do not start until then.
+     */
+    public void retakeLock(String why) {
+        var marked = new ArrayList<Variable>(without(RETAKING_LOCK_VARIABLE, variables));
+        marked.add(new Variable(RETAKING_LOCK_VARIABLE, "true"));
+        this.variables = marked;
+        markWaitingOnLock();
+        logInfo(why);
+    }
+
+    /** Whether this LOCK was sent back by {@link #retakeLock} and has not started afresh since. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isRetakingItsLock() {
+        return variables != null && variables.stream().anyMatch(v -> RETAKING_LOCK_VARIABLE.equals(v.name()));
+    }
+
+    private static List<Variable> without(String mark, List<Variable> variables) {
+        return variables == null ? List.of() : variables.stream().filter(v -> !mark.equals(v.name())).toList();
+    }
+
+    /** The execution variable marking a forEach cancelled only because its process failed (see {@link #stopForTheFailure}). */
+    public static final String STOPPED_BY_THE_FAILURE_VARIABLE = "__stoppedByTheFailure";
+
+    /**
+     * Cancels a forEach at work because another step failed the process. It did nothing wrong and nobody decided
+     * against it: if the process goes on after all, so does it (see {@link #wasStoppedByTheFailure}).
+     */
+    public void stopForTheFailure() {
+        var marked = new ArrayList<Variable>(without(STOPPED_BY_THE_FAILURE_VARIABLE, variables));
+        marked.add(new Variable(STOPPED_BY_THE_FAILURE_VARIABLE, "true"));
+        this.variables = marked;
+        updateStatus(StepExecutionStatus.CANCELLED);
+        logInfo("forEach on step " + stepId + " stopped: the process failed.");
+    }
+
+    /** Whether this forEach is cancelled by {@link #stopForTheFailure} and nothing else. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean wasStoppedByTheFailure() {
+        return status == StepExecutionStatus.CANCELLED && variables != null
+                && variables.stream().anyMatch(v -> STOPPED_BY_THE_FAILURE_VARIABLE.equals(v.name()));
     }
 }

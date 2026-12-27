@@ -6,11 +6,14 @@ import io.mateu.workflow.worker.api.TaskHandler;
 import io.mateu.workflow.worker.sql.SqlWorkerProperties.Job;
 import io.mateu.workflow.worker.sql.SqlWorkerProperties.Result;
 import io.mateu.workflow.worker.sql.SqlWorkerProperties.TargetMode;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,9 +44,16 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
     private final NamedParameterJdbcTemplate named;
     private final TransactionTemplate transactions;
     private final SqlJobMetrics metrics;
+    private final OverwriteTarget overwrites;
 
     public SqlJobHandler(String name, Job job, String sql, JdbcTemplate jdbc, TransactionTemplate transactions,
                          SqlJobMetrics metrics) {
+        this(name, job, sql, jdbc, transactions, metrics, new OverwriteTarget());
+    }
+
+    SqlJobHandler(String name, Job job, String sql, JdbcTemplate jdbc, TransactionTemplate transactions,
+                  SqlJobMetrics metrics, OverwriteTarget overwrites) {
+        this.overwrites = overwrites;
         this.name = name;
         this.job = job;
         this.statements = split(sql);
@@ -81,7 +91,9 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
 
     private Map<String, Object> run(MapSqlParameterSource bound, TaskContext context) {
         if (job.getTarget() != null && job.getTarget().getMode() == TargetMode.OVERWRITE) {
-            jdbc.update("delete from " + job.getTarget().getTable());
+            var limit = job.getQueryTimeout();
+            overwrites.empty(jdbc, job.getTarget().getTable(), context,
+                    limit == null || limit.isZero() ? OverwriteTarget.DEFAULT_WAIT : limit);
         }
         var output = new LinkedHashMap<String, Object>();
         long rowCount = 0;
@@ -92,9 +104,7 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
             var statement = statements.get(i);
             var last = i == statements.size() - 1;
             if (last && job.getResult() != Result.NONE) {
-                var rows = named.queryForList(statement, bound);
-                rowCount = rows.size();
-                result(rows, output);
+                rowCount = query(statement, bound, output);
             } else {
                 rowCount = named.update(statement, bound);
             }
@@ -106,24 +116,50 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
         return output;
     }
 
-    private void result(List<Map<String, Object>> rows, Map<String, Object> output) {
-        if (job.getResult() == Result.FIRST) {
-            if (!rows.isEmpty()) {
-                rows.get(0).forEach((column, value) -> output.put(column.toLowerCase(Locale.ROOT), plain(value)));
+    /** Runs the query whose rows go to the process, reading no more of them than it needs; answers how many. */
+    private long query(String statement, MapSqlParameterSource bound, Map<String, Object> output) {
+        var streaming = ResultReader.streaming(jdbc);
+        if (job.getResult() == Result.ROWS && job.getMaxRows() < Integer.MAX_VALUE && !limitsWhatIsWritten()) {
+            streaming.setMaxRows(Math.max(0, job.getMaxRows()) + 1);
+        }
+        var list = new ArrayList<Map<String, Object>>();
+        long count = new NamedParameterJdbcTemplate(streaming).query(statement, bound, (ResultSet rs) -> {
+            var reader = ResultReader.forTheProcess(rs);
+            long n = 0;
+            while (reader.next()) {
+                n++;
+                if (job.getResult() == Result.ROWS && n > job.getMaxRows()) {
+                    throw new TaskFailure("TOO_MANY_ROWS", "the query returned more than maxRows (" + job.getMaxRows()
+                            + ") rows: write large results to a table, not to the process", false);
+                }
+                if (job.getResult() == Result.ROWS || n == 1) {
+                    list.add(row(reader));
+                }
             }
-            return;
+            return n;
+        });
+        if (job.getResult() == Result.ROWS) {
+            output.put(job.getResultVariable(), list);
+        } else if (!list.isEmpty()) {
+            output.putAll(list.get(0));
         }
-        if (rows.size() > job.getMaxRows()) {
-            throw new TaskFailure("TOO_MANY_ROWS", "the query returned " + rows.size() + " rows, more than maxRows ("
-                    + job.getMaxRows() + "): write large results to a table, not to the process", false);
+        return count;
+    }
+
+    /** SQL Server applies a statement's row limit to the inserts, updates and deletes of a procedure it runs too. */
+    private boolean limitsWhatIsWritten() {
+        return ResultReader.isSqlServer(jdbc.execute((ConnectionCallback<String>) con -> con.getMetaData().getDatabaseProductName()));
+    }
+
+    private static Map<String, Object> row(ResultReader reader) throws SQLException {
+        var row = new LinkedHashMap<String, Object>();
+        for (int i = 1; i <= reader.labels().size(); i++) {
+            var label = reader.labels().get(i - 1);
+            if (!row.containsKey(label)) { // of two columns with one name, the first
+                row.put(label, reader.value(i));
+            }
         }
-        var list = new ArrayList<Map<String, Object>>(rows.size());
-        for (var row : rows) {
-            var copy = new LinkedHashMap<String, Object>();
-            row.forEach((column, value) -> copy.put(column.toLowerCase(Locale.ROOT), plain(value)));
-            list.add(copy);
-        }
-        output.put(job.getResultVariable(), list);
+        return row;
     }
 
     private void verify(long rowCount) {
@@ -147,13 +183,11 @@ public class SqlJobHandler implements TaskHandler<Map<String, Object>, Map<Strin
 
     /** A JDBC value as something the worker's JSON writes plainly. */
     public static Object plain(Object value) {
-        if (value instanceof java.sql.Timestamp timestamp) return timestamp.toLocalDateTime().toString();
-        if (value instanceof java.sql.Date date) return date.toLocalDate().toString();
-        if (value instanceof java.sql.Time time) return time.toLocalTime().toString();
-        if (value instanceof java.time.temporal.TemporalAccessor temporal) return temporal.toString();
-        if (value instanceof java.util.UUID uuid) return uuid.toString();
-        if (value instanceof byte[]) return null;
-        return value;
+        try {
+            return ResultReader.plain(value);
+        } catch (SQLException e) {
+            throw new IllegalArgumentException("the value could not be read", e);
+        }
     }
 
     /** The statements of a script: a {@code ;} that ends a line ends one. */

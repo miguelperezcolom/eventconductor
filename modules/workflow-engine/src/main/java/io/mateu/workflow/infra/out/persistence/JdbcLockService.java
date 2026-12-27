@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -52,6 +53,9 @@ public class JdbcLockService implements LockService {
     final TransactionTemplate transactionTemplate;
 
     private final RowLockWait rowLockWait = new RowLockWait();
+
+    /** Null until the first release. The isolation is the pool's: the same for every transaction. */
+    private volatile Boolean snapshots;
 
     /** Bounds how long an acquire/release waits for the per-key row lock before giving up. */
     @Value("${workflow.lock.wait-timeout-seconds:10}")
@@ -274,9 +278,12 @@ public class JdbcLockService implements LockService {
     /** Hand the (already row-locked) lock to the earliest waiter, or free it if none wait. */
     private Optional<Grant> reassignOrFree(String id, String lockName, String lockKey) {
         // The first waiter by fetching one row, not LIMIT 1: Oracle has no LIMIT.
+        // Whoever queued since this transaction began is there too, in an isolation that would hide it: nobody else
+        // would ever wake it, once the lock is free.
+        boolean snapshot = readsFromASnapshot();
         List<String[]> next = jdbcTemplate.query(connection -> {
                     var statement = connection.prepareStatement("SELECT id, process_id, step_execution_id FROM process_lock_waiter "
-                            + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id");
+                            + "WHERE lock_name = ? AND lock_key = ? ORDER BY enqueued_at, id" + (snapshot ? " FOR UPDATE" : ""));
                     statement.setString(1, lockName);
                     statement.setString(2, keyColumn(connection, lockKey));
                     statement.setMaxRows(1);
@@ -287,6 +294,11 @@ public class JdbcLockService implements LockService {
             String waiterRowId = next.get(0)[0];
             String waiterProcess = next.get(0)[1];
             String waiterStep = next.get(0)[2];
+            if (snapshot && jdbcTemplate.queryForList("SELECT id FROM process_lock_waiter WHERE id = ?", waiterRowId).isEmpty()) {
+                // Nor would this transaction see the step it has to wake: what let go does it again, in a new one.
+                throw new CannotAcquireLockException("Process " + waiterProcess + " queued for lock '" + lockName + "' on '"
+                        + lockKey + "' after the transaction that releases it began");
+            }
             jdbcTemplate.update("DELETE FROM process_lock_waiter WHERE id = ?", waiterRowId);
             jdbcTemplate.update(
                     "UPDATE process_lock SET holder_process_id = ?, holder_step_execution_id = ?, "
@@ -331,6 +343,13 @@ public class JdbcLockService implements LockService {
             return true;
         });
         return Boolean.TRUE.equals(inserted);
+    }
+
+    private boolean readsFromASnapshot() {
+        if (snapshots == null) {
+            snapshots = jdbcTemplate.execute((ConnectionCallback<Boolean>) JdbcCommittedView::readsFromASnapshot);
+        }
+        return snapshots;
     }
 
     private String keyColumn(java.sql.Connection con, String lockKey) throws java.sql.SQLException {

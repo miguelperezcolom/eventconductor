@@ -463,6 +463,12 @@ public class SyncInvocationController {
         return response.body(problem);
     }
 
+    /** What the look at its size lets through and the engine refuses: no process was created. */
+    @ExceptionHandler(InputLimits.InputRejectedException.class)
+    ProblemDetail onRejectedInput(InputLimits.InputRejectedException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
     @ExceptionHandler(UnknownWorkflowDefinitionException.class)
     ResponseEntity<ProblemDetail> onUnknownDefinition(UnknownWorkflowDefinitionException e) {
         return UnknownDefinitionResponses.of(e, availability);

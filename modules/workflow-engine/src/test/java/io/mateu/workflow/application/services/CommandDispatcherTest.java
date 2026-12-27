@@ -81,4 +81,26 @@ class CommandDispatcherTest {
 
         verify(upstreamEventPublisher).publish(command);
     }
+
+    /** The same lost race, told by the database instead of the engine's own version check. */
+    @Test
+    void aRaceTheDatabaseSettledIsTriedAgainToo() {
+        doThrow(new org.springframework.jdbc.UncategorizedSQLException("update", null,
+                new java.sql.SQLException("Record has changed since last read", "HY000", 1020))).doNothing()
+                .when(upstreamEventPublisher).publish(command);
+
+        new CommandDispatcher(upstreamEventPublisher, commandPublisher, false).dispatch(command);
+
+        verify(upstreamEventPublisher, times(2)).publish(command);
+    }
+
+    @Test
+    void aDefectiveCommandIsNotTriedAgain() {
+        doThrow(new IllegalArgumentException("no")).when(upstreamEventPublisher).publish(command);
+        var dispatcher = new CommandDispatcher(upstreamEventPublisher, commandPublisher, false);
+
+        assertThatThrownBy(() -> dispatcher.dispatch(command)).isInstanceOf(IllegalArgumentException.class);
+
+        verify(upstreamEventPublisher).publish(command);
+    }
 }

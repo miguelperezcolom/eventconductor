@@ -154,6 +154,46 @@ class ProcessUpstreamEventUseCaseTest {
                 .isInstanceOf(InputLimits.InputRejectedException.class);
         verify(handler, never()).handle(any());
     }
+
+    private static TaskStatusChanged answering(TaskStatus status, String value) {
+        return new TaskStatusChanged("se-1", status, List.of(new Variable("note", value)), "p-1", false, 1);
+    }
+
+    private ProcessUpstreamEventUseCase withKeys() {
+        return new ProcessUpstreamEventUseCase(List.of(handler), new io.mateu.workflow.application.services.VariableProtection(
+                io.mateu.workflow.application.services.SensitiveFixtures.policies(
+                        io.mateu.workflow.application.services.SensitiveFixtures.keys(), null, null)));
+    }
+
+    /** No key will ever open it, so the step would wait for good for an answer that cannot be read. */
+    @Test
+    void anAnswerWithAValueThatCanNeverBeOpenedFailsItsTask() {
+        when(handler.canHandle(any())).thenReturn(true);
+
+        withKeys().handle(new ProcessUpstreamEventCommand(answering(TaskStatus.COMPLETED, "ec:enc:v1:not sealed")));
+
+        var handled = org.mockito.ArgumentCaptor.forClass(DomainEvent.class);
+        verify(handler, times(2)).handle(handled.capture());
+        assertThat(((TaskLogEmitted) handled.getAllValues().get(0)).message())
+                .startsWith("[non-retryable] WORKER_REPLY_REJECTED: ").doesNotContain("not sealed");
+        assertThat(((TaskStatusChanged) handled.getAllValues().get(1)).status()).isEqualTo(TaskStatus.ERROR);
+    }
+
+    @Test
+    void aReportWithAValueThatCanNeverBeOpenedIsRefusedAndTheTaskGoesOn() {
+        assertThatThrownBy(() -> withKeys().handle(new ProcessUpstreamEventCommand(answering(TaskStatus.RUNNING, "ec:enc:v1:not sealed"))))
+                .isInstanceOf(InputLimits.InputRejectedException.class);
+        verify(handler, never()).handle(any());
+    }
+
+    /** That one opens when its key is back: it is kept by whoever delivered it, to be sent again. */
+    @Test
+    void anAnswerWhoseKeyIsMissingIsRefusedAndDoesNotFailItsTask() {
+        assertThatThrownBy(() -> withKeys().handle(new ProcessUpstreamEventCommand(answering(TaskStatus.COMPLETED, "ec:enc:v1:former:AAAA"))))
+                .isInstanceOf(InputLimits.InputRejectedException.class).hasMessageContaining("former");
+        verify(handler, never()).handle(any());
+    }
+
     /** The event is logged before its size is judged, so the line must not be as large as what it carries. */
     @Test
     void anEnormousEventIsNotAnEnormousLogLine() {

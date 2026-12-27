@@ -88,4 +88,28 @@ class RemoteCredentialResolverTest {
         assertThatThrownBy(() -> down.access("slack")).isInstanceOfSatisfying(CredentialUnavailableException.class,
                 e -> assertThat(e.retryable()).isTrue());
     }
+
+    /** An answer that stops halfway, behind a proxy for instance, does not hold the call that needs the credential for ever. */
+    @Test
+    void anAnswerThatStallsHalfwayIsGivenUp() throws Exception {
+        var stalled = new java.util.concurrent.CountDownLatch(1);
+        server.createContext("/stalled/", exchange -> {
+            exchange.sendResponseHeaders(200, 40);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            try {
+                stalled.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            var resolver = new RemoteCredentialResolver(base + "stalled", "svc", Duration.ofMinutes(5));
+            org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
+                    assertThatThrownBy(() -> resolver.access("slack")).isInstanceOfSatisfying(CredentialUnavailableException.class,
+                            e -> assertThat(e.retryable()).isTrue()));
+        } finally {
+            stalled.countDown();
+        }
+    }
 }

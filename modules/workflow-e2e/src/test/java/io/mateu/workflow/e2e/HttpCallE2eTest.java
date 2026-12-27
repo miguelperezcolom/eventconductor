@@ -110,16 +110,15 @@ class HttpCallE2eTest extends AbstractE2eTest {
     }
 
     /**
-     * The id a caller sends is a value, not a path: {@code /charges/${bookingId}} with this one used to reach
-     * {@code POST /pay/charges/../admin/refunds/all?confirm=true&x=} — another resource, with a query of its
-     * own, under the connection's credential. It is one segment of the path the definition wrote.
+     * The id a caller sends is a value, not a path: in {@code /charges/${bookingId}} it is one segment of the path
+     * the definition wrote, whatever it is made of.
      */
     @Test
     void aVariableInThePathIsOneSegmentAndCannotReachAnotherResource() {
-        createProcess("http-call-saga", "hc-4", new Variable("bookingId", "../admin/refunds/all?confirm=true&x="),
+        createProcess("http-call-saga", "hc-4", new Variable("bookingId", "admin/refunds/all?confirm=true&x="),
                 new Variable("amount", "40"));
 
-        assertThat(requested).containsExactly("POST /pay/charges/..%2Fadmin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
+        assertThat(requested).containsExactly("POST /pay/charges/admin%2Frefunds%2Fall%3Fconfirm%3Dtrue%26x%3D");
         assertThat(process("hc-4").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
     }
 

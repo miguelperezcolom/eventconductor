@@ -51,14 +51,29 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         return stepExecutionEntityRepository.findById(id).map(this::map);
     }
 
+    /**
+     * For the queries over several processes: one whose values cannot be opened is listed with them still sealed
+     * (a view shows them masked) instead of failing the whole query. Whoever acts on it reads it by its id.
+     */
+    private StepExecution listed(StepExecutionEntity entity) {
+        return map(entity, protection().toShow());
+    }
+
     private StepExecution map(StepExecutionEntity entity) {
+        return map(entity, protection());
+    }
+
+    private StepExecution map(StepExecutionEntity entity, io.mateu.workflow.application.services.VariableProtection protection) {
+        if (io.mateu.workflow.crypto.SensitivePayloads.containsSealed(entity.getVariables())) {
+            protection.policies().sealedValueSeen(entity.getProcessId());
+        }
         return new StepExecution(
                 entity.getId(),
                 entity.getProcessId(),
                 entity.getWorkflowDefinitionId(),
                 entity.getStepId(),
                 entity.getStepJson(),
-                protection().variablesFromJson(entity.getVariables()),
+                protection.variablesFromJson(entity.getVariables()),
                 StepExecutionStatus.valueOf(entity.getStatus()),
                 entity.getWorkerId(),
                 entity.getOrder(),
@@ -70,7 +85,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 EmptyKey.fromColumn(entity.getAwaitingCorrelationKey()),
                 entity.getVersion(),
                 entity.getInjectedByStepExecutionId(),
-                entity.getInvocationId(), protection().openBlob(entity.getAgentRequest()), entity.getAgentHoldReason(), entity.getLastAgentStateSequence(), entity.isFailureNonRetryable(),
+                entity.getInvocationId(), protection.openBlob(entity.getAgentRequest()), entity.getAgentHoldReason(), entity.getLastAgentStateSequence(), entity.isFailureNonRetryable(),
                 entity.getDispatchCount() == null ? 0 : entity.getDispatchCount(),
                 // Loops and forEach (V47): rows written before read as the first pass of an ordinary step.
                 entity.getIteration() == null ? 0 : entity.getIteration(),
@@ -78,10 +93,10 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                 entity.getLoopDecision(),
                 entity.getParentExecutionId(),
                 entity.getItemIndex(),
-                protection().openBlob(entity.getScopeJson()),
-                protection().openBlob(entity.getOutputJson()),
+                protection.openBlob(entity.getScopeJson()),
+                protection.openBlob(entity.getOutputJson()),
                 // A label is made from the item, which may be sensitive: sealed like the scope.
-                protection().openBlob(entity.getItemLabel()),
+                protection.label(entity.getItemLabel(), entity.getStepJson(), entity.getProcessId()),
                 entity.getActor()
         );
     }
@@ -113,6 +128,21 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
     void database(org.springframework.beans.factory.ObjectProvider<DbLockDialect> dialect) {
         var known = dialect.getIfAvailable();
         this.emptyTextIsNull = known != null && known.emptyTextIsNull();
+    }
+
+    /** Not final; absent in an instance built by hand. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient StatementLimit statementLimit;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void statementLimit(StatementLimit statementLimit) {
+        this.statementLimit = statementLimit;
+    }
+
+    private void checkSize(String what, String value) {
+        if (statementLimit != null) {
+            statementLimit.check(what, value);
+        }
     }
 
     @Override
@@ -163,6 +193,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         entity.setOutputJson(protection().sealBlob(stepExecution.getOutputJson(), sensitive));
         entity.setItemLabel(protection().sealBlob(stepExecution.getItemLabel(), sensitive));
         entity.setActor(stepExecution.getActor());
+        checkSize("The variables of step execution " + stepExecution.getId(), entity.getVariables());
         stepExecutionEntityRepository.save(entity);
 
         // Captured here, at the one moment the event and the context that produced it are both
@@ -177,6 +208,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
                     var claim = io.mateu.workflow.infra.out.async.InlineDrive.claimFor(event);
                     return claim == null ? row : row.claimedBy(claim.processId(), claim.pod(), claim.claimUntil());
                 }).toList();
+        outbox.forEach(row -> checkSize("An event of step execution " + stepExecution.getId(), row.getPayload()));
         outboxMessageEntityRepository.saveAll(outbox);
         if (outbox.stream().anyMatch(row -> OutboxMessageStatus.Pending.name().equals(row.getStatus()))) {
             // Wake this pod's relay once the transaction commits, rather than leaving the row to
@@ -189,7 +221,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
 
     @Override
     public List<StepExecution> findAll() {
-        return stepExecutionEntityRepository.findAll().stream().map(this::map).toList();
+        return stepExecutionEntityRepository.findAll().stream().map(this::listed).toList();
     }
 
     @Override
@@ -212,7 +244,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         for (int from = 0; from < ids.size(); from += PROCESS_ID_CHUNK) {
             for (var entity : stepExecutionEntityRepository.findAllByProcessIdInOrderByOrder(
                     ids.subList(from, Math.min(from + PROCESS_ID_CHUNK, ids.size())))) {
-                result.computeIfAbsent(entity.getProcessId(), k -> new java.util.ArrayList<>()).add(map(entity));
+                result.computeIfAbsent(entity.getProcessId(), k -> new java.util.ArrayList<>()).add(listed(entity));
             }
         }
         return result;
@@ -224,7 +256,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
     public List<StepExecution> findPendingOrRunning() {
         return stepExecutionEntityRepository
                 .findAllByStatusIn(List.of(PENDING.name(), RUNNING.name()))
-                .stream().map(this::map).toList();
+                .stream().map(this::listed).toList();
     }
 
     @Override
@@ -241,7 +273,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         return stepExecutionEntityRepository
                 .findAllByStatusInAndDeadlineAtLessThanEqual(
                         List.of(PENDING.name(), RUNNING.name(), AWAITING_RETRY.name()), now)
-                .stream().map(this::map).toList();
+                .stream().map(this::listed).toList();
     }
 
     @Override
@@ -272,7 +304,7 @@ public class StepExecutionDBRepository implements StepExecutionRepository {
         return stepExecutionEntityRepository
                 .findAllByStatusAndAwaitingMessageNameAndAwaitingCorrelationKey(
                         PENDING.name(), messageName, EmptyKey.toColumn(correlationKey, emptyTextIsNull))
-                .stream().map(this::map).toList();
+                .stream().map(this::listed).toList();
     }
 
     /**

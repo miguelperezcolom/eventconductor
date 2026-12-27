@@ -337,6 +337,39 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
         }
     }
 
+    /** One run of a worker. A step sent again on purpose is another attempt, or another invocation. */
+    private record Run(String stepExecutionId, Integer attempt, String invocationId) {
+        static Run of(TaskExecutionRequested request) {
+            return new Run(request.taskExecutionId(), request.attempt(), request.invocationId());
+        }
+    }
+
+    /** As many as one pass of the outbox leaves unanswered; past them the oldest goes, and its worker runs again. */
+    private static final int MAX_OWED = 100;
+
+    /**
+     * What the workers run inline answered and the store could not take. Their events stay in the outbox and are
+     * delivered again: the answer is told then, rather than the work done once more.
+     */
+    private final java.util.Map<Run, UpdateStepExecutionCommand> owed = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>() {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<Run, UpdateStepExecutionCommand> eldest) {
+                    return size() > MAX_OWED;
+                }
+            });
+
+    /** Runs the task's worker or, when it already ran and its answer is owed, tells that. */
+    private void runOrTellAgain(TaskExecutionRequested request) {
+        var answer = owed.get(Run.of(request));
+        if (answer == null) {
+            embeddedTaskExecutor.execute(request);
+            return;
+        }
+        log.info("Step '{}' of process {} was done already; storing its answer", request.stepId(), request.processId());
+        updateStepExecution.handle(answer);
+    }
+
     private void executeInline(TaskExecutionRequested request) {
         var running = inlineRun.get();
         if (running != null) {
@@ -350,16 +383,26 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
             try (var unstored = UnstoredAnswer.whileRunning(request.taskExecutionId())) {
                 Throwable failure = null;
                 try {
-                    embeddedTaskExecutor.execute(request);
+                    runOrTellAgain(request);
                 } catch (Throwable thrown) {
                     failure = thrown;
                 }
                 if (failure != null && unstored.isRetryable(failure)) {
+                    if (unstored.get() != null) {
+                        owed.put(Run.of(request), unstored.get());
+                    }
                     // The environment, not the step. It goes up so the message is redelivered — once
                     // the tasks this one had already set in motion have run, which nothing else will do.
                     retryable = failure;
                 } else if (failure != null) {
+                    owed.remove(Run.of(request));
                     failStep(new Waiting(request, null), failure);
+                } else {
+                    owed.remove(Run.of(request));
+                    if (unstored.get() != null) {
+                        // The worker kept the failure to itself, so its event is over: nobody else will tell this.
+                        report(new Waiting(request, null), unstored.get(), FIRST_REPORT_DELAY_MS);
+                    }
                 }
             }
             for (var next = run.next(); next != null; next = run.next()) {
@@ -433,17 +476,81 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
     private static final long FIRST_REPORT_DELAY_MS = 500;
     private static final long MAX_REPORT_DELAY_MS = 30_000;
 
-    /** Records outcomes the store could not take when they happened; a daemon, started by the first of them. */
+    /**
+     * How many processes have such outcomes told at once. Where the store delivers its events on the saving thread
+     * (memory, MongoDB), telling one runs the workers of that process's next steps too, and those may take their time.
+     */
+    private static final int REPORT_THREADS = 4;
+
+    /** Records outcomes the store could not take when they happened; daemons, started as there are any. */
     private final java.util.concurrent.ScheduledThreadPoolExecutor reports = lateReports();
 
     private static java.util.concurrent.ScheduledThreadPoolExecutor lateReports() {
-        var scheduler = new java.util.concurrent.ScheduledThreadPoolExecutor(1, runnable -> {
-            var thread = new Thread(runnable, "embedded-worker-reports");
+        var threadNumber = new AtomicInteger();
+        var scheduler = new java.util.concurrent.ScheduledThreadPoolExecutor(REPORT_THREADS, runnable -> {
+            var thread = new Thread(runnable, "embedded-worker-reports-" + threadNumber.incrementAndGet());
             thread.setDaemon(true);
             return thread;
         });
+        scheduler.setKeepAliveTime(1, TimeUnit.MINUTES);
+        scheduler.allowCoreThreadTimeOut(true);
         scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         return scheduler;
+    }
+
+    /** An outcome to be told at {@code due}, in nanoseconds. */
+    private record Late(long due, long sequence, Runnable report) implements Comparable<Late> {
+        @Override
+        public int compareTo(Late other) {
+            var byTime = Long.compare(due - other.due, 0);
+            return byTime != 0 ? byTime : Long.compare(sequence, other.sequence);
+        }
+    }
+
+    /** The late outcomes of a process, next first, and whether a thread is telling one. */
+    private static final class Turn {
+        private final java.util.PriorityQueue<Late> waiting = new java.util.PriorityQueue<>();
+        private boolean taken;
+    }
+
+    private final java.util.Map<String, Turn> turns = new java.util.HashMap<>();
+
+    /** Tells it later, after the ones of the same process that are due before it and never beside them. */
+    private void reportLater(String processId, Runnable report, long delayMillis) {
+        var late = new Late(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis), sequence.getAndIncrement(), report);
+        synchronized (turns) {
+            turns.computeIfAbsent(processId, id -> new Turn()).waiting.add(late);
+        }
+        reports.schedule(() -> reportDue(processId), delayMillis, TimeUnit.MILLISECONDS);
+    }
+
+    /** Tells what is due of a process, unless a thread is at it: that one goes on with whatever fell due meanwhile. */
+    private void reportDue(String processId) {
+        while (true) {
+            Late next;
+            synchronized (turns) {
+                var turn = turns.get(processId);
+                if (turn == null || turn.taken) {
+                    return;
+                }
+                if (turn.waiting.isEmpty()) {
+                    turns.remove(processId);
+                    return;
+                }
+                if (turn.waiting.peek().due - System.nanoTime() > 0) {
+                    return; // its own moment comes
+                }
+                next = turn.waiting.poll();
+                turn.taken = true;
+            }
+            try {
+                next.report.run();
+            } finally {
+                synchronized (turns) {
+                    turns.get(processId).taken = false;
+                }
+            }
+        }
     }
 
     private void report(Waiting task, UpdateStepExecutionCommand outcome, long retryInMillis) {
@@ -460,8 +567,11 @@ public class EmbeddedDownstreamEventPublisher implements DownstreamEventPublishe
                         outcome.stepId(), retryInMillis, reportingFailure);
                 try {
                     untold.add(task);
-                    reports.schedule(() -> report(task, outcome, Math.min(retryInMillis * 2, MAX_REPORT_DELAY_MS)),
-                            retryInMillis, TimeUnit.MILLISECONDS);
+                    reportLater(String.valueOf(task.request().processId()), () -> {
+                        if (untold.contains(task)) { // not once this node stops: its event is delivered to another
+                            report(task, outcome, Math.min(retryInMillis * 2, MAX_REPORT_DELAY_MS));
+                        }
+                    }, retryInMillis);
                     return;
                 } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
                     untold.remove(task);

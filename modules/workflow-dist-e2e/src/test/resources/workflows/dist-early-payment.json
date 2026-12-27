@@ -1,0 +1,6 @@
+{ "id": "dist-early-payment", "name": "An early payment is kept", "version": 1, "steps": [
+  { "id": "start", "type": "START", "name": "Start" },
+  { "id": "check", "type": "ACTION", "name": "Check", "topic": "work", "preconditionStepId": "start" },
+  { "id": "wait", "type": "WAIT_FOR_MESSAGE", "name": "Wait", "messageName": "early-payment", "correlationExpression": "businessKey", "buffer": "PT1H", "preconditionStepId": "check" },
+  { "id": "confirm", "type": "ACTION", "name": "Confirm", "topic": "work", "preconditionStepId": "wait" },
+  { "id": "end", "type": "END", "name": "End", "preconditionStepId": "confirm" } ] }

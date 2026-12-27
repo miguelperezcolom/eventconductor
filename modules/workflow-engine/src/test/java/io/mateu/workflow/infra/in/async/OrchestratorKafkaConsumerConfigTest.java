@@ -361,4 +361,51 @@ class OrchestratorKafkaConsumerConfigTest {
         org.mockito.Mockito.verifyNoMoreInteractions(deadLetters);
         assertThat(seen).contains("a1");
     }
+
+    /** The engines of one deployment may publish either form while it is being upgraded. */
+    @Test
+    void anEventOfTheOutboxTopicIsHandledOpenHoweverItWasPublished() {
+        var policies = io.mateu.workflow.application.services.SensitiveFixtures.policies(
+                io.mateu.workflow.application.services.SensitiveFixtures.keys(), null, null);
+        policies.of(io.mateu.workflow.application.services.SensitiveFixtures.process("p1"));
+        var protection = new io.mateu.workflow.application.services.VariableProtection(policies);
+        var open = new io.mateu.workflow.dtos.events.domain.ProcessCreated("p1",
+                List.of(new io.mateu.workflow.dtos.Variable("cardNumber", "4111111111111111")));
+        var sealed = protection.sealEvent(open);
+        assertThat(sealed).isNotEqualTo(open);
+        var handled = new ArrayList<DomainEvent>();
+        var domain = mock(ProcessDomainEventUseCase.class);
+        doAnswer(invocation -> handled.add(invocation.getArgument(0,
+                io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventCommand.class).event())).when(domain).handle(any());
+        config(1);
+        var consumer = new OrchestratorKafkaConsumerConfig(domain, upstream, transactionTemplate, deadLetters);
+        consumer.protection = protection;
+
+        consumer.consumeOutbox().accept(org.springframework.messaging.support.MessageBuilder.withPayload(List.<DomainEvent>of(open, sealed)).build());
+
+        assertThat(handled).containsExactly(open, open);
+        verify(deadLetters, never()).park(any(), any(), any());
+    }
+
+    /** The step it was about says why; parked, the event would leave its process RUNNING with no reason. */
+    @Test
+    void aStepOverTooLargeForTheDatabaseFailsItsStepInsteadOfBeingParked() {
+        var refused = new io.mateu.workflow.application.out.StepOverTooLargeException("A", List.of("s"), new RuntimeException(
+                new java.sql.SQLException("larger than max_allowed_packet", "HY000", 1153)));
+        doAnswer(invocation -> {
+            throw refused;
+        }).when(upstream).handle(any());
+        var steps = mock(io.mateu.workflow.application.services.StepTooLargeService.class);
+        var message = org.springframework.messaging.support.MessageBuilder.withPayload(List.of(event("A", "a0"))).build();
+        var consumer = config(1);
+        consumer.stepTooLarge = steps;
+
+        org.mockito.Mockito.when(steps.failedAfter(refused)).thenReturn(true);
+        consumer.consumeUpstream().accept(message);
+        verify(deadLetters, never()).park(any(), any(), any());
+
+        org.mockito.Mockito.when(steps.failedAfter(refused)).thenReturn(false);
+        consumer.consumeUpstream().accept(message);
+        verify(deadLetters).park(any(), any(), any());
+    }
 }

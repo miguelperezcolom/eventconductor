@@ -44,6 +44,10 @@ public class OrchestratorKafkaConsumerConfig {
     final TransactionTemplate transactionTemplate;
     final io.mateu.workflow.application.out.DeadLetterPublisher deadLetterPublisher;
 
+    /** Absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.StepTooLargeService stepTooLarge;
+
     /**
      * How many of a poll batch's per-process groups may commit at once, within one consumer thread.
      *
@@ -57,7 +61,8 @@ public class OrchestratorKafkaConsumerConfig {
      * distinct processes, distinct rows, and Kafka only orders <em>within</em> a partition, an order
      * this preserves inside each group — so nothing about ownership or ordering changes. Each group
      * still commits in its own transaction, which means the pool takes a JDBC connection per busy
-     * thread: keep this at or below the connection pool size (see {@code DB_POOL_SIZE}). Raising it
+     * thread, and for a moment a second one where a message is kept for a step that will wait for it: keep this
+     * below the connection pool size (see {@code DB_POOL_SIZE}). Raising it
      * past the partition count is the point — that is where it stops being what partitioning already
      * gave.
      */
@@ -81,7 +86,7 @@ public class OrchestratorKafkaConsumerConfig {
                         return thread;
                     });
             log.info("Per-process parallelism enabled: {} concurrent process transactions per pod "
-                    + "(ensure the JDBC pool has at least this many connections)", processParallelism);
+                    + "(the JDBC pool must have more connections than this)", processParallelism);
         }
     }
 
@@ -92,10 +97,19 @@ public class OrchestratorKafkaConsumerConfig {
         }
     }
 
+    /** Opens the sealed values of an event read from {@code outbox}; those from outside are opened by their use case. */
+    io.mateu.workflow.application.services.VariableProtection protection =
+            io.mateu.workflow.application.services.VariableProtection.none();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void protection(io.mateu.workflow.application.services.VariableProtection protection) {
+        this.protection = protection;
+    }
+
     @Bean
     public Consumer<Message<List<DomainEvent>>> consumeOutbox() {
         return message -> perProcess(withDeliveryIds(message, message.getPayload()), RecordPositions.of(message), event ->
-                processDomainEventUseCase.handle(new ProcessDomainEventCommand(event)), "outbox");
+                processDomainEventUseCase.handle(new ProcessDomainEventCommand(protection.openEvent(event))), "outbox");
     }
 
     /**
@@ -326,6 +340,10 @@ public class OrchestratorKafkaConsumerConfig {
                 io.mateu.workflow.application.services.RefusedWorkerReply.failureOf(reply, io.mateu.workflow.application
                         .usecases.stepexecution.update.UpdateStepExecutionUseCase.TOO_LARGE_TO_STORE).forEach(told -> processGroup(List.of(told), handle, source));
                 return;
+            }
+            var tooLarge = io.mateu.workflow.application.out.StepOverTooLargeException.behind(e);
+            if (tooLarge != null && stepTooLarge != null && stepTooLarge.failedAfter(tooLarge)) {
+                return; // its process goes on from the step that failed, which says why
             }
             // This slice will fail the same way forever. Park its events where someone can look at
             // them and replay them, and let the rest of the batch through — the alternative is a

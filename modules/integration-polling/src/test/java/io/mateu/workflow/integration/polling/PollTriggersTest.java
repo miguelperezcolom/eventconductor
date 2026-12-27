@@ -316,4 +316,142 @@ class PollTriggersTest {
         assertThat(state().nextRunAt()).isEqualTo(now);
         assertThat(refused.runNow("guest-rows", "unknown")).isFalse();
     }
+
+    static InboundEventService.Result refused(InboundEvent event) {
+        var ok = receipt(event);
+        return new InboundEventService.Result(event.destination(), event.id(), event.source(), List.of(new EventReceipt(
+                ok.receiptKey() + "#error", ok.receiver(), ok.kind(), ok.destination(), ok.eventType(), ok.eventSource(),
+                ok.eventId(), EventReceipt.Outcome.ERROR, ok.workflowId(), ok.triggerId(), null, null, null, "refused", null,
+                ok.receivedAt())), List.of());
+    }
+
+    /** The trigger refuses these items while it is {@code broken}, and takes the rest. */
+    void refuses(java.util.concurrent.atomic.AtomicBoolean broken, List<String> attempts, String... ids) {
+        when(inbound.receiveForTrigger(eq("guest-rows"), eq("new-rows"), any())).thenAnswer(i -> {
+            InboundEvent event = i.getArgument(2);
+            attempts.add(event.id());
+            if (broken.get() && List.of(ids).contains(event.id())) {
+                return refused(event);
+            }
+            handed.add(event);
+            return new InboundEventService.Result(event.destination(), event.id(), event.source(), List.of(receipt(event)), List.of());
+        });
+    }
+
+    TaskExecutionRequested nextPoll() {
+        advance(Duration.ofMinutes(5));
+        assertThat(polls.runOnce()).isEqualTo(1);
+        return dispatched.getLast();
+    }
+
+    String since(TaskExecutionRequested task) throws Exception {
+        return JSON.readTree(task.variables().getFirst().value()).path("request").path("query").path("since").asText();
+    }
+
+    /**
+     * With a cursor, the source gives an item once. One the trigger refuses must not stop the cursor, or the items
+     * behind it would wait for somebody to correct the trigger; and must not be lost once it is corrected.
+     */
+    @Test
+    void anItemTheTriggerRefusesLetsTheCursorMoveAndIsReadAgainOnceTheTriggerChanges() throws Exception {
+        var broken = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var attempts = new ArrayList<String>();
+        refuses(broken, attempts, "B-2");
+        polls.runOnce();
+        answer(dispatched.getLast(), List.of(List.of("B-1", "Ana", "2026-12-01")), "2026-12-01");
+        answer(nextPoll(), List.of(List.of("B-2", "Bo", "2026-12-02"), List.of("B-3", "Chen", "2026-12-03")), "2026-12-03");
+        assertThat(handed).extracting(InboundEvent::id).containsExactly("B-3");
+        assertThat(state().lastOutcome()).as("the source is fine").isEqualTo(PollState.Outcome.OK);
+        assertThat(state().cursor()).isEqualTo("2026-12-03");
+
+        var third = nextPoll();
+        assertThat(since(third)).isEqualTo("2026-12-03");
+        answer(third, List.of(List.of("B-4", "Dee", "2026-12-04")), "2026-12-04");
+
+        broken.set(false);
+        definition = definition("maxItems: 400");
+        var fourth = nextPoll();
+        assertThat(since(fourth)).as("from where the refused item was read").isEqualTo("2026-12-01");
+        answer(fourth, List.of(List.of("B-2", "Bo", "2026-12-02"), List.of("B-3", "Chen", "2026-12-03"),
+                List.of("B-4", "Dee", "2026-12-04")), "2026-12-04");
+        assertThat(handed).extracting(InboundEvent::id).as("each once").containsExactly("B-3", "B-4", "B-2");
+
+        assertThat(since(nextPoll())).isEqualTo("2026-12-04");
+        assertThat(state().refused()).isNull();
+    }
+
+    /** Without a cursor the item is in every answer: it is not tried on every poll, only when the trigger changes. */
+    @Test
+    void anItemTheTriggerRefusesIsTriedAgainOnlyWhenTheTriggerChanges() throws Exception {
+        definition = definition("initial: start");
+        var broken = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var attempts = new ArrayList<String>();
+        refuses(broken, attempts, "B-1");
+        var rows = List.of(List.of("B-1", "Ana", "1"), List.of("B-2", "Bo", "2"));
+        polls.runOnce();
+        answer(dispatched.getLast(), rows, null);
+        for (int i = 0; i < 5; i++) {
+            answer(nextPoll(), rows, null);
+        }
+        assertThat(attempts).containsExactly("B-1", "B-2");
+
+        definition = definition("maxItems: 400"); // changed, but no better
+        answer(nextPoll(), rows, null);
+        answer(nextPoll(), rows, null);
+        assertThat(attempts).containsExactly("B-1", "B-2", "B-1");
+
+        broken.set(false);
+        definition = definition("maxItems: 300");
+        answer(nextPoll(), rows, null);
+        assertThat(handed).extracting(InboundEvent::id).containsExactly("B-2", "B-1");
+    }
+
+    /** Going back further than the items seen are remembered would start again what started then. */
+    @Test
+    void anItemRefusedLongerAgoThanItemsAreRememberedIsNotReadAgain() throws Exception {
+        refuses(new java.util.concurrent.atomic.AtomicBoolean(true), new ArrayList<>(), "B-2");
+        polls.runOnce();
+        answer(dispatched.getLast(), List.of(), "2026-12-01");
+        answer(nextPoll(), List.of(List.of("B-2", "Bo", "2026-12-02")), "2026-12-02");
+        advance(properties.getSeenRetention().plusDays(1));
+        definition = definition("maxItems: 400");
+        assertThat(since(nextPoll())).isEqualTo("2026-12-02");
+        assertThat(state().refused()).isNull();
+    }
+
+    /** What the trigger does not take while it is paused is not seen, and the cursor does not pass it. */
+    @Test
+    void aTriggerPausedWhileItsPollIsOnItsWayLosesNothing() throws Exception {
+        definition = definition("initial: start");
+        when(inbound.receiveForTrigger(eq("guest-rows"), eq("new-rows"), any())).thenAnswer(i -> {
+            InboundEvent event = i.getArgument(2);
+            if (event.id().equals("B-1")) {
+                handed.add(event);
+                return new InboundEventService.Result(event.destination(), event.id(), event.source(), List.of(receipt(event)), List.of());
+            }
+            return new InboundEventService.Result(event.destination(), event.id(), event.source(), List.of(), List.of(), true);
+        });
+        polls.runOnce();
+        answer(dispatched.getLast(), List.of(List.of("B-1", "A", "1"), List.of("B-2", "B", "2")), "2");
+        assertThat(state().cursor()).isNull();
+        assertThat(state().consecutiveFailures()).as("nothing is wrong").isZero();
+        assertThat(states.seen("guest-rows", "new-rows", List.of(PollTriggers.itemKey("B-1"), PollTriggers.itemKey("B-2"))))
+                .containsExactly(PollTriggers.itemKey("B-1"));
+    }
+
+    /** What a filter leaves out is dealt with: no receipt, and it is not offered again. */
+    @Test
+    void anItemTheFilterLeavesOutIsSeen() throws Exception {
+        definition = definition("initial: start");
+        when(inbound.receiveForTrigger(eq("guest-rows"), eq("new-rows"), any())).thenAnswer(i -> {
+            InboundEvent event = i.getArgument(2);
+            handed.add(event);
+            return new InboundEventService.Result(event.destination(), event.id(), event.source(), List.of(), List.of());
+        });
+        polls.runOnce();
+        answer(dispatched.getLast(), List.of(List.of("B-1", "A", "1")), "1");
+        answer(nextPoll(), List.of(List.of("B-1", "A", "1")), "1");
+        assertThat(handed).hasSize(1);
+        assertThat(state().cursor()).isEqualTo("1");
+    }
 }

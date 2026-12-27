@@ -85,7 +85,7 @@ public class ProcessDBRepository implements ProcessRepository {
     @Override
     public ChildrenPage findChildren(String parentProcessId, java.util.Set<String> parentStepIds, String stepId, int page, int size) {
         var found = processEntityRepository.findDirectChildren(parentProcessId, stepId, PageRequest.of(page, size));
-        return new ChildrenPage(found.getContent().stream().map(this::map).toList(), page, size, found.getTotalElements());
+        return new ChildrenPage(found.getContent().stream().map(this::listed).toList(), page, size, found.getTotalElements());
     }
 
     @Override
@@ -107,7 +107,19 @@ public class ProcessDBRepository implements ProcessRepository {
 
     private static final int CHILD_LINK_CHUNK = 500;
 
+    /**
+     * For the queries over several processes: one whose values cannot be opened is listed with them still sealed
+     * (a view shows them masked) instead of failing the whole query. Whoever acts on it reads it by its id.
+     */
+    private Process listed(ProcessEntity entity) {
+        return map(entity, protection().toShow());
+    }
+
     private Process map(ProcessEntity entity) {
+        return map(entity, protection());
+    }
+
+    private Process map(ProcessEntity entity, io.mateu.workflow.application.services.VariableProtection protection) {
         var process = new Process(
                 entity.getId(),
                 entity.getName(),
@@ -115,7 +127,7 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getWorkflowDefinitionVersion(),
                 entity.getWorkflowDefinitionJson(),
                 entity.getBusinessKey() != null ? entity.getBusinessKey() : entity.getReleasedBusinessKey(),
-                protection().variablesFromJson(entity.getVariables()),
+                protection.variablesFromJson(entity.getVariables()),
                 ProcessStatus.valueOf(entity.getStatus()),
                 entity.getCompletionPercentage(),
                 entity.getCreated(),
@@ -124,7 +136,7 @@ public class ProcessDBRepository implements ProcessRepository {
                 entity.getPausedAt(),
                 entity.getParentStepExecutionId(),
                 entity.getVersion(),
-                replyOf(entity, protection()),
+                replyOf(entity, protection),
                 entity.getContinuedFromProcessId(),
                 entity.getContinuedAsProcessId(),
                 entity.getBusinessKey() == null && entity.getReleasedBusinessKey() != null,
@@ -133,7 +145,7 @@ public class ProcessDBRepository implements ProcessRepository {
                 io.mateu.workflow.security.Initiator.fromJson(entity.getInitiatorJson())
         ).announcedAt(entity.getAnnouncedAt());
         // Registered, so its step executions and events find the process's policy without loading it again.
-        protection().policies().of(process);
+        protection.policies().of(process);
         return process;
     }
 
@@ -175,6 +187,21 @@ public class ProcessDBRepository implements ProcessRepository {
     void rowWithItsEvents(org.springframework.beans.factory.ObjectProvider<org.springframework.transaction.PlatformTransactionManager> manager) {
         var unique = manager.getIfUnique();
         this.rowWithItsEvents = unique == null ? null : new org.springframework.transaction.support.TransactionTemplate(unique);
+    }
+
+    /** Not final, as the one above; absent in an instance built by hand. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient StatementLimit statementLimit;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void statementLimit(StatementLimit statementLimit) {
+        this.statementLimit = statementLimit;
+    }
+
+    private void checkSize(String what, String value) {
+        if (statementLimit != null) {
+            statementLimit.check(what, value);
+        }
     }
 
     @Override
@@ -247,6 +274,7 @@ public class ProcessDBRepository implements ProcessRepository {
                 io.mateu.workflow.security.Initiator.toJson(process.getInitiator())
         );
         entity.setAnnouncedAt(process.getAnnouncedAt());
+        checkSize("The variables of process " + process.getId(), entity.getVariables());
         processEntityRepository.save(entity);
         // Captured here, at the one moment the event and the context that produced it are both
         // in hand: the relay publishes this row later, from a thread that has neither.
@@ -260,6 +288,7 @@ public class ProcessDBRepository implements ProcessRepository {
                     var claim = io.mateu.workflow.infra.out.async.InlineDrive.claimFor(event);
                     return claim == null ? row : row.claimedBy(claim.processId(), claim.pod(), claim.claimUntil());
                 }).toList();
+        outbox.forEach(row -> checkSize("An event of process " + process.getId(), row.getPayload()));
         outboxMessageEntityRepository.saveAll(outbox);
         if (outbox.stream().anyMatch(row -> OutboxMessageStatus.Pending.name().equals(row.getStatus()))) {
             // Wake this pod's relay once the transaction commits, rather than leaving the row to
@@ -289,7 +318,7 @@ public class ProcessDBRepository implements ProcessRepository {
 
     @Override
     public List<Process> findAll() {
-        return processEntityRepository.findAll().stream().map(this::map).toList();
+        return processEntityRepository.findAll().stream().map(this::listed).toList();
     }
 
     @Override
@@ -312,7 +341,7 @@ public class ProcessDBRepository implements ProcessRepository {
         if (businessKey == null || businessKey.isBlank()) {
             return List.of();
         }
-        return processEntityRepository.findAllRunsOfBusinessKey(businessKey).stream().map(this::map).toList();
+        return processEntityRepository.findAllRunsOfBusinessKey(businessKey).stream().map(this::listed).toList();
     }
 
     /**

@@ -297,4 +297,25 @@ class BatchOperationServiceTest {
         assertThat(io.mateu.workflow.domain.batch.BatchOperationParameters.prefixed(null, "map.")).isEmpty();
         assertThat(BatchOperationType.MIGRATE.isManualOperation()).isTrue();
     }
+
+    /** Its values were sealed with a key this node lacks: it waits, instead of failing on every process. */
+    @Test
+    void aBatchWhoseValuesCannotBeOpenedWaitsForItsKey() {
+        var former = SensitiveFixtures.keys();
+        var before = service();
+        before.protection(new VariableProtection(SensitiveFixtures.policies(former, null, null)));
+        var batch = before.create(BatchOperationType.SET_VARIABLES, ERRORS, io.mateu.workflow.domain.batch.BatchOperationParameters
+                .of(java.util.Map.of("note", former.seal("4111111111111111")), List.of(), null, "why"), null);
+        var without = service();
+        without.protection(new VariableProtection(SensitiveFixtures.policies(new io.mateu.workflow.crypto.VariableEncryption(
+                new io.mateu.workflow.crypto.AesGcmVariableCodec("other", java.util.Map.of("other", new byte[32]))), null, null)));
+
+        assertThat(without.runNextPage()).isFalse();
+        assertThat(repository.findById(batch.id()).orElseThrow().status()).isEqualTo(BatchOperationStatus.CREATED);
+
+        while (before.runNextPage()) {
+            // to the end
+        }
+        assertThat(repository.findById(batch.id()).orElseThrow().succeeded()).isEqualTo(25);
+    }
 }

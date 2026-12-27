@@ -1,6 +1,7 @@
 package io.mateu.workflow.worker.sql;
 
 import io.mateu.workflow.worker.api.TaskRegistration;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -18,7 +19,7 @@ import java.util.regex.Pattern;
  * The configured jobs, built and checked once at startup — a job naming an unknown datasource, a missing
  * SQL file or a bad table name stops the application rather than failing the first process that runs it.
  */
-public class SqlJobs {
+public class SqlJobs implements SmartLifecycle {
 
     /** A job name is the middle of a task id: {@code sql-<name>@1}. */
     static final Pattern JOB_NAME = Pattern.compile("[a-z0-9][a-z0-9-]*");
@@ -28,6 +29,8 @@ public class SqlJobs {
 
     private final SqlWorkerProperties properties;
     private final Map<String, SqlJobHandler> handlers = new LinkedHashMap<>();
+    private final OverwriteTarget overwrites = new OverwriteTarget();
+    private volatile boolean running;
 
     public SqlJobs(SqlWorkerProperties properties, Supplier<DataSource> applicationDataSource,
                    ResourceLoader resources, SqlJobMetrics metrics) {
@@ -49,7 +52,8 @@ public class SqlJobs {
             if (job.getQueryTimeout() != null && !job.getQueryTimeout().isZero()) {
                 perJob.setQueryTimeout((int) Math.max(1, job.getQueryTimeout().toSeconds()));
             }
-            handlers.put(name, new SqlJobHandler(name, job, sqlOf(name, job, resources), perJob, tx, metrics));
+            handlers.put(name, new SqlJobHandler(name, job, sqlOf(name, job, resources), perJob, tx, metrics,
+                    overwrites));
         });
     }
 
@@ -70,6 +74,24 @@ public class SqlJobs {
         }
         return new TaskRegistration<>(TASK_PREFIX + name, TASK_VERSION, properties.getTopic(),
                 (Class<Map<String, Object>>) (Class) Map.class, (Class<Map<String, Object>>) (Class) Map.class, handler);
+    }
+
+    /** Stops before the worker does, so that a job waiting for another one does not hold it up. */
+    @Override
+    public void stop() {
+        running = false;
+        overwrites.stop();
+    }
+
+    @Override
+    public void start() {
+        running = true;
+        overwrites.start();
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running;
     }
 
     private static String sqlOf(String name, SqlWorkerProperties.Job job, ResourceLoader resources) {

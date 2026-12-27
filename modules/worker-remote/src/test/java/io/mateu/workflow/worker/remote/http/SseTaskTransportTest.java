@@ -330,4 +330,24 @@ class SseTaskTransportTest {
             Thread.currentThread().interrupt();
         }
     }
+
+    /** A refusal whose text never ends (a proxy that stalls) is still a refusal, and the worker goes on. */
+    @Test
+    void aRefusalThatStallsHalfwayIsReported() {
+        behaviour = (exchange, n) -> {
+            try {
+                exchange.sendResponseHeaders(503, 40);
+                write(exchange, "{");
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            await(release, 30);
+            exchange.close();
+        };
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(15), () ->
+                assertThatThrownBy(() -> receive(1)).isInstanceOfSatisfying(RemoteTransportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(503);
+                    assertThat(e.retryable()).isTrue();
+                }));
+    }
 }

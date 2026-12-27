@@ -21,7 +21,8 @@ import java.util.Set;
 public final class JdbcPollStateRepository implements PollStateRepository {
 
     private static final String COLUMNS = "workflow_id, trigger_id, cursor_value, initialized, next_run_at, last_run_at,"
-            + " last_outcome, last_error, last_found, last_started, consecutive_failures, run_id, lease_until, last_run_id";
+            + " last_outcome, last_error, last_found, last_started, consecutive_failures, run_id, lease_until, last_run_id,"
+            + " refused_cursor, refused_at, refused_by";
     private static final int MAX_ERROR = 2000;
     private static final int MAX_CURSOR = 4000;
 
@@ -37,7 +38,9 @@ public final class JdbcPollStateRepository implements PollStateRepository {
             rs.getString("last_outcome") == null ? null : PollState.Outcome.valueOf(rs.getString("last_outcome")),
             rs.getString("last_error"), (Integer) rs.getObject("last_found", Integer.class),
             (Integer) rs.getObject("last_started", Integer.class), rs.getInt("consecutive_failures"),
-            rs.getString("run_id"), instant(rs.getTimestamp("lease_until")), rs.getString("last_run_id"));
+            rs.getString("run_id"), instant(rs.getTimestamp("lease_until")), rs.getString("last_run_id"),
+            rs.getTimestamp("refused_at") == null ? null : new PollState.Refused(rs.getString("refused_cursor"),
+                    instant(rs.getTimestamp("refused_at")), rs.getString("refused_by")));
 
     @Override
     public Optional<PollState> find(String workflowId, String triggerId) {
@@ -85,12 +88,21 @@ public final class JdbcPollStateRepository implements PollStateRepository {
     public boolean finish(String runId, PollState o) {
         return jdbc.update("UPDATE poll_trigger_state SET cursor_value = ?, initialized = ?, next_run_at = ?,"
                         + " last_run_at = ?, last_outcome = ?, last_error = ?, last_found = ?, last_started = ?,"
-                        + " consecutive_failures = ?, run_id = NULL, lease_until = NULL, last_run_id = ?, updated_at = ?"
+                        + " consecutive_failures = ?, run_id = NULL, lease_until = NULL, last_run_id = ?, updated_at = ?,"
+                        + " refused_cursor = ?, refused_at = ?, refused_by = ?"
                         + " WHERE workflow_id = ? AND trigger_id = ? AND run_id = ?",
                 cut(o.cursor(), MAX_CURSOR), o.initialized(), ts(o.nextRunAt()), ts(o.lastRunAt()),
                 o.lastOutcome() == null ? null : o.lastOutcome().name(), cut(o.lastError(), MAX_ERROR), o.lastFound(),
                 o.lastStarted(), o.consecutiveFailures(), runId, ts(o.lastRunAt() == null ? Instant.now() : o.lastRunAt()),
+                o.refused() == null ? null : cut(o.refused().cursor(), MAX_CURSOR),
+                o.refused() == null ? null : ts(o.refused().since()), o.refused() == null ? null : o.refused().by(),
                 o.workflowId(), o.triggerId(), runId) == 1;
+    }
+
+    @Override
+    public void readAgainFrom(String runId, String cursor) {
+        jdbc.update("UPDATE poll_trigger_state SET cursor_value = ?, refused_cursor = NULL, refused_at = NULL,"
+                + " refused_by = NULL WHERE run_id = ?", cut(cursor, MAX_CURSOR), runId);
     }
 
     @Override

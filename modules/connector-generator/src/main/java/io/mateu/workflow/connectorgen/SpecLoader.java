@@ -20,6 +20,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Reads an OpenAPI document from a file or a URL — JSON or YAML, whichever it is.
@@ -67,6 +70,7 @@ public final class SpecLoader {
     private final FetchPolicy policy;
     private final Resolver resolver;
     private final HttpClient client;
+    private final Duration timeout;
 
     public SpecLoader(FetchPolicy policy) {
         this(policy, InetAddress::getAllByName, HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
@@ -74,6 +78,11 @@ public final class SpecLoader {
     }
 
     SpecLoader(FetchPolicy policy, Resolver resolver, HttpClient client) {
+        this(policy, resolver, client, TIMEOUT);
+    }
+
+    SpecLoader(FetchPolicy policy, Resolver resolver, HttpClient client, Duration timeout) {
+        this.timeout = timeout;
         this.policy = policy == null ? FetchPolicy.strict() : policy;
         this.resolver = resolver;
         this.client = client;
@@ -132,10 +141,11 @@ public final class SpecLoader {
         var uri = first;
         for (int hop = 0; ; hop++) {
             check(uri, first);
-            var request = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET()
+            var request = HttpRequest.newBuilder(uri).timeout(timeout).GET()
                     .header("Accept", "application/json, application/yaml;q=0.9, text/yaml;q=0.9, */*;q=0.5")
                     .header("User-Agent", "eventconductor-connector-generator")
                     .build();
+            var deadline = System.nanoTime() + timeout.toNanos();
             HttpResponse<InputStream> response;
             try {
                 response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
@@ -162,11 +172,24 @@ public final class SpecLoader {
                 close(response);
                 throw new GenerationException("Fetching " + display(uri) + " answered " + status + ".");
             }
-            byte[] bytes;
+            // The request's own timeout ends with the headers. Closing the body ends a read that waits for more.
+            var late = new AtomicBoolean();
+            var timer = CompletableFuture.runAsync(() -> {
+                late.set(true);
+                close(response);
+            }, CompletableFuture.delayedExecutor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS));
+            byte[] bytes = null;
+            IOException failure = null;
             try (var in = response.body()) {
                 bytes = in.readNBytes(MAX_BYTES + 1);
             } catch (IOException e) {
-                throw new GenerationException("Could not read " + display(uri) + ": " + e.getMessage(), e);
+                failure = e;
+            } finally {
+                timer.cancel(false);
+            }
+            if (late.get() || bytes == null) {
+                throw new GenerationException("Could not read " + display(uri) + ": " + (late.get()
+                        ? "no complete answer within " + timeout.toMillis() + " ms" : failure.getMessage()), failure);
             }
             if (bytes.length > MAX_BYTES) {
                 throw new GenerationException(display(uri) + " is larger than " + MAX_BYTES + " bytes.");

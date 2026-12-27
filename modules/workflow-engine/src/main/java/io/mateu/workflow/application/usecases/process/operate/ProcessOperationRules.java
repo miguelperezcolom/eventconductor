@@ -184,7 +184,7 @@ public class ProcessOperationRules {
         // flow would be ERROR again at once, having re-run work for nothing.
         var failedElsewhere = steps.stream()
                 .filter(se -> !stepIds.contains(se.getStepId()))
-                .filter(ProcessOperationRules::blocksTheFlow)
+                .filter(ProcessOperationRules::holdsTheFlow)
                 .map(StepExecution::getStepId)
                 .distinct()
                 .toList();
@@ -398,6 +398,16 @@ public class ProcessOperationRules {
             return step == null || step.onTimeoutStepId() == null || step.onTimeoutStepId().isBlank();
         }
         return false;
+    }
+
+    /**
+     * Whether a process that runs again fails at once for this failure, as the orchestrator decides it: final, and
+     * with no route — of its own or its group's — the flow went on by.
+     */
+    static boolean holdsTheFlow(StepExecution se) {
+        return !se.isCleanupCompensation()
+                && (StepExecutionStatus.ERROR.equals(se.getStatus()) || StepExecutionStatus.TIMEOUT.equals(se.getStatus()))
+                && !alreadyHandled(se);
     }
 
     /** Whether the step has ever left the starting gate — run, or been sent to run. */

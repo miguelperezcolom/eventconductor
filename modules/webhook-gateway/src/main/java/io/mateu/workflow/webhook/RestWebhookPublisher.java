@@ -11,6 +11,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Hands the event to the engine's {@code POST /workflow/api/events/{destination}} as a structured
@@ -53,13 +55,17 @@ public class RestWebhookPublisher implements WebhookPublisher {
         if (engine.getApiKey() != null && !engine.getApiKey().isBlank()) {
             request.header("X-Api-Key", engine.getApiKey());
         }
+        var answer = client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString());
         HttpResponse<String> response;
         try {
-            response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            // The request's own timeout ends with the answer's headers: this one covers its body too.
+            response = answer.get(engine.getTimeout().toNanos(), TimeUnit.NANOSECONDS);
         } catch (Exception e) {
+            answer.cancel(true);
             // The sender learns only that it may redeliver: the engine's address and its answer are
             // internal, and stay in this log.
-            log.error("Could not hand webhook event " + event.id() + " to the engine at " + redacted(url) + ": " + e);
+            log.error("Could not hand webhook event " + event.id() + " to the engine at " + redacted(url) + ": "
+                    + (e instanceof ExecutionException ? e.getCause() : e));
             throw new WebhookRejectedException(502, "The event could not be delivered; it may be redelivered.");
         }
         if (response.statusCode() / 100 != 2) {

@@ -165,4 +165,38 @@ class InlineOutboxDriverTest {
         assertThat(status("lapsed")).isEqualTo("Pending");
         assertThat(status("alive")).isEqualTo("InlineClaimed");
     }
+
+    /** Its key is not configured in this node: another node, or this one later, can handle it. */
+    @Test
+    void aMessageWhoseKeyIsMissingGoesBackToTheRelay() {
+        doAnswer(invocation -> {
+            throw new IllegalStateException(new io.mateu.workflow.crypto.UnknownEncryptionKeyException("former", "Encryption key 'former' is not configured"));
+        }).when(handler).handle(any());
+        row("r1", "p1", "InlineClaimed", driver.POD, later(), 1);
+        row("r2", "p1", "InlineClaimed", driver.POD, later(), 2);
+
+        driver.drive("p1");
+
+        assertThat(status("r1")).isEqualTo("Pending");
+        assertThat(status("r2")).isEqualTo("Pending");
+    }
+
+    @Test
+    void stoppingWaitsForTheMessageInHandAndGivesTheRestBack() throws Exception {
+        var begun = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(invocation -> {
+            begun.countDown();
+            Thread.sleep(500);
+            return null;
+        }).when(handler).handle(any());
+        row("r1", "p1", "InlineClaimed", driver.POD, later(), 1);
+        row("r2", "p1", "InlineClaimed", driver.POD, later(), 2);
+        driver.reserve("p1").start();
+        assertThat(begun.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        driver.stop();
+
+        assertThat(status("r1")).isEqualTo("Sent");
+        assertThat(status("r2")).isEqualTo("Pending");
+    }
 }

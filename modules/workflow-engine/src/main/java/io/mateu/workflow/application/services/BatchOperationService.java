@@ -146,6 +146,21 @@ public class BatchOperationService {
         });
     }
 
+    /** The key the batch's parameters were sealed with, when it is not configured here; else null. */
+    private io.mateu.workflow.crypto.UnknownEncryptionKeyException missingKeyOf(BatchOperation batch) {
+        if (batch.parameters() == null) {
+            return null;
+        }
+        try {
+            batch.parameters().values().forEach(value -> protection.policies().encryption().open(value));
+            return null;
+        } catch (io.mateu.workflow.crypto.UnknownEncryptionKeyException missing) {
+            return missing;
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException damaged) {
+            return null; // each process fails with it, as it always did
+        }
+    }
+
     /** A MIGRATE batch's variable mapping, opened (stored sealed by {@link #sealed}). */
     private Map<String, String> opened(Map<String, String> mapping) {
         var opened = new java.util.LinkedHashMap<String, String>();
@@ -415,6 +430,12 @@ public class BatchOperationService {
             return 0;
         }
         var batch = next.get();
+        var missing = missingKeyOf(batch);
+        if (missing != null) {
+            // Every process of it would fail for a reason that is none of theirs. It can be cancelled meanwhile.
+            MissingKeyWarnings.warn(log, "Batch operation " + batch.id(), missing);
+            return 0;
+        }
         var now = io.mateu.workflow.time.EngineClock.now();
         if (batch.status() == BatchOperationStatus.CREATED) {
             batch = batch.started(now);

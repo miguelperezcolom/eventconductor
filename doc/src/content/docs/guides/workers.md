@@ -165,7 +165,7 @@ eventconductor.worker.remote.api-key=${PAYMENTS_WORKER_KEY}
 | `backoff-initial` / `backoff-max` | `500ms` / `30s` | Back-off, with jitter, while the engine cannot be reached. |
 | `reply-attempts` | `10` | How many times a reply is sent while the engine answers `503` or cannot be reached. |
 | `shutdown-grace` | `30s` | How long stopping waits for running tasks. |
-| `connect-timeout` / `request-timeout` | `10s` / `30s` | HTTP timeouts (the long-poll gets `wait` + `request-timeout`). |
+| `connect-timeout` / `request-timeout` | `10s` / `30s` | HTTP timeouts, for the whole answer (the long-poll gets `wait` + `request-timeout`). |
 | `enabled` | `true` | `false` keeps the configuration but does not start the worker. |
 
 Delivery guarantees (the same for every remote transport; see the

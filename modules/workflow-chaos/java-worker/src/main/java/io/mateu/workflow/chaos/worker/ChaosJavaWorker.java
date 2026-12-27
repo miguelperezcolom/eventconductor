@@ -2,6 +2,7 @@ package io.mateu.workflow.chaos.worker;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.http.WholeAnswer;
 import io.mateu.workflow.worker.api.TaskContext;
 import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.api.TaskRegistration;
@@ -14,7 +15,6 @@ import org.springframework.context.annotation.Bean;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -145,7 +145,7 @@ public class ChaosJavaWorker {
                 var request = HttpRequest.newBuilder(URI.create(api + "/processes/" + processId + "/steps"))
                         .timeout(Duration.ofSeconds(10)).GET();
                 headers.forEach(request::header);
-                var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                var response = WholeAnswer.send(http, request.build());
                 if (response.statusCode() != 200) {
                     throw new IllegalStateException("HTTP " + response.statusCode());
                 }

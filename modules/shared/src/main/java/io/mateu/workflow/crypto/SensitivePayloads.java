@@ -68,6 +68,41 @@ public final class SensitivePayloads {
         return transform(root, sensitive, encryption::seal);
     }
 
+    /** Replaces, in place, every text that looks sealed by what {@code replace} makes of it; whether anything changed. */
+    public static boolean replaceSealedLooking(JsonNode node, UnaryOperator<String> replace) {
+        boolean changed = false;
+        if (node instanceof ObjectNode object) {
+            var names = new java.util.ArrayList<String>();
+            object.fieldNames().forEachRemaining(names::add);
+            for (var field : names) {
+                var child = object.get(field);
+                if (child.isTextual() && VariableEnvelope.isSealed(child.asText())) {
+                    var replaced = replace.apply(child.asText());
+                    if (!replaced.equals(child.asText())) {
+                        object.set(field, TextNode.valueOf(replaced));
+                        changed = true;
+                    }
+                } else {
+                    changed |= replaceSealedLooking(child, replace);
+                }
+            }
+        } else if (node instanceof ArrayNode array) {
+            for (int i = 0; i < array.size(); i++) {
+                var child = array.get(i);
+                if (child.isTextual() && VariableEnvelope.isSealed(child.asText())) {
+                    var replaced = replace.apply(child.asText());
+                    if (!replaced.equals(child.asText())) {
+                        array.set(i, TextNode.valueOf(replaced));
+                        changed = true;
+                    }
+                } else {
+                    changed |= replaceSealedLooking(child, replace);
+                }
+            }
+        }
+        return changed;
+    }
+
     /** Opens every sealed value of an already parsed tree in place; whether anything changed. */
     public static boolean openNode(JsonNode node, VariableEncryption encryption) {
         boolean changed = false;

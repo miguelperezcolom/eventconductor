@@ -18,6 +18,7 @@ import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.StepType;
 import io.mateu.workflow.domain.aggregates.WorkflowDefinition;
 import io.mateu.workflow.domain.services.LockKeyResolver;
+import io.mateu.workflow.domain.services.LockSections;
 import io.mateu.workflow.domain.services.WorkflowOrchestrationService;
 import io.mateu.workflow.dtos.events.integration.TaskCancellationRequested;
 import io.mateu.workflow.domain.services.CompensationService;
@@ -109,6 +110,23 @@ public class StepOverProcessUseCase {
         // asked for it — usually a status-change event the relay is delivering — would be
         // acknowledged and gone, leaving the process stuck until someone nudged it. Failing makes
         // the event come round again, exactly as UpdateStepExecutionUseCase does.
+        var started = new ArrayList<String>();
+        try {
+            stepOverExclusively(command, dueRetries, started);
+        } catch (RuntimeException e) {
+            if (!io.mateu.workflow.application.services.DatabaseRefusals.statementTooLarge(e)) {
+                throw e;
+            }
+            var refused = new io.mateu.workflow.application.out.StepOverTooLargeException(command.processId(), started, e);
+            // Inside a caller's transaction, which is lost, it is the caller's to answer (OrchestratorKafkaConsumerConfig).
+            if (stepTooLarge == null || org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive() || !stepTooLarge.failedAfter(refused)) {
+                throw refused;
+            }
+        }
+    }
+
+    private void stepOverExclusively(StepOverProcessCommand command, java.util.Set<String> dueRetries, List<String> started) {
         ProcessLockService.runExclusivelyOrThrow(processLockService, command.processId(),
                 () -> workflowTracing.continuing(
                         processTrace.contextFor(command.processId()),
@@ -119,7 +137,7 @@ public class StepOverProcessUseCase {
                             // pass) saved them CREATED; the next pass, now that they are stored, starts
                             // them. Bounded: each follow-up only starts what the one before created.
                             for (int passes = 0; passes < MAX_FOLLOW_UP_PASSES
-                                    && doHandle(command, passes == 0 ? dueRetries : java.util.Set.of()); passes++) {
+                                    && doHandle(command, passes == 0 ? dueRetries : java.util.Set.of(), started); passes++) {
                                 log.debug("Step-over of process {} runs a follow-up pass", command.processId());
                             }
                         }));
@@ -128,7 +146,7 @@ public class StepOverProcessUseCase {
     private static final int MAX_FOLLOW_UP_PASSES = 8;
 
     /** @return whether another pass should run right away (see {@code TransitionResult.followUp}) */
-    private boolean doHandle(StepOverProcessCommand command, java.util.Set<String> dueRetries) {
+    private boolean doHandle(StepOverProcessCommand command, java.util.Set<String> dueRetries, List<String> started) {
         // Steps first, process second, and the order is load-bearing. This query auto-flushes
         // whatever writes are pending on JPA — including a version bump on this very process, left
         // by a caller that saved it just before (ResumeProcessUseCase does exactly that). Mapping
@@ -136,12 +154,16 @@ public class StepOverProcessUseCase {
         // save below would then fail optimistic locking and roll the whole handler back.
         var stepExecutions = stepExecutionRepository.findByProcessId(command.processId());
         try {
-            return stepOver(command, dueRetries, stepExecutions);
+            var again = stepOver(command, dueRetries, stepExecutions);
+            // The database may still refuse it when it is written, at the commit.
+            stepExecutions.stream().filter(step -> step.getStartedAt() != null).map(StepExecution::getId).forEach(started::add);
+            return again;
         } catch (RuntimeException e) {
             // This pass moves the steps in place: a store that hands out the same instance again must not
             // take a step it never wrote for one that was dispatched.
             var moved = stepExecutions.stream().filter(step -> step.getStartedAt() != null)
                     .map(StepExecution::getId).toList();
+            started.addAll(moved);
             stepExecutionRepository.forget(stepExecutions.stream().map(StepExecution::getId).toList());
             if (e instanceof io.mateu.workflow.application.out.TooLargeToStoreException tooLarge
                     && failedForItsSize(tooLarge, command.processId(), moved)) {
@@ -157,7 +179,7 @@ public class StepOverProcessUseCase {
 
     /**
      * Fails the step that did not fit in the store: the one refused or, when it was the process (a TRANSFORM wrote
-     * its variables), the steps this pass was starting, which are stored as not started yet.
+     * its variables, a forEach its results), the steps this pass was about.
      */
     private boolean failedForItsSize(io.mateu.workflow.application.out.TooLargeToStoreException e, String processId,
                                      List<String> moved) {
@@ -168,14 +190,7 @@ public class StepOverProcessUseCase {
         if (stored.stream().anyMatch(step -> step.getId().equals(e.documentId()))) {
             return stepTooLarge.failed(e.documentId(), e);
         }
-        boolean failed = false;
-        for (var step : stored) {
-            if (moved.contains(step.getId()) && (step.getStatus() == StepExecutionStatus.CREATED
-                    || step.getStatus() == StepExecutionStatus.AWAITING_RETRY)) {
-                failed |= stepTooLarge.failed(step.getId(), e);
-            }
-        }
-        return failed;
+        return stepTooLarge.failedInAPass(processId, moved, e);
     }
 
     private boolean stepOver(StepOverProcessCommand command, java.util.Set<String> dueRetries,
@@ -515,8 +530,9 @@ public class StepOverProcessUseCase {
         if (process.getStatus() != ProcessStatus.RUNNING) {
             return admitted;
         }
-        for (var stepExecution : stepExecutions) {
-            if (!StepExecutionStatus.WAITING_ON_LOCK.equals(stepExecution.getStatus())) {
+        for (var stepExecution : inTheOrderTheyTakeTheirLocks(process, stepExecutions)) {
+            if (LockSections.waitsItsTurn(stepExecution, process,
+                    io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions))) {
                 continue;
             }
             var step = pojoFromJson(stepExecution.getStepJson(), Step.class);
@@ -531,10 +547,59 @@ public class StepOverProcessUseCase {
         return admitted;
     }
 
+    /** The parked LOCK steps; of those that take their lock again, the ones inside another's section go after it. */
+    private static List<StepExecution> inTheOrderTheyTakeTheirLocks(Process process, List<StepExecution> stepExecutions) {
+        var waiting = stepExecutions.stream()
+                .filter(stepExecution -> StepExecutionStatus.WAITING_ON_LOCK.equals(stepExecution.getStatus()))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        if (waiting.stream().filter(StepExecution::isRetakingItsLock).count() < 2) {
+            return waiting;
+        }
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(stepExecutions);
+        waiting.sort(java.util.Comparator.comparingLong(stepExecution ->
+                LockSections.waitsBehind(stepExecution, process, current)));
+        return waiting;
+    }
+
+    /**
+     * Before a process that failed or was cancelled runs again: it gave its locks up, so each LOCK whose section it
+     * is still in goes back to wait for its lock, and the step-over takes it, or queues, before the section goes on.
+     * To be called with the steps as they are to run again, and before they are stored; it stores the LOCK steps.
+     * Never for a process that was only paused, which kept its locks.
+     *
+     * @param revived the steps this operation runs again, or completed: their log says what they wait for
+     */
+    public void retakeLocks(Process process, List<StepExecution> executions, List<StepExecution> revived) {
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(executions);
+        retake(LockSections.open(process, current), process, current, revived);
+    }
+
+    /** {@link #retakeLocks}, for these LOCK steps. */
+    public void retake(List<StepExecution> locks, Process process, List<StepExecution> current, List<StepExecution> revived) {
+        for (var lock : locks) {
+            var step = pojoFromJson(lock.getStepJson(), Step.class);
+            var what = "'" + lockName(step, lock) + "' on '" + waitedKey(step, lock, process) + "'";
+            lock.retakeLock("The process gave up lock " + what + " when it stopped inside its critical section. It takes"
+                    + " it again before the section goes on, and waits here while another process has it.");
+            stepExecutionRepository.save(lock);
+            var held = LockSections.heldSteps(process, current);
+            revived.stream().filter(stepExecution -> held.contains(stepExecution.getStepId())
+                            && StepExecutionStatus.CREATED.equals(stepExecution.getStatus()))
+                    .forEach(stepExecution -> stepExecution.logInfo("Step " + stepExecution.getStepId()
+                            + " runs once the process has lock " + what + " again (step " + lock.getStepId() + ")."));
+        }
+    }
+
+    /** Whether the process has its definition's lock, or needs none; it queues for one another process has. */
+    public boolean hasItsProcessLock(Process process) {
+        var lock = processLockOf(process);
+        return lock == null || lock.key().length() > lockService.maxKeyLength() // the step-over fails it
+                || lockService.acquire(lock.name(), lock.key(), process.getId(), null) == LockService.Outcome.ACQUIRED;
+    }
+
     /** The key a parked LOCK step queued for: read from the variables it started with, which may have changed since. */
     private static String waitedKey(Step step, StepExecution stepExecution, Process process) {
-        return LockKeyResolver.resolve(step, stepExecution.getVariables() == null || stepExecution.getVariables().isEmpty()
-                ? process : process.withVariables(stepExecution.getVariables()));
+        return LockSections.keyOf(step, stepExecution, process);
     }
 
     /**
@@ -766,8 +831,7 @@ public class StepOverProcessUseCase {
     /** A step-level lock defaults its domain to the definition id, so unrelated definitions do not
      *  collide; a shared lock across definitions is opted into by naming it explicitly. */
     private static String lockName(Step step, StepExecution stepExecution) {
-        return step.lockName() != null && !step.lockName().isBlank()
-                ? step.lockName() : stepExecution.getWorkflowDefinitionId();
+        return LockSections.nameOf(step, stepExecution);
     }
 
     /** A failed process whose saga rollback has a compensation still to run or in flight. */
@@ -794,6 +858,9 @@ public class StepOverProcessUseCase {
      * failed and keeps them for its operator ({@code processLock.holdOnError}). One that no longer exists does not.
      */
     public boolean stillNeedsItsLocks(String processId) {
+        if (cannotBeOpened(processId)) {
+            return true; // nobody knows what it is doing until its key is back
+        }
         return processRepository.findById(processId)
                 .map(process -> !endsHoldingNothing(process.getStatus())
                         || process.getStatus() == ProcessStatus.ERROR && (holdsLocksOnError(process)
@@ -821,13 +888,20 @@ public class StepOverProcessUseCase {
     }
 
     /** {@link #wakeWaiter}, for the lease reaper too; {@code how} ends the line the LOCK step logs. */
-    public void wake(LockService.Grant grant, String how) {
+    public void wake(LockService.Grant granted, String how) {
+        if (cannotBeOpened(granted.processId())) {
+            return; // the lock is its own already; it goes on when its key is back (see ExpireLockLeasesUseCase)
+        }
+        var grant = granted;
         if (grant.stepExecutionId() != null && noLongerWaits(grant)) {
             // The step was cancelled while it queued (its group failed, another branch won): the lock goes to
             // another step of its process that waits for it, or on to the next waiter — never to nobody.
             var heir = anotherWaitingStep(grant);
             if (heir == null) {
                 lockService.woken(grant);
+                if (isInsideAlready(grant)) {
+                    return; // told twice: another of its steps took the lock the first time
+                }
                 lockService.release(grant.lockName(), grant.lockKey(), grant.processId())
                         .ifPresent(next -> wake(next, how));
                 return;
@@ -845,7 +919,33 @@ public class StepOverProcessUseCase {
             // Process-level waiter: step it over so its gate re-acquires (now the holder) and runs.
             self.getObject().handle(new StepOverProcessCommand(grant.processId()));
         }
-        lockService.woken(grant);
+        // As it was granted: that is what the store remembers, also when another step of the process took it.
+        lockService.woken(granted);
+    }
+
+    /** Which processes cannot be opened now; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.UnreadableProcesses unreadable;
+
+    private boolean cannotBeOpened(String processId) {
+        return unreadable != null && !unreadable.canRead(processId);
+    }
+
+    /**
+     * Whether a process that holds a lock may not have been told that it was given it: it has a LOCK step parked,
+     * or it runs under a {@code processLock}, whose queue leaves no trace in the process. Stepping over one that
+     * did know changes nothing.
+     */
+    public boolean mayNotKnowItHasItsLock(String processId) {
+        if (cannotBeOpened(processId)) {
+            return false;
+        }
+        return stepExecutionRepository.findByProcessId(processId).stream()
+                        .anyMatch(se -> StepExecutionStatus.WAITING_ON_LOCK.equals(se.getStatus()))
+                || processRepository.findById(processId)
+                        .filter(process -> process.getStatus() == ProcessStatus.PENDING
+                                || process.getStatus() == ProcessStatus.RUNNING)
+                        .map(process -> processLockOf(process) != null).orElse(false);
     }
 
     /** Whether the step a lock was granted to ended, or was reset, without it. A completed one already took it. */
@@ -855,6 +955,19 @@ public class StepOverProcessUseCase {
                 .map(status -> status == StepExecutionStatus.CANCELLED || status == StepExecutionStatus.ERROR
                         || status == StepExecutionStatus.TIMEOUT)
                 .orElse(false);
+    }
+
+    /** Whether the granted process is in a critical section of that lock, which it can only be in while it holds it. */
+    private boolean isInsideAlready(LockService.Grant grant) {
+        var process = processRepository.findById(grant.processId()).orElse(null);
+        return process != null && stillNeedsItsLocks(process.getId())
+                && LockSections.open(process, stepExecutionRepository.findByProcess(process)).stream()
+                        .filter(lock -> lock.getStatus() == StepExecutionStatus.COMPLETED)
+                        .anyMatch(lock -> {
+                            var step = pojoFromJson(lock.getStepJson(), Step.class);
+                            return grant.lockName().equals(LockSections.nameOf(step, lock))
+                                    && grant.lockKey().equals(LockSections.keyOf(step, lock, process));
+                        });
     }
 
     /** Another LOCK step of the granted process parked on the same lock, or null. */
@@ -883,45 +996,56 @@ public class StepOverProcessUseCase {
      * every step-over.
      */
     private boolean holdsProcessLockOrParks(Process process) {
-        var json = process.getWorkflowDefinitionJson();
-        if (json == null || json.isBlank()) {
-            return true; // no definition snapshot (e.g. test fixtures) — nothing to gate on
-        }
-        WorkflowDefinition definition;
-        try {
-            definition = pojoFromJson(json, WorkflowDefinition.class);
-        } catch (Exception e) {
-            return true; // an unreadable snapshot must not wedge the process
-        }
-        var processLock = definition.processLock();
-        if (processLock == null) {
-            return true;
-        }
         // Only an active instance is gated; a paused/cancelled/terminal one is handled elsewhere and
         // its lock is freed by the terminal-state releaseAll.
         if (process.getStatus() != ProcessStatus.RUNNING && process.getStatus() != ProcessStatus.PENDING) {
             return true;
         }
-        var name = processLock.resolvedName(process.getWorkflowDefinitionId());
+        var lock = processLockOf(process);
+        if (lock == null) {
+            return true;
+        }
+        if (lock.key().length() > lockService.maxKeyLength()) {
+            // Not unserialized, as in processLockOf: this key says who must wait for whom, and the store cannot hold it.
+            failOnItsLockKey(process, lock.key());
+            return false;
+        }
+        var acquired = lockService.acquire(lock.name(), lock.key(), process.getId(), null) == LockService.Outcome.ACQUIRED;
+        if (acquired && lock.holdsOnError()) {
+            // Running again after a failure that kept its locks (retried, completed by hand): they get a lease.
+            lockService.unpin(process.getId());
+        }
+        return acquired;
+    }
+
+    private record NamedLock(String name, String key, boolean holdsOnError) {
+    }
+
+    /** The process-level lock this process runs under; null when there is none to take. */
+    private static NamedLock processLockOf(Process process) {
+        var json = process.getWorkflowDefinitionJson();
+        if (json == null || json.isBlank()) {
+            return null; // no definition snapshot (e.g. test fixtures) — nothing to gate on
+        }
+        WorkflowDefinition definition;
+        try {
+            definition = pojoFromJson(json, WorkflowDefinition.class);
+        } catch (Exception e) {
+            return null; // an unreadable snapshot must not wedge the process
+        }
+        var processLock = definition.processLock();
+        if (processLock == null) {
+            return null;
+        }
         var key = LockKeyResolver.resolveExpression(processLock.key(), process,
                 "processLock key '" + processLock.key() + "' for definition " + process.getWorkflowDefinitionId());
         if (key == null) {
             // A key that will not evaluate cannot serialize anything; run rather than park forever.
             log.warn("processLock key '{}' for process {} could not be evaluated; running unserialized",
                     processLock.key(), process.getId());
-            return true;
+            return null;
         }
-        if (key.length() > lockService.maxKeyLength()) {
-            // Not unserialized, as above: this key says who must wait for whom, and the store cannot hold it.
-            failOnItsLockKey(process, key);
-            return false;
-        }
-        var acquired = lockService.acquire(name, key, process.getId(), null) == LockService.Outcome.ACQUIRED;
-        if (acquired && processLock.holdsOnError()) {
-            // Running again after a failure that kept its locks (retried, completed by hand): they get a lease.
-            lockService.unpin(process.getId());
-        }
-        return acquired;
+        return new NamedLock(processLock.resolvedName(process.getWorkflowDefinitionId()), key, processLock.holdsOnError());
     }
 
     private String tooLong(String key) {

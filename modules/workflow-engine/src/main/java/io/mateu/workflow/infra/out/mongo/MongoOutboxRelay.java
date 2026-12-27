@@ -48,9 +48,17 @@ public class MongoOutboxRelay {
         executor.scheduleWithFixedDelay(this::pass, pollIntervalMs, pollIntervalMs, TimeUnit.MILLISECONDS);
     }
 
+    io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace = new io.mateu.workflow.infra.out.async.ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
+    /** Ends the row in hand, which may be a worker half way through a task, and starts no other. */
     @PreDestroy
     void stop() {
-        executor.shutdownNow();
+        shutdownGrace.shutdown(log, executor, "the outbox relay");
     }
 
     /**
@@ -60,7 +68,7 @@ public class MongoOutboxRelay {
     public int runOnce() {
         outbox.rescueStaged(batchSize);
         int delivered = 0;
-        for (int i = 0; i < batchSize; i++) {
+        for (int i = 0; i < batchSize && !executor.isShutdown(); i++) {
             var row = outbox.claimNext(claimLeaseMs);
             if (row.isEmpty()) {
                 break;

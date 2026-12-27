@@ -190,6 +190,9 @@ public class WorkflowOrchestrationService {
                 }
             }
             createMissingPasses(pass, stepCache);
+            if (pass.process.getStatus() != ProcessStatus.COMPLETED) {
+                resumeStoppedContainers(pass, stepCache);
+            }
         }
 
         // From here on the flow is judged on the CURRENT executions — one per step — exactly as it
@@ -222,8 +225,11 @@ public class WorkflowOrchestrationService {
         // What this pass itself created waits for the next one (see TransitionResult.followUp).
         var processNow = pass.process;
         var groupFailures = StepGroups.failures(current);
+        // What runs under a lock the process gave up when it stopped waits until it has it again.
+        var held = LockSections.heldSteps(processNow, current);
         List<StepExecution> executableSteps = current.stream()
                 .filter(this::isCreated)
+                .filter(stepExecution -> !held.contains(stepExecution.getStepId()))
                 .filter(stepExecution -> !pass.createdNow.contains(stepExecution.getId()))
                 .filter(stepExecution -> shouldRunStep(stepExecution, processNow, current, pass, groupFailures, stepCache))
                 .toList();
@@ -379,6 +385,29 @@ public class WorkflowOrchestrationService {
                 container.getProcessId(), container.getId(), container.getStepId(), iterations.size(), total, added.size());
     }
 
+    /**
+     * Nothing blocks the process any more: what failed was retried, or completed by hand. The forEach steps that were
+     * cancelled only because it failed run again, keeping the iterations they had completed; those of a group that
+     * failed too stay as the group left them. Done here, so it holds for whatever brought the process back.
+     */
+    private void resumeStoppedContainers(Pass pass, Map<String, Step> cache) {
+        var stopped = pass.current().stream().filter(StepExecution::wasStoppedByTheFailure).toList();
+        if (stopped.isEmpty()) {
+            return;
+        }
+        var groupFailures = StepGroups.failures(pass.current());
+        for (var container : stopped) {
+            var step = getStep(container, cache);
+            if (step.inGroup() && groupFailures.containsKey(step.group())) {
+                continue;
+            }
+            container.updateStatus(StepExecutionStatus.CREATED);
+            container.logInfo("forEach on step " + container.getStepId()
+                    + " goes on: the process runs again. The iterations it had completed are kept.");
+            pass.save(container);
+        }
+    }
+
     private void advanceContainer(StepExecution container, Pass pass, boolean processFailed, Map<String, Step> cache) {
         int total = container.totalIterations();
         if (total < 0) {
@@ -399,8 +428,7 @@ public class WorkflowOrchestrationService {
         var forEach = compensation || step.forEach() == null ? ForEach.compensation() : step.forEach();
         if (processFailed && !compensation) {
             cancelIterations(iterations, pass);
-            container.updateStatus(StepExecutionStatus.CANCELLED);
-            container.logInfo("forEach on step " + container.getStepId() + " stopped: the process failed.");
+            container.stopForTheFailure();
             pass.save(container);
             return;
         }

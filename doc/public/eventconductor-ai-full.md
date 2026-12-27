@@ -8,7 +8,7 @@ It scales from a single JVM with no external dependencies up to a multi-pod Kube
 
 ## 1. Maven dependencies
 
-All artifacts are under `io.mateu.workflow` and share one version (2.59.0 at the time of writing —
+All artifacts are under `io.mateu.workflow` and share one version (2.60.0 at the time of writing —
 check Maven Central / `CHANGELOG.md` for the newest). Spring Boot 4.2, Java 21. There is no archetype
 or BOM: a project is a Spring Boot app with these dependencies.
 
@@ -96,7 +96,8 @@ spring.jpa.hibernate.ddl-auto=validate   # with flyway-core the engine applies i
 - Main class: `@WorkflowEmbeddedApplication` plus `@EnableJpaRepositories(basePackages = "io.mateu.workflow.infra.out.persistence")` and `@AutoConfigurationPackage(basePackages = "io.mateu.workflow.infra.out.persistence")`.
 - Without `flyway-core` the engine warns and runs without indexes (`ddl-auto` creates none). Migrations target PostgreSQL and H2.
 - Events dispatched in-process via `EmbeddedOutboxRelay` (polls the outbox table).
-- Definitions in `classpath:/workflows/` are imported to the DB at startup; can also be imported from Git.
+- Definitions in `classpath:/workflows/` are stored in the DB at startup if it does not have them yet; a changed file of
+  one already stored is skipped: change it by the deployment API, Git or a directory import.
 
 ### Mode 3 — Full distributed (`kafka` + `jpa`)
 
@@ -1326,7 +1327,8 @@ and rate-limit permits.
   and `workflow.encryption.active-key` (with several keys); otherwise the definition is refused. Values are
   sealed with AES-256-GCM (`ec:enc:v1:<keyId>:…`) in the database, outbox, Kafka and HTTP task queue; masked
   `••••` in console/REST/MCP; revealed by `POST /workflow/api/processes/{id}/variables/{name}/reveal {reason}` /
-  MCP `revealProcessVariable` for `workflow.security.sensitive.reveal-roles` (audited). Embedded workers see
+  MCP `revealProcessVariable` for `workflow.security.sensitive.reveal-roles` (audited). A missing key stops only the
+  processes sealed with it, which go on by themselves when it is back (their events wait, `Pending`). Embedded workers see
   plaintext; Kafka/HTTP workers see ciphertext unless configured with the same keys. Refused at load when
   computed from a sensitive variable: search attributes, correlation expressions, lock keys, `startPolicy.key`,
   trigger business keys. `LLM_CALL`/`AGENT`/update replies reading one need `allowSensitiveVariables: true`.

@@ -1,0 +1,10 @@
+# A card payment that waits a moment before charging: its deadline is due while its key may be missing.
+id: sensitive-timer
+name: Charge a card after a pause
+version: 1
+sensitiveVariables: [cardNumber]
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: pause, type: TIMER, name: Pause, duration: PT3S, preconditionStepId: start }
+  - { id: charge-later, type: ACTION, name: Charge the card, topic: work, preconditionStepId: pause }
+  - { id: end, type: END, name: End, preconditionStepId: charge-later }

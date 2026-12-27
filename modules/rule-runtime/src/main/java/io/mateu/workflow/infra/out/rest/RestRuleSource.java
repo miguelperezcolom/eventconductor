@@ -3,6 +3,7 @@ package io.mateu.workflow.infra.out.rest;
 import io.mateu.workflow.application.out.RuleSource;
 import io.mateu.workflow.application.services.RuleJsonMapper;
 import io.mateu.workflow.domain.Rule;
+import io.mateu.workflow.http.WholeAnswer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -53,7 +54,7 @@ public class RestRuleSource implements RuleSource {
                     .timeout(Duration.ofSeconds(30))
                     .GET()
                     .build();
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            return WholeAnswer.send(httpClient, request);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while calling the rule catalog", e);

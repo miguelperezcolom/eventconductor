@@ -2,6 +2,7 @@ package io.mateu.workflow.worker.files;
 
 import io.mateu.workflow.worker.api.TaskFailure;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -58,6 +59,33 @@ public class FileLocations {
         if (!root.equals(file.getParent())) {
             throw new TaskFailure("BAD_FILE_NAME", "'" + fileName + "' is outside location '" + location + "'", false);
         }
+        confined(location, root, file);
         return file;
+    }
+
+    /**
+     * The same file with its links followed, to open with {@code NOFOLLOW_LINKS}. A file that is not there
+     * comes back as {@link #resolve} gives it.
+     */
+    public Path readable(String location, String fileName) {
+        return confined(location, root(location), resolve(location, fileName));
+    }
+
+    /** The location itself may be a link; what it holds has to be inside the directory that link leads to. */
+    private static Path confined(String location, Path root, Path file) {
+        Path real;
+        try {
+            real = file.toRealPath();
+        } catch (IOException e) {
+            return file; // not there, or a link that leads nowhere
+        }
+        try {
+            if (real.startsWith(root.toRealPath())) {
+                return real;
+            }
+        } catch (IOException e) {
+            throw new TaskFailure("LOCATION_UNAVAILABLE", "location '" + location + "' (" + root + ") cannot be read: " + e);
+        }
+        throw new TaskFailure("BAD_FILE_NAME", "'" + file.getFileName() + "' is outside location '" + location + "'", false);
     }
 }

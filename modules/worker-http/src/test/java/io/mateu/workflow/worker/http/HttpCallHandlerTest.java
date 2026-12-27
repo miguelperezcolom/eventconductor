@@ -151,11 +151,11 @@ class HttpCallHandlerTest {
         assertThat(seen).isEmpty();
 
         // An encoded value is one segment, and a literal query in the path is still the author's to write.
-        routes.put("/api/charges/../admin?x=1", (e, b) -> reply(e, 200, "{}"));   // the test server's keys are decoded
+        routes.put("/api/charges/admin/a..b?x=1", (e, b) -> reply(e, 200, "{}"));   // the test server's keys are decoded
         routes.put("/api/charges/v1.2/..x/a.b", (e, b) -> reply(e, 200, "{}"));
         routes.put("/api", (e, b) -> reply(e, 200, "{}"));
-        call("{\"connection\":\"local\",\"path\":\"/charges/..%2Fadmin%3Fx%3D1?lang=en\",\"query\":{\"a\":\"b\"}}");
-        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/..%2Fadmin%3Fx%3D1?lang=en&a=b");
+        call("{\"connection\":\"local\",\"path\":\"/charges/admin%2Fa..b%3Fx%3D1?lang=en\",\"query\":{\"a\":\"b\"}}");
+        assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/admin%2Fa..b%3Fx%3D1?lang=en&a=b");
         call("{\"connection\":\"local\",\"path\":\"charges/v1.2/..x/a.b\"}");
         assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/v1.2/..x/a.b");
         call("{\"connection\":\"local\"}");
@@ -838,5 +838,47 @@ class HttpCallHandlerTest {
         assertThatThrownBy(() -> handler.handle(input, onBehalfOf((a, s) -> {
             throw new io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException(0, "unreachable");
         }))).isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.retryable()).isTrue());
+    }
+
+    /** The answer's bytes are read in the encoding it says it has. */
+    @Test
+    void anAnswerIsReadInTheEncodingItDeclares() throws Exception {
+        assertThat(answered("text/xml; charset=ISO-8859-1", "<guest>Muñoz</guest>".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), "body"))
+                .isEqualTo("<guest>Muñoz</guest>");
+        assertThat(answered("application/json;charset=\"windows-1252\"", "{\"p\":\"10 €\"}".getBytes("windows-1252"), "body.p"))
+                .isEqualTo("10 €");
+        assertThat(answered("application/json", "{\"p\":\"10 €\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8), "body.p")).isEqualTo("10 €");
+        assertThat(answered("text/plain; charset=no-such", "10 €".getBytes(java.nio.charset.StandardCharsets.UTF_8), "body")).isEqualTo("10 €");
+    }
+
+    /** RFC 8259 §8.1 lets a reader ignore a byte order mark, and .NET services send one. */
+    @Test
+    void aByteOrderMarkIsNotPartOfTheAnswer() throws Exception {
+        assertThat(answered("application/json", "\uFEFF{\"id\":\"B-1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8), "body.id")).isEqualTo("B-1");
+        assertThat(answered("application/json; charset=utf-16", "\uFEFF{\"id\":\"B-1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_16LE), "body.id"))
+                .isEqualTo("B-1");
+        assertThat(answered("text/csv; charset=ISO-8859-1", "\uFEFFña".getBytes(java.nio.charset.StandardCharsets.UTF_8), "body")).isEqualTo("ña");
+    }
+
+    private Object answered(String contentType, byte[] body, String output) throws Exception {
+        var once = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+        once.createContext("/", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", contentType);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        once.start();
+        try {
+            var properties = new HttpWorkerProperties();
+            var connection = new HttpWorkerProperties.Connection();
+            connection.setBaseUrl("http://127.0.0.1:" + once.getAddress().getPort());
+            properties.getConnections().put("once", connection);
+            return new HttpCallHandler(properties, new SecretResolver(name -> null),
+                    new HostGuard(List.of(), java.net.InetAddress::getAllByName), HttpCallMetrics.NONE).handle(new HttpCallHandler.Input(
+                    request("{\"connection\":\"once\",\"path\":\"/\",\"output\":{\"x\":\"" + output + "\"}}")), null).get("x");
+        } finally {
+            once.stop(0);
+        }
     }
 }

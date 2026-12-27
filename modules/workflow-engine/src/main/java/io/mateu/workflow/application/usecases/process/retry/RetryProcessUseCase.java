@@ -108,12 +108,20 @@ public class RetryProcessUseCase {
             // would run the path the failure closed beside it.
             if (revivable.contains(stepExecution.getStatus()) && !ProcessOperationRules.alreadyHandled(stepExecution)) {
                 stepExecution.updateStatus(StepExecutionStatus.CREATED);
-                stepExecutionRepository.save(stepExecution);
-                workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
-                        WorkflowMetrics.RetryTrigger.MANUAL);
                 revived.add(stepExecution);
                 changed = true;
             }
+        }
+        if (changed) {
+            // It gave its locks up when it stopped: before anything else, the ones it needs to go on.
+            stepOverProcessUseCase.retakeLocks(process, allExecutions, revived);
+        }
+        for (var stepExecution : revived) {
+            if (StepExecutionStatus.CREATED.equals(stepExecution.getStatus())) { // not a LOCK sent back to wait, stored
+                stepExecutionRepository.save(stepExecution);
+            }
+            workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
+                    WorkflowMetrics.RetryTrigger.MANUAL);
         }
 
         if (changed) {

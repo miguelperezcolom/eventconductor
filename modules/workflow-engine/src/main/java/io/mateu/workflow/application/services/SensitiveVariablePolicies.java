@@ -65,7 +65,7 @@ public class SensitiveVariablePolicies {
 
     private static final Map<SnapshotKey, SensitiveNames> SNAPSHOTS = lru(SNAPSHOT_CACHE_SIZE);
 
-    private final Map<String, SensitiveNames> byProcess = lru(PROCESS_CACHE_SIZE);
+    private final Map<String, Timed> byProcess = lru(PROCESS_CACHE_SIZE);
     private final Map<String, Timed> byDefinition = Collections.synchronizedMap(new LinkedHashMap<>());
     private volatile Timed global;
 
@@ -105,7 +105,7 @@ public class SensitiveVariablePolicies {
         var names = ofSnapshot(process.getWorkflowDefinitionId(), process.getWorkflowDefinitionVersion(),
                 process.getWorkflowDefinitionJson());
         if (process.getId() != null) {
-            byProcess.put(process.getId(), names);
+            byProcess.put(process.getId(), new Timed(names, System.nanoTime()));
         }
         return names;
     }
@@ -122,8 +122,9 @@ public class SensitiveVariablePolicies {
             return null;
         }
         var known = byProcess.get(processId);
-        if (known != null) {
-            return known;
+        // Looked up again now and then: another node may have migrated the process to a version that declares more.
+        if (known != null && (!enabled() || System.nanoTime() - known.at() < DEFINITION_TTL_NANOS)) {
+            return known.names();
         }
         var repository = processes.getIfAvailable();
         if (repository == null) {
@@ -134,7 +135,29 @@ public class SensitiveVariablePolicies {
         } catch (RuntimeException e) {
             EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of process {}: {}", processId, e.toString());
-            return null;
+            return unknown(known);
+        }
+    }
+
+    /**
+     * The answer when what is declared could not be read: what it was when it last could, else every variable.
+     * Not kept, so that the next question is asked again. Without keys nothing can be sealed, nor declared.
+     */
+    private SensitiveNames unknown(Timed last) {
+        if (last != null) {
+            return last.names();
+        }
+        return enabled() ? withCarriers(SensitiveNames.of(List.of("*"))) : SensitiveNames.NONE;
+    }
+
+    /**
+     * Something of this process was read sealed. If nothing of it was known to be sensitive, it changed since (it
+     * was migrated on another node): what is known is forgotten, before its values are written or sent again.
+     */
+    public void sealedValueSeen(String processId) {
+        var known = processId == null ? null : byProcess.get(processId);
+        if (known != null && known.names().isEmpty()) {
+            byProcess.remove(processId, known);
         }
     }
 
@@ -155,7 +178,7 @@ public class SensitiveVariablePolicies {
         } catch (RuntimeException e) {
             EventFailures.rethrowIfTransactionLost(e);
             log.debug("Could not resolve the sensitive variables of definition {}: {}", definitionId, e.toString());
-            names = SensitiveNames.NONE;
+            return unknown(cached);
         }
         byDefinition.put(definitionId, new Timed(names, System.nanoTime()));
         return names;
@@ -177,6 +200,7 @@ public class SensitiveVariablePolicies {
             } catch (RuntimeException e) {
                 EventFailures.rethrowIfTransactionLost(e);
                 log.debug("Could not list the definitions' sensitive variables: {}", e.toString());
+                return unknown(cached);
             }
         }
         var names = withCarriers(SensitiveNames.of(all));

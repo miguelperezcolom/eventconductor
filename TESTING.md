@@ -251,6 +251,7 @@ profile and a dedicated CI job.
 | DIST-35 | **A topic named like a bean** is created with its own Kafka settings. | ✅ `BeanNamedTopicSettingsTest` |
 | DIST-41 | **`overlap: skip` over Kafka.** A schedule catching up after an outage has one process at a time, though each is created asynchronously. | ✅ `Dist41CronOverlapOverKafkaTest` |
 | DIST-42 | **A date no column can hold** ends its timer in ERROR over PostgreSQL, instead of leaving the process RUNNING. | ✅ `Dist42UnrepresentableDateOverPostgresTest` |
+| — | **MariaDB in its default isolation (REPEATABLE READ), 11.8.** Two pods, 400 processes over 8 lock keys, and steps that start waiting while their message is being kept: none stops for good. | ✅ `MariaDbRepeatableReadTest` |
 | BENCH | **Sync latency, fast path on/off, 1 and 2 pods** — opt-in (`-Dbench.sync=true`), prints p50/p95/p99. | `SyncLatencyBenchmarkTest` |
 
 Embedded suite (`modules/workflow-e2e`): `ReplyStepE2eTest`/`ReplyStepJpaE2eTest` (REPLY recorded with

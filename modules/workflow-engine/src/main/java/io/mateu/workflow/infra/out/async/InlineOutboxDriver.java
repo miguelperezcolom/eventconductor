@@ -116,9 +116,20 @@ public class InlineOutboxDriver implements InlineExecution {
         renewer.scheduleWithFixedDelay(this::renewClaims, every, every, TimeUnit.MILLISECONDS);
     }
 
+    private volatile boolean stopping;
+
+    ShutdownGrace shutdownGrace = new ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
+    /** A drive ends the row in hand and gives the rest back; its claims are renewed meanwhile. */
     @PreDestroy
     void stop() {
-        if (drivers != null) drivers.shutdownNow();
+        stopping = true;
+        if (drivers != null) shutdownGrace.shutdown(log, drivers, "the inline drives");
         if (renewer != null) renewer.shutdownNow();
     }
 
@@ -183,6 +194,9 @@ public class InlineOutboxDriver implements InlineExecution {
                 if (row == null) {
                     return; // nothing left here: the next step is someone else's (or the process is done)
                 }
+                if (stopping) {
+                    return;
+                }
                 if (handled >= maxSteps) {
                     workflowMetrics.syncInlineFallback("budget");
                     return;
@@ -195,6 +209,9 @@ public class InlineOutboxDriver implements InlineExecution {
                 try {
                     event = (DomainEvent) pojoFromJson(protection.openPayload(row.payload()), OutboxMessages.messageClass(row.messageType()));
                 } catch (Exception e) {
+                    if (keyMissing(row, processId, e)) {
+                        return;
+                    }
                     log.error("Outbox message {} cannot be deserialized, marking as Error", row.id(), e);
                     mark(row.id(), OutboxMessageStatus.Error);
                     continue;
@@ -207,6 +224,9 @@ public class InlineOutboxDriver implements InlineExecution {
                     mark(row.id(), OutboxMessageStatus.Sent);
                     handled++;
                 } catch (Exception e) {
+                    if (keyMissing(row, processId, e)) {
+                        return;
+                    }
                     if (EventFailures.isRetryable(e)) {
                         // A concurrent writer, a database hiccup: not ours to retry. The relay will.
                         log.info("Inline drive of process {} stops at message {}: {}", processId, row.id(), e.toString());
@@ -226,6 +246,18 @@ public class InlineOutboxDriver implements InlineExecution {
             giveBack(processId);
             driving.decrementAndGet();
         }
+    }
+
+    /** A row whose key is not configured here goes back to the relay, which tries it again later: the drive stops. */
+    private boolean keyMissing(Row row, String processId, Exception failure) {
+        var missing = io.mateu.workflow.crypto.UnknownEncryptionKeyException.behind(failure);
+        if (missing == null) {
+            return false;
+        }
+        io.mateu.workflow.application.services.MissingKeyWarnings.warn(log,
+                "Outbox message " + row.id() + " of process " + processId, missing);
+        workflowMetrics.syncInlineFallback("failure");
+        return true;
     }
 
     private record Row(String id, String messageType, String payload) {

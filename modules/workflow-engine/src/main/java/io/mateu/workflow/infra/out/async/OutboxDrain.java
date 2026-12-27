@@ -101,6 +101,9 @@ public class OutboxDrain {
         this.protection = protection;
     }
 
+    /** The rows (and what follows them) whose key is not configured here. */
+    final OutboxHolds holds = new OutboxHolds();
+
     private volatile ExecutorService sendPool;
 
     /**
@@ -184,15 +187,15 @@ public class OutboxDrain {
                 return new Result(0, 0);
             }
             var claimed = messages.size();
-            var heldBack = holdBackWhatWouldOvertake(messages);
+            var held = new java.util.concurrent.atomic.AtomicInteger(holdBackWhatWouldOvertake(messages));
             var poisoned = new ArrayList<OutboxMessageEntity>();
-            var byKey = groupByPartitionKey(messages, poisoned);
+            var byKey = groupByPartitionKey(messages, poisoned, held);
 
             // Wall-clock across the whole batch, which is what the relay thread actually pays.
             // Before the batch ran concurrently this was also the sum of the acks; now the two
             // differ, and the gap between them is the win.
             var startedAt = System.nanoTime();
-            var sent = deliverGroups(byKey, deliver, java.util.Collections.synchronizedList(poisoned));
+            var sent = deliverGroups(byKey, deliver, java.util.Collections.synchronizedList(poisoned), held);
             workflowMetrics.outboxBatchDelivered(messages.size(), Duration.ofNanos(System.nanoTime() - startedAt));
 
             sent.forEach(message -> message.setStatus(OutboxMessageStatus.Sent.name()));
@@ -202,7 +205,7 @@ public class OutboxDrain {
                 touched.addAll(poisoned);
                 outboxMessageEntityRepository.saveAll(touched);
             }
-            return new Result(claimed, sent.size() + poisoned.size(), heldBack);
+            return new Result(claimed, sent.size() + poisoned.size(), held.get());
         });
         return result == null ? new Result(0, 0) : result;
     }
@@ -222,7 +225,8 @@ public class OutboxDrain {
      * already makes to Kafka.
      */
     private Map<String, List<Delivery>> groupByPartitionKey(
-            List<OutboxMessageEntity> messages, List<OutboxMessageEntity> poisoned) {
+            List<OutboxMessageEntity> messages, List<OutboxMessageEntity> poisoned,
+            java.util.concurrent.atomic.AtomicInteger held) {
         var claimedAt = LocalDateTime.now();
         messages.sort(Comparator
                 .comparing(OutboxMessageEntity::getTimestamp, Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -233,11 +237,19 @@ public class OutboxDrain {
             if (message.getTimestamp() != null) {
                 workflowMetrics.outboxMessageRelayed(Duration.between(message.getTimestamp(), claimedAt));
             }
+            if (holds.holds(message)) {
+                held.incrementAndGet(); // behind one of its process that could not be opened just now
+                continue;
+            }
             final DomainEvent payload;
             try {
                 payload = (DomainEvent) pojoFromJson(protection.openPayload(message.getPayload()),
                         OutboxMessages.messageClass(message.getMessageType()));
             } catch (Exception e) {
+                if (holds.holdIfKeyMissing(log, message, e)) {
+                    held.incrementAndGet();
+                    continue;
+                }
                 log.error("Outbox message {} cannot be deserialized, marking as Error",
                         message.getId(), e);
                 poisoned.add(message);
@@ -262,14 +274,15 @@ public class OutboxDrain {
      * behaviour that shipped before this existed, down to the code path.
      */
     private List<OutboxMessageEntity> deliverGroups(
-            Map<String, List<Delivery>> byKey, Consumer<DomainEvent> deliver, List<OutboxMessageEntity> refused) {
+            Map<String, List<Delivery>> byKey, Consumer<DomainEvent> deliver, List<OutboxMessageEntity> refused,
+            java.util.concurrent.atomic.AtomicInteger held) {
         if (byKey.isEmpty()) {
             return List.of();
         }
         var pool = sendPool;
         if (pool == null || byKey.size() == 1) {
             var sent = new ArrayList<OutboxMessageEntity>();
-            byKey.values().forEach(group -> sent.addAll(deliverInOrder(group, deliver, refused)));
+            byKey.values().forEach(group -> sent.addAll(deliverInOrder(group, deliver, refused, held)));
             return sent;
         }
         var limit = sendLimit;
@@ -279,11 +292,11 @@ public class OutboxDrain {
                     // before submitting, so the wait is a parked virtual thread and not the relay
                     // thread queueing them one at a time.
                     if (limit == null) {
-                        return deliverInOrder(group, deliver, refused);
+                        return deliverInOrder(group, deliver, refused, held);
                     }
                     limit.acquireUninterruptibly();
                     try {
-                        return deliverInOrder(group, deliver, refused);
+                        return deliverInOrder(group, deliver, refused, held);
                     } finally {
                         limit.release();
                     }
@@ -313,7 +326,8 @@ public class OutboxDrain {
      * of the two evils.
      */
     private List<OutboxMessageEntity> deliverInOrder(List<Delivery> group, Consumer<DomainEvent> deliver,
-                                                     List<OutboxMessageEntity> refused) {
+                                                     List<OutboxMessageEntity> refused,
+                                                     java.util.concurrent.atomic.AtomicInteger held) {
         var sent = new ArrayList<OutboxMessageEntity>();
         for (var delivery : group) {
             var message = delivery.message();
@@ -326,7 +340,12 @@ public class OutboxDrain {
                 workflowTracing.continuing(message.traceContext(), "outbox relay", java.util.Map.of(),
                         () -> deliver.accept(delivery.payload()));
                 sent.add(message);
+                holds.delivered(message);
             } catch (Exception e) {
+                if (holds.holdIfKeyMissing(log, message, e)) {
+                    held.addAndGet(group.size() - group.indexOf(delivery));
+                    break;
+                }
                 if (io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
                     // Refused for what it is, not for where the broker is: like a payload that cannot be
                     // read, it is kept as Error. Left Pending it would be claimed first on every pass, and a
@@ -350,17 +369,20 @@ public class OutboxDrain {
     private record Delivery(OutboxMessageEntity message, DomainEvent payload) {}
 
     private List<OutboxMessageEntity> claim(int batchSize) {
+        var excluded = holds.excluded();
+        var sql = excluded.leftOutOf(dbLockDialect.claimPendingOutboxSql());
         if (dbLockDialect.claimLimitsByFetch()) {
             return load(jdbcTemplate.query(connection -> {
-                var statement = connection.prepareStatement(dbLockDialect.claimPendingOutboxSql());
+                var statement = connection.prepareStatement(sql);
+                excluded.bind(statement);
                 statement.setMaxRows(batchSize);
                 statement.setFetchSize(batchSize);
                 return statement;
             }, (rs, rowNum) -> rs.getString(1)));
         }
         return load(jdbcTemplate.query(
-                dbLockDialect.claimPendingOutboxSql(),
-                ps -> ps.setInt(1, batchSize),
+                sql,
+                ps -> ps.setInt(excluded.bind(ps), batchSize),
                 (rs, rowNum) -> rs.getString(1)));
     }
 

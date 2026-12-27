@@ -218,4 +218,20 @@ class InFlightStepRearmRunnerTest {
         verify(processLockService).runExclusively(org.mockito.ArgumentMatchers.eq("p-2"), any());
         verify(stepExecutionRepository, org.mockito.Mockito.times(2)).save(any());
     }
+
+    @Test
+    void aProcessThatCannotBeOpenedDoesNotKeepTheOthersFromBeingArmed() {
+        lockGrants();
+        var process = process("p-2");
+        when(stepExecutionRepository.findPendingOrRunning())
+                .thenReturn(List.of(unarmed("se-1", "p-1", 60_000), unarmed("se-2", "p-2", 60_000)));
+        when(processRepository.findById("p-1"))
+                .thenThrow(new io.mateu.workflow.crypto.VariableDecryptionException("its key is missing"));
+        when(processRepository.findById("p-2")).thenReturn(Optional.of(process));
+
+        runner().rearmOnce();
+
+        verify(processLockService).runExclusively(org.mockito.ArgumentMatchers.eq("p-2"), any());
+        verify(processLockService, never()).runExclusively(org.mockito.ArgumentMatchers.eq("p-1"), any());
+    }
 }

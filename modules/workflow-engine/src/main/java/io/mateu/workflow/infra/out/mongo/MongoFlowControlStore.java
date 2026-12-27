@@ -101,6 +101,12 @@ public class MongoFlowControlStore implements FlowControlStore {
             }
 
             @Override
+            public List<Pending> setAside() {
+                return pendingOf(keyId).stream().filter(p -> p.kind().aside())
+                        .sorted(java.util.Comparator.comparing(Pending::id)).toList();
+            }
+
+            @Override
             public void savePending(Pending p) {
                 MongoFlowControlStore.this.savePending(p);
             }

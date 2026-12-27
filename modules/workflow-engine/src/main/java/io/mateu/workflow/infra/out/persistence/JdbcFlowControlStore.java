@@ -110,9 +110,15 @@ public class JdbcFlowControlStore implements FlowControlStore {
         }
 
         @Override
+        public List<Pending> setAside() {
+            return jdbc.query("SELECT " + PENDING_COLUMNS + " FROM flow_control_pending WHERE key_id = ? AND kind IN (?, ?)"
+                    + " ORDER BY id", PENDING, state.keyId(), Kind.THROTTLE_ASIDE.name(), Kind.DEBOUNCE_ASIDE.name());
+        }
+
+        @Override
         public void savePending(Pending p) {
-            var updated = jdbc.update("UPDATE flow_control_pending SET request_json = ?, due_at = ?, absorbed = ? WHERE id = ?",
-                    p.requestJson(), ts(p.dueAt()), p.absorbed(), p.id());
+            var updated = jdbc.update("UPDATE flow_control_pending SET kind = ?, request_json = ?, due_at = ?, absorbed = ? WHERE id = ?",
+                    p.kind().name(), p.requestJson(), ts(p.dueAt()), p.absorbed(), p.id());
             if (updated == 0) {
                 jdbc.update("INSERT INTO flow_control_pending (" + PENDING_COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         p.id(), p.keyId(), p.kind().name(), p.workflowId(), p.requestJson(), ts(p.dueAt()),

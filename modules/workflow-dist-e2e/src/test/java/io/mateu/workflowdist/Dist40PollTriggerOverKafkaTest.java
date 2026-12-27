@@ -57,7 +57,8 @@ class Dist40PollTriggerOverKafkaTest extends AbstractDistTest {
         sheet.start();
         DistInfra.ensureStarted();
         // This suite runs without Flyway (Hibernate updates the engine's tables): the module's migration, as a DBA would.
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/polling/V1__poll_triggers.sql"))
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/polling/V1__poll_triggers.sql"),
+                new ClassPathResource("db/migration/polling/V2__poll_refused_items.sql"))
                 .execute(DistInfra.jdbc().getDataSource());
         pod = DistInfra.startOrchestrator(Map.of(
                 "workflow.poll.enabled", "true",
