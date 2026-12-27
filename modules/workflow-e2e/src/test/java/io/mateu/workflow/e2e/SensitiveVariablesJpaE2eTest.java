@@ -71,6 +71,9 @@ class SensitiveVariablesJpaE2eTest extends AbstractJpaE2eTest {
         assertThat(worker.received().stream().flatMap(task -> task.variables().stream())
                 .filter(variable -> "card".equals(variable.name())).map(io.mateu.workflow.dtos.Variable::value))
                 .containsExactlyInAnyOrder(CARD, "4000000000000002");
+        // Its label, made from the card, is masked for whoever sees the iteration.
+        assertThat(steps("jpa-cards-1").stream().filter(run -> run.getItemLabel() != null)
+                .map(io.mateu.workflow.domain.aggregates.StepExecution::getItemLabel)).hasSize(2).containsOnly("••••");
         for (var table : java.util.List.of("step_execution_entity", "process_entity", "outbox_message_entity", "log_message_entity")) {
             assertThat(jdbc.queryForList("select * from " + table)).as(table)
                     .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD).doesNotContain("4000000000000002"));
@@ -121,5 +124,21 @@ class SensitiveVariablesJpaE2eTest extends AbstractJpaE2eTest {
 
         awaitStatus("clear-1", ProcessStatus.COMPLETED);
         assertThat(worker.received().getFirst().variables()).contains(dto("cardNumber", CARD));
+    }
+
+    /** A worker's error names the field it failed on, and not the JSON it came in: that is masked too. */
+    @Test
+    void anErrorThatQuotesAPartOfASensitiveValueIsStoredMasked() {
+        worker.on("charge", (request, callback, n) -> callback.fail("card " + CARD + " refused for this patient"));
+        createProcess("sensitive-payment", "jpa-part-1", dto("cardNumber", "none"),
+                dto("patient.record", "{\"cards\":[\"" + CARD + "\"],\"active\":true}"));
+        awaitStatus("jpa-part-1", ProcessStatus.ERROR);
+
+        for (var table : java.util.List.of("step_execution_entity", "process_entity", "outbox_message_entity", "log_message_entity")) {
+            assertThat(jdbc.queryForList("select * from " + table)).as(table)
+                    .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD));
+        }
+        assertThat(jdbc.queryForList("select message from log_message_entity", String.class))
+                .anySatisfy(line -> assertThat(String.valueOf(line)).contains("card •••• refused for this patient"));
     }
 }

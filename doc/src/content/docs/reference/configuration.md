@@ -434,6 +434,7 @@ Keys for the variables a definition declares in `sensitiveVariables`; see [Sensi
 |---|---|---|---|
 | `workflow.encryption.keys.<id>` | base64 string | — (off) | An AES-256 key: the base64 of 32 bytes (`openssl rand -base64 32`). Several for rotation — every configured key opens what it sealed. Without any, a definition declaring `sensitiveVariables` is refused, and an engine whose store holds one does not start |
 | `workflow.encryption.active-key` | string | the only key | The key new values are sealed with; required when several are configured |
+| `workflow.encryption.seal-outbox-topic` | boolean | `false` | Kafka mode: seal the sensitive variables of the events the engine publishes on its own topics. Set it to `true` once every engine runs 2.60.0 or later: earlier ones cannot read them. Before going back to an earlier version, turn it off and let the topic drain |
 | `workflow.security.sensitive.reveal-roles` | list | — (nobody) | Roles that may reveal a sensitive variable's value (REST, MCP, console); every reveal is audited in the process log |
 | `eventconductor.worker.encryption.enabled` | boolean | `true` | In a worker with keys: open sealed inputs before binding, re-seal the outputs named like them |
 | `eventconductor.worker.encryption.sensitive-variables` | list | — | In a worker: output names (or globs) to seal even when no input of that name came sealed |

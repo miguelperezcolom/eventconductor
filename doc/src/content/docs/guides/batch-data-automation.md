@@ -210,7 +210,7 @@ MariaDB and MySQL, a view and its table are two names.
 
 Task `files-<job>@1`, topic `file-jobs`. Files live in named **locations**; a file name always comes from a
 process variable and must be a **bare name** — no separators, no `..`, nothing hidden — so a name taken from
-an event or a caller can never reach outside its location. Datasources are `worker-sql`'s.
+an event or a caller can never reach outside its location, nor can a symbolic link in it. Datasources are `worker-sql`'s.
 
 - **`import`** — a CSV (RFC 4180; `.gz` read through gunzip) into `table`, in one transaction. Each value is
   converted to its column's type, read from the table; an empty field is NULL. `header: true` (default)

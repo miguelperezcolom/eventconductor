@@ -112,7 +112,7 @@ class FailuresThatAreTheStepsJpaE2eTest extends AbstractJpaE2eTest {
         operations.start("own-throttled", "t-1", List.of(new Variable("note", "a")), ANN, null);
         operations.start("own-throttled", "t-2", List.of(new Variable("note", "waiting")), ANN, null);
         assertThat(jdbc.update("UPDATE flow_control_pending SET request_json = REPLACE(request_json, 'waiting', ?)",
-                sealedWithAKeyThatIsMissing())).isOne();
+                WaitingStartSetAsideJpaE2eTest.sealedWithAKeyThatIsMissing())).isOne();
         operations.start("own-throttled", "t-3", List.of(new Variable("note", "c")), ANN, null);
         awaitStatus("t-1", ProcessStatus.COMPLETED);
         try {
@@ -121,11 +121,5 @@ class FailuresThatAreTheStepsJpaE2eTest extends AbstractJpaE2eTest {
             throw new AssertionError("t-3 never started; waiting: "
                     + jdbc.queryForObject("select count(*) from flow_control_pending", Integer.class));
         }
-    }
-
-    /** What a node with another key sealed: this one does not have it. */
-    static String sealedWithAKeyThatIsMissing() {
-        return new io.mateu.workflow.crypto.VariableEncryption(new io.mateu.workflow.crypto.AesGcmVariableCodec(
-                "former", java.util.Map.of("former", new byte[32]))).seal("a card");
     }
 }

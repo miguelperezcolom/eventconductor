@@ -188,4 +188,83 @@ class SensitiveVariableProtectionTest {
         assertThat(io.mateu.workflow.domain.services.LlmRequestRenderer.render(notAllowed, process, "se"))
                 .doesNotContain(CARD).contains("withheld").contains("120");
     }
+
+    private SensitiveLogRedaction redactionOf(String id, io.mateu.workflow.domain.aggregates.Variable... variables) {
+        var process = io.mateu.workflow.domain.aggregates.Process.create(id, SensitiveFixtures.definition(), id, List.of(variables));
+        policies.of(process);
+        when(processes.findById(id)).thenReturn(Optional.of(process));
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("processes", processes);
+        return new SensitiveLogRedaction(policies, beans.getBeanProvider(ProcessRepository.class));
+    }
+
+    /** An error names the part of a sensitive value it failed on: a field of an object, an item of a list. */
+    @Test
+    void aLogLineQuotesNoPartOfASensitiveJsonValue() {
+        var redaction = redactionOf("json", new io.mateu.workflow.domain.aggregates.Variable("patient",
+                "{\"ssn\":\"123-45-6789\",\"name\":\"Ann \\\"A\\\" Doe\",\"cards\":[\"" + CARD + "\",4000000000000002],\"weight\":71.50,"
+                        + "\"active\":true,\"age\":42,\"flag\":\"true\"}"));
+        assertThat(redaction.redact("json", "no such ssn 123-45-6789, card " + CARD + " nor 4000000000000002, weight 71.5"))
+                .isEqualTo("no such ssn ••••, card •••• nor ••••, weight ••••");
+        assertThat(redaction.redact("json", "Ann \"A\" Doe, or {\"n\":\"Ann \\\"A\\\" Doe\"}")).isEqualTo("••••, or {\"n\":\"••••\"}");
+        // What says nothing of anybody stays, so that the line can still be read.
+        assertThat(redaction.redact("json", "active is true after 42 tries")).isEqualTo("active is true after 42 tries");
+    }
+
+    /** A large list costs one reading of it per line, not one search per item. */
+    @Test
+    void aLineOfAProcessWithALargeSensitiveListIsStoredWithoutDelay() {
+        var list = java.util.stream.IntStream.range(0, 200_000).mapToObj(i -> "\"card-" + (1_000_000 + i) + "\"")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        var redaction = redactionOf("large", new io.mateu.workflow.domain.aggregates.Variable("patient", list));
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10), () -> {
+            for (int i = 0; i < 20; i++) {
+                assertThat(redaction.redact("large", "card-1199999 refused")).isEqualTo("•••• refused");
+            }
+        });
+    }
+
+    /** "Nothing is sensitive" is not the answer to a read that failed. */
+    @Test
+    void whatIsDeclaredAndCannotBeReadIsTakenAsItWasOrAsEverything() {
+        when(processes.findById("p-down")).thenThrow(new IllegalStateException("database down"));
+        assertThat(policies.ofProcessId("p-down").test("anything")).isTrue();
+        when(definitions.findById("payment")).thenThrow(new IllegalStateException("database down"));
+        when(definitions.findAll()).thenThrow(new IllegalStateException("database down"));
+        assertThat(policies.ofDefinitionId("payment").test("anything")).isTrue();
+        assertThat(policies.global().test("anything")).isTrue();
+
+        // Not kept: the next question is asked again.
+        org.mockito.Mockito.reset(definitions, processes);
+        when(definitions.findById("payment")).thenReturn(Optional.of(SensitiveFixtures.definition()));
+        when(processes.findById("p-down")).thenReturn(Optional.of(SensitiveFixtures.process("p-down")));
+        assertThat(policies.ofDefinitionId("payment").test("amount")).isFalse();
+        assertThat(policies.ofProcessId("p-down").test("amount")).isFalse();
+        assertThat(policies.ofProcessId("p-down").test("cardNumber")).isTrue();
+    }
+
+    /** Migrated on another node to a version that declares its card: this one had it as a process with nothing to protect. */
+    @Test
+    void aProcessKnownWithNothingSensitiveIsLookedUpAgainWhenSomethingOfItComesSealed() {
+        var plain = io.mateu.workflow.domain.aggregates.Process.create("moved",
+                SensitiveFixtures.definition(SensitiveFixtures.DEFINITION.replaceAll("(?m)^sensitiveVariables.*$|^ *sensitiveOutputs.*$", "")),
+                "moved", List.of());
+        assertThat(policies.of(plain).isEmpty()).isTrue();
+        when(processes.findById("moved")).thenReturn(Optional.of(SensitiveFixtures.process("moved")));
+
+        policies.sealedValueSeen("moved");
+
+        assertThat(policies.ofProcessId("moved").test("cardNumber")).isTrue();
+    }
+
+    @Test
+    void aProcessWhoseKeyIsMissingIsListedWithItsValuesMasked() {
+        var former = new io.mateu.workflow.crypto.VariableEncryption(new io.mateu.workflow.crypto.AesGcmVariableCodec("former",
+                java.util.Map.of("former", new byte[32])));
+        var json = "[{\"name\":\"cardNumber\",\"value\":\"" + former.seal(CARD) + "\"},{\"name\":\"amount\",\"value\":\"120\"}]";
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> protection.variablesFromJson(json))
+                .isInstanceOf(io.mateu.workflow.crypto.UnknownEncryptionKeyException.class).hasMessageContaining("'former'");
+        assertThat(SensitiveVariableMasking.variables(io.mateu.workflow.domain.aggregates.Process.create("row", SensitiveFixtures.definition(),
+                "row", protection.toShow().variablesFromJson(json))).toString()).contains("••••").contains("120").doesNotContain("ec:enc");
+    }
 }

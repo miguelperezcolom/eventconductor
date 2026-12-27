@@ -87,7 +87,8 @@ trigger instead.
 
 - **State** — `flow_control_key` (one row per scope and key: the throttle's window and count, the last start
   for the singleton) and `flow_control_pending` (the waiting starts: one `DEBOUNCE` row per key, any number of
-  `THROTTLE` rows, ordered by a per-key sequence), migration V56. Memory mode keeps the same in the heap.
+  `THROTTLE` rows, ordered by a per-key sequence; `DEBOUNCE_ASIDE` and `THROTTLE_ASIDE`, the ones set aside),
+  migration V56. Memory mode keeps the same in the heap.
 - **Across pods** — every decision for a key runs in one transaction that first takes `SELECT … FOR UPDATE` on
   the key's row, so two pods admitting for the same key take turns; different keys never wait for each other.
 - **Release** — `FlowControlPass`, a scheduler pass every `workflow.flow-control.release-interval` (`PT1S`),
@@ -100,13 +101,16 @@ Guaranteed: no start is admitted past a throttle's limit in its window; one pend
 queued starts; one decision at a time per key. With `jpa` and a broker, a start is sent synchronously inside the
 transaction that removes it from the wait: a refused send or a crash leaves it waiting, and it is never lost. A
 crash right after the send sends it again, and the second one collapses on its business key while the first holds
-it. A key whose start cannot go out stays waiting and does not hold the others back. Not guaranteed: with `memory`
+it. A start that cannot be read back (its encryption key is missing) or that
+the engine refuses (its workflow is gone, a caller who may no longer start it) is **set aside**: it no longer counts
+for the others of its key, the engine logs an error, and it is tried again every five minutes, back in its place. Not guaranteed: with `memory`
 persistence, a restart loses what was waiting; a singleton is judged against the *last process started through the policy* — a
 process started some other way for the same key is not counted; in a sharded fleet, keys are counted per shard
 database.
 
 Metric: `eventconductor.flow.starts{workflowDefinitionId, scope, outcome}` — `started`, `debounced`,
-`throttled`, `dropped`, `skipped`, `replaced`, and `released` for a waiting start leaving its wait.
+`throttled`, `dropped`, `skipped`, `replaced`, and `released` for a waiting start leaving its wait; `unreadable` and
+`refused` for one set aside.
 
 ### Keeping an entity's changes without losing any
 

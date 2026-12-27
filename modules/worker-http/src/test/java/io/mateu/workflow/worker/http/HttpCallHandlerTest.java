@@ -840,6 +840,29 @@ class HttpCallHandlerTest {
         }))).isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.retryable()).isTrue());
     }
 
+    /** A value is one segment of the path however the servers on its way decode it; one with a way out is refused. */
+    @Test
+    void anEncodedValueWithAWayOutOfItsSegmentIsRefused() throws Exception {
+        for (var value : List.of("..%2Fadmin%2Frefunds", "..%2fadmin", "x%2F..%2F..%2Fadmin", "..%5Cadmin", "x%5c..", "%2e%2e%2Fadmin",
+                "..%252Fadmin", "%252e%252e%252Fadmin", "%25252e.%25255Cadmin", "%252E%252E", "..%3B%2Fadmin", "..;x=1")) {
+            for (var request : List.of("{\"connection\":\"local\",\"path\":\"/charges/" + value + "\"}",
+                    "{\"url\":\"http://" + server.getAddress().getHostString() + ":" + server.getAddress().getPort() + "/charges/" + value + "\"}")) {
+                assertThatThrownBy(() -> call(request)).as(request).isInstanceOfSatisfying(TaskFailure.class, f -> {
+                    assertThat(f.code()).isEqualTo("HTTP_REQUEST");
+                    assertThat(f.retryable()).isFalse();
+                });
+            }
+        }
+        assertThat(seen).isEmpty();
+
+        for (var value : List.of("group%2Fproject", "a%2F.b%2Fc..d", "100%25", "100%2525%2Foff", "v1..v2", "...", "%5Cserver%5Cshare",
+                "50%25%2F..x", "a%3B..b")) {
+            routes.put(java.net.URI.create("http://x/api/charges/" + value).getPath(), (e, b) -> reply(e, 200, "{}"));
+            call("{\"connection\":\"local\",\"path\":\"/charges/" + value + "\"}");
+            assertThat(seen.getLast().get("uri")).isEqualTo("/api/charges/" + value);
+        }
+    }
+
     /** The answer's bytes are read in the encoding it says it has. */
     @Test
     void anAnswerIsReadInTheEncodingItDeclares() throws Exception {

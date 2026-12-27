@@ -441,4 +441,27 @@ class MongoStoresTest {
         }
         assertThat(nodes.getFirst().findAll()).hasSize(60);
     }
+
+    @Test
+    void aWaitingStartIsSetAsideAndComesBack() {
+        var store = new MongoFlowControlStore(MongoTestDatabase.fresh());
+        store.init();
+        store.withKey("k7", "start:wf", "a", tx -> {
+            tx.savePending(new FlowControlStore.Pending("k7-001", "k7", FlowControlStore.Kind.THROTTLE, "wf", "{}", T0, T0, 1));
+            tx.savePending(tx.queued().getFirst().withKind(FlowControlStore.Kind.THROTTLE_ASIDE).withDueAt(T0.plusMinutes(5)));
+            tx.savePending(new FlowControlStore.Pending("k7-d1", "k7", FlowControlStore.Kind.DEBOUNCE_ASIDE, "wf", "{}",
+                    T0.plusMinutes(5), T0, 3));
+            return null;
+        });
+        store.withKey("k7", null, null, tx -> {
+            assertThat(tx.queued()).isEmpty();
+            assertThat(tx.debounce()).isEmpty();
+            assertThat(tx.setAside()).extracting(FlowControlStore.Pending::id).containsExactlyInAnyOrder("k7-001", "k7-d1");
+            tx.savePending(tx.setAside().stream().filter(p -> p.id().equals("k7-001")).findFirst().orElseThrow().withKind(FlowControlStore.Kind.THROTTLE));
+            return null;
+        });
+        assertThat(store.dueKeys(T0.plusMinutes(5), 10)).containsExactly("k7");
+        assertThat(store.pending(FlowControlStore.Kind.THROTTLE)).isEqualTo(1);
+        assertThat(store.pending(FlowControlStore.Kind.DEBOUNCE_ASIDE)).isEqualTo(1);
+    }
 }
