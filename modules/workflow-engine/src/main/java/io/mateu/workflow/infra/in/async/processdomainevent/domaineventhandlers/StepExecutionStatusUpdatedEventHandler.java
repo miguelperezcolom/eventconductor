@@ -68,7 +68,8 @@ public class StepExecutionStatusUpdatedEventHandler implements DomainEventHandle
             StepExecutionStatus.CREATED,
             StepExecutionStatus.PENDING,
             StepExecutionStatus.RUNNING,
-            StepExecutionStatus.AWAITING_RETRY);
+            StepExecutionStatus.AWAITING_RETRY,
+            StepExecutionStatus.WAITING_ON_LOCK);
 
     @Override
     public Class<? extends DomainEvent> eventClass() {

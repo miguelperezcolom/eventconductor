@@ -227,7 +227,7 @@ class SqlJobHandlerTest {
         assertThat(SqlJobHandler.plain(java.time.LocalDate.of(2026, 1, 2))).isEqualTo("2026-01-02");
         assertThat(SqlJobHandler.plain(UUID.fromString("00000000-0000-0000-0000-000000000001")))
                 .isEqualTo("00000000-0000-0000-0000-000000000001");
-        assertThat(SqlJobHandler.plain(new byte[]{1})).isNull();
+        assertThat(SqlJobHandler.plain(new byte[]{1})).as("base64").isEqualTo("AQ==");
         assertThat(SqlJobHandler.plain(7)).isEqualTo(7);
     }
 
@@ -281,5 +281,62 @@ class SqlJobHandlerTest {
         var registration = new SqlJobs(properties, () -> dataSource, new DefaultResourceLoader(), null).registration("from-file");
         assertThat(registration.ref()).isEqualTo("sql-from-file@1");
         assertThat(registration.topic()).isEqualTo("sql-jobs");
+    }
+
+    /** SQL Server applies that limit to what a procedure writes too: it would stop halfway, and commit. */
+    @Test
+    void theRowLimitIsNotGivenToSqlServer() {
+        assertThat(rowLimitGivenTo("Microsoft SQL Server")).isEmpty();
+        assertThat(rowLimitGivenTo("PostgreSQL")).containsExactly(3);
+    }
+
+    private List<Integer> rowLimitGivenTo(String product) {
+        var limits = new java.util.ArrayList<Integer>();
+        var database = new org.springframework.jdbc.datasource.DelegatingDataSource(jdbc.getDataSource()) {
+            @Override
+            public java.sql.Connection getConnection() throws java.sql.SQLException {
+                return spied(java.sql.Connection.class, super.getConnection(), product, limits);
+            }
+        };
+        var job = job("select id from customers where id < 3 order by id");
+        job.setResult(Result.ROWS);
+        job.setMaxRows(2);
+        new SqlJobHandler("limited", job, job.getSql(), new org.springframework.jdbc.core.JdbcTemplate(database),
+                new org.springframework.transaction.support.TransactionTemplate(
+                        new org.springframework.jdbc.datasource.DataSourceTransactionManager(database)), null)
+                .handle(Map.of(), null);
+        return limits;
+    }
+
+    private static <T> T spied(Class<T> type, T target, String product, List<Integer> limits) {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
+            if (method.getName().equals("getDatabaseProductName")) {
+                return product;
+            }
+            if (method.getName().equals("setMaxRows")) {
+                limits.add((Integer) args[0]);
+            }
+            Object answer;
+            try {
+                answer = method.invoke(target, args);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+            }
+            if (answer instanceof java.sql.DatabaseMetaData data) {
+                return spied(java.sql.DatabaseMetaData.class, data, product, limits);
+            }
+            if (answer instanceof java.sql.PreparedStatement statement) {
+                return spied(java.sql.PreparedStatement.class, statement, product, limits);
+            }
+            return answer;
+        }));
+    }
+
+    @Test
+    void aTimestampTakesAnOffsetOfHoursOnly() {
+        var parameter = SqlParameter.parse("j", "at:timestamp");
+        assertThat(parameter.convert("2026-07-01T10:00:00+02")).isEqualTo(java.time.OffsetDateTime.parse("2026-07-01T10:00:00+02:00"));
+        assertThat(parameter.convert("2026-07-01T10:00:00+02:00")).isEqualTo(java.time.OffsetDateTime.parse("2026-07-01T10:00:00+02:00"));
+        assertThat(parameter.convert("2026-07-01T10:00")).isEqualTo(java.time.LocalDateTime.parse("2026-07-01T10:00"));
     }
 }

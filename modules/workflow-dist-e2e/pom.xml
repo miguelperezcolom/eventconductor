@@ -96,6 +96,23 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- MariaDbRepeatableReadTest: the engine builds its own schema on MariaDB. -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- DIST-31: a real OpenTelemetry tracer behind the engine's Micrometer bridge, so trace
              context propagation is checked over real Kafka records. -->
         <dependency>

@@ -142,7 +142,7 @@ The same event — the same CloudEvents `source` and `id` — **never starts two
 - An author-given `businessKey` is honoured as given — so two *different* events that render the same key start one process.
 - A business key is **unique across workflows**, not per workflow: a creation whose key any process already has — of whichever workflow — is ignored. Two triggers of *different* workflows that render the same key (`booking-${data.bookingId}` in both) start one process between them: the first wins. So put the workflow in the template — `booking-onboarding-${data.bookingId}`. The engine logs a WARN when triggers of different workflows share a `businessKey` template (on every import and when a trigger is created or edited), and a trigger whose rendered key another workflow's process already holds records an **error** receipt saying so instead of `STARTED` (best effort: a process created at the same moment, or on another shard, is not seen).
 - Receipts are kept for `workflow.events.receipts.retention` (7 days); past it, a redelivery is a new event.
-- An event whose filter or templates fail records an **error** receipt and that receiver does nothing; a later delivery is tried again.
+- An event whose filter or templates fail, or whose process would be over the engine's input limits (a business key over 255 characters), records an **error** receipt and that receiver does nothing; the other triggers of the event act, and a later delivery is tried again.
 
 ## How events arrive
 

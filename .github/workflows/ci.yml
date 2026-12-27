@@ -38,6 +38,7 @@ jobs:
       engine: ${{ steps.filter.outputs.engine || 'false' }}
       docs: ${{ steps.filter.outputs.docs || 'false' }}
       sql: ${{ steps.filter.outputs.sql || 'false' }}
+      data: ${{ steps.filter.outputs.data || 'false' }}
       mongo: ${{ steps.filter.outputs.mongo || 'false' }}
       vscode: ${{ steps.filter.outputs.vscode || 'false' }}
       video: ${{ steps.filter.outputs.video || 'false' }}
@@ -70,6 +71,10 @@ jobs:
             docs:
               - 'doc/**'
               - 'plugins/eventconductor/skills/**'
+            # What SQL and file jobs do depends on the database: their own tests, on each of them.
+            data:
+              - 'modules/worker-sql/**'
+              - 'modules/worker-files/**'
             sql:
               - 'modules/**/db/**'
               - 'modules/**/infra/out/persistence/**'
@@ -223,7 +228,7 @@ jobs:
   database-e2e:
     name: JPA suite on ${{ matrix.database }}
     needs: changes
-    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true'
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true' || needs.changes.outputs.data == 'true'
     runs-on: ${{ vars.SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","hetzner"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
@@ -256,6 +261,17 @@ jobs:
         options: >-
           --health-cmd "${{ matrix.health }}"
           --health-interval 5s --health-timeout 5s --health-retries 60
+      # For the data jobs alone (the last step): the JPA suite does not run on it here.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: workflow
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -h localhost -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -278,17 +294,28 @@ jobs:
 
       # Every JPA end-to-end test on the real database: its schema from the engine's own migrations for it,
       # Hibernate validating it except on Oracle (VendorDatabaseInitializer gives each test context a database of its own).
+      # A pull request that only touches the SQL and file jobs runs their class alone.
       - name: JPA end-to-end suite
         env:
+          TESTS: ${{ (needs.changes.outputs.full == 'true' || needs.changes.outputs.sql == 'true') && '*JpaE2eTest' || 'DataJobsJpaE2eTest' }}
           DB_URL: ${{ matrix.url }}
           DB_PORT: ${{ job.services.db.ports[format('{0}', matrix.port)] }}
           DB_USER: ${{ matrix.user }}
           DATABASE: ${{ matrix.database }}
         run: >-
-          mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e -Dtest='*JpaE2eTest'
+          mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e "-Dtest=$TESTS"
           -Dsurefire.failIfNoSpecifiedTests=false
           "-De2e.database=$DATABASE" "-De2e.jdbc.url=${DB_URL/DB_HOST_PORT/${TESTCONTAINERS_HOST_OVERRIDE:-localhost}:$DB_PORT}"
           "-De2e.jdbc.user=$DB_USER" -De2e.jdbc.password=secret
+
+      - name: SQL and file jobs on PostgreSQL
+        if: matrix.database == 'mariadb'
+        env:
+          DB_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: >-
+          mvn -B -ntp -Djacoco.skip=true -Pdb-tests test -pl modules/workflow-e2e -Dtest=DataJobsJpaE2eTest
+          -De2e.database=postgres "-De2e.jdbc.url=jdbc:postgresql://${TESTCONTAINERS_HOST_OVERRIDE:-localhost}:$DB_PORT/workflow"
+          -De2e.jdbc.user=postgres -De2e.jdbc.password=secret
 
   mongo-e2e:
     name: Embedded suite on MongoDB

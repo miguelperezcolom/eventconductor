@@ -123,15 +123,45 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         return identities.read(document, this::decode);
     }
 
+    /**
+     * For the queries over several processes: one whose values cannot be opened is listed with them still sealed
+     * (a view shows them masked) instead of failing the whole query. Whoever acts on it reads it by its id.
+     */
+    private StepExecution listed(Document document) {
+        try {
+            return read(document);
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+            return decode(document, protection.toShow()); // and not kept as the instance of its document
+        }
+    }
+
     private StepExecution decode(Document document) {
+        return decode(document, protection);
+    }
+
+    private StepExecution decode(Document document, VariableProtection protection) {
+        if (io.mateu.workflow.crypto.SensitivePayloads.containsSealed(document.getString("variables"))) {
+            protection.policies().sealedValueSeen(document.getString("processId"));
+        }
         ObjectNode node = MongoDocuments.tree(document.getString(MongoDocuments.JSON));
         for (var field : SEALED_BLOBS) {
             if (node.hasNonNull(field)) {
-                node.put(field, protection.openBlob(node.get(field).asText()));
+                node.put(field, "itemLabel".equals(field)
+                        ? protection.label(node.get(field).asText(), node.path("stepJson").asText(null), document.getString("processId"))
+                        : protection.openBlob(node.get(field).asText()));
             }
         }
         node.set("variables", MongoDocuments.node(protection.variablesFromJson(document.getString("variables"))));
         return MongoDocuments.treeToValue(node, StepExecution.class);
+    }
+
+    /** A step execution looked at and not acted on: found even when its values cannot be opened. */
+    Optional<StepExecution> look(String id) {
+        return Optional.ofNullable(mongo.findById(id, Document.class, COLLECTION)).map(this::listed);
+    }
+
+    private List<StepExecution> list(Criteria criteria) {
+        return mongo.find(Query.query(criteria), Document.class, COLLECTION).stream().map(this::listed).toList();
     }
 
     private List<StepExecution> find(Criteria criteria) {
@@ -140,7 +170,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
 
     @Override
     public List<StepExecution> findAll() {
-        return mongo.findAll(Document.class, COLLECTION).stream().map(this::read).toList();
+        return mongo.findAll(Document.class, COLLECTION).stream().map(this::listed).toList();
     }
 
     @Override
@@ -166,7 +196,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         if (processIds == null || processIds.isEmpty()) {
             return result;
         }
-        find(Criteria.where("processId").in(processIds)).stream()
+        list(Criteria.where("processId").in(processIds)).stream()
                 .sorted(Comparator.comparingLong(StepExecution::getOrder))
                 .forEach(se -> result.computeIfAbsent(se.getProcessId(), k -> new java.util.ArrayList<>()).add(se));
         return result;
@@ -174,7 +204,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
 
     @Override
     public List<StepExecution> findPendingOrRunning() {
-        return find(Criteria.where("status").in(LIVE));
+        return list(Criteria.where("status").in(LIVE));
     }
 
     @Override
@@ -187,7 +217,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         // PENDING/RUNNING (timeouts, timers) plus AWAITING_RETRY (backoffs), as the JPA scan.
         var statuses = new java.util.ArrayList<>(LIVE);
         statuses.add(StepExecutionStatus.AWAITING_RETRY.name());
-        return find(Criteria.where("status").in(statuses).and("deadlineAt").lte(MongoDocuments.bson(now)));
+        return list(Criteria.where("status").in(statuses).and("deadlineAt").lte(MongoDocuments.bson(now)));
     }
 
     /** The JPA query's semantics; see {@code StepExecutionEntityRepository#countStalled}. */
@@ -196,7 +226,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         var counted = mongo.count(Query.query(Criteria.where("status").in(LIVE).and("deadlineAt").is(null)
                 .and(AWAITS_WORKER).is(true).and("startedAt").lt(MongoDocuments.bson(startedBefore))), COLLECTION);
         // Written before the field existed: judged one by one, until they are saved again or finish.
-        var unmarked = find(Criteria.where("status").in(LIVE).and("deadlineAt").is(null).and(AWAITS_WORKER).exists(false))
+        var unmarked = list(Criteria.where("status").in(LIVE).and("deadlineAt").is(null).and(AWAITS_WORKER).exists(false))
                 .stream().filter(MongoStepExecutionRepository::awaitsWorker)
                 .filter(se -> se.getStartedAt() != null && se.getStartedAt().isBefore(startedBefore)).count();
         return counted + unmarked;
@@ -230,7 +260,7 @@ public class MongoStepExecutionRepository implements StepExecutionRepository {
         if (messageName == null || correlationKey == null) {
             return List.of(); // a null stored or asked key matches nothing, as SQL equality
         }
-        return find(Criteria.where("status").is(StepExecutionStatus.PENDING.name())
+        return list(Criteria.where("status").is(StepExecutionStatus.PENDING.name())
                 .and("awaitingMessageName").is(messageName).and("awaitingCorrelationKey").is(correlationKey));
     }
 }

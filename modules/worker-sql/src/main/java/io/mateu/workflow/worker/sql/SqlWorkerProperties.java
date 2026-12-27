@@ -100,7 +100,7 @@ public class SqlWorkerProperties {
         private String file;
         /**
          * The process variables bound as {@code :name}; {@code name:type} to convert first, type one of
-         * string (default), integer, number, boolean, date, timestamp.
+         * string (default), integer, number, boolean, date, time, timestamp, binary (base64).
          */
         private List<String> parameters = new ArrayList<>();
         /** Optional table a query writes into ({@code insert into … select …}), emptied first on overwrite. */

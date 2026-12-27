@@ -73,7 +73,7 @@ The engine renders the request — URL/path, query, headers and body are [payloa
 
 ## Responses, failures and retries
 
-- A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name.
+- A status in `successStatus` (default any 2xx) completes the step; each `output` expression is evaluated over `{status, headers, body}` — `body` parsed when it is JSON, `headers` by lower-case name. The body is read in the encoding its byte order mark says, else in the `charset` of its `Content-Type`, else in UTF-8.
 - Any other status fails the step with `HTTP_<status>` and the start of the response body in the Errors tab; a connection error or timeout fails it with `HTTP_IO`.
 - A request that cannot be built — a header whose value contains a line break (a variable interpolated into it, typically), a header name that is not a token or that the HTTP client sets itself (`Host`, `Content-Length`…), a method that is not one — fails with `HTTP_REQUEST` and is **never retried**, whatever `retryOn` says: it would be refused the same way every time. The reason names the header, not its value.
 - **`retryOn`** decides which failures the step's `retries` apply to: `5xx`, `4xx`, `io`, or specific codes. The default `[5xx, io]` means **a 4xx is not retried** — a 400 does not fix itself — and the saga's compensation runs at once.

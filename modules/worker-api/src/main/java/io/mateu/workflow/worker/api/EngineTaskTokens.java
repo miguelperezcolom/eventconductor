@@ -2,12 +2,12 @@ package io.mateu.workflow.worker.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.dtos.events.integration.TaskExecutionRequested;
+import io.mateu.workflow.http.WholeAnswer;
 import io.mateu.workflow.security.signing.TokenExchanger.TokenExchangeException;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -71,7 +71,7 @@ public final class EngineTaskTokens implements TaskTokens {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
             if (apiKey != null && !apiKey.isBlank()) request.header("X-Api-Key", apiKey);
-            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            var response = WholeAnswer.send(http, request.build());
             var answer = JSON.readTree(response.body() == null || response.body().isBlank() ? "{}" : response.body());
             if (response.statusCode() / 100 != 2 || !answer.hasNonNull("accessToken")) {
                 if (response.statusCode() == 422 && "NO_INITIATOR".equals(answer.path("code").asText())) {

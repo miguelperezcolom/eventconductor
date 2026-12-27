@@ -53,6 +53,11 @@ public class OutboxSignal {
         });
     }
 
+    /** Ends the wait of a relay that is stopping, which looks whether it still runs. */
+    void wake() {
+        release();
+    }
+
     /** Waits for a signal, giving up after the poll interval so other pods' rows are still found. */
     boolean awaitWork(long timeoutMillis) throws InterruptedException {
         return permit.tryAcquire(timeoutMillis, TimeUnit.MILLISECONDS);

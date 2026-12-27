@@ -149,6 +149,10 @@ public final class EventFailures {
      * <p>SQLState {@code 40001} (serialization failure; MySQL/MariaDB report deadlocks with it) and {@code 40P01}
      * (PostgreSQL's deadlock), and the MySQL/MariaDB error codes 1213 (deadlock) and 1205 (lock wait timeout) for
      * drivers that set no state. Oracle's ORA-00060 arrives as {@code 61000} with error code 60.
+     *
+     * <p>And MariaDB's 1020, «Record has changed since last read; try restarting transaction»: in REPEATABLE READ,
+     * where {@code innodb_snapshot_isolation} is on (the default since 11.6.2), a transaction that locks a row another
+     * one changed after its snapshot is refused with it. It arrives as {@code HY000}, which says nothing.
      */
     static boolean rolledBackByTheDatabase(SQLException sql) {
         var depth = 0;
@@ -156,6 +160,7 @@ public final class EventFailures {
             var state = e.getSQLState();
             if ("40001".equals(state) || "40P01".equals(state)
                     || e.getErrorCode() == 1213 || e.getErrorCode() == 1205
+                    || (e.getErrorCode() == RECORD_CHANGED && "HY000".equals(state))
                     || ("61000".equals(state) && e.getErrorCode() == 60)) {
                 return true;
             }
@@ -181,6 +186,25 @@ public final class EventFailures {
             throw failure;
         }
     }
+
+    /**
+     * Whether another writer got there first: the process was busy, or the database gave up one of the two. Nothing of
+     * the loser is left, and it goes well a moment later.
+     */
+    public static boolean lostARace(Throwable failure) {
+        var depth = 0;
+        for (var cause = failure; cause != null && depth++ < MAX_CAUSE_DEPTH; cause = cause.getCause()) {
+            if (cause instanceof ConcurrentProcessAccessException
+                    || cause instanceof org.springframework.dao.ConcurrencyFailureException
+                    || cause instanceof SQLException sql && rolledBackByTheDatabase(sql)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** MariaDB's ER_CHECKREAD. */
+    private static final int RECORD_CHANGED = 1020;
 
     private EventFailures() {
     }

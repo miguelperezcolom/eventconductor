@@ -96,7 +96,13 @@ public class HttpWorkersConfiguration {
         // process. Without the step executions to ask, no task is removed for its age.
         var steps = stepExecutions.getIfAvailable();
         java.util.function.Predicate<io.mateu.workflow.application.httpworkers.HttpTask> orphan = steps == null ? null
-                : task -> steps.findById(task.id()).map(step -> step.getStatus().isTerminal()).orElse(true);
+                : task -> {
+                    try {
+                        return steps.findById(task.id()).map(step -> step.getStatus().isTerminal()).orElse(true);
+                    } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+                        return false; // still somebody's, for all that can be told
+                    }
+                };
         return new HttpTaskMaintenance(queue, service, signal, metrics, properties.getMaintenanceInterval(),
                 properties.getOrphanRetention(),
                 environment.getProperty(SchedulerPass.BACKGROUND_PROPERTY, Boolean.class, true), orphan);

@@ -6,6 +6,7 @@ import io.mateu.workflow.application.services.EventDelivery;
 import io.mateu.workflow.application.services.EventFailures;
 import io.mateu.workflow.application.out.TooLargeToStoreException;
 import io.mateu.workflow.application.services.VariableProtection;
+import io.mateu.workflow.crypto.UnknownEncryptionKeyException;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.dtos.events.domain.OperationLeftUnfinished;
 import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventCommand;
@@ -313,7 +314,7 @@ public class MongoOutbox {
         try {
             handle(claim, event);
         } catch (RuntimeException e) {
-            if (!EventFailures.isRetryable(e)) {
+            if (UnknownEncryptionKeyException.behind(e) == null && !EventFailures.isRetryable(e)) {
                 park(claim.id);
             }
             throw e;
@@ -379,6 +380,9 @@ public class MongoOutbox {
             event = (DomainEvent) JsonSerializer.pojoFromJson(protection.openPayload(row.getString("payload")),
                     Class.forName(type));
         } catch (Exception e) {
+            if (keyMissing(id, e)) {
+                return false;
+            }
             log.error("Outbox message {} cannot be deserialized, marking as Error", id, e);
             park(id);
             return false;
@@ -387,6 +391,9 @@ public class MongoOutbox {
             handle(new Claim(row, leaseMs), event);
             return true;
         } catch (Exception e) {
+            if (keyMissing(id, e)) {
+                return false;
+            }
             if (EventFailures.isRetryable(e)) {
                 log.error("Failed to process outbox message {}, will retry", id, e);
             } else {
@@ -395,6 +402,15 @@ public class MongoOutbox {
             }
             return false;
         }
+    }
+
+    /** A row whose key is not configured here stays Pending: its claim runs out and a relay tries it again. */
+    private static boolean keyMissing(String id, Exception failure) {
+        var missing = UnknownEncryptionKeyException.behind(failure);
+        if (missing != null) {
+            io.mateu.workflow.application.services.MissingKeyWarnings.warn(log, "Outbox message " + id, missing);
+        }
+        return missing != null;
     }
 
     long pending() {

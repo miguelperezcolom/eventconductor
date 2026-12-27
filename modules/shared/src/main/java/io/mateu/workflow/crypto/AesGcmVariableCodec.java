@@ -123,7 +123,7 @@ public final class AesGcmVariableCodec implements VariableCodec {
     private SecretKeySpec key(String keyId) {
         var key = keyId == null ? null : keys.get(keyId);
         if (key == null) {
-            throw new VariableDecryptionException("Encryption key '" + keyId + "' is not configured"
+            throw new UnknownEncryptionKeyException(keyId, "Encryption key '" + keyId + "' is not configured"
                     + " (workflow.encryption.keys." + keyId + "): keep every key that sealed a stored value.");
         }
         return key;

@@ -121,4 +121,26 @@ class MongoStoredVariablesTest {
         assertThat(MongoNodes.step(node, "big", "s1").getStatus()).isEqualTo(StepExecutionStatus.ERROR);
         assertThat(log()).contains("VARIABLES_TOO_LARGE");
     }
+
+    /** Three iterations of 7 MB: each fits, and what the engine collects from them does not. */
+    @Test
+    void aForEachWhoseCollectedResultsDoNotFitFailsAndSaysSo() throws Exception {
+        io.mateu.workflow.e2e.support.Definitions.deploy(node.getBean(io.mateu.workflow.application.out.WorkflowDefinitionRepository.class), """
+                id: big-each
+                name: Documents of each room
+                version: 1
+                steps:
+                  - {id: start, type: START, name: s}
+                  - {id: doc, type: ACTION, name: d, topic: w, preconditionStepId: start, forEach: {items: rooms, mode: sequential, output: docs}}
+                  - {id: end, type: END, name: e, preconditionStepId: doc}
+                """);
+        MongoNodes.worker(node).on("doc", TestWorker.succeed(java.util.stream.IntStream.range(0, 7)
+                .mapToObj(i -> TestWorker.var("doc" + i, "x".repeat(1_000_000)))
+                .toArray(io.mateu.workflow.domain.aggregates.Variable[]::new)));
+        MongoNodes.start(node, "big-each", "big", new io.mateu.workflow.dtos.Variable("rooms", "[1,2,3]"));
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() ->
+                assertThat(MongoNodes.process(node, "big").getStatus()).isEqualTo(ProcessStatus.ERROR));
+        assertThat(log()).contains("VARIABLES_TOO_LARGE");
+    }
 }

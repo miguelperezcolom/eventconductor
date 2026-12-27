@@ -49,9 +49,17 @@ import java.util.UUID;
  * <p><b>Ingest.</b> Each item of the reply whose id this trigger has not seen becomes an {@link InboundEvent}
  * (source {@code poll://<workflow>/<trigger>}, id = the item's id, {@code data} = the item) handed to that
  * trigger only ({@link InboundEventService#receiveForTrigger}): its filter, business key, variables and start
- * policy apply, and its receipts make a redelivered reply start nothing twice. Then the items are recorded as
- * seen, and the cursor and the next run are stored. On the first successful poll, {@code initial: skip} (the
+ * policy apply, and its receipts make a redelivered reply start nothing twice. Then the items it used (or its
+ * filter left out) are recorded as seen, and the cursor and the next run are stored. On the first successful poll, {@code initial: skip} (the
  * default) records what is there without starting anything.
+ *
+ * <p><b>What the trigger does not take.</b> A trigger paused (or a workflow disabled) while its poll was on its way
+ * takes nothing: neither those items nor the cursor are recorded, and they are read again once it is back. An item
+ * the trigger <em>refuses</em> — its template fails, its key is over the engine's limits — is an ERROR receipt and
+ * holds nobody back: the others start and the cursor moves on. It is remembered as refused by that trigger as it is
+ * ({@link #triggerHash}), so it is not tried again on every poll; once the trigger changes, the poll goes back to the
+ * cursor the first refused item was read with ({@link PollState#refused()}), and the items seen keep the rest from
+ * starting twice.
  *
  * <p><b>Failures</b> back off exponentially — {@code every} × 1, 2, 4… up to × {@code max-backoff-factor} — and
  * from {@code failure-threshold} consecutive ones the trigger is an incident: Failing on the Events page, an
@@ -68,6 +76,8 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
 
     private static final Logger log = LoggerFactory.getLogger(PollTriggers.class);
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper TRIGGER_JSON = new ObjectMapper().findAndRegisterModules()
+            .configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
     private final WorkflowDefinitionRepository definitions;
     private final TriggerPauseRepository pauses;
@@ -172,6 +182,17 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
                 continue; // another node has it
             }
             dispatched++;
+            var refused = state.refused();
+            if (refused != null && !refused.by().equals(triggerHash(definition, trigger))) {
+                // The trigger has changed since it refused something: read it again. Not from further back than the
+                // items seen are remembered, or what started then would start again.
+                var remembered = refused.since().isAfter(now.minus(properties.getSeenRetention()));
+                state = state.readAgainFrom(remembered ? refused.cursor() : state.cursor());
+                states.readAgainFrom(runId, state.cursor());
+                log.info("Poll '{}' of workflow '{}': the trigger has changed since it refused an item: {}", trigger.id(),
+                        definition.id(), remembered ? "reading again from there"
+                                : "too long ago to read it again (workflow.poll.seen-retention)");
+            }
             dispatch(definition, trigger, state, runId, now);
         }
         return dispatched;
@@ -314,6 +335,12 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
             keys.add(itemKey(item.path("id").asText()));
         });
         var seen = states.seen(state.workflowId(), state.triggerId(), keys);
+        var by = definitions.findById(state.workflowId()).map(d -> triggerHash(d, trigger)).orElse("");
+        // Under a key of their own, so that they are new again to a trigger that has changed.
+        var refusedBefore = state.refused() == null ? java.util.Set.<String>of() : states.seen(state.workflowId(),
+                state.triggerId(), keys.stream().map(key -> itemKey(key + "\n" + by)).toList());
+        var refused = 0;
+        var held = false;
         var skipBacklog = !state.initialized() && !trigger.poll().startsBacklog();
         var started = 0;
         var handled = new ArrayList<String>();
@@ -325,7 +352,21 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
                     var id = item.path("id").asText();
                     var event = new InboundEvent(DESTINATION, id, source, EVENT_TYPE, null, now.toString(), id,
                             "application/json", item.path("data").toString(), Map.of("polltrigger", state.triggerId()));
-                    var outcome = inbound.receiveForTrigger(state.workflowId(), state.triggerId(), event);
+                    var refusedKey = itemKey(key + "\n" + by);
+                    if (refusedBefore.contains(refusedKey)) {
+                        handled.add(refusedKey);
+                        continue;
+                    }
+                    var outcome = handOver(state, event);
+                    if (outcome == null || outcome.refused()) {
+                        refused++;
+                        handled.add(refusedKey);
+                        continue;
+                    }
+                    if (outcome.held() && !outcome.taken()) {
+                        held = true;
+                        break;
+                    }
                     started += (int) outcome.started();
                 }
                 handled.add(key);
@@ -338,10 +379,23 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
             return;
         }
         states.markSeen(state.workflowId(), state.triggerId(), handled, now);
-        var cursor = result.path("cursor").isNull() || result.path("cursor").isMissingNode() ? state.cursor()
+        if (held) {
+            // Paused (or disabled) while its poll was on its way: the rest is read again, from the same cursor.
+            log.info("Poll '{}' of workflow '{}': the trigger takes nothing for now; {} item(s) left for when it does",
+                    state.triggerId(), state.workflowId(), items.size() - handled.size());
+        }
+        var cursor = held || result.path("cursor").isNull() || result.path("cursor").isMissingNode() ? state.cursor()
                 : result.path("cursor").asText();
         var next = now.plus(trigger.poll().interval());
-        states.finish(runId, ok(state, cursor, result.path("found").asInt(items.size()), started, now, next));
+        var outcome = ok(state, cursor, result.path("found").asInt(items.size()), started, now, next);
+        if (refused > 0) {
+            log.warn("Poll '{}' of workflow '{}': the trigger refused {} item(s) (see its ERROR receipts in Received"
+                    + " events); they are tried again once the trigger changes", state.triggerId(), state.workflowId(), refused);
+            if (state.refused() == null) {
+                outcome = outcome.withRefused(new PollState.Refused(state.cursor(), now, by));
+            }
+        }
+        states.finish(runId, outcome);
         count("ok");
         if (skipBacklog) {
             log.info("Poll '{}' of workflow '{}': first run recorded {} existing item(s) as seen without starting them"
@@ -358,7 +412,34 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
 
     private static PollState ok(PollState state, String cursor, int found, int started, Instant now, Instant next) {
         return new PollState(state.workflowId(), state.triggerId(), cursor, true, next, now, PollState.Outcome.OK,
-                null, found, started, 0, state.runId(), null, state.lastRunId());
+                null, found, started, 0, state.runId(), null, state.lastRunId(), state.refused());
+    }
+
+    /** What the trigger did with an item; null when what it starts does not fit where it has to be sent. */
+    private InboundEventService.Result handOver(PollState state, InboundEvent event) {
+        try {
+            return inbound.receiveForTrigger(state.workflowId(), state.triggerId(), event);
+        } catch (RuntimeException e) {
+            if (!io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e)) {
+                throw e;
+            }
+            log.warn("Poll '{}' of workflow '{}': item {} cannot be handed over, however often it is tried: {}",
+                    state.triggerId(), state.workflowId(), event.id(), e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * What decides whether an item is accepted: the trigger, and its workflow's version and start policy. The same
+     * on every node and after a restart.
+     */
+    static String triggerHash(WorkflowDefinition definition, EventTrigger trigger) {
+        try {
+            return itemKey(TRIGGER_JSON.writeValueAsString(java.util.Arrays.asList(trigger, definition.version(),
+                    definition.startPolicy())));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void failed(String runId, PollState state, EventTrigger trigger, String reason, Instant now) {
@@ -368,7 +449,7 @@ public class PollTriggers implements SchedulerPass, DetachedTaskHandler, AutoClo
         var next = now.plus(every.multipliedBy(factor));
         var outcome = new PollState(state.workflowId(), state.triggerId(), state.cursor(), state.initialized(), next, now,
                 PollState.Outcome.FAILED, reason, state.lastFound(), state.lastStarted(), failures, runId, null,
-                state.lastRunId());
+                state.lastRunId(), state.refused());
         if (!states.finish(runId, outcome)) {
             return;
         }

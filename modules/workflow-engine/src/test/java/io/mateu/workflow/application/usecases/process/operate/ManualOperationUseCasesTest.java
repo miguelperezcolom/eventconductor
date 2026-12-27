@@ -238,6 +238,7 @@ class ManualOperationUseCasesTest {
         var unlock = se("unlock", "UNLOCK", Map.of("lockName", "n", "lockKey", "k", "preconditionStepId", "work"),
                 StepExecutionStatus.CREATED);
         stepsAre(lockStep, work, unlock);
+        when(stepOver.hasItsProcessLock(any())).thenReturn(true); // it needs none
         when(locks.tryAcquire("n", "K1", "p")).thenReturn(LockService.Outcome.ACQUIRED);
 
         retryFrom().handle(new RetryFromStepCommand("p", "work", "r", "carol"));
@@ -251,6 +252,21 @@ class ManualOperationUseCasesTest {
         retryFrom().handle(new RetryFromStepCommand("p", "work", "r", "carol"));
         assertThat(lockStep.getStatus()).isEqualTo(StepExecutionStatus.CREATED);
         assertThat(lines.getLast()).contains("moved back to LOCK step(s) [lock]");
+    }
+
+    /** With the section's lock in hand while it queued for the process's own, two processes could wait for each other. */
+    @Test
+    void whileTheProcessLockIsBusyTheSectionsLockIsNotTaken() {
+        process(ProcessStatus.ERROR, new Variable("k", "K1"));
+        var lockStep = se("lock", "LOCK", Map.of("lockName", "n", "lockKey", "k"), StepExecutionStatus.COMPLETED);
+        var work = se("work", "ACTION", Map.of("preconditionStepId", "lock"), StepExecutionStatus.ERROR);
+        stepsAre(lockStep, work);
+        when(stepOver.hasItsProcessLock(any())).thenReturn(false);
+
+        retryFrom().handle(new RetryFromStepCommand("p", "work", "r", "carol"));
+
+        verify(locks, never()).tryAcquire(any(), any(), any());
+        assertThat(lockStep.getStatus()).isEqualTo(StepExecutionStatus.CREATED);
     }
 
     @Test

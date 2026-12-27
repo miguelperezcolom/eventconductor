@@ -166,6 +166,7 @@ public class ProcessTrace {
             try {
                 cached = contexts.findByProcessId(processId).orElse(NONE);
             } catch (RuntimeException e) {
+                EventFailures.rethrowIfTransactionLost(e);
                 // A tracing lookup must never be a workflow failure: fall back to the derived anchor.
                 log.debug("Could not read the trace context of process {}", processId, e);
                 return null;

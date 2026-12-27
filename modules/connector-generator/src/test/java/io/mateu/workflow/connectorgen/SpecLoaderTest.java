@@ -74,6 +74,12 @@ class SpecLoaderTest {
                     }
                     exchange.close();
                 }
+                case "/stalled" -> {
+                    // A document that could be parsed as it is, of an answer that is not complete.
+                    exchange.sendResponseHeaders(200, SPEC.length() + 100);
+                    exchange.getResponseBody().write(SPEC.getBytes(StandardCharsets.UTF_8));
+                    exchange.getResponseBody().flush();
+                }
                 default -> respond(exchange, 404, "no");
             }
         });
@@ -98,6 +104,15 @@ class SpecLoaderTest {
     SpecLoader loader(boolean allowHttp, boolean allowInternal) {
         return new SpecLoader(new SpecLoader.FetchPolicy(allowHttp, allowInternal), publicDocsHost,
                 HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 20, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    void anAnswerThatStallsHalfwayIsGivenUp() {
+        var loader = new SpecLoader(new SpecLoader.FetchPolicy(true, true), publicDocsHost, HttpClient.newHttpClient(),
+                java.time.Duration.ofSeconds(1));
+        assertThatThrownBy(() -> loader.load("http://localhost:" + port + "/stalled"))
+                .isInstanceOf(GenerationException.class).hasMessageContaining("no complete answer within 1000 ms");
     }
 
     @Test

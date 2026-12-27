@@ -161,8 +161,8 @@ batch's processes one after another — so a pod's own parallelism is its partit
 pool instead, so a pod can have more processes in flight than it owns partitions. It only ever runs
 *distinct* processes concurrently — a single process's events share a partition, arrive in order and
 land in one group that one thread drains, so ordering and single-writer are untouched — and each
-concurrent process still commits in its own transaction, so keep the value at or below the
-connection pool (`DB_POOL_SIZE`). It is a modest, situational lever: it earns its keep when a pod
+concurrent process still commits in its own transaction, with a second connection at times, so keep
+the value below the connection pool (`DB_POOL_SIZE`). It is a modest, situational lever: it earns its keep when a pod
 owns few partitions relative to the work in each batch, and does little once partitions already
 exceed the useful concurrency, where adding partitions and pods is the better spend. Default 1 is
 the original behaviour.

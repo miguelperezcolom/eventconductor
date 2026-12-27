@@ -74,9 +74,17 @@ public class InMemoryCronStartScheduler implements SchedulerPass {
         executor.scheduleWithFixedDelay(this::scan, scanIntervalMs, scanIntervalMs, TimeUnit.MILLISECONDS);
     }
 
+    io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace = new io.mateu.workflow.infra.out.async.ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(io.mateu.workflow.infra.out.async.ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
+    /** Without an outbox to hand it to, what it starts runs on this thread: it is let to end. */
     @PreDestroy
     public void stop() {
-        executor.shutdownNow();
+        shutdownGrace.shutdown(log, executor, "the cron scan");
     }
 
     private void scan() {

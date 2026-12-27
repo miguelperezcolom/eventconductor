@@ -55,9 +55,14 @@ public final class VariableEncryption {
         }
         var envelope = VariableEnvelope.parse(value);
         if (codec == null) {
-            throw new VariableDecryptionException("A value sealed with key '" + envelope.keyId()
+            throw new UnknownEncryptionKeyException(envelope.keyId(), "A value sealed with key '" + envelope.keyId()
                     + "' cannot be opened: no encryption key is configured (workflow.encryption.keys."
                     + envelope.keyId() + ").");
+        }
+        if (!codec.knows(envelope.keyId())) {
+            throw new UnknownEncryptionKeyException(envelope.keyId(), "Encryption key '" + envelope.keyId()
+                    + "' is not configured (workflow.encryption.keys." + envelope.keyId()
+                    + "): keep every key that sealed a stored value.");
         }
         var plain = codec.decode(envelope.keyId(), envelope.payload(), VariableEnvelope.associatedData(envelope.keyId()));
         return new String(plain, StandardCharsets.UTF_8);
@@ -73,6 +78,26 @@ public final class VariableEncryption {
         } catch (VariableDecryptionException e) {
             return value;
         }
+    }
+
+    /** Whether {@code value} is a sealed value that opens here; false for plain text that only looks like one. */
+    public boolean opens(String value) {
+        if (!canOpen(value)) {
+            return false;
+        }
+        try {
+            open(value);
+            return true;
+        } catch (VariableDecryptionException e) {
+            return false;
+        }
+    }
+
+    /** {@code text} sealed whatever it looks like, so that opening it gives back exactly this text. */
+    public String sealText(String text) {
+        var keyId = codec.activeKeyId();
+        return new VariableEnvelope(keyId, codec.encode(keyId, text.getBytes(StandardCharsets.UTF_8),
+                VariableEnvelope.associatedData(keyId))).format();
     }
 
     /** The fingerprint key under {@code keyId} (see {@link VariableCodec#fingerprintKey}); null when there is none. */

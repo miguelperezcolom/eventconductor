@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 /**
  * An HTTP exchange bounded in time and size. {@link HttpRequest#timeout()} only covers the response
@@ -30,14 +32,15 @@ final class BoundedExchange {
     }
 
     /**
-     * Sends {@code request} and reads its body as UTF-8 text within {@code timeout}. Fails with
+     * Sends {@code request} and reads its body as text ({@link #text}) within {@code timeout}. Fails with
      * {@link HttpTimeoutException} past the deadline, an {@link IOException} on any I/O error (sending or
      * reading the body), and {@code HTTP_RESPONSE_TOO_LARGE} — reason {@code tooLarge} — past {@code max}
      * bytes, without buffering more than that.
      */
     static HttpResponse<String> send(HttpClient client, HttpRequest request, Duration timeout, long max,
                                      String tooLarge) throws IOException {
-        var future = client.sendAsync(request, info -> new CappedBody(max));
+        var future = client.sendAsync(request, info -> new CappedBody(max,
+                info.headers().firstValue("Content-Type").orElse(null)));
         try {
             return future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
@@ -68,15 +71,60 @@ final class BoundedExchange {
         }
     }
 
-    /** Collects the body as UTF-8 text, up to {@code max} bytes. */
+    /**
+     * The body as text: in the encoding its byte order mark says, else in the {@code charset} its
+     * {@code Content-Type} declares, else in UTF-8. The mark is not part of the text.
+     */
+    static String text(byte[] body, String contentType) {
+        if (startsWith(body, 0xEF, 0xBB, 0xBF)) {
+            return new String(body, 3, body.length - 3, StandardCharsets.UTF_8);
+        }
+        if (startsWith(body, 0xFE, 0xFF)) {
+            return new String(body, 2, body.length - 2, StandardCharsets.UTF_16BE);
+        }
+        if (startsWith(body, 0xFF, 0xFE)) {
+            return new String(body, 2, body.length - 2, StandardCharsets.UTF_16LE);
+        }
+        return new String(body, charsetOf(contentType));
+    }
+
+    private static boolean startsWith(byte[] body, int... mark) {
+        if (body.length < mark.length) {
+            return false;
+        }
+        for (int i = 0; i < mark.length; i++) {
+            if ((body[i] & 0xFF) != mark[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static final Pattern CHARSET = Pattern.compile(";\\s*charset\\s*=\\s*\"?([^\\s;\"]+)", Pattern.CASE_INSENSITIVE);
+
+    private static Charset charsetOf(String contentType) {
+        var declared = CHARSET.matcher(contentType == null ? "" : contentType);
+        if (declared.find()) {
+            try {
+                return Charset.forName(declared.group(1));
+            } catch (IllegalArgumentException unknown) {
+                return StandardCharsets.UTF_8;
+            }
+        }
+        return StandardCharsets.UTF_8;
+    }
+
+    /** Collects the body as text, up to {@code max} bytes. */
     private static final class CappedBody implements HttpResponse.BodySubscriber<String> {
         private final long max;
+        private final String contentType;
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private final CompletableFuture<String> result = new CompletableFuture<>();
         private Flow.Subscription subscription;
 
-        CappedBody(long max) {
+        CappedBody(long max, String contentType) {
             this.max = max;
+            this.contentType = contentType;
         }
 
         @Override
@@ -114,7 +162,7 @@ final class BoundedExchange {
 
         @Override
         public void onComplete() {
-            result.complete(bytes.toString(StandardCharsets.UTF_8));
+            result.complete(text(bytes.toByteArray(), contentType));
         }
     }
 }

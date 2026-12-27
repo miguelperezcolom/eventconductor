@@ -38,8 +38,61 @@ public class VariableProtection {
 
     private final SensitiveVariablePolicies policies;
 
+    /** Whether a value that does not open is left sealed, to be shown masked, instead of failing. */
+    private final boolean toShow;
+
+    @org.springframework.beans.factory.annotation.Autowired
     public VariableProtection(SensitiveVariablePolicies policies) {
+        this(policies, false);
+    }
+
+    private VariableProtection(SensitiveVariablePolicies policies, boolean toShow) {
         this.policies = policies;
+        this.toShow = toShow;
+    }
+
+    /**
+     * This one for what is only listed or shown: a value that does not open stays sealed, and every view shows a
+     * sealed value masked. Never for a process somebody is going to act on.
+     */
+    public VariableProtection toShow() {
+        return new VariableProtection(policies, true);
+    }
+
+    private String opened(String value) {
+        return toShow ? encryption().openIfPossible(value) : encryption().open(value);
+    }
+
+    /**
+     * A value as it is stored or sent. Inside the engine every value is in clear, so one that looks sealed and does
+     * not open is somebody's text: it is sealed as the text it is, or whoever reads it back would take it for a value
+     * whose key is missing. Without keys it cannot be told apart later, and is refused.
+     */
+    private String kept(String value, boolean sensitive) {
+        if (VariableEnvelope.isSealed(value) && !encryption().opens(value)) {
+            if (!encryption().enabled()) {
+                throw notReadable("A value");
+            }
+            return encryption().sealText(value);
+        }
+        return sensitive ? encryption().seal(value) : value;
+    }
+
+    private static io.mateu.workflow.input.InputLimits.InputRejectedException notReadable(String what) {
+        return new io.mateu.workflow.input.InputLimits.InputRejectedException(what + " starts with '"
+                + VariableEnvelope.PREFIX + "', which marks an encrypted value, and does not open with the keys configured here");
+    }
+
+    /** Refuses, at a door, variables that look sealed and do not open here. */
+    public void refuseUnreadable(List<Variable> variables) {
+        if (variables == null) {
+            return;
+        }
+        for (var variable : variables) {
+            if (variable != null && VariableEnvelope.isSealed(variable.value()) && !encryption().opens(variable.value())) {
+                throw notReadable("The value of variable '" + variable.name() + "'");
+            }
+        }
     }
 
     /** No policies, no encryption — for code built outside Spring. */
@@ -75,14 +128,14 @@ public class VariableProtection {
 
     /** The variables as their row stores them: JSON, sensitive values sealed. */
     public String variablesJson(List<Variable> variables, SensitiveNames names) {
-        if (!active(names) || variables == null) {
+        boolean active = active(names);
+        if (variables == null || !active && variables.stream().noneMatch(v -> v != null && VariableEnvelope.isSealed(v.value()))) {
             return toJson(variables);
         }
         var sealed = new ArrayList<Variable>(variables.size());
         for (var variable : variables) {
-            sealed.add(variable != null && names.test(variable.name())
-                    ? new Variable(variable.name(), encryption().seal(variable.value()))
-                    : variable);
+            sealed.add(variable == null ? null
+                    : new Variable(variable.name(), kept(variable.value(), active && names.test(variable.name()))));
         }
         return toJson(sealed);
     }
@@ -104,7 +157,7 @@ public class VariableProtection {
         var opened = new ArrayList<Variable>(variables.size());
         for (var variable : variables) {
             opened.add(variable != null && VariableEnvelope.isSealed(variable.value())
-                    ? new Variable(variable.name(), encryption().open(variable.value()))
+                    ? new Variable(variable.name(), opened(variable.value()))
                     : variable);
         }
         return opened;
@@ -123,12 +176,13 @@ public class VariableProtection {
 
     /** The {@code dtos.Variable}s with the sensitive values sealed. */
     public List<io.mateu.workflow.dtos.Variable> sealDtos(List<io.mateu.workflow.dtos.Variable> variables, SensitiveNames names) {
-        if (!active(names) || variables == null) {
-            return variables;
+        boolean active = active(names);
+        if (variables == null) {
+            return null;
         }
         return variables.stream()
-                .map(v -> v != null && names.test(v.name())
-                        ? new io.mateu.workflow.dtos.Variable(v.name(), encryption().seal(v.value())) : v)
+                .map(v -> v != null && (active && names.test(v.name()) || VariableEnvelope.isSealed(v.value()))
+                        ? new io.mateu.workflow.dtos.Variable(v.name(), kept(v.value(), active && names.test(v.name()))) : v)
                 .toList();
     }
 
@@ -136,23 +190,86 @@ public class VariableProtection {
 
     /** A blob sealed whole when the process has anything sensitive; as it is otherwise. */
     public String sealBlob(String blob, SensitiveNames names) {
-        return blob == null || !active(names) ? blob : encryption().seal(blob);
+        return blob == null ? null : kept(blob, active(names));
     }
 
     /** A blob opened when it was sealed. */
     public String openBlob(String blob) {
-        return encryption().open(blob);
+        return opened(blob);
+    }
+
+    /** The label of an iteration read back, masked when it is made from a sensitive variable. */
+    public String label(String stored, String stepJson, String processId) {
+        var label = openBlob(stored);
+        if (label == null || !VariableEnvelope.isSealed(stored) || io.mateu.workflow.analysis.SensitiveVariableRules.MASK.equals(label)) {
+            return label;
+        }
+        var step = pojoFromJson(stepJson, io.mateu.workflow.domain.aggregates.Step.class);
+        // A compensation's run carries the label of the iteration it undoes, and not the forEach it came from.
+        return step == null || step.forEach() == null
+                || io.mateu.workflow.domain.services.MultiInstance.labelIsSensitive(step.forEach(), policies.ofProcessId(processId))
+                ? io.mateu.workflow.analysis.SensitiveVariableRules.MASK : label;
     }
 
     // ── events ────────────────────────────────────────────────────────────────────
 
     /** An outbox payload or a message body: the variables in it sealed, by the policy of the process it names. */
     public String sealPayload(String json, SensitiveNames names) {
-        return active(names) ? SensitivePayloads.sealVariables(json, names, encryption()) : json;
+        return asText(active(names) ? sealLogLine(SensitivePayloads.sealVariables(json, names, encryption())) : json);
+    }
+
+    /** A line for the process log on its way there may quote a value; it is masked where it is stored, not before. */
+    private String sealLogLine(String json) {
+        if (json == null || !json.contains("\"messageType\"")) {
+            return json;
+        }
+        try {
+            var tree = JSON.readTree(json);
+            return sealLogLine(tree) ? JSON.writeValueAsString(tree) : json;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Could not read a payload to seal it: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private boolean sealLogLine(com.fasterxml.jackson.databind.JsonNode tree) {
+        if (!isLogLine(tree)) {
+            return false;
+        }
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree).put("message", encryption().seal(tree.get("message").asText()));
+        return true;
+    }
+
+    private static boolean isLogLine(com.fasterxml.jackson.databind.JsonNode tree) {
+        return tree.isObject() && tree.has("taskExecutionId") && tree.has("messageType") && tree.path("message").isTextual();
+    }
+
+    /** {@code json} with what looks sealed in it and is not {@link #kept} as the text it is. */
+    private String asText(String json) {
+        if (!SensitivePayloads.containsSealed(json)) {
+            return json;
+        }
+        try {
+            var tree = JSON.readTree(json);
+            return SensitivePayloads.replaceSealedLooking(tree, text -> kept(text, false)) ? JSON.writeValueAsString(tree) : json;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Could not read a payload to seal it: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static String processIdOf(String json) {
+        try {
+            var id = JSON.readTree(json).get("processId");
+            return id == null || !id.isTextual() ? null : id.asText();
+        } catch (java.io.IOException e) {
+            return null; // the opening says what is wrong with it
+        }
     }
 
     /** A payload with every sealed value opened. */
     public String openPayload(String json) {
+        if (SensitivePayloads.containsSealed(json)) {
+            policies.sealedValueSeen(processIdOf(json));
+        }
         return SensitivePayloads.open(json, encryption());
     }
 
@@ -160,19 +277,47 @@ public class VariableProtection {
      * An event about to leave the engine (a broker message): a copy with the variables it carries sealed,
      * by the policy of the process — or definition — it names; the event itself when nothing is sealed.
      */
-    @SuppressWarnings("unchecked")
     public <E> E sealEvent(E event) {
+        return sealEvent(event, true);
+    }
+
+    /** {@link #sealEvent}, for an event put aside as it came: a value whose key is missing here must open later. */
+    public <E> E sealEventAsReceived(E event) {
+        return sealEvent(event, false);
+    }
+
+    /**
+     * An event sent with its values open, for a reader that does not open them. Only a text that looks sealed and is
+     * not goes sealed: whoever does open what it reads gets that text back, instead of failing on it.
+     */
+    @SuppressWarnings("unchecked")
+    public <E> E keepText(E event) {
         if (event == null || !encryption().enabled()) {
             return event;
         }
         var json = toJson(event);
-        if (json == null || (!json.contains("\"value\"") && !json.contains("\"variableMapping\""))) {
+        var kept = asText(json);
+        return kept.equals(json) ? event : (E) pojoFromJson(kept, event.getClass());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <E> E sealEvent(E event, boolean ownText) {
+        if (event == null || !encryption().enabled()) {
+            return event;
+        }
+        var json = toJson(event);
+        if (json == null || (!SensitivePayloads.containsSealed(json) && !json.contains("\"value\"") && !json.contains("\"variableMapping\"") && !json.contains("\"messageType\""))) {
             return event;
         }
         try {
             var tree = JSON.readTree(json);
             var names = policies.ofPayload(tree);
-            if (names.isEmpty() || !SensitivePayloads.sealVariablesIn(tree, names, encryption())) {
+            boolean changed = !names.isEmpty() && SensitivePayloads.sealVariablesIn(tree, names, encryption());
+            changed |= !names.isEmpty() && sealLogLine(tree);
+            if (ownText && SensitivePayloads.containsSealed(json)) {
+                changed |= SensitivePayloads.replaceSealedLooking(tree, text -> kept(text, false));
+            }
+            if (!changed) {
                 return event;
             }
             return (E) pojoFromJson(JSON.writeValueAsString(tree), event.getClass());
@@ -195,6 +340,9 @@ public class VariableProtection {
             var tree = JSON.readTree(toJson(event));
             var names = policies.ofPayload(tree);
             mask(tree, names);
+            if (!names.isEmpty() && isLogLine(tree)) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) tree).put("message", io.mateu.workflow.analysis.SensitiveVariableRules.MASK);
+            }
             return event.getClass().getSimpleName() + JSON.writeValueAsString(tree);
         } catch (Exception e) {
             return event.getClass().getSimpleName() + "[unprintable]";

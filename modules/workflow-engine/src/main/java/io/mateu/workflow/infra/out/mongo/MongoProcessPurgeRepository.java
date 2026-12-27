@@ -58,6 +58,15 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
         this.aiUsage = aiUsage;
     }
 
+    /** Looked at, not acted on: what cannot be opened is purged like the rest. */
+    private static java.util.Optional<io.mateu.workflow.domain.aggregates.Process> look(ProcessRepository processes, String id) {
+        return processes instanceof MongoProcessRepository mongo ? mongo.look(id) : processes.findById(id);
+    }
+
+    private static java.util.Optional<io.mateu.workflow.domain.aggregates.StepExecution> look(StepExecutionRepository steps, String id) {
+        return steps instanceof MongoStepExecutionRepository mongo ? mongo.look(id) : steps.findById(id);
+    }
+
     @Override
     public Set<String> knownWorkflowDefinitionIds() {
         var ids = new LinkedHashSet<String>();
@@ -89,7 +98,7 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
         var parents = new HashSet<>(processIds);
         return processes.findAll().stream()
                 .filter(p -> p.getParentStepExecutionId() != null)
-                .filter(p -> stepExecutions.findById(p.getParentStepExecutionId())
+                .filter(p -> look(stepExecutions, p.getParentStepExecutionId())
                         .map(StepExecution::getProcessId).filter(parents::contains).isPresent())
                 .map(MongoProcessPurgeRepository::candidate)
                 .toList();
@@ -103,12 +112,12 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
 
     private boolean purgeHeld(List<String> ids) {
         for (var id : ids) {
-            var process = processes.findById(id).orElse(null);
+            var process = look(processes, id).orElse(null);
             if (process == null || !ProcessRetention.isTerminal(process.getStatus()) || process.getFinished() == null) {
                 return false;
             }
         }
-        var steps = ids.stream().flatMap(id -> stepExecutions.findByProcessId(id).stream()).toList();
+        var steps = stepExecutions.findByProcessIds(ids).values().stream().flatMap(List::stream).toList();
         if (steps.stream().anyMatch(s -> s.getStatus() != null && s.getStatus().keepsTheProcessInFlight())
                 || locks.holdsOrAwaitsAny(ids)) {
             return false;
@@ -132,7 +141,7 @@ public class MongoProcessPurgeRepository implements ProcessPurgeRepository {
 
     private boolean isRoot(Process process) {
         return process.getParentStepExecutionId() == null
-                || stepExecutions.findById(process.getParentStepExecutionId()).isEmpty();
+                || look(stepExecutions, process.getParentStepExecutionId()).isEmpty();
     }
 
     private static PurgeCandidate candidate(Process process) {

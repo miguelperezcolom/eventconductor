@@ -82,6 +82,9 @@ public class OutboxRelay {
     @org.springframework.beans.factory.annotation.Value("${workflow.outbox.relay-backoff-jitter:0.2}")
     double relayBackoffJitter;
 
+    @org.springframework.beans.factory.annotation.Value("${workflow.encryption.seal-outbox-topic:false}")
+    boolean sealOutboxTopic;
+
     /** Tells the operator when the database takes no writes. Optional: an instance built by hand has none. */
     private io.mateu.workflow.application.services.DatabaseWritesWatch writesWatch;
 
@@ -98,6 +101,14 @@ public class OutboxRelay {
 
     private volatile boolean running = true;
     private Thread relayThread;
+    private final java.util.concurrent.CountDownLatch stopping = new java.util.concurrent.CountDownLatch(1);
+
+    ShutdownGrace shutdownGrace = new ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
 
     @PostConstruct
     public void iterate() {
@@ -128,7 +139,7 @@ public class OutboxRelay {
                         log.warn("The outbox relay settled nothing on {} consecutive passes; "
                                         + "waiting {} ms before the next one",
                                 pace.consecutiveStalls(), wait.toMillis());
-                        Thread.sleep(wait.toMillis());
+                        stopping.await(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
                     } else {
                         pace.progressed();
                         // Woken by this pod's own writes, and falling back to the poll for rows
@@ -158,8 +169,11 @@ public class OutboxRelay {
     @PreDestroy
     public void stop() {
         running = false;
+        stopping.countDown();
         if (relayThread != null) {
-            relayThread.interrupt();
+            // Not interrupted: the batch in hand would be sent and not recorded as sent, and sent again.
+            outboxSignal.wake();
+            shutdownGrace.await(log, relayThread);
         }
     }
 
@@ -180,7 +194,7 @@ public class OutboxRelay {
                 OutboxDrain.Result result;
                 do {
                     result = outboxDrain.drain(batchSize, this::relay);
-                } while (result.claimed() >= batchSize && result.settled() > 0);
+                } while (running && result.claimed() >= batchSize && result.settled() > 0);
                 return result;
             } finally {
                 dbLockDialect.releaseRelayGate(con);
@@ -206,7 +220,7 @@ public class OutboxRelay {
             return;
         }
         try {
-            PartitionedEvents.send(streamBridge, bindingFor(event), event, currentTrace(), signing());
+            PartitionedEvents.send(streamBridge, bindingFor(event), asPublished(event), currentTrace(), signing());
         } catch (RuntimeException e) {
             var failure = io.mateu.workflow.kafka.PermanentSendFailures.isPermanent(e) ? failureOf(event, e)
                     : java.util.List.<io.mateu.workflow.ddd.DomainEvent>of();
@@ -217,6 +231,11 @@ public class OutboxRelay {
             log.error("A {} can never be delivered; failing its step", event.getClass().getSimpleName(), e);
             failure.forEach(told -> PartitionedEvents.send(streamBridge, "upstream", told, currentTrace(), signing()));
         }
+    }
+
+    /** The event, opened by the drain, in the form every engine of the deployment can read; consumers take both. */
+    private io.mateu.workflow.ddd.DomainEvent asPublished(io.mateu.workflow.ddd.DomainEvent event) {
+        return sealOutboxTopic ? outboxDrain.protection.sealEvent(event) : outboxDrain.protection.keepText(event);
     }
 
     /** What tells the step waiting for {@code event} that it was never sent; empty when no step waits for it. */

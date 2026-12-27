@@ -82,12 +82,23 @@ class CronStarts {
     static java.util.function.Predicate<String> unfinishedIn(
             io.mateu.workflow.application.out.ProcessRepository processes, State state,
             java.time.Duration creationGrace, Instant now) {
-        return businessKey -> processes != null && processes.findByBusinessKey(businessKey)
-                .map(process -> UNFINISHED.contains(process.getStatus()))
+        return businessKey -> processes != null && statusOf(businessKey, processes)
+                .map(UNFINISHED::contains)
                 .orElseGet(() -> {
                     var requestedAt = state.requestedAt().get(businessKey);
                     return requestedAt != null && now.isBefore(requestedAt.plus(creationGrace));
                 });
+    }
+
+    /** Of the run holding the key, also when its values cannot be opened: the other schedules go on regardless. */
+    private static java.util.Optional<io.mateu.workflow.domain.aggregates.ProcessStatus> statusOf(
+            String businessKey, io.mateu.workflow.application.out.ProcessRepository processes) {
+        try {
+            return processes.findByBusinessKey(businessKey).map(process -> process.getStatus());
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+            return processes.findAllByBusinessKey(businessKey).stream().filter(process -> !process.isBusinessKeyReleased())
+                    .reduce((older, newer) -> newer).map(process -> process.getStatus());
+        }
     }
 
     /** The most processes one schedule starts in one scan, catching up with {@code misfire: fireAll}. */

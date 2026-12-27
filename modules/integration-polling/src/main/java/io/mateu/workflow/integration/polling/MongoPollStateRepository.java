@@ -102,7 +102,7 @@ public final class MongoPollStateRepository implements PollStateRepository {
                 state.runId() != null || state.nextRunAt().isAfter(now) ? null
                         : new PollState(workflowId, triggerId, state.cursor(), state.initialized(), state.nextRunAt(),
                         state.lastRunAt(), state.lastOutcome(), state.lastError(), state.lastFound(), state.lastStarted(),
-                        state.consecutiveFailures(), runId, leaseUntil, state.lastRunId()));
+                        state.consecutiveFailures(), runId, leaseUntil, state.lastRunId(), state.refused()));
     }
 
     @Override
@@ -110,7 +110,13 @@ public final class MongoPollStateRepository implements PollStateRepository {
         return update(stored(outcome.key()), state -> !runId.equals(state.runId()) ? null
                 : new PollState(outcome.workflowId(), outcome.triggerId(), outcome.cursor(), outcome.initialized(),
                 outcome.nextRunAt(), outcome.lastRunAt(), outcome.lastOutcome(), outcome.lastError(), outcome.lastFound(),
-                outcome.lastStarted(), outcome.consecutiveFailures(), null, null, runId));
+                outcome.lastStarted(), outcome.consecutiveFailures(), null, null, runId, outcome.refused()));
+    }
+
+    @Override
+    public void readAgainFrom(String runId, String cursor) {
+        findByRun(runId).ifPresent(found -> update(stored(found.key()), state ->
+                runId.equals(state.runId()) ? state.readAgainFrom(cursor) : null));
     }
 
     @Override
@@ -120,14 +126,14 @@ public final class MongoPollStateRepository implements PollStateRepository {
                         : new PollState(state.workflowId(), state.triggerId(), state.cursor(), state.initialized(),
                         state.nextRunAt(), state.lastRunAt(), state.lastOutcome(), error, state.lastFound(),
                         state.lastStarted(), state.consecutiveFailures(), state.runId(), state.leaseUntil(),
-                        state.lastRunId())));
+                        state.lastRunId(), state.refused())));
     }
 
     @Override
     public boolean dueNow(String workflowId, String triggerId, Instant now) {
         return update(stored(key(workflowId, triggerId)), state -> new PollState(workflowId, triggerId, state.cursor(),
                 state.initialized(), now, state.lastRunAt(), state.lastOutcome(), state.lastError(), state.lastFound(),
-                state.lastStarted(), state.consecutiveFailures(), state.runId(), state.leaseUntil(), state.lastRunId()));
+                state.lastStarted(), state.consecutiveFailures(), state.runId(), state.leaseUntil(), state.lastRunId(), state.refused()));
     }
 
     private static String seenKey(String workflowId, String triggerId, String itemKey) {

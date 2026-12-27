@@ -202,9 +202,21 @@ public final class MultiInstance {
         if (text == null || text.isBlank()) {
             return null;
         }
+        if (labelIsSensitive(forEach, io.mateu.workflow.application.services.SensitiveVariableMasking.namesOf(process))) {
+            return io.mateu.workflow.application.services.SensitiveVariableMasking.MASK;
+        }
         text = text.strip();
         return text.length() <= ForEach.MAX_LABEL_LENGTH ? text
                 : text.substring(0, ForEach.MAX_LABEL_LENGTH - 1) + "…";
+    }
+
+    /**
+     * Whether the label of an iteration is made from a sensitive variable, the item of a sensitive list included. A
+     * label is shown wherever the iteration is, in views, log lines and errors: such a one is kept masked.
+     */
+    public static boolean labelIsSensitive(ForEach forEach, io.mateu.workflow.crypto.SensitiveNames sensitive) {
+        return forEach != null && !sensitive.isEmpty()
+                && !io.mateu.workflow.analysis.SensitiveVariableRules.sensitiveReferences(forEach.label(), sensitive).isEmpty();
     }
 
     /**

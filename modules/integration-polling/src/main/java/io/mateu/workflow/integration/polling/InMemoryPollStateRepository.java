@@ -50,7 +50,7 @@ public final class InMemoryPollStateRepository implements PollStateRepository {
         }
         states.put(state.key(), new PollState(workflowId, triggerId, state.cursor(), state.initialized(), state.nextRunAt(),
                 state.lastRunAt(), state.lastOutcome(), state.lastError(), state.lastFound(), state.lastStarted(),
-                state.consecutiveFailures(), runId, leaseUntil, state.lastRunId()));
+                state.consecutiveFailures(), runId, leaseUntil, state.lastRunId(), state.refused()));
         return true;
     }
 
@@ -62,8 +62,14 @@ public final class InMemoryPollStateRepository implements PollStateRepository {
         }
         states.put(outcome.key(), new PollState(outcome.workflowId(), outcome.triggerId(), outcome.cursor(),
                 outcome.initialized(), outcome.nextRunAt(), outcome.lastRunAt(), outcome.lastOutcome(), outcome.lastError(),
-                outcome.lastFound(), outcome.lastStarted(), outcome.consecutiveFailures(), null, null, runId));
+                outcome.lastFound(), outcome.lastStarted(), outcome.consecutiveFailures(), null, null, runId, outcome.refused()));
         return true;
+    }
+
+    @Override
+    public synchronized void readAgainFrom(String runId, String cursor) {
+        findByRun(runId).filter(state -> runId.equals(state.runId()))
+                .ifPresent(state -> states.put(state.key(), state.readAgainFrom(cursor)));
     }
 
     @Override
@@ -71,7 +77,7 @@ public final class InMemoryPollStateRepository implements PollStateRepository {
         findByRun(runId).ifPresent(state -> states.put(state.key(), new PollState(state.workflowId(), state.triggerId(),
                 state.cursor(), state.initialized(), state.nextRunAt(), state.lastRunAt(), state.lastOutcome(), error,
                 state.lastFound(), state.lastStarted(), state.consecutiveFailures(), state.runId(), state.leaseUntil(),
-                state.lastRunId())));
+                state.lastRunId(), state.refused())));
     }
 
     @Override
@@ -82,7 +88,7 @@ public final class InMemoryPollStateRepository implements PollStateRepository {
         }
         states.put(state.key(), new PollState(workflowId, triggerId, state.cursor(), state.initialized(), now,
                 state.lastRunAt(), state.lastOutcome(), state.lastError(), state.lastFound(), state.lastStarted(),
-                state.consecutiveFailures(), state.runId(), state.leaseUntil(), state.lastRunId()));
+                state.consecutiveFailures(), state.runId(), state.leaseUntil(), state.lastRunId(), state.refused()));
         return true;
     }
 

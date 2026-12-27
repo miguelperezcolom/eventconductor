@@ -1,10 +1,12 @@
 package io.mateu.workflow.e2e;
 
 import io.mateu.workflow.application.out.LogMessageRepository;
+import io.mateu.workflow.application.out.WorkflowDefinitionRepository;
 import io.mateu.workflow.domain.aggregates.ProcessStatus;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.e2e.support.AbstractJpaE2eTest;
+import io.mateu.workflow.e2e.support.Definitions;
 import io.mateu.workflow.e2e.support.TestWorker;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,11 +42,41 @@ class LargeResultsJpaE2eTest extends AbstractJpaE2eTest {
             assertThat(process("docs").getStatus()).isEqualTo(ProcessStatus.COMPLETED);
             return;
         }
-        // Now and then the server cuts the connection before its driver has read why, which reads like an outage: the
-        // task is then sent once more. How many times is the network's affair; that it ends is the engine's.
-        System.out.println("s3 ran " + worker.invocationsOf("s3") + " times");
+        // Not sent to the server, which would cut the connection, now and then before its driver has read why: that
+        // reads like an outage, and the task was sent again until the reason came through.
+        assertThat(worker.invocationsOf("s3")).isEqualTo(1);
         assertThat(step("docs", "s3").getStatus()).isEqualTo(StepExecutionStatus.ERROR);
         assertThat(logs.findByProcessId(process("docs").getId())).anySatisfy(line ->
                 assertThat(line.getMessage()).contains("WORKER_REPLY_REJECTED").contains("max_allowed_packet"));
+    }
+
+    @Autowired WorkflowDefinitionRepository definitions;
+
+    /**
+     * Nobody returned too much here: it is the engine that puts three results of 7 MB together in one variable, more
+     * than MariaDB takes and, on the others, than the engine itself could read back.
+     */
+    @Test
+    void aForEachWhoseCollectedResultsTheDatabaseCannotStoreFails() throws Exception {
+        Definitions.deploy(definitions, """
+                id: big-each
+                name: Documents of each room
+                version: 1
+                steps:
+                  - {id: start, type: START, name: s}
+                  - {id: doc, type: ACTION, name: d, topic: w, preconditionStepId: start, forEach: {items: rooms, mode: sequential, output: docs}}
+                  - {id: end, type: END, name: e, preconditionStepId: doc}
+                """);
+        worker.on("doc", TestWorker.succeed(IntStream.range(0, 7)
+                .mapToObj(i -> TestWorker.var("doc" + i, "x".repeat(1_000_000))).toArray(Variable[]::new)));
+        createProcess("big-each", "each", new io.mateu.workflow.dtos.Variable("rooms", "[1,2,3]"));
+        await().atMost(Duration.ofMinutes(3)).pollInterval(Duration.ofSeconds(2)).untilAsserted(() ->
+                assertThat(process("each").getStatus()).isIn(ProcessStatus.COMPLETED, ProcessStatus.ERROR));
+
+        assertThat(worker.invocationsOf("doc")).isEqualTo(3);
+        assertThat(process("each").getStatus()).isEqualTo(ProcessStatus.ERROR);
+        assertThat(logs.findByProcessId(process("each").getId())).anySatisfy(line -> assertThat(line.getMessage())
+                .contains("VARIABLES_TOO_LARGE")
+                .containsAnyOf("max_allowed_packet", "more than 20000000 characters"));
     }
 }

@@ -5,6 +5,8 @@ import io.mateu.workflow.worker.api.TaskFailure;
 import io.mateu.workflow.worker.api.TaskHandler;
 import io.mateu.workflow.worker.api.TaskRegistration;
 import io.mateu.workflow.worker.sql.NamedDataSources;
+import io.mateu.workflow.worker.sql.OverwriteTarget;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,7 +21,7 @@ import java.util.regex.Pattern;
  * The configured file jobs, built and checked once at startup — an unknown location or datasource, a
  * missing table or query stops the application rather than failing the first process that runs it.
  */
-public class FileJobs {
+public class FileJobs implements SmartLifecycle {
 
     static final Pattern JOB_NAME = Pattern.compile("[a-z0-9][a-z0-9-]*");
 
@@ -35,6 +37,8 @@ public class FileJobs {
     }
 
     private final FilesWorkerProperties properties;
+    private final OverwriteTarget overwrites = new OverwriteTarget();
+    private volatile boolean running;
     private final Map<String, TaskHandler<Map<String, Object>, Map<String, Object>>> handlers = new LinkedHashMap<>();
 
     public FileJobs(FilesWorkerProperties properties, NamedDataSources dataSources, Metrics metrics) {
@@ -58,10 +62,13 @@ public class FileJobs {
                 case IMPORT -> {
                     var dataSource = dataSources.get(job.getDatasource(), owner);
                     yield new ImportJob(name, job, locations, new JdbcTemplate(dataSource),
+                            new TransactionTemplate(new DataSourceTransactionManager(dataSource)), overwrites);
+                }
+                case EXTRACT -> {
+                    var dataSource = dataSources.get(job.getDatasource(), owner);
+                    yield new ExtractJob(name, job, locations, new JdbcTemplate(dataSource),
                             new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
                 }
-                case EXTRACT -> new ExtractJob(name, job, locations,
-                        new JdbcTemplate(dataSources.get(job.getDatasource(), owner)));
                 case TRANSFER -> new TransferJob(name, job, locations);
             };
             handlers.put(name, measured(name, fileJob, recorder));
@@ -84,6 +91,24 @@ public class FileJobs {
         }
         return new TaskRegistration<>(TASK_PREFIX + name, TASK_VERSION, properties.getTopic(),
                 (Class<Map<String, Object>>) (Class) Map.class, (Class<Map<String, Object>>) (Class) Map.class, handler);
+    }
+
+    /** Stops before the worker does, so that a job waiting for another one does not hold it up. */
+    @Override
+    public void stop() {
+        running = false;
+        overwrites.stop();
+    }
+
+    @Override
+    public void start() {
+        running = true;
+        overwrites.start();
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running;
     }
 
     private static TaskHandler<Map<String, Object>, Map<String, Object>> measured(String name, FileJob job, Metrics metrics) {

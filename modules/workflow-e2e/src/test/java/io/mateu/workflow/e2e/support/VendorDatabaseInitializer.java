@@ -63,7 +63,8 @@ public class VendorDatabaseInitializer implements ApplicationContextInitializer<
             }
             default -> throw new IllegalStateException("Unknown e2e.database: " + vendor);
         }
-        properties.put("spring.datasource.hikari.transaction-isolation", "TRANSACTION_READ_COMMITTED");
+        properties.put("spring.datasource.hikari.transaction-isolation",
+                System.getProperty("e2e.jdbc.isolation", "TRANSACTION_READ_COMMITTED"));
         properties.put("spring.datasource.hikari.maximum-pool-size", "10");
         // Oracle: the migrations own the schema and Hibernate does not validate it (its TEXT mappings are CLOBs
         // there), which is how the configuration reference tells Oracle deployments to run.

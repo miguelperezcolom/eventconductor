@@ -97,7 +97,10 @@ public interface LockService {
      */
     default List<Grant> expireLeases(java.time.LocalDateTime now) {
         var grants = new java.util.ArrayList<Grant>();
-        expireLeases(now, processId -> false, grants::add);
+        expireLeases(now, processId -> false, grant -> {
+            grants.add(grant);
+            woken(grant);
+        });
         return grants;
     }
 
@@ -112,6 +115,8 @@ public interface LockService {
      * the environment (the database going away) stays expired, for the next pass; the others go on.
      *
      * @param stillNeedsIt whether the process with this id still needs the locks it holds
+     * @param wake         wakes the new holder and says so with {@link #woken}; when it returns without that, the
+     *                     holder cannot be woken for now and a store that remembers it offers it again
      */
     void expireLeases(java.time.LocalDateTime now, java.util.function.Predicate<String> stillNeedsIt,
                       java.util.function.Consumer<Grant> wake);

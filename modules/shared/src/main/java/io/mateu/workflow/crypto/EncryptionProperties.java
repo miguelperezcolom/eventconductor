@@ -13,6 +13,7 @@ import java.util.Map;
  * workflow.encryption.keys.2026-10=${EC_KEY_2026_10}   # base64 of 32 random bytes: openssl rand -base64 32
  * workflow.encryption.keys.2026-04=${EC_KEY_2026_04}   # an older key, kept to open what it sealed
  * workflow.encryption.active-key=2026-10               # optional with a single key
+ * workflow.encryption.seal-outbox-topic=true           # Kafka mode, once every engine runs 2.60.0 or later
  * </pre>
  *
  * <p>No key, no encryption — and then a definition declaring {@code sensitiveVariables} is refused.
@@ -25,6 +26,20 @@ public class EncryptionProperties {
 
     /** The id of the key new values are sealed with; optional when exactly one key is configured. */
     private String activeKey;
+
+    /**
+     * Kafka mode: whether the engine seals the sensitive variables of the events it publishes on its own topics
+     * ({@code outbox}). Engines before 2.60.0 cannot read them sealed: turn it on once none is left.
+     */
+    private boolean sealOutboxTopic;
+
+    public boolean isSealOutboxTopic() {
+        return sealOutboxTopic;
+    }
+
+    public void setSealOutboxTopic(boolean sealOutboxTopic) {
+        this.sealOutboxTopic = sealOutboxTopic;
+    }
 
     public Map<String, String> getKeys() {
         return keys;

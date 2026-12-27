@@ -494,4 +494,17 @@ class CronStartsTest {
         assertThat(fired).extracting(ProcessCreationRequested::businessKey)
                 .containsExactly("often-cron-often-2026-10-14T08:01:00Z");
     }
+
+    /** The run of before is known to be going on although its variables cannot be opened. */
+    @Test
+    void aRunThatCannotBeOpenedStillCountsAsUnfinished() {
+        var processes = org.mockito.Mockito.mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        org.mockito.Mockito.when(processes.findByBusinessKey("k"))
+                .thenThrow(new io.mateu.workflow.crypto.VariableDecryptionException("its key is missing"));
+        org.mockito.Mockito.when(processes.findAllByBusinessKey("k")).thenReturn(List.of(
+                io.mateu.workflow.domain.aggregates.Process.builder().id("p")
+                        .status(io.mateu.workflow.domain.aggregates.ProcessStatus.RUNNING).build()));
+        var state = new CronStarts.State(new HashMap<>(), new HashMap<>(), new HashMap<>());
+        assertThat(CronStarts.unfinishedIn(processes, state, java.time.Duration.ofMinutes(5), Instant.now()).test("k")).isTrue();
+    }
 }

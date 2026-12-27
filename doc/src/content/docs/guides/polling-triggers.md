@@ -133,6 +133,13 @@ Two mechanisms, and you usually want both:
 
 On top of that, each item is handed to the engine as an inbound event whose id is the item id, so the usual receipts and `startPolicy` apply too.
 
+### Items the trigger does not take
+
+Only what the trigger has dealt with is remembered: an item that started a process, that already had, or that the `filter` left out.
+
+- **The trigger is paused, or its workflow disabled, while a poll is on its way**: the items it brings start nothing, are not remembered, and the cursor stays where it was. They start once the trigger is back. (The first poll with `initial: skip` starts nothing in any case, and does learn what is there.)
+- **The trigger refuses an item** — its `filter` or a template fails, its business key is over 255 characters or belongs to another workflow: an `ERROR` in *Received events*, with the reason. The other items start and the cursor moves on. The item is not tried again on every poll, but **once the trigger changes** (or the `version` or `startPolicy` of its workflow): the next poll goes back to the cursor the first refused item was read with and reads forward from there. What had started does not start again. For that the request must depend on `${cursor}`, not on `${lastRunAt}` or `${now}`, and the correction must come within `workflow.poll.seen-retention`; without a cursor, the item starts if the source still returns it.
+
 ## When it fails
 
 A poll that fails — the API answers 5xx or 401, the items are not a list, an item has no id, the worker does not answer within `workflow.poll.reply-timeout` — changes nothing: no cursor moves, no item is marked seen. The next poll is **backed off**: `every × 2`, `× 4`, up to `× workflow.poll.max-backoff-factor` (8). After `workflow.poll.failure-threshold` (5) failures in a row the trigger raises an **incident**:

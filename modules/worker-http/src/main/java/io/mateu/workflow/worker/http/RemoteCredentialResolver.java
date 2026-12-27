@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RemoteCredentialResolver implements CredentialResolver {
 
     static final String SERVICE_KEY_HEADER = "X-Service-Key";
+    private static final long MAX_ANSWER_BYTES = 1024 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper()
             .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .findAndRegisterModules();
@@ -88,13 +89,11 @@ public final class RemoteCredentialResolver implements CredentialResolver {
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         HttpResponse<String> response;
         try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            response = BoundedExchange.send(client, request, Duration.ofSeconds(10), MAX_ANSWER_BYTES,
+                    "the engine's answer is larger than " + MAX_ANSWER_BYTES + " bytes");
         } catch (java.io.IOException e) {
             throw new CredentialUnavailableException("UNREACHABLE", "credential '" + name
                     + "': the engine's credential endpoint could not be reached (" + e.getMessage() + ")", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CredentialUnavailableException("UNREACHABLE", "credential '" + name + "': interrupted", e);
         }
         var status = response.statusCode();
         if (status == 200) {

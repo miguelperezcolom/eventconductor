@@ -47,8 +47,13 @@ public final class DatabaseRefusals {
      * closes the connection over it and reports a connection failure, but the same statement fails every time.
      */
     public static boolean statementTooLarge(Throwable failure) {
+        return statementLimit(failure) != null;
+    }
+
+    /** What the server, or the engine before asking it, said of a statement that is too large; null when it is not that. */
+    public static String statementLimit(Throwable failure) {
         return first(failure, sql -> sql.getErrorCode() == 1153 && !isOracle(sql)
-                || String.valueOf(sql.getMessage()).contains("max_allowed_packet") ? Boolean.TRUE : null) != null;
+                || String.valueOf(sql.getMessage()).contains("max_allowed_packet") ? String.valueOf(sql.getMessage()) : null);
     }
 
     private static <T> T first(Throwable failure, java.util.function.Function<SQLException, T> reading) {

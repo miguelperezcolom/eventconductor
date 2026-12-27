@@ -1,6 +1,7 @@
 package io.mateu.workflow.infra.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.http.WholeAnswer;
 import io.mateu.workflow.security.ForwardedTokenCallerResolver;
 import io.mateu.workflow.security.signing.BearerTokenVerifier;
 import io.mateu.workflow.security.signing.RemoteJwks;
@@ -8,7 +9,6 @@ import io.mateu.workflow.security.signing.RemoteJwks;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -54,9 +54,10 @@ public class EngineBearerTokens {
     static String discover(String issuer) {
         var base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
         try {
-            var response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build().send(
+            var response = WholeAnswer.send(
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
                     HttpRequest.newBuilder(URI.create(base + "/.well-known/openid-configuration"))
-                            .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
+                            .timeout(Duration.ofSeconds(10)).GET().build());
             var uri = new ObjectMapper().readTree(response.body()).path("jwks_uri").asText(null);
             if (uri == null) throw new IllegalStateException("no jwks_uri");
             return uri;

@@ -39,13 +39,14 @@ public class FileDropProperties {
     public enum Claim {
         /**
          * The file stays where it is; the event's receipt (source + id = name, size, modification time)
-         * makes a file seen again on the next poll a duplicate. The definition moves it when done — the
+         * makes a file seen again on the next look a duplicate. The definition moves it when done — the
          * Automation Studio way (a worker-files transfer to an archive).
          */
         NONE,
         /**
          * The file is moved into the {@code claimed} sub-directory before the event is sent: with several
-         * engine pods on a shared volume only one wins the rename. {@code data.path} is the claimed file.
+         * engine pods on a shared volume only one wins the rename. {@code data.path} is the claimed file, and
+         * {@code data.file} its name there: the file's own, or one made from it when that one is still taken.
          */
         MOVE
     }
@@ -64,7 +65,7 @@ public class FileDropProperties {
         private Claim claim = Claim.NONE;
         /** For {@code claim: move}: the sub-directory claimed files go to. */
         private String claimed = "claimed";
-        /** At most this many files per look, oldest first. */
+        /** At most this many new files per look, oldest first; the ones the engine already took do not count. */
         private int maxPerPoll = 100;
         /**
          * Optional: the worker-files location that is this directory, carried as {@code data.location} so

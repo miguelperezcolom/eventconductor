@@ -72,7 +72,13 @@ public class InFlightStepRearmRunner implements ApplicationRunner {
     void rearmOnce() {
         var processIds = new LinkedHashSet<String>();
         for (var stepExecution : stepExecutionRepository.findPendingOrRunning()) {
-            var process = processRepository.findById(stepExecution.getProcessId()).orElse(null);
+            io.mateu.workflow.domain.aggregates.Process process;
+            try {
+                process = processRepository.findById(stepExecution.getProcessId()).orElse(null);
+            } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+                io.mateu.workflow.application.services.MissingKeyWarnings.warn(log, "Process " + stepExecution.getProcessId(), e);
+                continue;
+            }
             if (process != null && stepExecution.rearmedFor(process) != stepExecution) {
                 processIds.add(process.id());
             }

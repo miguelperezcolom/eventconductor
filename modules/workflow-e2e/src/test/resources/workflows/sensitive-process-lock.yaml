@@ -1,0 +1,10 @@
+# A process that runs one at a time per account and holds a card number.
+id: sensitive-process-lock
+name: Charge a card, one charge per account at a time
+version: 1
+sensitiveVariables: [cardNumber]
+processLock: { name: charge, key: account }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: go, type: WAIT_FOR_MESSAGE, name: Wait for the order, messageName: sensitive-process-lock-go, correlationExpression: order, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: go }

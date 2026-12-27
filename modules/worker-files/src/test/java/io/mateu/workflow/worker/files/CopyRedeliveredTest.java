@@ -64,4 +64,37 @@ class CopyRedeliveredTest {
     void aCopyDeliveredTwiceSucceeds() throws Exception {
         deliveredTwice(Operation.COPY);
     }
+
+    /** Between two filesystems a move is a copy and a delete, and the worker can stop between them. */
+    @Test
+    void aMoveThatOnlyCopiedIsFinishedByTheNextDelivery() throws Exception {
+        var transfer = transfer(Operation.MOVE);
+        var archived = Files.writeString(dir.resolve("archive").resolve("a.csv"), "x");
+
+        transfer.run(Map.of("fileName", "a.csv"), null);
+
+        assertThat(dir.resolve("inbox").resolve("a.csv")).doesNotExist();
+        assertThat(archived).hasContent("x");
+    }
+
+    @Test
+    void aDestinationWithOtherContentStillRefusesTheMove() throws Exception {
+        var transfer = transfer(Operation.MOVE);
+        Files.writeString(dir.resolve("archive").resolve("a.csv"), "y");
+
+        assertThatThrownBy(() -> transfer.run(Map.of("fileName", "a.csv"), null))
+                .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.code()).isEqualTo("FILE_EXISTS"));
+        assertThat(dir.resolve("inbox").resolve("a.csv")).hasContent("x");
+    }
+
+    /** Two locations over one directory: the equal file at the destination is the source itself. */
+    @Test
+    void aMoveOntoItselfDoesNotDeleteTheFile() throws Exception {
+        var transfer = transfer(Operation.MOVE);
+        Files.delete(dir.resolve("archive"));
+        Files.createSymbolicLink(dir.resolve("archive"), dir.resolve("inbox"));
+
+        assertThatThrownBy(() -> transfer.run(Map.of("fileName", "a.csv"), null)).isInstanceOf(TaskFailure.class);
+        assertThat(dir.resolve("inbox").resolve("a.csv")).hasContent("x");
+    }
 }

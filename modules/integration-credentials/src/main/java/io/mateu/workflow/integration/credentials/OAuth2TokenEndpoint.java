@@ -3,6 +3,8 @@ package io.mateu.workflow.integration.credentials;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.mateu.workflow.http.WholeAnswer;
+
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -107,8 +109,7 @@ final class OAuth2TokenEndpoint {
                 .collect(Collectors.joining("&"));
         HttpResponse<String> response;
         try {
-            response = http.send(builder.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                    HttpResponse.BodyHandlers.ofString());
+            response = WholeAnswer.send(http, builder.POST(HttpRequest.BodyPublishers.ofString(body)).build());
         } catch (java.io.IOException e) {
             throw new Refused(false, "unreachable", "the token endpoint of OAuth2 app '" + app.name()
                     + "' could not be reached (" + e.getClass().getSimpleName() + ")", e);

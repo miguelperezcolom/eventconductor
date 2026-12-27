@@ -9,7 +9,9 @@ Definitions are loaded from `classpath:/workflows/` at startup, in every mode. T
 
 `classpath:/workflows/` means the `workflows/` directory of **every** classpath root — `target/classes`, `target/test-classes`, and any jar that ships one — not only the first. When the same definition `id` is found in more than one of them, **the first on the classpath wins**, the order the JVM resolves classes in: under Maven and Gradle test output comes before main output, so in a test run `src/test/resources/workflows/order.ec.yaml` overrides a definition with the same id in `src/main/resources/workflows/`, and both beat one packaged in a dependency. A shadowed copy whose content differs is logged as a warning naming both files. (A stale file left in `target/test-classes/workflows/` still overrides by the same rule — `mvn clean` removes it.)
 
-With `jpa` persistence, a definition is versioned by its content: saving or importing it records a new version only when what it runs changed. Re-importing the same content — at every boot, or from Git after the classpath import loaded it — records nothing, whatever the source.
+With `jpa` persistence, a definition is versioned by its content: saving it, or importing it from Git, a directory or the deployment API, records a new version only when what it runs changed. Re-importing the same content records nothing, whatever the source.
+
+**The classpath is only a starting point there**: at startup it stores the definitions the database does not have yet, and skips those it has, even if their file changed. To change one that is already stored, use the deployment API, a Git or a directory import. With `memory` persistence the classpath file is what runs, at every start; with `mongo` too, unless a higher version was stored.
 
 ## IDE support
 

@@ -151,7 +151,23 @@ public class MongoProcessRepository implements ProcessRepository {
         return identities.read(document, this::decode);
     }
 
+    /**
+     * For the queries over several processes: one whose values cannot be opened is listed with them still sealed
+     * (a view shows them masked) instead of failing the whole query. Whoever acts on it reads it by its id.
+     */
+    private Process listed(Document document) {
+        try {
+            return read(document);
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+            return decode(document, protection.toShow()); // and not kept as the instance of its document
+        }
+    }
+
     private Process decode(Document document) {
+        return decode(document, protection);
+    }
+
+    private Process decode(Document document, VariableProtection protection) {
         ObjectNode node = MongoDocuments.tree(document.getString(MongoDocuments.JSON));
         var reply = node.get("reply");
         if (reply instanceof ObjectNode replyNode && replyNode.hasNonNull("payload")) {
@@ -164,9 +180,14 @@ public class MongoProcessRepository implements ProcessRepository {
         return process;
     }
 
+    /** A process looked at and not acted on: found even when its values cannot be opened. */
+    Optional<Process> look(String id) {
+        return Optional.ofNullable(mongo.findById(id, Document.class, COLLECTION)).map(this::listed);
+    }
+
     @Override
     public List<Process> findAll() {
-        return mongo.findAll(Document.class, COLLECTION).stream().map(this::read).toList();
+        return mongo.findAll(Document.class, COLLECTION).stream().map(this::listed).toList();
     }
 
     @Override
@@ -190,7 +211,7 @@ public class MongoProcessRepository implements ProcessRepository {
             return List.of();
         }
         return mongo.find(Query.query(Criteria.where("businessKey").is(businessKey)).with(Sort.by("created")),
-                Document.class, COLLECTION).stream().map(this::read)
+                Document.class, COLLECTION).stream().map(this::listed)
                 .sorted(Comparator.comparing(Process::getCreated, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .toList();
     }
@@ -250,7 +271,7 @@ public class MongoProcessRepository implements ProcessRepository {
         }
         return candidates.stream()
                 .map(id -> {
-                    var executions = steps.findByProcessId(id);
+                    var executions = steps.findByProcessIds(List.of(id)).getOrDefault(id, List.of());
                     if (executions.stream().anyMatch(se -> se.getStatus().keepsTheProcessInFlight())) {
                         return null; // it moved on since the batch was read
                     }

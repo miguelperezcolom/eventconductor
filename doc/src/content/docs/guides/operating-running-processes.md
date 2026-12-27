@@ -68,7 +68,7 @@ POST /workflow/api/processes/{id}/retry-from/{stepId}
 It is refused when:
 
 - the step has not run yet — there is nothing to run again from it;
-- another failed step is **not** downstream of it: the process would fail again at once. Retry from a step both depend on, or deal with the other failure first;
+- another failed step is **not** downstream of it: the process would fail again at once. Retry from a step both depend on, or deal with the other failure first. A failure the flow has already handled, by its group's `onError` route, does not count;
 - a step to reopen is queued for a lock (`WAITING_ON_LOCK`) on a live process;
 - the step is a compensation.
 
@@ -76,7 +76,9 @@ It is refused when:
 
 The definition's `processLock` is taken again the way a [restart](/guides/starting-a-process/) takes it: a failed process gave it up when it failed, and as soon as the process is `RUNNING` again the step-over gate re-acquires it — or queues the process until it is free.
 
-A step-level critical section (`LOCK` … `UNLOCK`) is different, because the `LOCK` step that opened it is upstream and is not re-run. When the reopened steps include work inside a section the process no longer holds (its `UNLOCK` is reopened too, or there is none), the lock is taken again, without queueing. If another process holds it by now, the retry point **moves back to the section's `LOCK` step**, which re-runs and queues for the lock like any `LOCK`. The audit line says which happened. The re-run never enters a critical section without its lock.
+A step-level critical section (`LOCK` … `UNLOCK`) is different, because the `LOCK` step that opened it is upstream and is not re-run. When the reopened steps include work inside a section the process no longer holds (its `UNLOCK` is reopened too, or there is none), the lock is taken again, without queueing. If another process holds it by now, the retry point **moves back to the section's `LOCK` step**, which re-runs and queues for the lock like any `LOCK`. The audit line says which happened. The re-run never enters a critical section without its lock. When there is a `processLock` too, it comes first: if the process has to queue for it, the retry point moves back to the `LOCK` step as well.
+
+A parallel branch that the retry does not reopen, but that is inside a section, waits for the lock too. So does a process brought back by the other operations: **retry** (the process, one of its steps, or many at once in a batch) and **complete step**, when it reopens a failed process. Nothing moves back there. The section's `LOCK` step goes to `WAITING_ON_LOCK`, takes its place in the queue, and says "Waiting to take its lock again: the process gave it up when it stopped". The steps of the section start once it has the lock; the ones already completed are not run again, and steps outside the section do not wait. Several locks are taken in the order of the flow. A process that never let its locks go (`PAUSED`, or `ERROR` with `processLock.holdOnError`) goes on with them.
 
 ## Loops and forEach
 
@@ -88,6 +90,8 @@ The operations see a process the way the orchestrator runs it: one **current** e
 | An **earlier, superseded pass** | Refused: it is history | Not a target: a retry is planned over current executions |
 | A forEach **iteration** | Allowed while its container is still running it. The outputs are recorded on the iteration, never on the process, and the container collects them into its `output` | Not a target — retry from the forEach step |
 | A forEach **container** (the step) | Stops its iterations (those in flight are told to), completes the step; the outputs go onto the process. Its `output` collection is not produced — pass it as an output variable if what follows needs it | Discards its iterations (those in flight told to stop) and evaluates `items` afresh when it runs again. To re-run only the failed iterations, retry the step instead |
+
+A failure on one branch also stops a forEach at work on another: its step shows `CANCELLED`. When the process goes on, by a retry, a retry from another step or a step completed by hand, that forEach goes on too, with the iterations it had not completed.
 
 An iteration of a forEach that has already failed is refused ("complete or retry the forEach step itself"). Earlier passes kept as history still count against the loop's caps (`maxIterations`, `maxSuccessfulExecutions`); restart the process to start a loop's count over. Incidents list the current executions too: a failed forEach is one incident on its step, not one per iteration.
 

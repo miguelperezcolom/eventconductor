@@ -34,6 +34,7 @@ public final class ChildPod implements AutoCloseable {
         p.put("spring.datasource.password", DistInfra.postgresPassword());
         p.put("spring.datasource.hikari.maximum-pool-size", "12");
         p.put("spring.jpa.hibernate.ddl-auto", "update");
+        p.put("workflow.schema.enabled", "false"); // Flyway is on the classpath for MariaDbPods
         p.put("spring.jpa.open-in-view", "false");
         p.put("spring.cloud.function.definition", "consumeOutbox;consumeUpstream;consumeWorkerEvent");
         p.put("spring.cloud.stream.kafka.binder.brokers", DistInfra.kafkaBootstrapServers());

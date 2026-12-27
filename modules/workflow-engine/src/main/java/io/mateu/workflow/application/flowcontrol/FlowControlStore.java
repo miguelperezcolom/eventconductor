@@ -7,7 +7,8 @@ import java.util.function.Function;
 
 /**
  * Where flow control keeps its state: per key, the throttle's window and the last start (for a singleton);
- * and the starts waiting for their moment — the debounce (one per key) and the throttle queue (FIFO).
+ * and the starts waiting for their moment — the debounce (one per key), the throttle queue (FIFO), and those of
+ * either that could not be read back, set aside until they can.
  *
  * <p>Everything about one key is read and changed inside {@link #withKey}, which holds the key exclusively
  * for its duration — across pods, in the database implementation ({@code SELECT … FOR UPDATE} on the key's
@@ -27,11 +28,17 @@ public interface FlowControlStore {
     /** The earliest moment a pending start falls due, if any is pending. */
     Optional<LocalDateTime> nextDueAt();
 
-    /** How many starts wait, per kind ({@code DEBOUNCE}, {@code THROTTLE}). */
+    /** How many starts wait, per kind. */
     long pending(Kind kind);
 
-    /** What waits: a debounced start, or a start queued by a throttle. */
-    enum Kind { DEBOUNCE, THROTTLE }
+    /** What waits: a debounced start, a start queued by a throttle, or one of them set aside. */
+    enum Kind {
+        DEBOUNCE, THROTTLE, DEBOUNCE_ASIDE, THROTTLE_ASIDE;
+
+        public boolean aside() {
+            return this == DEBOUNCE_ASIDE || this == THROTTLE_ASIDE;
+        }
+    }
 
     /**
      * One key's state.
@@ -61,6 +68,10 @@ public interface FlowControlStore {
         public Pending withDueAt(LocalDateTime newDueAt) {
             return new Pending(id, keyId, kind, workflowId, requestJson, newDueAt, enqueuedAt, absorbed);
         }
+
+        public Pending withKind(Kind newKind) {
+            return new Pending(id, keyId, newKind, workflowId, requestJson, dueAt, enqueuedAt, absorbed);
+        }
     }
 
     /** One key, held. */
@@ -74,6 +85,9 @@ public interface FlowControlStore {
 
         /** The key's throttle queue, oldest first. */
         List<Pending> queued();
+
+        /** The key's starts set aside, by id: neither its debounce nor in its queue. */
+        List<Pending> setAside();
 
         /** Inserts or replaces a pending start. */
         void savePending(Pending pending);

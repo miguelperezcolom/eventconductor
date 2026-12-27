@@ -293,7 +293,7 @@ public final class StepGroups {
         return byStepId;
     }
 
-    static Step step(StepExecution execution) {
+    public static Step step(StepExecution execution) {
         try {
             return pojoFromJson(execution.getStepJson(), Step.class);
         } catch (RuntimeException e) {

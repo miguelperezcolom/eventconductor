@@ -117,4 +117,25 @@ class MongoPollStateRepositoryTest {
         assertThat(repository.purgeSeenBefore(now.plus(Duration.ofDays(5)))).isEqualTo(1);
         assertThat(repository.seen("wf", "rows", List.of("a", "b", "c"))).containsExactlyInAnyOrder("b", "c");
     }
+
+    @Test
+    void theCursorOfARefusedItemIsKeptUntilTheRunThatReadsFromItAgain() {
+        repository.createIfAbsent("wf", "rows", now);
+        assertThat(repository.claim("wf", "rows", "run-1", now, now.plusSeconds(60))).isTrue();
+        var refused = new PollState.Refused("c-1", now, "hash");
+        assertThat(repository.finish("run-1", new PollState("wf", "rows", "c-2", true, now, now, PollState.Outcome.OK, null,
+                1, 0, 0, null, null, null, refused))).isTrue();
+        assertThat(repository.claim("wf", "rows", "run-2", now, now.plusSeconds(60))).isTrue();
+        repository.recordError("run-2", "a log line");
+        repository.dueNow("wf", "rows", now);
+        assertThat(repository.find("wf", "rows").orElseThrow().refused()).isEqualTo(refused);
+
+        repository.readAgainFrom("run-1", "not this run");
+        assertThat(repository.find("wf", "rows").orElseThrow().cursor()).isEqualTo("c-2");
+        repository.readAgainFrom("run-2", "c-1");
+        var state = repository.find("wf", "rows").orElseThrow();
+        assertThat(state.cursor()).isEqualTo("c-1");
+        assertThat(state.refused()).isNull();
+        assertThat(state.runId()).isEqualTo("run-2");
+    }
 }

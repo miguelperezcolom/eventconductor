@@ -261,7 +261,7 @@ public class FlowControlServiceTest {
         admit(start(policy, "bad", "bk-bad", Map.of()));
         at(T0.plusSeconds(1));
         admit(start(policy, "good", "bk-good", Map.of()));
-        doThrow(new IllegalStateException("refused")).doAnswer(inv -> routed.add(inv.getArgument(0))).when(router).route(any());
+        doThrow(new io.mateu.workflow.application.out.BrokerUnavailableException("away")).doAnswer(inv -> routed.add(inv.getArgument(0))).when(router).route(any());
 
         at(T0.plusSeconds(11));
         assertThat(service.releaseDue()).isEqualTo(1);

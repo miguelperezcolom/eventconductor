@@ -1,11 +1,11 @@
 package io.mateu.workflow.security.signing;
 
 import com.nimbusds.jose.jwk.JWKSet;
+import io.mateu.workflow.http.WholeAnswer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -71,8 +71,8 @@ public final class RemoteJwks implements Supplier<JWKSet> {
     private void refresh() {
         fetchedAt = clock.instant();
         try {
-            var response = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
+            var response = WholeAnswer.send(http,
+                    HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build());
             if (response.statusCode() / 100 != 2) throw new IllegalStateException("HTTP " + response.statusCode());
             keys = JWKSet.parse(response.body());
             refreshAt = clock.instant().plus(ttl);

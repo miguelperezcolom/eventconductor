@@ -166,7 +166,7 @@ public class MyApplication { … }
 **Characteristics:**
 - Events dispatched in-process via `EmbeddedOutboxRelay`. It is woken by the pod's own writes; the poll interval is a fallback, not the latency of a step
 - All state persisted via JPA/Hibernate — survives restarts
-- Workflow definitions placed in `classpath:/workflows/` are automatically imported into the database at startup by `ClasspathWorkflowDefinitionImporter` (idempotent — skips definitions already present)
+- Workflow definitions placed in `classpath:/workflows/` are automatically imported into the database at startup by `ClasspathWorkflowDefinitionImporter` (only those the database does not have yet: a changed file of one already stored is skipped, see [Workflow definitions](/guides/workflow-definitions/))
 
 ## Mode 3 — Full distributed (`kafka` + `jpa`)
 
@@ -297,7 +297,7 @@ it: nobody could log in.)
 To override values (e.g. a release of the apps other than the latest, with `EVENTCONDUCTOR_VERSION`):
 
 ```shell
-EVENTCONDUCTOR_VERSION=2.59.0 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
+EVENTCONDUCTOR_VERSION=2.60.0 SECURITY_PASSWORD=mypwd DB_PASSWORD=mypwd docker compose up -d
 # or
 docker compose up -d --env-file .env.prod
 ```

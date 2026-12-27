@@ -122,11 +122,6 @@ public final class ManagedSchema {
         }
     }
 
-    /**
-     * MariaDB's default isolation is REPEATABLE READ, whose gap locks make the engine's concurrent claims
-     * ({@code FOR UPDATE SKIP LOCKED} on the outbox and the HTTP task queue) deadlock each other under
-     * load. PostgreSQL and Oracle default to READ COMMITTED, which is what the engine is written for.
-     */
     /** How long a replica waits for another one that is creating the schema at the same time. */
     static final java.time.Duration CONCURRENT_START_WAIT = java.time.Duration.ofSeconds(90);
 
@@ -166,11 +161,19 @@ public final class ManagedSchema {
         }
     }
 
+    /**
+     * MariaDB's default isolation is REPEATABLE READ. A transaction there does not see what others commit after its
+     * first read, and its gap locks make the engine's concurrent claims ({@code FOR UPDATE SKIP LOCKED} on the outbox
+     * and the HTTP task queue) deadlock each other under load. PostgreSQL and Oracle default to READ COMMITTED, which
+     * is what the engine is written for.
+     */
     private void warnUnlessReadCommitted(DataSource dataSource) {
         try (var connection = dataSource.getConnection()) {
             if (connection.getTransactionIsolation() != java.sql.Connection.TRANSACTION_READ_COMMITTED) {
-                log.warn("EventConductor on MariaDB needs READ COMMITTED transactions: concurrent claims deadlock under "
-                        + "REPEATABLE READ, MariaDB's default. Set spring.datasource.hikari.transaction-isolation="
+                log.warn("EventConductor on MariaDB needs READ COMMITTED transactions, the isolation it is written for. In "
+                        + "REPEATABLE READ, MariaDB's default, a transaction does not see what others have stored since it "
+                        + "began: a process can stop for good, waiting for a lock or a message that is there already, and "
+                        + "concurrent claims deadlock each other. Set spring.datasource.hikari.transaction-isolation="
                         + "TRANSACTION_READ_COMMITTED (or transaction-isolation=READ-COMMITTED on the server).");
             }
         } catch (java.sql.SQLException e) {

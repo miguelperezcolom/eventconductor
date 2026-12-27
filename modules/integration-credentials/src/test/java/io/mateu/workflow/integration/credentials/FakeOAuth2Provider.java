@@ -28,7 +28,7 @@ public final class FakeOAuth2Provider implements AutoCloseable {
     public static final String CLIENT_ID = "client-123";
     public static final String CLIENT_SECRET = "client-secret-XYZ";
 
-    public enum RefreshMode { OK, INVALID_GRANT, UNAVAILABLE }
+    public enum RefreshMode { OK, INVALID_GRANT, UNAVAILABLE, STALL_ONCE }
 
     private record Grant(String challenge, String redirectUri, String scope) {
     }
@@ -48,7 +48,7 @@ public final class FakeOAuth2Provider implements AutoCloseable {
     public FakeOAuth2Provider() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/token", this::token);
-        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        server.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8, Thread.ofPlatform().daemon().factory()));
         server.start();
     }
 
@@ -113,6 +113,13 @@ public final class FakeOAuth2Provider implements AutoCloseable {
                     if (refreshMode == RefreshMode.UNAVAILABLE) {
                         answer(exchange, 503, "unavailable");
                         return;
+                    }
+                    if (refreshMode == RefreshMode.STALL_ONCE) {
+                        refreshMode = RefreshMode.OK;
+                        exchange.sendResponseHeaders(200, 200);
+                        exchange.getResponseBody().write('{');
+                        exchange.getResponseBody().flush();
+                        Thread.sleep(60_000);
                     }
                     var token = form.get("refresh_token");
                     if (refreshMode == RefreshMode.INVALID_GRANT || !validRefreshTokens.contains(token)) {

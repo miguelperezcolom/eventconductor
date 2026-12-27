@@ -54,9 +54,16 @@ class PollTriggerJpaE2eTest extends AbstractJpaE2eTest {
     void setUp() throws IOException {
         // This suite runs without Flyway (Hibernate creates the engine's tables): apply the module's migration as a
         // DBA would. With Flyway on the classpath the module applies it itself (flyway_polling_history).
-        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new org.springframework.core.io.ClassPathResource("db/migration/polling/V1__poll_triggers.sql"))
-                .execute(dataSource);
+        var vendor = System.getProperty("e2e.database", "");
+        var own = java.util.List.of("oracle", "mariadb").contains(vendor);
+        var folder = own ? "db/vendor/" + vendor + "/polling/" : "db/migration/polling/";
+        var migrations = new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource(folder + (own ? "V1__polling_baseline.sql" : "V1__poll_triggers.sql")),
+                new org.springframework.core.io.ClassPathResource(folder + "V2__poll_refused_items.sql"));
+        if (vendor.equals("oracle")) {
+            migrations.setSeparator("/");
+        }
+        migrations.execute(dataSource);
         sheet = new PollScenario(definitions, updates);
         sheet.serve(worker, TRIGGER);
         worker.on("welcome", succeed());

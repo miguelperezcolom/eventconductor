@@ -113,6 +113,11 @@ public class DispatchRateLimiter {
                     // Not dispatched — an Error included: back in line (its place by deferredAt) for the next
                     // pass. With a transaction the claim was rolled back and this finds the task still there.
                     store.defer(task);
+                    var missing = io.mateu.workflow.crypto.UnknownEncryptionKeyException.behind(e);
+                    if (missing != null) {
+                        io.mateu.workflow.application.services.MissingKeyWarnings.warn(log, "Process " + task.processId(), missing);
+                        continue;   // it waits for its key; the permit goes to the next task
+                    }
                     throw e;
                 }
                 if (!dispatched) {

@@ -40,6 +40,14 @@ public interface PollStateRepository {
      */
     boolean finish(String runId, PollState outcome);
 
+    /**
+     * Makes the run in flight {@code runId} poll from {@code cursor} and forgets the refused items, which it reads
+     * again; does nothing when the run is not in flight any more. A store that does not keep
+     * {@link PollState#refused()} has nothing to do here.
+     */
+    default void readAgainFrom(String runId, String cursor) {
+    }
+
     /** Records why a run failed, for the run in flight or the one that finished last (kafka sends it apart). */
     void recordError(String runId, String error);
 

@@ -44,6 +44,10 @@ public class TimeoutScheduler implements SchedulerPass {
     @org.springframework.beans.factory.annotation.Value("${" + BACKGROUND_PROPERTY + ":true}")
     boolean background = true;
 
+    /** Which processes cannot be opened now; absent in an instance built by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.UnreadableProcesses unreadable;
+
     private volatile boolean running = true;
     private Thread timeoutSchedulerThread;
 
@@ -84,7 +88,8 @@ public class TimeoutScheduler implements SchedulerPass {
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
             if (!dbLockDialect.tryLock(con, LOCK_ID)) return null;
             try {
-                signalled.set(StepDeadlines.signal(stepExecutionRepository.findDue(EngineClock.now()), upstreamEventPublisher));
+                signalled.set(StepDeadlines.signal(stepExecutionRepository.findDue(EngineClock.now()), upstreamEventPublisher,
+                        processId -> unreadable == null || unreadable.canRead(processId), () -> running));
             } finally {
                 dbLockDialect.unlock(con, LOCK_ID);
             }

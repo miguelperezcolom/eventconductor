@@ -17,13 +17,44 @@ import java.time.Instant;
  * @param runId               the run in flight, null when none
  * @param leaseUntil          until when the run in flight is waited for; past it, it counts as failed
  * @param lastRunId           the run that finished last (a late log line of it still finds the row)
+ * @param refused             the items its trigger refused and has not been given again; null when none
  */
 public record PollState(String workflowId, String triggerId, String cursor, boolean initialized, Instant nextRunAt,
                         Instant lastRunAt, Outcome lastOutcome, String lastError, Integer lastFound, Integer lastStarted,
-                        int consecutiveFailures, String runId, Instant leaseUntil, String lastRunId) {
+                        int consecutiveFailures, String runId, Instant leaseUntil, String lastRunId,
+                        Refused refused) {
 
     /** How a run ended. */
     public enum Outcome { OK, FAILED }
+
+    /**
+     * Items read by the poll that its trigger could not use.
+     *
+     * @param cursor the cursor the first of them was read with: from it, the source gives them again
+     * @param since  when the first of them was refused
+     * @param by     the trigger that refused them ({@code PollTriggers.triggerHash}): changed, it is given them again
+     */
+    public record Refused(String cursor, Instant since, String by) {
+    }
+
+    /** A state with nothing refused. */
+    public PollState(String workflowId, String triggerId, String cursor, boolean initialized, Instant nextRunAt,
+                     Instant lastRunAt, Outcome lastOutcome, String lastError, Integer lastFound, Integer lastStarted,
+                     int consecutiveFailures, String runId, Instant leaseUntil, String lastRunId) {
+        this(workflowId, triggerId, cursor, initialized, nextRunAt, lastRunAt, lastOutcome, lastError, lastFound,
+                lastStarted, consecutiveFailures, runId, leaseUntil, lastRunId, null);
+    }
+
+    /** This state polling from {@code newCursor}, with nothing refused. */
+    public PollState readAgainFrom(String newCursor) {
+        return new PollState(workflowId, triggerId, newCursor, initialized, nextRunAt, lastRunAt, lastOutcome, lastError,
+                lastFound, lastStarted, consecutiveFailures, runId, leaseUntil, lastRunId, null);
+    }
+
+    PollState withRefused(Refused newRefused) {
+        return new PollState(workflowId, triggerId, cursor, initialized, nextRunAt, lastRunAt, lastOutcome, lastError,
+                lastFound, lastStarted, consecutiveFailures, runId, leaseUntil, lastRunId, newRefused);
+    }
 
     /** A trigger never polled: due at {@code now}. */
     public static PollState fresh(String workflowId, String triggerId, Instant now) {

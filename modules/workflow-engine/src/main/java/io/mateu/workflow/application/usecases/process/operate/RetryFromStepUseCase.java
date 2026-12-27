@@ -17,7 +17,7 @@ import io.mateu.workflow.domain.aggregates.Step;
 import io.mateu.workflow.domain.aggregates.StepExecution;
 import io.mateu.workflow.domain.aggregates.StepExecutionStatus;
 import io.mateu.workflow.domain.aggregates.StepType;
-import io.mateu.workflow.domain.services.LockKeyResolver;
+import io.mateu.workflow.domain.services.LockSections;
 import io.mateu.workflow.dtos.events.integration.TaskCancellationRequested;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,9 +25,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -78,7 +78,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * process no longer holds (its UNLOCK is reopened too, or there is none), the lock is taken again
  * here, without queueing. If someone else holds it by now, the retry point moves back to the section's
  * LOCK step, which re-runs and queues for the lock like any LOCK — the re-run never enters a critical
- * section without its lock.
+ * section without its lock. The section of a parallel branch the retry leaves alone waits at its LOCK
+ * ({@link StepOverProcessUseCase#retakeLocks}) and goes on from where it was.
  */
 @Service
 @RequiredArgsConstructor
@@ -128,8 +129,17 @@ public class RetryFromStepUseCase {
 
         var reacquired = new ArrayList<String>();
         var movedBackTo = new ArrayList<String>();
-        plan = withCriticalSections(process, plan, io.mateu.workflow.domain.services.StepExecutions.current(steps),
-                reacquired, movedBackTo);
+        var givenBack = new ArrayList<LockService.Grant>();
+        var current = io.mateu.workflow.domain.services.StepExecutions.current(steps);
+        plan = withCriticalSections(process, plan, current, reacquired, movedBackTo, givenBack);
+        if (ProcessStatus.ERROR.equals(process.getStatus())) {
+            // A parallel branch the retry does not touch may have stopped inside a section too: it goes on from where
+            // it is, so its LOCK waits for its lock again, without re-running anything of it.
+            var reopenedIds = plan.stepIds();
+            stepOverProcessUseCase.retake(LockSections.open(process, current).stream()
+                    .filter(lock -> !reopenedIds.contains(lock.getStepId()))
+                    .filter(lock -> !reacquired.contains(labelOf(lock, process))).toList(), process, current, List.of());
+        }
 
         var reopened = new ArrayList<String>();
         var children = new ArrayList<String>();
@@ -183,6 +193,7 @@ public class RetryFromStepUseCase {
         audit.performed(reopenedProcess, null, OperatorAudit.RETRY_FROM_STEP, command.requestedBy(), command.reason(),
                 what.toString());
 
+        givenBack.forEach(grant -> stepOverProcessUseCase.wake(grant, "acquired"));
         if (!ProcessStatus.PAUSED.equals(reopenedProcess.getStatus())) {
             stepOverProcessUseCase.handle(new StepOverProcessCommand(process.getId()));
         }
@@ -195,41 +206,65 @@ public class RetryFromStepUseCase {
      * section opened by a LOCK step that is not reopened, and not closed by an UNLOCK that is not
      * reopened either, whose steps include reopened ones: take the lock again (reentrant, never queued).
      * When it is busy, reopen the LOCK step too — the section re-runs from its LOCK, which queues.
+     *
+     * <p>That may reopen work of a section looked at before, and left alone because its UNLOCK had run: they are all
+     * looked at again, from the outer one, until nothing more is reopened. The locks whose LOCK runs again are given
+     * back then, and taken when the flow gets there: with one of them in hand while it queues for an earlier one, the
+     * process could be what the holder of that one waits for.
+     *
+     * @param givenBack who got a lock given back, to be woken once this process is stored
      */
     private ProcessOperationRules.RetryPlan withCriticalSections(Process process, ProcessOperationRules.RetryPlan plan,
                                                                  List<StepExecution> steps,
-                                                                 List<String> reacquired, List<String> movedBackTo) {
+                                                                 List<String> reacquired, List<String> movedBackTo,
+                                                                 List<LockService.Grant> givenBack) {
         var stepIds = new LinkedHashSet<>(plan.stepIds());
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (var lock : steps) {
-                if (stepIds.contains(lock.getStepId()) || !StepExecutionStatus.COMPLETED.equals(lock.getStatus())) {
-                    continue;
-                }
+        // The outer lock first, as the flow takes them. And the process's own before any of them: with a section's
+        // lock in hand while it queued for that one, it could be what the process that has it waits for.
+        var locks = steps.stream().filter(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus()))
+                .filter(se -> {
+                    var step = ProcessOperationRules.stepOf(se);
+                    return step != null && StepType.LOCK.equals(step.type());
+                })
+                .sorted(Comparator.comparing(StepExecution::getFinishedAt, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparingLong(StepExecution::getOrder)).toList();
+        Boolean mayTakeLocks = null;
+        var mine = new java.util.HashSet<String>();
+        for (int i = 0; i < locks.size(); i++) {
+            var lock = locks.get(i);
+            if (stepIds.contains(lock.getStepId()) || mine.contains(lock.getId()) || closedOutside(lock, process, steps, stepIds)) {
+                continue;
+            }
+            if (!LockSections.workInside(lock, stepIds, process, steps)) {
+                continue;
+            }
+            var step = ProcessOperationRules.stepOf(lock);
+            var key = LockSections.keyOf(step, lock, process);
+            if (key == null) {
+                continue;
+            }
+            if (mayTakeLocks == null) {
+                mayTakeLocks = !ProcessStatus.ERROR.equals(process.getStatus()) || stepOverProcessUseCase.hasItsProcessLock(process);
+            }
+            if (mayTakeLocks && lockService.tryAcquire(LockSections.nameOf(step, lock), key, process.getId())
+                    == LockService.Outcome.ACQUIRED) {
+                mine.add(lock.getId());
+            } else {
+                stepIds.addAll(ProcessOperationRules.downstreamOf(lock.getStepId(), steps));
+                movedBackTo.add(lock.getStepId());
+                i = -1;
+            }
+        }
+        var kept = locks.stream().filter(lock -> !stepIds.contains(lock.getStepId()))
+                .filter(lock -> !closedOutside(lock, process, steps, stepIds)).map(lock -> labelOf(lock, process)).toList();
+        locks.stream().filter(lock -> mine.contains(lock.getId()) && !stepIds.contains(lock.getStepId()))
+                .map(lock -> labelOf(lock, process)).forEach(reacquired::add);
+        if (!movedBackTo.isEmpty()) {
+            for (var lock : locks) {
                 var step = ProcessOperationRules.stepOf(lock);
-                if (step == null || !StepType.LOCK.equals(step.type())) {
-                    continue;
-                }
-                var name = lockName(step, lock);
-                var key = LockKeyResolver.resolve(step, process);
-                if (key == null || closedOutside(name, key, process, steps, stepIds)) {
-                    continue;
-                }
-                var section = ProcessOperationRules.downstreamOf(lock.getStepId(), steps);
-                if (section.stream().noneMatch(stepIds::contains)) {
-                    continue;
-                }
-                var label = name + "/" + key;
-                if (lockService.tryAcquire(name, key, process.getId()) == LockService.Outcome.ACQUIRED) {
-                    if (!reacquired.contains(label)) {
-                        reacquired.add(label);
-                    }
-                } else {
-                    stepIds.addAll(section);
-                    movedBackTo.add(lock.getStepId());
-                    changed = true;
-                    break;
+                var key = LockSections.keyOf(step, lock, process);
+                if (key != null && stepIds.contains(lock.getStepId()) && !kept.contains(labelOf(lock, process))) {
+                    lockService.release(LockSections.nameOf(step, lock), key, process.getId()).ifPresent(givenBack::add);
                 }
             }
         }
@@ -259,23 +294,14 @@ public class RetryFromStepUseCase {
     }
 
     /** Whether an UNLOCK of the same lock, not reopened, has already closed the section. */
-    private static boolean closedOutside(String name, String key, Process process, List<StepExecution> steps,
-                                         Set<String> reopened) {
-        return steps.stream()
-                .filter(se -> !reopened.contains(se.getStepId()))
-                .filter(se -> StepExecutionStatus.COMPLETED.equals(se.getStatus()))
-                .anyMatch(se -> {
-                    var step = ProcessOperationRules.stepOf(se);
-                    return step != null && StepType.UNLOCK.equals(step.type())
-                            && name.equals(lockName(step, se))
-                            && Objects.equals(key, LockKeyResolver.resolve(step, process));
-                });
+    private static boolean closedOutside(StepExecution lock, Process process, List<StepExecution> steps, Set<String> reopened) {
+        return LockSections.closed(lock, ProcessOperationRules.stepOf(lock), process,
+                steps.stream().filter(se -> !reopened.contains(se.getStepId())).toList());
     }
 
-    /** As the step-over names it: a step-level lock's domain defaults to its definition. */
-    private static String lockName(Step step, StepExecution stepExecution) {
-        return step.lockName() != null && !step.lockName().isBlank()
-                ? step.lockName() : stepExecution.getWorkflowDefinitionId();
+    private static String labelOf(StepExecution lock, Process process) {
+        var step = ProcessOperationRules.stepOf(lock);
+        return LockSections.nameOf(step, lock) + "/" + LockSections.keyOf(step, lock, process);
     }
 
     /** A step that has never left the starting gate: nothing to reset. */

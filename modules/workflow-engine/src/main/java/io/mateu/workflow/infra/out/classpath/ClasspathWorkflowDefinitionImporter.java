@@ -24,7 +24,8 @@ import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
  * {@link ClasspathDefinitionFiles}, which also says which copy wins when an id is in two of them) into the JPA repository at startup.
  * Active only when workflow.persistence=jpa. A {@link StartupDefinitionImport}: done before the web server
  * accepts requests (@Order(0): after the task-contract imports, before the directory import).
- * Definitions already present in the DB are skipped (idempotent).
+ * Definitions already present in the DB are skipped (idempotent), but for the sensitive variables their file declares
+ * and the stored one does not, which are added to it ({@link #protecting}).
  */
 @Service
 @ConditionalOnProperty(name = "workflow.persistence", havingValue = "jpa")
@@ -64,7 +65,7 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
                     }
                     var stored = workflowDefinitionRepository.findById(def.id());
                     if (stored.isPresent()) {
-                        restoreLostRequirements(stored.get(), def);
+                        restoreLostRequirements(protecting(stored.get(), def, file.location()), def);
                         log.info("Workflow definition '{}' already in DB, skipping classpath import", def.id());
                         continue;
                     }
@@ -108,6 +109,58 @@ public class ClasspathWorkflowDefinitionImporter implements StartupDefinitionImp
             log.warn("No workflow definitions found at classpath:/workflows/ — directory may not exist");
         }
     }
+
+    /**
+     * Stores, as a new version, the stored definition with the sensitive variables that its file declares and it does
+     * not; nothing when none is missing. The rest of the stored one stays as it is.
+     *
+     * <p>Only ever adds: what the stored one protects stays protected. So the nodes of a rolling deployment, with
+     * different files, do not take the definition back and forth, and several that start at once store the same. What
+     * a step of the file declares with {@code sensitiveOutputs} is added by name, since the stored steps may be
+     * others. A definition that a directory, Git or the deployment API manages is theirs to change: it is only said.
+     *
+     * @return the definition as it is stored now
+     */
+    private WorkflowDefinition protecting(WorkflowDefinition stored, WorkflowDefinition fromFile, String location) {
+        var missing = notCovered(fromFile.sensitiveVariablePatterns(), stored.sensitiveVariablePatterns());
+        if (missing.isEmpty()) {
+            return stored;
+        }
+        var owners = registry == null ? java.util.Set.<String>of() : registry.sourcesHolding("workflow", stored.id());
+        if (!owners.isEmpty()) {
+            log.warn("The classpath file {} declares the sensitive variables {} of workflow definition '{}', which another"
+                    + " source manages and does not declare them: they are NOT protected until it does", location,
+                    missing, stored.id());
+            return stored;
+        }
+        var all = new java.util.ArrayList<>(stored.sensitiveVariables() == null ? List.<String>of() : stored.sensitiveVariables());
+        all.addAll(missing);
+        var protecting = stored.withSensitiveVariables(all);
+        try {
+            protecting.checkInvariants();
+        } catch (RuntimeException e) {
+            log.error("Workflow definition '{}' is stored without the sensitive variables {} its classpath file {} declares,"
+                    + " and the stored one cannot take them: they are NOT protected until the definition is deployed"
+                    + " again. {}", stored.id(), missing, location, e.getMessage());
+            return stored;
+        }
+        log.warn("Workflow definition '{}' is stored without the sensitive variables {} its classpath file {} declares:"
+                + " storing a new version that adds them and changes nothing else. Processes already running keep the"
+                + " version they started with", stored.id(), missing, location);
+        workflowDefinitionRepository.save(protecting);
+        return protecting;
+    }
+
+    /** The patterns that no pattern of {@code by} already covers; a glob, only by itself or by one covering everything. */
+    private static List<String> notCovered(List<String> patterns, List<String> by) {
+        var names = io.mateu.workflow.crypto.SensitiveNames.of(by);
+        return patterns.stream().filter(pattern -> !by.contains(pattern) && !by.contains("*")
+                && (pattern.contains("*") || pattern.contains("?") || !names.test(pattern))).toList();
+    }
+
+    /** Which source manages a definition; absent in an instance built by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.webhook.ImportedDefinitionsRegistry registry;
 
     /**
      * Up to 2.52.0 this import dropped a definition's {@code requiredScopes}/{@code requiredRoles} (and JPA could

@@ -1,6 +1,7 @@
 package io.mateu.workflow.security.signing;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.http.WholeAnswer;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -116,8 +117,7 @@ public final class TokenExchanger {
         }
         HttpResponse<String> response;
         try {
-            response = http.send(request.POST(HttpRequest.BodyPublishers.ofString(form.toString())).build(),
-                    HttpResponse.BodyHandlers.ofString());
+            response = WholeAnswer.send(http, request.POST(HttpRequest.BodyPublishers.ofString(form.toString())).build());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new TokenExchangeException(0, "interrupted exchanging a token");

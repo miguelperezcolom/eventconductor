@@ -1,7 +1,6 @@
 package io.mateu.workflow.application.services;
 
 import io.mateu.workflow.application.out.CommandPublisher;
-import io.mateu.workflow.application.out.ConcurrentProcessAccessException;
 import io.mateu.workflow.application.out.UpstreamEventPublisher;
 import io.mateu.workflow.ddd.DomainEvent;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,8 +53,8 @@ public class CommandDispatcher {
             try {
                 upstreamEventPublisher.publish(command);
                 return;
-            } catch (ConcurrentProcessAccessException busy) {
-                if (attempt >= MAX_ATTEMPTS || TransactionSynchronizationManager.isActualTransactionActive()) {
+            } catch (RuntimeException busy) {
+                if (!EventFailures.lostARace(busy) || attempt >= MAX_ATTEMPTS || TransactionSynchronizationManager.isActualTransactionActive()) {
                     throw busy;
                 }
                 try {

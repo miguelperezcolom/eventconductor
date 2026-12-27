@@ -82,7 +82,7 @@ public class CorrelateMessageUseCase {
             return;
         }
         var waiting = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
-        var matched = receivableBy(command.sender(), waiting, command);
+        var matched = openable(receivableBy(command.sender(), waiting, command), command);
         if (matched.isEmpty()) {
             // Also when somebody else is waiting that this sender may not reach: to it, nobody is, and its own
             // wait may not have started yet.
@@ -106,6 +106,32 @@ public class CorrelateMessageUseCase {
         }
         deliver(command, matched, receiver, receiptKey);
     }
+
+    /**
+     * The steps of {@code waiting} whose process can be opened now. The others do not keep a message from them; and
+     * when there is none, the message is not taken as delivered: it fails with the key that is missing.
+     */
+    private java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> openable(
+            java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> waiting, CorrelateMessageCommand command) {
+        if (unreadable == null || waiting.isEmpty()) {
+            return waiting;
+        }
+        var openable = waiting.stream().filter(se -> unreadable.canRead(se.getProcessId())).toList();
+        if (openable.isEmpty()) {
+            stepExecutionRepository.findById(waiting.getFirst().id());
+            unreadable.require(waiting.getFirst().getProcessId());
+        }
+        if (openable.size() < waiting.size()) {
+            log.warn("Message '{}' with correlation key '{}' was not delivered to {} waiting process(es) that cannot be"
+                    + " opened now; send it again to them once their key is configured", command.messageName(),
+                    command.correlationKey(), waiting.size() - openable.size());
+        }
+        return openable;
+    }
+
+    /** Which processes cannot be opened now; absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.services.UnreadableProcesses unreadable;
 
     private void deliver(CorrelateMessageCommand command, java.util.List<io.mateu.workflow.domain.aggregates.StepExecution> matched,
                          String receiver, String receiptKey) {
@@ -173,11 +199,30 @@ public class CorrelateMessageUseCase {
         }
         log.info("Message '{}' with correlation key '{}' matched no waiting step — kept for {} for a step that"
                 + " declares a buffer", command.messageName(), command.correlationKey(), ttl);
-        var waitingNow = stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey());
+        var waitingNow = committedView.call(() ->
+                stepExecutionRepository.findWaitingForMessage(command.messageName(), command.correlationKey()));
         if (waitingNow != null) {
-            waitingNow.forEach(se -> deliverBuffered(se.id()));
+            waitingNow.forEach(this::handOver);
         }
     }
+
+    /**
+     * Hands the kept message to a step found waiting. One this transaction does not see waiting, because it began
+     * before the wait did, is dealt with in another one; but not one that it changed itself, which it holds.
+     */
+    private void handOver(io.mateu.workflow.domain.aggregates.StepExecution waiting) {
+        if (committedView.behind() && stepExecutionRepository.findById(waiting.id())
+                .filter(seen -> seen.getVersion() != null && waiting.getVersion() != null
+                        && seen.getVersion() >= waiting.getVersion()).isEmpty()) {
+            committedView.call(() -> deliverBuffered(waiting.id()));
+        } else {
+            deliverBuffered(waiting.id());
+        }
+    }
+
+    /** What others have committed; the default where no read is behind (memory, MongoDB, hand-built instances). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    io.mateu.workflow.application.out.CommittedView committedView = io.mateu.workflow.application.out.CommittedView.ALWAYS;
 
     /**
      * Hands a step that just started waiting (or whose correlation key moved) the newest message kept for it, if

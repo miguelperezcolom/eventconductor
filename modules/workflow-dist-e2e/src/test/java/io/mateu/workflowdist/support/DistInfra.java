@@ -120,6 +120,7 @@ public final class DistInfra {
         props.put("spring.datasource.password", postgres.getPassword());
         props.put("spring.datasource.hikari.maximum-pool-size", tune("pool-size", "10"));
         props.put("spring.jpa.hibernate.ddl-auto", "update");
+        props.put("workflow.schema.enabled", "false"); // Flyway is on the classpath for MariaDbPods
         props.put("spring.jpa.open-in-view", "false");
         // The orchestrator serves its built-in tasks itself (worker-kafka + worker-http/worker-events on its
         // classpath, as in apps/orchestrator-standalone-app): their topics are its worker binding's.
@@ -252,6 +253,7 @@ public final class DistInfra {
         props.put("spring.datasource.username", postgres.getUsername());
         props.put("spring.datasource.password", postgres.getPassword());
         props.put("spring.jpa.hibernate.ddl-auto", "update");
+        props.put("workflow.schema.enabled", "false"); // Flyway is on the classpath for MariaDbPods
         props.put("spring.jpa.open-in-view", "false");
         props.put("logging.level.io.mateu.workflow", "WARN");
         testWorkerContext = new SpringApplicationBuilder(DistTestWorkerApp.class)
@@ -279,6 +281,16 @@ public final class DistInfra {
                     record.headers().add(name, value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             producer.send(record);
             producer.flush();
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not publish upstream event", e);
+        }
+    }
+
+    /** On a partition of the caller's choice, as a producer with keys of its own would. */
+    public static void publishUpstreamOn(int partition, DomainEvent event) {
+        try {
+            producer.send(new ProducerRecord<>("upstream", partition, null,
+                    eventWriter.writerFor(DomainEvent.class).writeValueAsString(event))).get();
         } catch (Exception e) {
             throw new IllegalStateException("Could not publish upstream event", e);
         }

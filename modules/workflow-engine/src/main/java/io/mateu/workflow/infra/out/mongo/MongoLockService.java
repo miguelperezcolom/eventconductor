@@ -205,8 +205,8 @@ public class MongoLockService implements LockService {
                 // It can never be woken (its step is gone): its lease passes the lock on when it expires.
                 log.error("Process {} holds lock '{}' on '{}' and cannot be woken", grant.processId(),
                         grant.lockName(), grant.lockKey(), e);
+                woken(grant);
             }
-            woken(grant);
         }
     }
 

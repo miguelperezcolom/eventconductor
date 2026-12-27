@@ -25,6 +25,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The engine's worker API over HTTP long-polling ({@code /workflow/api/workers}, see the "HTTP worker API"
@@ -244,10 +246,14 @@ public final class HttpLongPollTransport implements RemoteTaskTransport {
         var request = request(path, body, timeout);
         var future = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            return future.get();
+            // The request's own timeout ends with the answer's headers: this one covers its body too.
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             future.cancel(true);
             throw e;
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new RemoteTransportException("no complete answer within " + timeout.toMillis() + " ms", true, null, 0, e);
         } catch (ExecutionException | CancellationException e) {
             var cause = e.getCause() == null ? e : e.getCause();
             throw new RemoteTransportException(describeIo(cause), true, null, 0, cause);

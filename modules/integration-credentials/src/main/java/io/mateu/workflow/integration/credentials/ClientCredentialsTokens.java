@@ -1,6 +1,7 @@
 package io.mateu.workflow.integration.credentials;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.mateu.workflow.http.WholeAnswer;
 import io.mateu.workflow.worker.api.credentials.CredentialUnavailableException;
 
 import java.net.URI;
@@ -91,7 +92,7 @@ final class ClientCredentialsTokens {
                 .POST(HttpRequest.BodyPublishers.ofString(form)).build();
         HttpResponse<String> response;
         try {
-            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            response = WholeAnswer.send(client, request);
         } catch (java.io.IOException e) {
             throw new CredentialUnavailableException("UNREACHABLE", "credential '" + credential
                     + "': the token endpoint could not be reached (" + e.getMessage() + ")", e);

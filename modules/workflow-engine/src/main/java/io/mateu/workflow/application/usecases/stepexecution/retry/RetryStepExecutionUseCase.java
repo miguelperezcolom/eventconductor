@@ -85,8 +85,17 @@ public class RetryStepExecutionUseCase {
             return;
         }
 
+        // The one in the list: the list is what the locks to take again are read from.
+        var target = stepExecution.getId();
+        stepExecution = executions.stream().filter(step -> step.getId().equals(target)).findFirst().orElse(stepExecution);
         stepExecution.updateStatus(StepExecutionStatus.CREATED);
-        stepExecutionRepository.save(stepExecution);
+        if (ProcessStatus.ERROR.equals(process.getStatus())) {
+            // It gave its locks up when it failed: before anything else, the ones it needs to go on.
+            stepOverProcessUseCase.retakeLocks(process, executions, java.util.List.of(stepExecution));
+        }
+        if (StepExecutionStatus.CREATED.equals(stepExecution.getStatus())) { // not a LOCK sent back to wait, stored
+            stepExecutionRepository.save(stepExecution);
+        }
         workflowMetrics.retryPerformed(stepExecution.getWorkflowDefinitionId(),
                 WorkflowMetrics.RetryTrigger.MANUAL);
 

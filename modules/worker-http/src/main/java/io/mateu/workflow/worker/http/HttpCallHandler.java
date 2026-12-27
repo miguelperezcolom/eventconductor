@@ -329,6 +329,14 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
         if (connection != null && connection.getBaseUrl() != null && !connection.getBaseUrl().isBlank()) {
             confine(uri, connection.getBaseUrl());
         }
+        var path = uri.getRawPath() == null ? "" : uri.getRawPath();
+        for (var segment : path.split("/", -1)) {
+            // Literal dot segments of a url are its author's; of a connection's path, confine has refused them.
+            if (!segment.equals("..") && climbs(segment)) {
+                throw new TaskFailure("HTTP_REQUEST", "the path " + path + " has an encoded '..' segment: a value"
+                        + " in a path is one segment of it", false);
+            }
+        }
         return uri;
     }
 
@@ -366,6 +374,33 @@ public class HttpCallHandler implements TaskHandler<HttpCallHandler.Input, Map<S
             throw new TaskFailure("HTTP_REQUEST", "the request would go to " + uri.getScheme() + "://"
                     + uri.getRawAuthority() + path + ", which is not under its connection's base URL", false);
         }
+    }
+
+    /**
+     * Whether a segment, decoded, has a {@code ..} between separators. A separator alone is part of the value
+     * ({@code group%2Fproject}).
+     */
+    private static boolean climbs(String segment) {
+        var plain = segment;
+        for (var decoded = decodedOnce(plain); !decoded.equals(plain); decoded = decodedOnce(plain)) {
+            plain = decoded;
+        }
+        for (var part : plain.split("[/\\\\]", -1)) {
+            // What follows a ';' is a parameter of the segment.
+            var parameters = part.indexOf(';');
+            if ((parameters < 0 ? part : part.substring(0, parameters)).equals("..")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final java.util.regex.Pattern ESCAPE = java.util.regex.Pattern.compile("%([0-9a-fA-F]{2})");
+
+    /** Each {@code %XX} replaced by its byte; shorter whenever there was one, so repeating it ends. */
+    private static String decodedOnce(String text) {
+        return text.indexOf('%') < 0 ? text : ESCAPE.matcher(text).replaceAll(escape ->
+                java.util.regex.Matcher.quoteReplacement(String.valueOf((char) Integer.parseInt(escape.group(1), 16))));
     }
 
     private static String lower(String text) {

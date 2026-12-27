@@ -204,6 +204,68 @@ class EmbeddedDownstreamEventPublisherTest {
         assertThat(captured.get().status()).isEqualTo(StepExecutionStatus.ERROR);
     }
 
+    /** Its event stays in the outbox and comes again, but the work is done: only the answer is owed. */
+    @Test
+    void aTaskDeliveredAgainBecauseItsAnswerWasNotStoredDoesNotRunItsWorkerAgain() {
+        var away = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var stored = new ArrayList<UpdateStepExecutionCommand>();
+        doAnswer(invocation -> {
+            UpdateStepExecutionCommand command = invocation.getArgument(0);
+            if (away.get()) {
+                io.mateu.workflow.application.services.UnstoredAnswer.notStored(command);
+                throw new org.springframework.dao.DataAccessResourceFailureException("the connection was lost");
+            }
+            stored.add(command);
+            return null;
+        }).when(updateStepExecution).handle(any());
+        var ran = new java.util.concurrent.atomic.AtomicInteger();
+        var publisher = inline(request -> {
+            ran.incrementAndGet();
+            updateStepExecution.handle(new UpdateStepExecutionCommand(request.taskExecutionId(), List.of(), "",
+                    StepExecutionStatus.COMPLETED));
+        });
+
+        for (int delivery = 0; delivery < 3; delivery++) {
+            assertThatThrownBy(() -> publisher.publish(aTask(), null))
+                    .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        }
+        away.set(false);
+        publisher.publish(aTask(), null);
+
+        assertThat(ran).as("the work is done once").hasValue(1);
+        assertThat(stored).singleElement().satisfies(answer ->
+                assertThat(answer.status()).isEqualTo(StepExecutionStatus.COMPLETED));
+
+        publisher.publish(aTask(), null);
+        assertThat(ran).as("nothing is owed any more: a task sent again is run").hasValue(2);
+    }
+
+    @Test
+    void anAnswerThatWasNotStoredIsToldAgainAlsoWhenTheWorkerSwallowsTheFailure() throws Exception {
+        var asked = new java.util.concurrent.atomic.AtomicInteger();
+        var told = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            if (asked.incrementAndGet() < 2) {
+                io.mateu.workflow.application.services.UnstoredAnswer.notStored(invocation.getArgument(0));
+                throw new org.springframework.dao.DataAccessResourceFailureException("the connection was lost");
+            }
+            told.countDown();
+            return null;
+        }).when(updateStepExecution).handle(any());
+        var publisher = inline(request -> {
+            try {
+                updateStepExecution.handle(new UpdateStepExecutionCommand(request.taskExecutionId(), List.of(), "",
+                        StepExecutionStatus.COMPLETED));
+            } catch (RuntimeException ignored) {
+                // a worker of the host's, which logs its failures and goes on
+            }
+        });
+
+        publisher.publish(aTask(), null);
+
+        assertThat(told.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+    }
+
     @Test
     void aRetryableFailureIsRethrownInlineSoTheOutboxRedeliversIt() {
         var publisher = inline(request -> {
@@ -485,5 +547,81 @@ class EmbeddedDownstreamEventPublisherTest {
         publisher.publish(cancellation, null);
 
         assertThat(taken).containsExactly(cancellation);
+    }
+
+    private static TaskExecutionRequested aTaskOf(String processId, String stepExecutionId) {
+        return new TaskExecutionRequested(stepExecutionId, processId, "definition-1", "createReservation", "", List.of());
+    }
+
+    /**
+     * No answer is stored when it is given, nor right after, so all of them are told late; {@code telling} is what that takes: where the
+     * store delivers its events as it saves, the next worker of the process.
+     */
+    private EmbeddedDownstreamEventPublisher everyAnswerIsLate(java.util.function.Consumer<String> telling) {
+        var tries = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+        doAnswer(invocation -> {
+            UpdateStepExecutionCommand command = invocation.getArgument(0);
+            if (tries.merge(command.stepId(), 1, Integer::sum) <= 2) {
+                io.mateu.workflow.application.services.UnstoredAnswer.notStored(command);
+                throw new org.springframework.dao.DataAccessResourceFailureException("the database is away");
+            }
+            telling.accept(command.stepId());
+            return null;
+        }).when(updateStepExecution).handle(any());
+        return pooled(request -> updateStepExecution.handle(new UpdateStepExecutionCommand(request.taskExecutionId(),
+                List.of(), "", StepExecutionStatus.COMPLETED)), 1, 10);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void aLateAnswerDoesNotWaitForTheWorkersOfAnotherProcess() {
+        var atWork = new CountDownLatch(1);
+        var otherTold = new CountDownLatch(1);
+        var over = new CountDownLatch(1);
+        var publisher = everyAnswerIsLate(step -> {
+            if (step.equals("slow")) {
+                atWork.countDown();
+                await(otherTold);
+                over.countDown();
+            } else {
+                await(atWork);
+                otherTold.countDown();
+            }
+        });
+
+        publisher.publish(aTaskOf("process-1", "slow"), null);
+        publisher.publish(aTaskOf("process-2", "quick"), null);
+
+        await(over);
+    }
+
+    @Test
+    void theLateAnswersOfAProcessAreToldOneAtATimeInOrder() {
+        var told = java.util.Collections.synchronizedList(new ArrayList<String>());
+        var over = new CountDownLatch(4);
+        var publisher = everyAnswerIsLate(step -> {
+            told.add(step + " begins");
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            told.add(step + " ends");
+            over.countDown();
+        });
+
+        for (var step : List.of("s1", "s2", "s3", "s4")) {
+            publisher.publish(aTaskOf("process-1", step), null);
+        }
+
+        await(over);
+        assertThat(told).containsExactly("s1 begins", "s1 ends", "s2 begins", "s2 ends", "s3 begins", "s3 ends", "s4 begins", "s4 ends");
     }
 }

@@ -71,6 +71,14 @@ public class InMemoryFlowControlStore implements FlowControlStore {
             }
 
             @Override
+            public List<Pending> setAside() {
+                return pending.values().stream()
+                        .filter(p -> keyId.equals(p.keyId()) && p.kind().aside())
+                        .sorted(Comparator.comparing(Pending::id))
+                        .toList();
+            }
+
+            @Override
             public void savePending(Pending p) {
                 pending.put(p.id(), p);
             }

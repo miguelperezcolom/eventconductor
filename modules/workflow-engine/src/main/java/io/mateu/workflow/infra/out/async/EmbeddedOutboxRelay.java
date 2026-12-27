@@ -4,6 +4,7 @@ import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventCom
 import io.mateu.workflow.infra.in.async.processdomainevent.ProcessDomainEventUseCase;
 import io.mateu.workflow.ddd.DomainEvent;
 import io.mateu.workflow.infra.out.persistence.DbLockDialect;
+import io.mateu.workflow.infra.out.persistence.OutboxMessageEntity;
 import io.mateu.workflow.infra.out.persistence.OutboxMessageEntityRepository;
 import io.mateu.workflow.infra.out.persistence.OutboxMessageStatus;
 import jakarta.annotation.PostConstruct;
@@ -13,6 +14,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Objects;
 
 import static io.mateu.core.infra.JsonSerializer.pojoFromJson;
 
@@ -88,44 +93,12 @@ public class EmbeddedOutboxRelay {
                         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
                             if (!dbLockDialect.tryLock(con, LOCK_ID)) return null;
                             try {
-                                outboxMessageEntityRepository.findByStatusOrderByTimestamp(
-                                        OutboxMessageStatus.Pending.name(),
-                                        org.springframework.data.domain.PageRequest.of(0, batchSize)).forEach(m -> {
-                                    log.debug("Processing embedded outbox message {}", m.getId());
-                                    DomainEvent event;
-                                    try {
-                                        event = (DomainEvent) pojoFromJson(protection.openPayload(m.getPayload()), OutboxMessages.messageClass(m.getMessageType()));
-                                    } catch (Exception e) {
-                                        // Poison message: retrying can never succeed, park it as Error.
-                                        log.error("Outbox message {} cannot be deserialized, marking as Error", m.getId(), e);
-                                        m.setStatus(OutboxMessageStatus.Error.name());
-                                        outboxMessageEntityRepository.save(m);
-                                        return;
+                                for (var message : pending()) {
+                                    if (!running) {
+                                        break;
                                     }
-                                    try {
-                                        // Dispatch BEFORE marking as Sent: a crash in between redelivers the
-                                        // message (at-least-once) and handlers deduplicate; marking first
-                                        // would lose the message forever on a crash after the save.
-                                        processDomainEventUseCase.handle(new ProcessDomainEventCommand(event));
-                                        m.setStatus(OutboxMessageStatus.Sent.name());
-                                        outboxMessageEntityRepository.save(m);
-                                    } catch (Exception e) {
-                                        if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
-                                            observe(e);
-                                            log.error("Failed to process embedded outbox message {}, will retry next cycle", m.getId(), e);
-                                        } else {
-                                            // Never going to succeed. Park it as Error — the same
-                                            // resting place an undeserializable message gets, and
-                                            // the embedded equivalent of a dead-letter topic:
-                                            // visible in the table, replayable by putting it back
-                                            // to Pending. Left Pending it would be retried every
-                                            // cycle, for ever.
-                                            log.error("Embedded outbox message {} cannot be processed, marking as Error", m.getId(), e);
-                                            m.setStatus(OutboxMessageStatus.Error.name());
-                                            outboxMessageEntityRepository.save(m);
-                                        }
-                                    }
-                                });
+                                    deliver(message);
+                                }
                             } finally {
                                 dbLockDialect.unlock(con, LOCK_ID);
                             }
@@ -149,18 +122,97 @@ public class EmbeddedOutboxRelay {
         thread.start();
     }
 
+    /** The oldest pending rows, without those held back for a key that is missing (see {@link OutboxHolds}). */
+    private List<OutboxMessageEntity> pending() {
+        var excluded = holds.excluded();
+        if (excluded.isEmpty()) {
+            return outboxMessageEntityRepository.findByStatusOrderByTimestamp(OutboxMessageStatus.Pending.name(),
+                    org.springframework.data.domain.PageRequest.of(0, batchSize));
+        }
+        var ids = jdbcTemplate.query(connection -> {
+            var statement = connection.prepareStatement(excluded.leftOutOf(
+                    "SELECT id FROM outbox_message_entity WHERE status = 'Pending' ORDER BY timestamp, id"));
+            statement.setMaxRows(batchSize);
+            excluded.bind(statement);
+            return statement;
+        }, (rs, row) -> rs.getString(1));
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        var byId = new HashMap<String, OutboxMessageEntity>();
+        outboxMessageEntityRepository.findAllById(ids).forEach(message -> byId.put(message.getId(), message));
+        return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
+    }
+
+    private void deliver(OutboxMessageEntity m) {
+        if (holds.holds(m)) {
+            return; // behind one of its process that could not be opened just now
+        }
+        log.debug("Processing embedded outbox message {}", m.getId());
+        DomainEvent event;
+        try {
+            event = (DomainEvent) pojoFromJson(protection.openPayload(m.getPayload()), OutboxMessages.messageClass(m.getMessageType()));
+        } catch (Exception e) {
+            if (holds.holdIfKeyMissing(log, m, e)) {
+                return;
+            }
+            // Poison message: retrying can never succeed, park it as Error.
+            log.error("Outbox message {} cannot be deserialized, marking as Error", m.getId(), e);
+            m.setStatus(OutboxMessageStatus.Error.name());
+            outboxMessageEntityRepository.save(m);
+            return;
+        }
+        try {
+            // Dispatch BEFORE marking as Sent: a crash in between redelivers the
+            // message (at-least-once) and handlers deduplicate; marking first
+            // would lose the message forever on a crash after the save.
+            processDomainEventUseCase.handle(new ProcessDomainEventCommand(event));
+            m.setStatus(OutboxMessageStatus.Sent.name());
+            outboxMessageEntityRepository.save(m);
+            holds.delivered(m);
+        } catch (Exception e) {
+            if (holds.holdIfKeyMissing(log, m, e)) {
+                return;
+            }
+            if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)) {
+                observe(e);
+                log.error("Failed to process embedded outbox message {}, will retry next cycle", m.getId(), e);
+            } else {
+                // Never going to succeed. Park it as Error — the same resting place an undeserializable
+                // message gets, and the embedded equivalent of a dead-letter topic: visible in the table,
+                // replayable by putting it back to Pending. Left Pending it would be retried every cycle,
+                // for ever.
+                log.error("Embedded outbox message {} cannot be processed, marking as Error", m.getId(), e);
+                m.setStatus(OutboxMessageStatus.Error.name());
+                outboxMessageEntityRepository.save(m);
+            }
+        }
+    }
+
+    /** The rows left alone for a while because their key is not configured here. */
+    final OutboxHolds holds = new OutboxHolds();
+
+    ShutdownGrace shutdownGrace = new ShutdownGrace(10_000);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void shutdownGrace(ShutdownGrace shutdownGrace) {
+        this.shutdownGrace = shutdownGrace;
+    }
+
     /**
      * Stops the loop when the context closes. It used to be {@code while (true)}: a closed context
      * left the thread polling a closed connection pool and logging an error every poll interval,
      * for as long as the JVM lived — every test or tool that closes one engine context and starts
      * another in the same JVM inherited the old relay. A pass in progress finishes its current
-     * message; the interrupt only cuts the wait between passes short.
+     * message, which may be a worker half way through a task, and starts no other; the shutdown waits for it
+     * (see {@link ShutdownGrace}) while the database is still there to record how it ended.
      */
     @PreDestroy
     public void stop() {
         running = false;
         if (thread != null) {
-            thread.interrupt();
+            outboxSignal.wake();
+            shutdownGrace.await(log, thread);
         }
     }
 }

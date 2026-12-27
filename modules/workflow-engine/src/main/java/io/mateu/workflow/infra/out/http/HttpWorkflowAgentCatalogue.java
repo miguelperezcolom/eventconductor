@@ -3,6 +3,7 @@ package io.mateu.workflow.infra.out.http;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mateu.workflow.application.out.WorkflowAgentCatalogue;
+import io.mateu.workflow.http.WholeAnswer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -11,7 +12,6 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -41,14 +41,14 @@ public final class HttpWorkflowAgentCatalogue implements WorkflowAgentCatalogue 
     @Override public List<Agent> list() {
         try {
             var body = "grant_type=client_credentials&client_id=" + encode(clientId) + "&client_secret=" + encode(clientSecret);
-            var token = client.send(HttpRequest.newBuilder(tokenUri).timeout(Duration.ofSeconds(10))
+            var token = WholeAnswer.send(client, HttpRequest.newBuilder(tokenUri).timeout(Duration.ofSeconds(10))
                     .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build());
             if (token.statusCode() != 200) throw new IllegalStateException("Catalogue service authentication failed");
             var accessToken = json.readTree(token.body()).path("access_token").asText();
             if (accessToken.isBlank()) throw new IllegalStateException("Catalogue service returned no access token");
-            var response = client.send(HttpRequest.newBuilder(catalogue).timeout(Duration.ofSeconds(10))
-                    .header("Authorization", "Bearer " + accessToken).GET().build(), HttpResponse.BodyHandlers.ofString());
+            var response = WholeAnswer.send(client, HttpRequest.newBuilder(catalogue).timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + accessToken).GET().build());
             if (response.statusCode() != 200) throw new IllegalStateException("Workflow agent catalogue is unavailable");
             return json.readValue(response.body(), new TypeReference<List<Agent>>() { });
         } catch (InterruptedException error) {

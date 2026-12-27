@@ -138,6 +138,9 @@ public class FlowControlService {
 
     /** Decides one start under its policy, starting it now through {@code starter} when it may run. */
     public Decision admit(FlowStart start, Starter starter, Mode mode) {
+        // Before anything waits: what no process can be created with is told to whoever asks for it.
+        protection.refuseUnreadable(start.variables().entrySet().stream()
+                .map(e -> new io.mateu.workflow.domain.aggregates.Variable(e.getKey(), e.getValue())).toList());
         var policy = start.policy();
         var decided = new Decision[1];
         // A store that acts on its events on the saving thread (memory, MongoDB) runs the first steps of the process
@@ -249,9 +252,42 @@ public class FlowControlService {
      * the key's lock, so it never repeats while the queue holds the previous one.
      */
     private static String nextQueueId(FlowControlStore.KeyTx tx) {
-        var queue = tx.queued();
-        long next = queue.isEmpty() ? 0 : sequenceOf(queue.getLast().id()) + 1;
-        return tx.state().keyId().substring(0, 40) + "-" + String.format("%019d", next);
+        // The ones set aside keep their number: they come back to their place.
+        long next = java.util.stream.LongStream.concat(
+                tx.queued().stream().mapToLong(queued -> sequenceOf(queued.id())),
+                tx.setAside().stream().filter(aside -> aside.kind() == FlowControlStore.Kind.THROTTLE_ASIDE)
+                        .mapToLong(aside -> placeOf(aside.id()))).map(sequence -> sequence + 1).max().orElse(0);
+        return queueId(tx.state().keyId(), next);
+    }
+
+    private static String queueId(String keyId, long sequence) {
+        return keyId.substring(0, 40) + "-" + String.format("%019d", sequence);
+    }
+
+    /**
+     * The id of a queued start set aside: one of its own, because a node of an earlier version does not count it when
+     * it numbers the next one, with its place in the queue inside.
+     */
+    private static String asideId(FlowControlStore.Pending queued) {
+        return queued.keyId().substring(0, 20) + ASIDE_PLACE + String.format("%019d", sequenceOf(queued.id())) + "-"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+    }
+
+    private static final String ASIDE_PLACE = "-t";
+
+    private static long placeOf(String asideId) {
+        return sequenceOf(asideId.substring(0, asideId.lastIndexOf('-')).replace(ASIDE_PLACE, "-"));
+    }
+
+    /** The queue id of a start that comes back: its place, or the free one before it if somebody took it, or the last. */
+    private static String placeAgain(FlowControlStore.KeyTx tx, FlowControlStore.Pending aside) {
+        var taken = tx.queued().stream().map(queued -> sequenceOf(queued.id())).collect(java.util.stream.Collectors.toSet());
+        for (long place = placeOf(aside.id()); place >= 0; place--) {
+            if (!taken.contains(place)) {
+                return queueId(aside.keyId(), place);
+            }
+        }
+        return nextQueueId(tx);
     }
 
     private static long sequenceOf(String queueId) {
@@ -319,7 +355,7 @@ public class FlowControlService {
             }
             int before = released[0];
             try {
-                DeferredEvents.after(() -> released[0] += store.withKey(keyId, null, null, tx -> release(tx, EngineClock.now())));
+                releaseKey(keyId, released);
             } catch (RuntimeException e) {
                 failed = true;
                 if (released[0] > before) {
@@ -332,6 +368,62 @@ public class FlowControlService {
         return released[0];
     }
 
+    /**
+     * Releases what is due of a key. A start that is refused, now and every time (its workflow is gone, its caller may
+     * no longer start it), does not keep its place: it is set aside like one that cannot be read, and the rest go.
+     *
+     * <p>Each refusal undoes the release and begins it again, on the one thread that releases every key: after
+     * {@link #REFUSALS_PER_PASS} the rest of this key wait for the next pass, and the other keys have their turn.
+     */
+    private void releaseKey(String keyId, int[] released) {
+        for (int refusals = 0; refusals < REFUSALS_PER_PASS; refusals++) {
+            try {
+                DeferredEvents.after(() -> released[0] += store.withKey(keyId, null, null, tx -> release(tx, EngineClock.now())));
+                return;
+            } catch (RefusedStart refused) {
+                // The release was undone with it. Each time round one more is out of the way, for minutes.
+                boolean outOfTheWay = store.withKey(keyId, null, null, tx -> {
+                    var start = java.util.stream.Stream.of(tx.debounce().stream(), tx.queued().stream(), tx.setAside().stream())
+                            .flatMap(waiting -> waiting).filter(waiting -> waiting.id().equals(refused.pendingId)).findFirst();
+                    start.ifPresent(waiting -> setAside(tx, waiting, EngineClock.now(), "is refused", "refused", refused.getCause()));
+                    return start.isPresent();
+                });
+                if (!outOfTheWay) {
+                    return; // another node dealt with it in between
+                }
+            }
+        }
+    }
+
+    private static final int REFUSALS_PER_PASS = 20;
+
+    /** How many of a key's starts set aside go back to its queue at once: each time the release begins, they do. */
+    private static final int BACK_AT_ONCE = 20;
+
+    /** A waiting start that no later try will create as things are. */
+    private static final class RefusedStart extends RuntimeException {
+        final String pendingId;
+
+        RefusedStart(String pendingId, RuntimeException why) {
+            super(why.getMessage(), why);
+            this.pendingId = pendingId;
+        }
+    }
+
+    /** {@link #admitNow} for a waiting start, telling a refusal for good from a failure to try again. */
+    private Decision admitWaiting(FlowControlStore.KeyTx tx, FlowStart start, FlowControlStore.Pending waiting, String storedAs,
+                                  LocalDateTime now, boolean fromQueue) {
+        try {
+            return admitNow(tx, start, routeThenForget(tx, waiting.id()), now, fromQueue, true);
+        } catch (RuntimeException e) {
+            if (io.mateu.workflow.application.services.EventFailures.isRetryable(e)
+                    || io.mateu.workflow.application.services.EventFailures.lostARace(e)) {
+                throw e;
+            }
+            throw new RefusedStart(storedAs, e);
+        }
+    }
+
     /** The earliest moment something waiting falls due. */
     public Optional<LocalDateTime> nextDueAt() {
         return store.nextDueAt();
@@ -339,13 +431,28 @@ public class FlowControlService {
 
     private int release(FlowControlStore.KeyTx tx, LocalDateTime now) {
         int released = 0;
+        var storedAs = new java.util.HashMap<String, String>();
+        int back = 0;
+        for (var aside : tx.setAside().stream().sorted(java.util.Comparator.comparing(FlowControlStore.Pending::enqueuedAt)).toList()) {
+            boolean queues = aside.kind() == FlowControlStore.Kind.THROTTLE_ASIDE;
+            if (aside.dueAt().isAfter(now) || (queues && back == BACK_AT_ONCE) || !readable(tx, aside, now)) {
+                continue;
+            }
+            if (queues) {
+                back++;
+                var id = placeAgain(tx, aside);
+                storedAs.put(id, aside.id());
+                tx.savePending(new FlowControlStore.Pending(id, aside.keyId(), FlowControlStore.Kind.THROTTLE,
+                        aside.workflowId(), aside.requestJson(), aside.dueAt(), aside.enqueuedAt(), aside.absorbed()));
+                tx.deletePending(aside.id());
+            } else {
+                releaseDebounced(tx, aside, now);
+                released++;
+            }
+        }
         var debounce = tx.debounce();
         if (debounce.isPresent() && !debounce.get().dueAt().isAfter(now) && readable(tx, debounce.get(), now)) {
-            var start = read(debounce.get().requestJson()).asDebounced()
-                    .withFoldedStarts(debounce.get().absorbed(), debounce.get().enqueuedAt());
-            var decision = admitNow(tx, start, routeThenForget(tx, debounce.get().id()), now, false, true);
-            tx.deletePending(debounce.get().id());
-            record(start, decision, debounce.get().absorbed());
+            releaseDebounced(tx, debounce.get(), now);
             released++;
         }
         for (var queued : tx.queued()) {
@@ -363,12 +470,20 @@ public class FlowControlService {
                 tx.queued().forEach(waiting -> tx.savePending(waiting.withDueAt(windowEnd)));
                 break;
             }
-            var decision = admitNow(tx, start, routeThenForget(tx, queued.id()), now, true, true);
+            var decision = admitWaiting(tx, start, queued, storedAs.getOrDefault(queued.id(), queued.id()), now, true);
             tx.deletePending(queued.id());
             record(start, decision, 1);
             released++;
         }
         return released;
+    }
+
+    private void releaseDebounced(FlowControlStore.KeyTx tx, FlowControlStore.Pending debounced, LocalDateTime now) {
+        var start = read(debounced.requestJson()).asDebounced()
+                .withFoldedStarts(debounced.absorbed(), debounced.enqueuedAt());
+        var decision = admitWaiting(tx, start, debounced, debounced.id(), now, false);
+        tx.deletePending(debounced.id());
+        record(start, decision, debounced.absorbed());
     }
 
     private void record(FlowStart start, Decision decision, int absorbed) {
@@ -411,18 +526,41 @@ public class FlowControlService {
     }
 
     /**
-     * Whether a waiting start can be read back. One that cannot is set aside
-     * for a while and does not hold back those behind it: it goes when it can be read.
+     * Whether a waiting start can be read back. One that cannot is set aside, out of the queue and out of the
+     * debounce: it is tried again every {@link #UNREADABLE_RETRY}, and goes when it can be read.
      */
     private boolean readable(FlowControlStore.KeyTx tx, FlowControlStore.Pending waiting, LocalDateTime now) {
         try {
             read(waiting.requestJson());
             return true;
         } catch (RuntimeException e) {
-            log.error("Waiting start {} cannot be read and stays waiting; the ones behind it go on", waiting.id(), e);
-            tx.savePending(waiting.withDueAt(EngineClock.plus(now, UNREADABLE_RETRY)));
+            setAside(tx, waiting, now, "cannot be read", "unreadable", e);
             return false;
         }
+    }
+
+    private void setAside(FlowControlStore.KeyTx tx, FlowControlStore.Pending waiting, LocalDateTime now, String what,
+                          String outcome, Throwable why) {
+        var state = tx.state();
+        var dueAt = EngineClock.plus(now, UNREADABLE_RETRY);
+        var id = switch (waiting.kind()) {
+            case THROTTLE -> asideId(waiting);
+            // The key's own id is for the starts that come now.
+            case DEBOUNCE -> waiting.keyId().substring(0, 40) + "-d" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+            default -> waiting.id();
+        };
+        if (waiting.kind().aside()) {
+            tx.savePending(waiting.withDueAt(dueAt));
+        } else {
+            tx.savePending(new FlowControlStore.Pending(id, waiting.keyId(), waiting.kind() == FlowControlStore.Kind.THROTTLE
+                    ? FlowControlStore.Kind.THROTTLE_ASIDE : FlowControlStore.Kind.DEBOUNCE_ASIDE, waiting.workflowId(),
+                    waiting.requestJson(), dueAt, waiting.enqueuedAt(), waiting.absorbed()));
+            tx.deletePending(waiting.id());
+        }
+        log.error("A start of workflow '{}' (startPolicy of '{}', key '{}'), waiting since {}, {}. It is set aside as {} and"
+                        + " tried again every {}; the other starts of the key go on",
+                waiting.workflowId(), state.scope(), state.flowKey(), waiting.enqueuedAt(), what, id, UNREADABLE_RETRY, why);
+        metrics.flowControlDecision(waiting.workflowId(), state.scope(), outcome);
     }
 
     private static final java.time.Duration UNREADABLE_RETRY = java.time.Duration.ofMinutes(5);
@@ -431,7 +569,10 @@ public class FlowControlService {
     private FlowStart read(String json) {
         try {
             var start = JSON.readValue(json, FlowStart.class);
-            return start.withVariables(asMap(protection.openDtos(asList(start.variables()))));
+            var opened = protection.openDtos(asList(start.variables()));
+            protection.refuseUnreadable(opened.stream()
+                    .map(v -> new io.mateu.workflow.domain.aggregates.Variable(v.name(), v.value())).toList());
+            return start.withVariables(asMap(opened));
         } catch (java.io.IOException e) {
             throw new IllegalStateException("Unreadable waiting start", e);
         }

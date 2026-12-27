@@ -67,8 +67,35 @@ The header (`ec:enc:v1:<keyId>`) is authenticated with the value, so the key id 
 
 1. Generate the new key and add it **next to** the current one; keep `active-key` on the current key. Roll the change out to every engine, forms engine and worker that holds keys — they must all be able to *open* the new key before anyone *seals* with it.
 2. Switch `workflow.encryption.active-key` to the new key and roll out again. From now on every value written is sealed with it; values already stored keep their old key id and keep opening with the old key.
-3. Keep the old key until nothing references it. A row is re-sealed with the active key the next time it is written, so a process that is still running moves to the new key at its next step; a finished one keeps the old key until the [retention purge](/guides/workflow-definitions/#process-retention) deletes it. Count what is left with SQL, e.g. `select count(*) from process_entity where variables like '%ec:enc:v1:2026-04:%'` (and the same over `step_execution_entity.variables`, `outbox_message_entity.payload` and `flow_control_pending.request_json`).
-4. Remove the old key. A value sealed with a key that is no longer configured fails to open with an error naming the key id (never the value) — the process cannot be read until the key is back, and a waiting start stays waiting.
+3. Keep the old key until nothing references it. A row is re-sealed with the active key the next time it is written, so a process that is still running moves to the new key at its next step; a finished one keeps the old key until the [retention purge](/guides/workflow-definitions/#process-retention) deletes it. Count what is left with SQL, e.g. `select count(*) from process_entity where variables like '%ec:enc:v1:2026-04:%'`, and the same over every other place that holds sealed values:
+
+   | Table | Columns | Until when |
+   |---|---|---|
+   | `process_entity` | `variables`, `reply_json` | the process is purged |
+   | `step_execution_entity` | `variables`, `scope_json`, `output_json`, `item_label` | the process is purged |
+   | `outbox_message_entity` | `payload` | what matters is `status = 'Pending'`: the rest is history until it is purged |
+   | `http_task` | `variables_json` | a worker finishes the task |
+   | `buffered_message` (messages kept for a step) | `payload` | it is delivered or its `buffer` time ends |
+   | `flow_control_pending` (starts waiting for their `startPolicy`) | `request_json` | the start goes in |
+   | `batch_operation` | `parameters_json` | the batch ends |
+
+   On MongoDB they are the collections `ec_process`, `ec_step_execution`, `ec_outbox`, `ec_http_task`, `ec_buffered_message`, `ec_flow_pending` and `ec_batch_operation`. In Kafka mode, also what the topics still hold: a message not consumed yet, or one parked on `dead-letter` that you mean to send again. Forms engines have their own `form_execution.variables`.
+4. Remove the old key. If something still needed it, see below.
+
+### When a key is missing
+
+A value sealed with a key that is not configured fails to open with an error naming the key id (never the value). Only its own process stops, and it goes on by itself once the key is back:
+
+* **Its process** is left as it is: its timers, timeouts, retries and locks wait. Lists show it with its values masked; asking for that process alone answers `503`, naming the key.
+* **Its pending events** stay `Pending` in the outbox and are tried again every few seconds, up to every 30. The later events of the same process wait behind them, so their order is kept.
+* **A message** for it is not taken as delivered. If other processes waiting for the same message can be opened, they get it, and it must be sent again for this one.
+* **A start waiting for its `startPolicy`** stays waiting.
+* **A batch** whose own values need the key waits, and the batches behind it too. It can be cancelled.
+* **In Kafka mode**, a message that arrives sealed with a missing key goes to [`dead-letter`](/reference/kafka-topics/#dead-letter), so that it does not hold its partition. Send it again to the topic its `x-dead-letter-source` header names once the key is configured.
+
+The engine's log names the first 20 rows per key, and says so when there are more. A sealed value that was altered is a different case: it can never be opened, and its event is set aside as `Error` (or on `dead-letter`). When it is a worker that answers with one, its step fails with `WORKER_REPLY_REJECTED`.
+
+An engine with no key at all, whose database holds a definition with sensitive variables, refuses to start before it touches any stored work.
 
 Never reuse a key id for different key material: values sealed under the old material would fail authentication.
 
@@ -105,6 +132,7 @@ The engine, the forms engine and the workers all build their codec the same way 
 | Kafka (`upstream*`, task topics, `messages`, downstream, dead letters) | every `{name, value}` of the message sealed before it reaches the broker; the engine opens what comes back in one place, before any handler sees it |
 | HTTP task queue (`http_task`) and its leases | sealed: an HTTP worker gets ciphertext unless it has the keys |
 | Forms engine (`form_execution.variables`) | every value sealed whenever the forms engine has keys (it is a worker and does not know the policy) |
+| Messages kept for a step (`buffered_message`) | every `{name, value}` some definition declares sensitive |
 | Batch `SET_VARIABLES` parameters | values whose names any definition declares sensitive |
 | Process log, audit trail | never the value: see [Logs](#logs) |
 | Process index, analytics, metrics, search attributes | carry no variable values; search attributes over sensitive variables are refused |

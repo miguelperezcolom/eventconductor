@@ -27,12 +27,30 @@ public class ExpireLockLeasesUseCase {
     final ObjectProvider<StepOverProcessUseCase> stepOverProcessUseCase;
 
     public void handle() {
-        lockService.expireLeases(EngineClock.now(),
-                processId -> stepOverProcessUseCase.getObject().stillNeedsItsLocks(processId), grant -> {
+        var stepOver = stepOverProcessUseCase.getObject();
+        var renewed = new java.util.LinkedHashSet<String>();
+        lockService.expireLeases(EngineClock.now(), processId -> {
+            boolean needsThem = stepOver.stillNeedsItsLocks(processId);
+            if (needsThem) {
+                renewed.add(processId);
+            }
+            return needsThem;
+        }, grant -> {
             log.warn("The lease on lock '{}' on '{}' expired; admitting process {}, the next waiter",
                     grant.lockName(), grant.lockKey(), grant.processId());
             wake(grant);
         });
+        // One that was given its lock while it could not be opened was not told then: it takes it now.
+        for (var processId : renewed) {
+            try {
+                if (stepOver.mayNotKnowItHasItsLock(processId)) {
+                    stepOver.handle(new io.mateu.workflow.application.usecases.process.stepover.StepOverProcessCommand(processId));
+                }
+            } catch (RuntimeException e) {
+                log.warn("Process {} holds its lock but could not be stepped over; tried again when its lease is renewed",
+                        processId, e);
+            }
+        }
     }
 
     private void wake(LockService.Grant grant) {
