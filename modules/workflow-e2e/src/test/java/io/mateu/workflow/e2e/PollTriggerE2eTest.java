@@ -129,6 +129,8 @@ class PollTriggerE2eTest extends AbstractE2eTest {
 
     @Test
     void aFailingPollBacksOffAndIsReportedAndAPausedOneIsNotPolled() {
+        // Another class may have left it failing, in the same database.
+        int before = polls.state(WORKFLOW, TRIGGER).map(PollState::consecutiveFailures).orElse(0);
         worker.on(TRIGGER, (request, callback, invocation) -> {
             throw new IllegalStateException("the partner sheet answered 503");
         });
@@ -136,9 +138,9 @@ class PollTriggerE2eTest extends AbstractE2eTest {
         var failed = polls.state(WORKFLOW, TRIGGER).orElseThrow();
         assertThat(failed.lastOutcome()).isEqualTo(PollState.Outcome.FAILED);
         assertThat(failed.lastError()).contains("the partner sheet answered 503");
-        assertThat(failed.consecutiveFailures()).isEqualTo(1);
+        assertThat(failed.consecutiveFailures()).isEqualTo(before + 1);
         assertThat(failed.nextRunAt()).isAfter(failed.lastRunAt());
-        assertThat(EventFormats.destination(triggers.list(WORKFLOW, null).getFirst())).contains("FAILING 1×");
+        assertThat(EventFormats.destination(triggers.list(WORKFLOW, null).getFirst())).contains("FAILING " + (before + 1) + "×");
 
         triggers.pause(WORKFLOW, TRIGGER, "ops");
         polls.runNow(WORKFLOW, TRIGGER);
