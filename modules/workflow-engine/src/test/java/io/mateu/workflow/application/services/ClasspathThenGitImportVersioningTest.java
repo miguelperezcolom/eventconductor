@@ -144,4 +144,84 @@ class ClasspathThenGitImportVersioningTest {
         assertThat(rows.get("booking").steps()).extracting(s -> s.name()).contains("Reserve");
         assertThat(rows.get("booking").archived()).isFalse();
     }
+
+    private static final String WITH_A_CARD = DEFINITION.replace("name: Booking", "name: Booking\nsensitiveVariables: [cardNumber]");
+
+    private void boots(Path root, String content, InMemoryImportedDefinitionsRegistry registry) throws Exception {
+        Files.writeString(Files.createDirectories(root.resolve("workflows")).resolve("booking.yaml"), content);
+        var importer = new ClasspathWorkflowDefinitionImporter(repository, new WorkflowDefinitionValidator(), tasks);
+        if (registry != null) {
+            org.springframework.test.util.ReflectionTestUtils.setField(importer, "registry", registry);
+        }
+        var thread = Thread.currentThread();
+        var previous = thread.getContextClassLoader();
+        try (var loader = new URLClassLoader(new URL[]{root.toUri().toURL()}, previous)) {
+            thread.setContextClassLoader(loader);
+            importer.importDefinitions();
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+    }
+
+    private List<Integer> versions() {
+        return history.stream().map(WorkflowDefinitionVersionEntity::getVersion).toList();
+    }
+
+    @Test
+    void theVariablesOnlyTheFileProtectsAreAddedToTheStoredOneAndNothingElse(@TempDir Path root) throws Exception {
+        boots(root, DEFINITION, null);
+        rows.computeIfPresent("booking", (id, was) -> was.withRuntimeStatus(io.mateu.workflow.domain.aggregates.WorkflowStatus.DISABLED));
+        var before = rows.get("booking");
+        boots(root, WITH_A_CARD.replace("name: Reserve", "name: Reserve now"), null);
+        assertThat(versions()).containsExactly(1, 2);
+        assertThat(rows.get("booking")).isEqualTo(before.withSensitiveVariables(List.of("cardNumber")).withVersion(2));
+
+        // The same file again, and any other change of it, are skipped as ever.
+        boots(root, WITH_A_CARD.replace("name: Reserve", "name: Reserve now"), null);
+        boots(root, WITH_A_CARD.replace("name: Reserve", "name: Reserve later"), null);
+        assertThat(versions()).containsExactly(1, 2);
+    }
+
+    /** The stored step may be another by now, so what the file's step says of its outputs is added by name. */
+    @Test
+    void theSensitiveOutputsOfAStepOfTheFileAreAddedByTheirNames(@TempDir Path root) throws Exception {
+        boots(root, DEFINITION, null);
+        var steps = rows.get("booking").steps();
+        boots(root, DEFINITION.replace("name: Reserve", "name: Reserve now\n    outputVariables: [token]\n    sensitiveOutputs: true"), null);
+        assertThat(versions()).containsExactly(1, 2);
+        assertThat(rows.get("booking").sensitiveVariablePatterns()).containsExactly("token");
+        assertThat(rows.get("booking").steps()).isEqualTo(steps);
+    }
+
+    /** The stored one indexes the variable in clear: it cannot also declare it sensitive. */
+    @Test
+    void aStoredOneThatCannotTakeTheVariableIsLeftAsItIs(@TempDir Path root) throws Exception {
+        boots(root, DEFINITION.replace("name: Booking", "name: Booking\nsearchAttributes: {card: \"${cardNumber}\"}"), null);
+        var before = rows.get("booking");
+        boots(root, WITH_A_CARD, null);
+        assertThat(versions()).containsExactly(1);
+        assertThat(rows.get("booking")).isEqualTo(before);
+    }
+
+    /** A rolling deployment: nodes with the old file and the new one start in any order. */
+    @Test
+    void nodesWithDifferentFilesDoNotTakeTheDefinitionBackAndForth(@TempDir Path root) throws Exception {
+        var withThePhone = WITH_A_CARD.replace("[cardNumber]", "[phone]");
+        for (int round = 0; round < 3; round++) {
+            boots(root, DEFINITION, null);
+            boots(root, WITH_A_CARD, null);
+            boots(root, withThePhone, null);
+        }
+        assertThat(versions()).containsExactly(1, 2, 3);
+        assertThat(rows.get("booking").sensitiveVariables()).containsExactlyInAnyOrder("cardNumber", "phone");
+    }
+
+    @Test
+    void aDefinitionAnotherSourceManagesIsLeftToIt(@TempDir Path root) throws Exception {
+        boots(root, DEFINITION, null);
+        var registry = new InMemoryImportedDefinitionsRegistry();
+        registry.replace("workflow", "https://git.example/flows", java.util.Set.of("booking"));
+        boots(root, WITH_A_CARD, registry);
+        assertThat(versions()).containsExactly(1);
+    }
 }

@@ -144,6 +144,31 @@ class SendMailHandlerTest {
         assertThat(names).contains("segment-ES.csv");
     }
 
+    /** A mounted volume may hold its files as links to where they are; the attachment keeps the name it was asked by. */
+    @Test
+    void aFileOfTheLocationIsAttachedUnderTheNameItWasAskedBy() throws Exception {
+        Files.writeString(dir.resolve("run-7.csv"), "id\n1\n");
+        Files.createSymbolicLink(dir.resolve("latest.csv"), dir.resolve("run-7.csv"));
+        Files.writeString(dir.resolveSibling("elsewhere.csv"), "id\n2\n");
+        Files.createSymbolicLink(dir.resolve("other.csv"), dir.resolveSibling("elsewhere.csv"));
+        var template = template("a@acme.com", "Segment", "Attached.");
+        var attach = new Attachment();
+        attach.setLocation("exports");
+        template.setAttach(attach);
+        var handler = handler("with-link", template);
+
+        handler.handle(Map.of("fileName", "latest.csv"), null);
+
+        var names = new ArrayList<String>();
+        var parts = (Multipart) sent.get(0).getContent();
+        for (int i = 0; i < parts.getCount(); i++) {
+            collect(parts.getBodyPart(i), names);
+        }
+        assertThat(names).containsExactly("latest.csv");
+        assertThatThrownBy(() -> handler.handle(Map.of("fileName", "other.csv"), null)).hasMessageContaining("location");
+        assertThat(sent).hasSize(1);
+    }
+
     private static void collect(Part part, List<String> names) throws Exception {
         if (part.getFileName() != null) names.add(part.getFileName());
         if (part.getContent() instanceof Multipart nested) {

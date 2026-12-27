@@ -32,12 +32,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
 
     static final String CARD = "4111111111111111";
+    static final String KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
     static ConfigurableApplicationContext orchestrator;
 
     @BeforeAll
     static void startPods() throws Exception {
         DistInfra.ensureWorkerStarted();
-        orchestrator = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="));
+        orchestrator = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", KEY,
+                "workflow.encryption.seal-outbox-topic", "true"));
         // Imported here, not under workflows/: other pods of this suite run without keys and would refuse it.
         var dir = Files.createTempDirectory("dist35");
         try (var in = Dist35SensitiveVariablesOverKafkaTest.class.getResourceAsStream("/dist35/dist-sensitive.json")) {
@@ -77,6 +79,11 @@ class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
                 .allSatisfy(record -> assertThat(record).doesNotContain(CARD))
                 .anySatisfy(record -> assertThat(record).contains("ec:enc:v1:dist:"));
 
+        // The engine's own events, which travel by the broker too.
+        assertThat(rawRecords("outbox", processId)).isNotEmpty()
+                .allSatisfy(record -> assertThat(record).doesNotContain(CARD))
+                .anySatisfy(record -> assertThat(record).contains("ec:enc:v1:dist:"));
+
         // The engine opened what the worker echoed back: the process holds the plaintext, the tables do not.
         assertThat(orchestrator.getBean(ProcessRepository.class).findById(processId).orElseThrow().getVariables())
                 .contains(new io.mateu.workflow.domain.aggregates.Variable("cardNumber", CARD));
@@ -87,6 +94,66 @@ class Dist35SensitiveVariablesOverKafkaTest extends AbstractDistTest {
                 .allSatisfy(row -> assertThat(String.valueOf(row)).doesNotContain(CARD));
         assertThat(jdbc.queryForList("SELECT payload FROM outbox_message_entity WHERE partition_key = ?", String.class, processId))
                 .isNotEmpty().allSatisfy(row -> assertThat(row).doesNotContain(CARD));
+    }
+
+    /**
+     * A message sealed with a key the engine lacks does not stop those behind it in its partition: it goes to the
+     * dead-letter topic as it came, and runs once it is sent again to where it came from with the key in place.
+     */
+    @Test
+    void whatCannotBeOpenedIsParkedAsItCameAndRunsWhenSentAgainWithItsKey() throws Exception {
+        var later = new byte[32];
+        java.util.Arrays.fill(later, (byte) 7);
+        var sealed = new io.mateu.workflow.crypto.VariableEncryption(
+                new io.mateu.workflow.crypto.AesGcmVariableCodec("later", Map.of("later", later))).seal(CARD);
+        createProcess("dist-sensitive", "dist35-later", new Variable("cardNumber", sealed));
+        createProcess("dist-sensitive", "dist35-behind", new Variable("cardNumber", CARD));
+        awaitProcessCompleted("dist35-behind");
+        var parked = rawRecords("dead-letter", "dist35-later");
+        assertThat(parked).hasSize(1).first().asString().contains("ec:enc:v1:later:");
+        assertThat(DistInfra.jdbc().queryForObject("SELECT count(*) FROM process_entity WHERE business_key = 'dist35-later'",
+                Integer.class)).isZero();
+
+        orchestrator.close();
+        orchestrator = DistInfra.startOrchestrator(Map.of(
+                "workflow.encryption.seal-outbox-topic", "true",
+                "workflow.encryption.keys.dist", KEY,
+                "workflow.encryption.keys.later", java.util.Base64.getEncoder().encodeToString(later),
+                "workflow.encryption.active-key", "dist"));
+        DistInfra.publishRawUpstream(parked.getFirst());
+        awaitProcessCompleted("dist35-later");
+    }
+
+    /**
+     * Two engines on the same topics, one publishing sealed and the other not yet: each reads what the other sent.
+     */
+    @Test
+    void enginesThatPublishInEitherFormShareTheirTopics() {
+        try (var notYet = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", KEY))) {
+            for (int i = 0; i < 12; i++) {
+                createProcess("dist-sensitive", "dist35-both-" + i, new Variable("cardNumber", CARD));
+            }
+            for (int i = 0; i < 12; i++) {
+                awaitProcessCompleted("dist35-both-" + i);
+                assertThat(notYet.getBean(ProcessRepository.class).findById(processId("dist35-both-" + i)).orElseThrow().getVariables())
+                        .contains(new io.mateu.workflow.domain.aggregates.Variable("cardNumber", CARD));
+            }
+        }
+    }
+
+    /** With only the engine that does not seal yet: its events are as before, its rows and tasks sealed all the same. */
+    @Test
+    void withTheOptionOffTheEnginesOwnTopicIsAsInEarlierVersions() {
+        orchestrator.close();
+        orchestrator = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", KEY));
+        createProcess("dist-sensitive", "dist35-off", new Variable("cardNumber", CARD));
+        awaitProcessCompleted("dist35-off");
+        var processId = processId("dist35-off");
+        assertThat(rawRecords("outbox", processId)).isNotEmpty().noneSatisfy(record -> assertThat(record).contains("ec:enc:"));
+        assertThat(rawRecords("work", processId)).isNotEmpty().allSatisfy(record -> assertThat(record).doesNotContain(CARD));
+        orchestrator.close();
+        orchestrator = DistInfra.startOrchestrator(Map.of("workflow.encryption.keys.dist", KEY,
+                "workflow.encryption.seal-outbox-topic", "true"));
     }
 
     private static List<String> rawRecords(String topic, String processId) {

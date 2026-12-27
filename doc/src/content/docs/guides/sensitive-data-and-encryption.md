@@ -82,6 +82,16 @@ The header (`ec:enc:v1:<keyId>`) is authenticated with the value, so the key id 
    On MongoDB they are the collections `ec_process`, `ec_step_execution`, `ec_outbox`, `ec_http_task`, `ec_buffered_message`, `ec_flow_pending` and `ec_batch_operation`. In Kafka mode, also what the topics still hold: a message not consumed yet, or one parked on `dead-letter` that you mean to send again. Forms engines have their own `form_execution.variables`.
 4. Remove the old key. If something still needed it, see below.
 
+### Upgrading a Kafka deployment
+
+The engine publishes its own events on the `outbox` topic. Before 2.60.0 their sensitive variables were in clear there, and an earlier engine cannot read them sealed, so sealing them is a step of its own:
+
+1. Upgrade every engine to 2.60.0 or later, one at a time as usual. Each warns at startup that the topic is not sealed.
+2. When none is earlier, set `workflow.encryption.seal-outbox-topic=true` on all of them and restart them, one at a time too: they read both forms.
+3. What was published before stays in clear until the topic's retention ends. Restrict who can read it.
+
+Before going back to an earlier version, turn it off and let the topic drain.
+
 ### When a key is missing
 
 A value sealed with a key that is not configured fails to open with an error naming the key id (never the value). Only its own process stops, and it goes on by itself once the key is back:
@@ -129,7 +139,8 @@ The engine, the forms engine and the workers all build their codec the same way 
 | `step_execution_entity.scope_json` / `output_json` (forEach) | sealed whole when the process has sensitive variables |
 | `outbox_message_entity.payload` | every `{name, value}` of the event sealed by the process's policy; the relay opens them before delivery |
 | `flow_control_pending.request_json` (`ec_flow_pending` in MongoDB): a start waiting for its `startPolicy` | each sensitive value of the start sealed, since 2.59.0; earlier versions stored it in clear. The policy's key is always in clear: do not build it from a sensitive variable |
-| Kafka (`upstream*`, task topics, `messages`, downstream, dead letters) | every `{name, value}` of the message sealed before it reaches the broker; the engine opens what comes back in one place, before any handler sees it |
+| Kafka (`upstream*`, task topics, downstream, dead letters) | every `{name, value}` of the message sealed before it reaches the broker; the engine opens what comes back in one place, before any handler sees it |
+| Kafka, the engine's own events (`outbox`, and `messages` between shards) | the same, only with `workflow.encryption.seal-outbox-topic=true`: see [Upgrading a Kafka deployment](#upgrading-a-kafka-deployment) |
 | HTTP task queue (`http_task`) and its leases | sealed: an HTTP worker gets ciphertext unless it has the keys |
 | Forms engine (`form_execution.variables`) | every value sealed whenever the forms engine has keys (it is a worker and does not know the policy) |
 | Messages kept for a step (`buffered_message`) | every `{name, value}` some definition declares sensitive |
@@ -156,7 +167,7 @@ The engine is the interpreter of your workflows: guards, payload and HTTP templa
 
 ## The console, REST and MCP: masked, revealed on request
 
-Every view of a process shows a sensitive value as `••••` — the console (variables, step variables on the diagram, the reply tab, "copy state"), `GET /workflow/api/processes/{id}` and `/variables`, the MCP `getProcess…` tools — for everyone. Reading one is an explicit action:
+Every view of a process shows a sensitive value as `••••` — the console (variables, step variables on the diagram, the reply tab, "copy state"), `GET /workflow/api/processes/{id}` and `/variables`, the MCP `getProcess…` tools — for everyone, and so is the `label` of a `forEach` iteration that reads one. Reading one is an explicit action:
 
 * `POST /workflow/api/processes/{id}/variables/{name}/reveal` with `{"reason": "…"}`, the MCP tool `revealProcessVariable`, or **Reveal variable** in the process detail.
 * It needs one of the roles in `workflow.security.sensitive.reveal-roles` (none by default: nobody can reveal), on top of the usual access to the process (flow authorization). An API key alone identifies no one and can never reveal.
@@ -169,7 +180,7 @@ A synchronous invocation's reply is the payload the workflow chose to return to 
 ## Logs
 
 * The engine never logs a variable value: the lines that used to print whole events print them with every sensitive (and every sealed) value masked.
-* The **process log** — what steps, workers and the engine write about a process, shown in its Errors and Messages tabs and over REST/MCP — is redacted where it is stored: every occurrence of one of the process's current sensitive values (4 characters or more) is replaced by `••••`, and so is any sealed value. A worker failing with "card 4111… declined" is recorded as "card •••• declined".
+* The **process log** — what steps, workers and the engine write about a process, shown in its Errors and Messages tabs and over REST/MCP — is redacted where it is stored: every occurrence of one of the process's current sensitive values, or of a text or number inside one that is JSON (4 characters or more), is replaced by `••••`, and so is any sealed value. A worker failing with "card 4111… declined" is recorded as "card •••• declined".
 * Codec errors name the key id and what went wrong, never a value.
 
 ## Migrating to a version that changes them

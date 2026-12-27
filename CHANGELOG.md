@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.60.0] - 2026-12-27
 
+### Security
+
+- **Kafka mode: sensitive variables travelled unencrypted on the `outbox` topic**, the engine's own (and on `messages`, with sharding), in every version since 2.32. **Upgrading does not close it by itself: once every engine runs 2.60.0, set `workflow.encryption.seal-outbox-topic=true` on all of them and restart them, one at a time if you like.** Until then the engine warns at each start. It is off by default because earlier engines cannot read the sealed events: before going back to one, turn it off and let the topic drain. What is already on the topic stays there until its retention ends; restrict who can read it.
+- **Declaring `sensitiveVariables` in the file of a definition that was already stored now takes effect** (classpath definitions on a SQL database). The stored definition keeps everything else and gets the protection it lacked, as a new version. **If you added them in an earlier version, check which version runs: new processes kept those values in clear.** Running processes stay on theirs.
+- **The label of a `forEach` iteration that reads a sensitive variable is masked** in the views, the log and the database. It was shown in clear.
+- **The process log masks the texts and numbers inside a sensitive JSON value too** (4 characters or more), when an error quotes one of them. It looked for the whole value only. Lines already written keep them.
+- **While the definition of a process cannot be read, its variables are treated as sensitive**, not as if none were.
+- **`HTTP_CALL` and polls refuse a value that climbs out of its path segment**, `..` between encoded separators included: the step fails with `HTTP_REQUEST` and nothing is sent. A server or proxy that decodes the path could take the request, with the connection's credential, out of its base URL.
+- **File jobs and mail attachments do not follow a symbolic link out of their location**: `BAD_FILE_NAME`. Whoever could leave links in the directory could have another file read. If you use such a link on purpose, declare its directory as a location.
+- **A start waiting for its `startPolicy` that cannot be read back no longer counts for the others of its key.** Synchronous starts of that key were answered 429 meanwhile. It is set aside, with an error in the engine's log and `outcome="unreadable"` in `eventconductor.flow.starts`, and goes when it can be read. One the engine refuses every time, because its workflow is gone, say, is set aside too (`outcome="refused"`). Both are tried again every five minutes. **Before going back to 2.59.0**, which does not know them, see that none is left: `select count(*) from flow_control_pending where kind like '%ASIDE'` (on MongoDB, `ec_flow_pending`). Give the engine the missing key and wait five minutes for them to go; note down and delete the ones that cannot.
+- **A variable that looks encrypted and cannot be opened is refused when it comes in**, with a 400, synchronous invocation included. It left a process nobody could read.
+
 ### Added
 
 - **SQL and extract job parameters: `name:binary`** binds base64, and `name:timestamp` also takes a time without an offset, for a column that has none. `name:time` binds a time of day.

@@ -13,6 +13,7 @@ import io.mateu.workflow.domain.aggregates.Variable;
 import io.mateu.workflow.dtos.events.integration.MessageReceived;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventCommand;
 import io.mateu.workflow.infra.in.async.processupstreamevent.ProcessUpstreamEventUseCase;
+import io.mateu.workflow.input.InputLimits;
 import io.mateu.workflow.security.AuthorizationContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -123,6 +124,16 @@ public abstract class MissingKeyScenario {
 
     protected void started(String key) {
         start("sensitive-timer", key, card());
+    }
+
+    @Test
+    void aValueThatOnlyLooksEncryptedIsRefusedAtTheDoorAndLeavesNoProcess() {
+        node = up();
+        assertThatThrownBy(() -> start("sensitive-timer", "forged", new Variable("cardNumber", "ec:enc:v1:nokey:AAAA")))
+                .isInstanceOf(InputLimits.InputRejectedException.class).hasMessageContaining("cardNumber");
+        assertThatThrownBy(() -> start("sequential-3", "forged", new Variable("note", "ec:enc:v1:nokey:AAAA")))
+                .isInstanceOf(InputLimits.InputRejectedException.class).hasMessageContaining("note");
+        assertThat(listed("forged")).isEmpty();
     }
 
     @Test

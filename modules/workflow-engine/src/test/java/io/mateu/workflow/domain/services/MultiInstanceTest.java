@@ -42,4 +42,34 @@ class MultiInstanceTest {
         assertThat(MultiInstance.typed(scope)).containsEntry("item", "[4711] Login fails on Safari")
                 .containsEntry("room", Map.of("number", "101"));
     }
+
+    private static String labelOf(String label, String sensitive) {
+        var definition = io.mateu.workflow.application.services.SensitiveFixtures.definition("""
+                id: cards
+                name: Cards
+                %s
+                steps:
+                  - { id: start, type: START, name: Start }
+                  - id: charge
+                    type: ACTION
+                    name: Charge
+                    topic: work
+                    preconditionStepId: start
+                    forEach: { items: cards, as: card, label: "%s" }
+                """.formatted(sensitive, label));
+        var process = io.mateu.workflow.domain.aggregates.Process.create("p-" + label.hashCode() + sensitive.length(), definition, "bk",
+                java.util.List.of(new io.mateu.workflow.domain.aggregates.Variable("cards", "[\"4111\"]"),
+                        new io.mateu.workflow.domain.aggregates.Variable("shop", "Main street")));
+        var forEach = definition.steps().get(1).forEach();
+        return MultiInstance.label(forEach, process, MultiInstance.scopeFor(forEach, "4111", 0));
+    }
+
+    /** A label is shown wherever its iteration is: one made from a sensitive value is masked. */
+    @Test
+    void aLabelMadeFromASensitiveValueIsMasked() {
+        assertThat(labelOf("'Card ' + card", "sensitiveVariables: [cards]")).isEqualTo("••••");
+        assertThat(labelOf("cards + '.'", "sensitiveVariables: [cards]")).isEqualTo("••••");
+        assertThat(labelOf("'At ' + shop", "sensitiveVariables: [cards]")).isEqualTo("At Main street");
+        assertThat(labelOf("'Card ' + card", "")).isEqualTo("Card 4111");
+    }
 }

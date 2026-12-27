@@ -11,7 +11,7 @@ Definitions are loaded from `classpath:/workflows/` at startup, in every mode. T
 
 With `jpa` persistence, a definition is versioned by its content: saving it, or importing it from Git, a directory or the deployment API, records a new version only when what it runs changed. Re-importing the same content records nothing, whatever the source.
 
-**The classpath is only a starting point there**: at startup it stores the definitions the database does not have yet, and skips those it has, even if their file changed. To change one that is already stored, use the deployment API, a Git or a directory import. With `memory` persistence the classpath file is what runs, at every start; with `mongo` too, unless a higher version was stored.
+**The classpath is only a starting point there**: at startup it stores the definitions the database does not have yet, and skips those it has, even if their file changed, with one exception: when the file declares sensitive variables that the stored one does not, those are added to the stored definition as a new version, and the log says so. To change one that is already stored, use the deployment API, a Git or a directory import. With `memory` persistence the classpath file is what runs, at every start; with `mongo` too, unless a higher version was stored.
 
 ## IDE support
 

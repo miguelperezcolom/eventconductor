@@ -131,6 +131,18 @@ class HttpCallE2eTest extends AbstractE2eTest {
         assertThat(process("hc-5").getStatus()).isNotEqualTo(ProcessStatus.COMPLETED);
     }
 
+    /** Nor is one with a way up among its parts, whatever its separators: the step fails, and nothing is called. */
+    @Test
+    void aDotSegmentInsideAValueFailsTheStepWithoutACall() {
+        for (var value : List.of("../admin/refunds", "..\\admin", "x/../../admin", "..%2Fadmin", "%2e%2e%2Fadmin")) {
+            var key = "hc-6-" + value.hashCode();
+            createProcess("http-call-saga", key, new Variable("bookingId", value), new Variable("amount", "40"));
+
+            assertThat(requested).as(value).isEmpty();
+            assertThat(process(key).getStatus()).isNotEqualTo(ProcessStatus.COMPLETED);
+        }
+    }
+
     @Test
     void aClientErrorIsNotRetriedAndTheSagaRollsBack() {
         status = 402;
