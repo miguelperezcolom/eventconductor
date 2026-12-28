@@ -208,4 +208,16 @@ class RulesMcpToolsTest {
         assertThat(real.validateRule(definition.formatted("!= 'GOLD'"))).isEqualTo("valid");
         assertThat(real.saveRule(definition.formatted("!= 'GOLD'"))).isEqualTo("r1");
     }
+
+    /** The facts are whatever the agent was given to decide on: they are answered, not written down. */
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void evaluating_a_rule_does_not_log_its_facts(org.springframework.boot.test.system.CapturedOutput output) {
+        when(evaluator.evaluate(anyString(), org.mockito.ArgumentMatchers.<Map<String, Object>>any()))
+                .thenThrow(new IllegalStateException("Object comparison:(SECRET-4711 > 1)"));
+
+        assertThat(tools.evaluateRule("credit", "{\"income\": \"SECRET-4711\"}")).startsWith("Evaluation failed");
+
+        assertThat(output.getAll()).contains("Evaluating rule credit").doesNotContain("SECRET-4711");
+    }
 }

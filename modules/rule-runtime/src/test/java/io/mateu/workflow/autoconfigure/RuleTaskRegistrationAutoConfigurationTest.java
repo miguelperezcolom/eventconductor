@@ -91,7 +91,8 @@ class RuleTaskRegistrationAutoConfigurationTest {
             var outputs = handler.handle(Map.of("ruleId", "high-value-order", "order.total", "200",
                     "customer.category", "VIP"), context(logged));
             assertThat(outputs).containsEntry("approvalRequired", "true").containsKey("discount");
-            assertThat(logged).singleElement().asString().startsWith("Rule high-value-order matched");
+            assertThat(logged).singleElement().asString().startsWith("Rule high-value-order matched: ")
+                    .contains("approvalRequired", "discount").doesNotContain("true", "{", "=");
         });
     }
 
@@ -103,6 +104,11 @@ class RuleTaskRegistrationAutoConfigurationTest {
                     .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.retryable()).isFalse());
             assertThatThrownBy(() -> handler.handle(Map.of("ruleId", "no-such-rule"), context(new ArrayList<>())))
                     .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.retryable()).isFalse());
+            // A value this worker has no key for: once it has it, or in another worker, the rule can be evaluated.
+            assertThatThrownBy(() -> handler.handle(Map.of("ruleId", "high-value-order", "order.total", "ec:enc:v1:k7:AAAA",
+                    "customer.category", "VIP"), context(new ArrayList<>())))
+                    .isInstanceOfSatisfying(TaskFailure.class, f -> assertThat(f.retryable()).isTrue())
+                    .hasMessageContaining("workflow.encryption.keys.k7");
         });
     }
 

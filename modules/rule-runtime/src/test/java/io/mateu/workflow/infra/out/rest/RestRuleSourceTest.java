@@ -127,4 +127,26 @@ class RestRuleSourceTest {
         e.printStackTrace(new java.io.PrintWriter(text));
         return text.toString();
     }
+
+    /** Whatever goes wrong, and wherever a password was written, no error or cause of one repeats it. */
+    @Test
+    void noErrorShowsAPassword() throws IOException {
+        var catalog = protectedCatalog();
+        var port = catalog.getAddress().getPort();
+        try {
+            for (var url : java.util.List.of("http://user:s3cret@localhost:" + port, "http://user:p@s3cret@localhost:" + port,
+                    "http://user:s3cret@localhost:1", "http://user:pa/s3cret@localhost:" + port,
+                    "http://user:s3cret %@localhost:" + port)) {
+                var source = new RestRuleSource(url, new RuleJsonMapper());
+                for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call :
+                        java.util.List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(source::findAll, () -> source.findById("r1"))) {
+                    assertThatThrownBy(call).satisfies(e -> assertThat(trace(e)).as(url).doesNotContain("s3cret"));
+                }
+            }
+            assertThatThrownBy(() -> configured("rules.catalog.url=http://localhost:" + port, "rules.catalog.token=s3\ncret"))
+                    .satisfies(e -> assertThat(trace(e)).contains("rules.catalog.token").doesNotContain("cret\n"));
+        } finally {
+            catalog.stop(0);
+        }
+    }
 }

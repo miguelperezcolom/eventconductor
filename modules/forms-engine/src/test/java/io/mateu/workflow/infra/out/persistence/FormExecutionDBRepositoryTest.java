@@ -79,6 +79,33 @@ class FormExecutionDBRepositoryTest {
     }
 
     @Test
+    void with_an_encryption_key_every_answer_is_stored_sealed_and_read_back_in_clear() {
+        repository.save(execution("fe-old", FormExecutionStatus.COMPLETED, List.of(), List.of(new Value("note", "from before"))));
+        var keys = new io.mateu.workflow.crypto.VariableEncryption(
+                new io.mateu.workflow.crypto.AesGcmVariableCodec("forms", java.util.Map.of("forms", new byte[32])));
+        repository.encryption(keys);
+        var pasted = keys.seal("something else");
+        repository.save(execution("fe-10", FormExecutionStatus.COMPLETED, List.of(),
+                List.of(new Value("card", "4111111111111111"), new Value("empty", null), new Value("pasted", pasted))));
+
+        assertThat(entities.findById("fe-10").orElseThrow().getValues())
+                .doesNotContain("4111111111111111").doesNotContain(pasted).contains("ec:enc:v1:forms:");
+        // What somebody typed is what is read, also when it looks sealed: it is not opened for them.
+        var answers = List.of(new Value("card", "4111111111111111"), new Value("empty", null), new Value("pasted", pasted));
+        assertThat(repository.findById("fe-10").orElseThrow().values()).isEqualTo(answers);
+        repository.update("fe-10", task -> task.withPriority(3));
+        assertThat(repository.findById("fe-10").orElseThrow().values()).isEqualTo(answers);
+        // Stored in clear before there was a key: read as it is, and not rewritten for being read.
+        assertThat(repository.findById("fe-old").orElseThrow().values()).containsExactly(new Value("note", "from before"));
+        assertThat(entities.findById("fe-old").orElseThrow().getValues()).contains("from before");
+        // Without the key the list is read, and a form shows nothing where the answer was.
+        repository.encryption(null);
+        assertThat(repository.findAll()).extracting(FormExecution::id).containsExactlyInAnyOrder("fe-10", "fe-old");
+        assertThat(io.mateu.workflow.application.services.TaskFormValues.initial(null,
+                repository.findById("fe-10").orElseThrow())).isEmpty();
+    }
+
+    @Test
     void an_execution_with_nothing_filled_in_yet_round_trips_as_empty_rather_than_null() {
         repository.save(execution("fe-2", FormExecutionStatus.PENDING, List.of(), List.of()));
 

@@ -199,6 +199,34 @@ class RuleTaskKafkaConsumerConfigTest {
         return outputs;
     }
 
+    /** A sensitive variable crosses the broker sealed: the rule decides on its value and not on its envelope. */
+    @Test
+    void aRuleDecidesOnTheValueOfASensitiveVariableAndItsOutputGoesBackSealed() {
+        var bridge = answers(KEYS, withIncome("credit", KEYS.seal("98765")));
+
+        assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.COMPLETED);
+        var outputs = outputs(bridge);
+        assertThat(outputs).containsEntry("decision", "approve");
+        // Named like one that came sealed, and configured: back sealed.
+        assertThat(outputs.get("income")).startsWith("ec:enc:v1:engine:");
+        assertThat(KEYS.open(outputs.get("income"))).isEqualTo("98766");
+        assertThat(outputs.get("creditLimit")).startsWith("ec:enc:v1:engine:");
+        assertThat(KEYS.open(outputs.get("creditLimit"))).isEqualTo("197530");
+        // And one that earns less is not approved.
+        assertThat(outputs(answers(KEYS, withIncome("credit", KEYS.seal("10"))))).isEmpty();
+    }
+
+    @Test
+    void aRuleThatReadsAVariableWhoseKeyIsNotHereFailsSayingWhich() {
+        for (var encryption : List.of(VariableEncryption.DISABLED, keys("another"))) {
+            var bridge = answers(encryption, withIncome("credit", KEYS.seal("98765")));
+
+            assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.ERROR);
+            assertThat(outputs(bridge)).isEmpty();
+            assertThat(logLine(bridge)).contains("'income'", "workflow.encryption.keys.engine").doesNotContain("ec:enc");
+        }
+    }
+
     /** A worker without keys goes on doing what it could do. */
     @Test
     void aRuleThatDoesNotReadTheSensitiveVariableNeedsNoKey() {
@@ -208,6 +236,37 @@ class RuleTaskKafkaConsumerConfigTest {
             assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.COMPLETED);
             assertThat(outputs(bridge)).containsExactly(Map.entry("greeting", "Hello Ana"));
         }
+    }
+
+    /** The process log is read by whoever sees the process; which outputs are sensitive is not known here. */
+    @Test
+    void theLogLineNamesTheOutputsWithoutTheirValues() {
+        assertThat(logLine(answers(VariableEncryption.DISABLED, withIncome("credit", "98765"))))
+                .isEqualTo("Rule credit matched: creditLimit, income, decision");
+        assertThat(logLine(answers(VariableEncryption.DISABLED, withIncome("credit", "10"))))
+                .isEqualTo("Rule credit did not match");
+    }
+
+    /** With the engine's own settings and nothing else, the worker has the keys. */
+    @Test
+    void theWorkerTakesTheKeysFromTheSameSettingsAsTheEngine() {
+        var bridge = new RecordingBridge(true);
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        io.mateu.workflow.crypto.VariableEncryptionAutoConfiguration.class))
+                .withUserConfiguration(RuleTaskKafkaConsumerConfig.class)
+                .withBean(RuleEvaluator.class, () -> CREDIT)
+                .withBean(FactCoercer.class)
+                .withBean(StreamOperations.class, () -> bridge)
+                .withPropertyValues("workflow.mode=kafka",
+                        "workflow.encryption.keys.engine=" + java.util.Base64.getEncoder().encodeToString(new byte[32]),
+                        "eventconductor.worker.encryption.sensitive-variables=creditLimit, other")
+                .run(context -> context.getBean(RuleTaskKafkaConsumerConfig.class).consumeWorkerEventForRuleRuntime()
+                        .accept(withIncome("credit", KEYS.seal("98765"))));
+
+        assertThat(KEYS.open(outputs(bridge).get("creditLimit"))).isEqualTo("197530");
+        assertThat(outputs(bridge).get("creditLimit")).startsWith("ec:enc:v1:engine:");
+        assertThat(outputs(bridge)).containsEntry("decision", "approve");
     }
 
     @Test
@@ -267,38 +326,5 @@ class RuleTaskKafkaConsumerConfigTest {
         public boolean sendToBinding(String bindingName, Object data, MimeType outputContentType) {
             return send(bindingName, data);
         }
-    }
-
-    @Test
-    void aRuleThatReadsAVariableWhoseKeyIsNotHereFailsSayingWhich() {
-        for (var encryption : List.of(VariableEncryption.DISABLED, keys("another"))) {
-            var bridge = answers(encryption, withIncome("credit", KEYS.seal("98765")));
-
-            assertThat(bridge.replies().getFirst().status()).isEqualTo(TaskStatus.ERROR);
-            assertThat(outputs(bridge)).isEmpty();
-            assertThat(logLine(bridge)).contains("'income'", "workflow.encryption.keys.engine").doesNotContain("ec:enc");
-        }
-    }
-
-    /** With the engine's own settings and nothing else, the worker has the keys. */
-    @Test
-    void theWorkerTakesTheKeysFromTheSameSettingsAsTheEngine() {
-        var bridge = new RecordingBridge(true);
-        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
-                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
-                        io.mateu.workflow.crypto.VariableEncryptionAutoConfiguration.class))
-                .withUserConfiguration(RuleTaskKafkaConsumerConfig.class)
-                .withBean(RuleEvaluator.class, () -> CREDIT)
-                .withBean(FactCoercer.class)
-                .withBean(StreamOperations.class, () -> bridge)
-                .withPropertyValues("workflow.mode=kafka",
-                        "workflow.encryption.keys.engine=" + java.util.Base64.getEncoder().encodeToString(new byte[32]),
-                        "eventconductor.worker.encryption.sensitive-variables=creditLimit, other")
-                .run(context -> context.getBean(RuleTaskKafkaConsumerConfig.class).consumeWorkerEventForRuleRuntime()
-                        .accept(withIncome("credit", KEYS.seal("98765"))));
-
-        assertThat(KEYS.open(outputs(bridge).get("creditLimit"))).isEqualTo("197530");
-        assertThat(outputs(bridge).get("creditLimit")).startsWith("ec:enc:v1:engine:");
-        assertThat(outputs(bridge)).containsEntry("decision", "approve");
     }
 }

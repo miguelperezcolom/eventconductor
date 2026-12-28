@@ -59,6 +59,7 @@ class KafkaWebhookPublisherTest {
         assertThatThrownBy(() -> publisher(Duration.ofSeconds(1)).publish("github-events", PublishersTest.EVENT))
                 .isInstanceOfSatisfying(WebhookRejectedException.class, e -> {
                     assertThat(e.status()).isEqualTo(502);
+                    assertThat(e.getMessage()).doesNotContain("github-topic", "not leader");
                 });
     }
 
