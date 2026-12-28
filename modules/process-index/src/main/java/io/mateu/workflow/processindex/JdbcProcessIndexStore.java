@@ -69,14 +69,10 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
                OR EXCLUDED.updated_at >= process_index.updated_at""".formatted(COLUMNS);
 
     private final DataSource dataSource;
-    private final boolean atomicUpsert;
-    /** The listing's order and page, as the database writes them: {@code NULLS LAST} and {@code LIMIT} are not everyone's. */
-    private final PageSql pageSql;
+    private final DatabaseProduct product = new DatabaseProduct();
 
     public JdbcProcessIndexStore(DataSource dataSource) {
         this.dataSource = dataSource;
-        this.atomicUpsert = detectPostgres(dataSource);
-        this.pageSql = PageSql.of(dataSource);
     }
 
     /** Newest first, rows without a creation time last, then one page. */
@@ -106,39 +102,25 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
             this.text = text;
         }
 
-        static PageSql of(DataSource dataSource) {
-            try (var connection = dataSource.getConnection()) {
-                var meta = connection.getMetaData();
-                var product = meta.getDatabaseProductName().toLowerCase();
-                if (product.contains("mariadb") || product.contains("mysql")) {
-                    return MARIADB;
-                }
-                return product.contains("oracle") ? ORACLE : STANDARD;
-            } catch (SQLException e) {
-                return STANDARD;
+        static PageSql of(String product) {
+            if (product.contains("mariadb") || product.contains("mysql")) {
+                return MARIADB;
             }
+            return product.contains("oracle") ? ORACLE : STANDARD;
         }
     }
 
-    private static boolean detectPostgres(DataSource dataSource) {
-        try (var connection = dataSource.getConnection()) {
-            var product = connection.getMetaData().getDatabaseProductName().toLowerCase();
-            var postgres = product.contains("postgres");
-            log.info("Process-index store on {}: {} upsert", product,
-                    postgres ? "atomic ON CONFLICT" : "guarded read-then-write");
-            return postgres;
+    private String product() {
+        try {
+            return product.of(dataSource);
         } catch (SQLException e) {
-            // Not fatal and not worth failing startup over: the fallback is correct everywhere, it
-            // just costs a round-trip. The database may simply not be up yet.
-            log.warn("Could not identify the read database while choosing the upsert strategy; "
-                    + "falling back to the guarded read-then-write ({})", e.getMessage());
-            return false;
+            throw new IllegalStateException("Process-index read store failed", e);
         }
     }
 
     @Override
     public void upsert(ProcessIndexRow row) {
-        if (atomicUpsert) {
+        if (product().contains("postgres")) {
             atomicUpsert(row);
             return;
         }
@@ -313,6 +295,12 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
     }
 
     @Override
+    public List<ProcessIndexRow> findAllByBusinessKey(String businessKey) {
+        return query("SELECT " + COLUMNS + " FROM process_index WHERE business_key = ?",
+                statement -> statement.setString(1, businessKey));
+    }
+
+    @Override
     public Optional<ProcessIndexRow> findByProcessId(String processId) {
         return query("SELECT " + COLUMNS + " FROM process_index WHERE process_id = ?",
                 statement -> statement.setString(1, processId)).stream().findFirst();
@@ -368,6 +356,7 @@ public class JdbcProcessIndexStore implements ProcessIndexRepository {
                                              boolean topLevelOnly, int page, int size) {
         var pattern = (searchText == null || searchText.isBlank())
                 ? null : io.mateu.workflow.search.LikePattern.containing(searchText);
+        var pageSql = PageSql.of(product());
         var where = new StringBuilder(" WHERE 1=1");
         var params = new ArrayList<Object>();
         if (onlyErrors) {

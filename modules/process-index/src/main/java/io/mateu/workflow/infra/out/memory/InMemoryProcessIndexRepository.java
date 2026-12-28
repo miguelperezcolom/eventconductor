@@ -53,6 +53,11 @@ public class InMemoryProcessIndexRepository implements ProcessIndexRepository {
     }
 
     @Override
+    public List<ProcessIndexRow> findAllByBusinessKey(String businessKey) {
+        return byProcessId.values().stream().filter(r -> businessKey.equals(r.businessKey())).toList();
+    }
+
+    @Override
     public Optional<ProcessIndexRow> findByProcessId(String processId) {
         return Optional.ofNullable(byProcessId.get(processId));
     }

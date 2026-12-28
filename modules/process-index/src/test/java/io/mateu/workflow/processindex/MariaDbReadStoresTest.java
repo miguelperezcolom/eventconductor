@@ -208,4 +208,39 @@ class MariaDbReadStoresTest {
         store.unsubscribe("step-1");
         assertThat(store.shardsWaitingFor("paid", "order-2")).isEmpty();
     }
+
+    /** A database that takes no writes (a replica, a primary after a switchover) places nothing: the claim fails. */
+    @Test
+    void aClaimOnADatabaseThatTakesNoWritesFails() throws Exception {
+        var store = new JdbcProcessPlacementStore(dataSource);
+        store.claim("placed", "s0");
+        asRoot("SET GLOBAL read_only = 1");
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.claim("new", "s0"))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("new");
+        } finally {
+            asRoot("SET GLOBAL read_only = 0");
+        }
+        assertThat(store.find("new")).isEmpty();
+        assertThat(store.claim("placed", "s1")).isEqualTo("s0");
+    }
+
+    /** The conditional replacement compares the moment as MariaDB stores it. */
+    @Test
+    void aPlacementIsReplacedOnceByThoseWhoSawTheSameOne() {
+        var store = new JdbcProcessPlacementStore(dataSource);
+        store.claim("k", "s0", List.of());
+        var seen = store.claim("k", "s1", List.of("s1"));
+
+        assertThat(store.replace("k", seen, "s1")).isTrue();
+        assertThat(store.replace("k", seen, "s2")).isFalse();
+        assertThat(store.find("k")).contains("s1");
+    }
+
+    private static void asRoot(String sql) throws Exception {
+        try (var connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), "root", postgres.getPassword());
+             var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
 }
