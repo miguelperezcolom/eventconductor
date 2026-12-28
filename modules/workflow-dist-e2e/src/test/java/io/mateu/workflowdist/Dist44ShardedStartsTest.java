@@ -2,8 +2,11 @@ package io.mateu.workflowdist;
 
 import io.mateu.workflow.application.services.InboundEventService;
 import io.mateu.workflow.application.services.IngressRouter;
+import io.mateu.workflow.application.services.MessageDispatcher;
 import io.mateu.workflow.application.services.ProcessOperationsService;
 import io.mateu.workflow.domain.aggregates.InboundEvent;
+import io.mateu.workflow.domain.services.InboundEvents;
+import io.mateu.workflow.dtos.events.integration.MessageReceived;
 import io.mateu.workflow.dtos.events.integration.ProcessCreationRequested;
 import io.mateu.workflow.security.AuthorizationContext;
 import io.mateu.workflowdist.support.DistInfra;
@@ -28,11 +31,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 /**
  * DIST-44: a business key names one process in the whole fleet, whichever door and whichever shard its starts
- * come through — the API as well as the router, with the registry empty, with the shard that had it gone, and
+ * come through — the API as well as the router, with the registry empty, with the shard that had it retired or being drained, and
  * for one event delivered to two shards.
  */
 class Dist44ShardedStartsTest {
@@ -48,7 +52,9 @@ class Dist44ShardedStartsTest {
         registry = Files.createTempFile("shard-registry", ".txt");
         active(fleet.shards);
         var settings = Map.of("workflow.sharding.registry-file", registry.toString(),
-                "workflow.sharding.registry-refresh-ms", "200");
+                "workflow.sharding.registry-refresh-ms", "200",
+                "workflow.sharding.retired-shards", "gone",
+                "workflow.flow-control.creation-grace", "PT8S");
         a = fleet.start(0, "a", settings);
         b = fleet.start(1, "b", settings);
     }
@@ -127,7 +133,7 @@ class Dist44ShardedStartsTest {
     }
 
     /**
-     * The key's last run finished on a shard that has left the fleet, and its policy lets it be used again: the
+     * The key's last run finished on a shard that is declared retired, and its policy lets it be used again: the
      * starts that ask for it at once, from both shards, all go to one shard that is there.
      */
     @Test
@@ -173,5 +179,81 @@ class Dist44ShardedStartsTest {
         Thread.sleep(4_000);
         assertThat(total(key)).as("processes per shard %s", fleet.processes(key)).isEqualTo(1);
         assertThat(elsewhere.duplicates()).hasSize(1);
+    }
+
+    /**
+     * A shard that is only out of the registry is being drained and still runs what it has. The index may not know of
+     * its last process, so the key stays there however long ago it was asked for, through either door.
+     */
+    @Test
+    void aKeyStaysOnAShardThatIsBeingDrainedWhenTheIndexIsLate() throws Exception {
+        for (var throughTheRouter : List.of(false, true)) {
+            var key = key();
+            active(fleet.shards);
+            Thread.sleep(1_000);
+            var owner = b.getBean(ProcessOperationsService.class);
+            owner.start("sharded-reuse-wait", key, List.of(), null, null);
+            await().atMost(Duration.ofSeconds(60)).until(() -> fleet.waiting(1, key));
+            a.getBean(MessageDispatcher.class).dispatch(new MessageReceived("sharded-go", key, List.of()));
+            await().atMost(Duration.ofSeconds(60)).until(() -> fleet.fleet.queryForList(
+                    "select status from process_index where business_key = ?", String.class, key).contains("COMPLETED"));
+            fleet.stopProjector();
+            try {
+                assertThat(owner.start("sharded-reuse-wait", key, List.of(), null, null).created()).isTrue();
+                await().atMost(Duration.ofSeconds(60)).until(() -> fleet.waiting(1, key));
+                active(fleet.shards[0]);
+                Thread.sleep(9_000);     // past the creation grace
+
+                if (throughTheRouter) {
+                    route(a, "sharded-reuse-wait", key);
+                } else {
+                    a.getBean(ProcessOperationsService.class).start("sharded-reuse-wait", key, List.of(), null, null);
+                }
+                Thread.sleep(8_000);
+                assertThat(fleet.processes(key).get(0)).as("started on the other shard").isZero();
+            } finally {
+                fleet.startProjector();
+            }
+        }
+    }
+
+    /** Past the retention of the receipts an event delivered again is a new one, also for what the fleet keeps. */
+    @Test
+    void anEventDeliveredAgainAfterTheRetentionIsANewOne() {
+        var order = UUID.randomUUID().toString();
+        var event = event(order);
+        var key = "sharded-" + order;
+        a.getBean(InboundEventService.class).receive(event);
+        await().atMost(Duration.ofSeconds(90)).until(() -> total(key) == 1 && Objects.equals("COMPLETED",
+                Optional.ofNullable(fleet.status(0, key)).orElse(fleet.status(1, key))));
+        var eightDaysAgo = java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusDays(8));
+        assertThat(fleet.db(0).update("delete from inbound_event_receipt where event_id = ?", event.id())).isEqualTo(1);
+        assertThat(fleet.fleet.update("update process_placement set claimed_at = ? where business_key = ?", eightDaysAgo,
+                mark(event))).isEqualTo(1);
+
+        assertThat(b.getBean(InboundEventService.class).receive(event).duplicates()).isEmpty();
+        await().atMost(Duration.ofSeconds(60)).until(() -> total(key) == 2);
+        // Used again now: noted again for the fleet.
+        assertThat(a.getBean(InboundEventService.class).receive(event).duplicates()).hasSize(1);
+    }
+
+    /** The keys the fleet keeps its own notes under are nobody's to start a process with. */
+    @Test
+    void aProcessCannotTakeAKeyTheFleetKeepsForItself() {
+        var order = UUID.randomUUID().toString();
+        var event = event(order);
+        assertThatThrownBy(() -> a.getBean(ProcessOperationsService.class).start("sharded-simple", mark(event), List.of(), null, null))
+                .isInstanceOf(io.mateu.workflow.input.InputLimits.InputRejectedException.class);
+        assertThat(b.getBean(InboundEventService.class).receive(event).duplicates()).isEmpty();
+        await().atMost(Duration.ofSeconds(60)).until(() -> total("sharded-" + order) == 1);
+    }
+
+    private static InboundEvent event(String order) {
+        return new InboundEvent("sharded-orders", "evt-" + order, "/shop", "sharded.order", null, null, null,
+                "application/json", "{\"orderId\":\"" + order + "\"}", null);
+    }
+
+    private static String mark(InboundEvent event) {
+        return "ec:event-receipt:" + InboundEvents.receiptKey("trigger:sharded-trigger/on-order", event);
     }
 }

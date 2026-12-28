@@ -160,4 +160,25 @@ class JdbcProcessPlacementStoreTest {
             statement.execute("UPDATE process_placement SET claimed_at = TIMESTAMP '" + moment + "' WHERE business_key = '" + key + "'");
         }
     }
+
+    /** Only the keys under the prefix, taken to the letter, and only the old ones. */
+    @Test
+    void keysAreForgottenByPrefixAndAge() {
+        for (var key : List.of("note_:1", "note_:2", "noteX:1", "order-1")) {
+            store.claim(key, "s0");
+        }
+        assertThat(store.forget("note_:", java.time.LocalDateTime.now().minusHours(1))).isZero();
+        assertThat(store.forget("note_:", java.time.LocalDateTime.now().plusDays(1))).isEqualTo(2);
+        assertThat(store.read("note_:1")).isEmpty();
+        assertThat(store.read("noteX:1").orElseThrow().shardId()).isEqualTo("s0");
+        assertThat(store.find("order-1")).contains("s0");
+    }
+
+    @Test
+    void aStoreThatCannotReadOrForgetSaysSo() {
+        var broken = new JdbcProcessPlacementStore(new DriverManagerDataSource(
+                "jdbc:h2:mem:gone;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", ""));   // no schema
+        assertThatThrownBy(() -> broken.read("order-4711")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> broken.forget("note_:", java.time.LocalDateTime.now())).isInstanceOf(IllegalStateException.class);
+    }
 }

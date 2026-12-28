@@ -65,4 +65,18 @@ public interface ProcessPlacementRepository {
     default boolean replace(String businessKey, Placement seen, String shardId) {
         return false;
     }
+
+    /** {@link #find}, with when it was last asked for. */
+    default java.util.Optional<Placement> read(String businessKey) {
+        return find(businessKey).map(shardId -> new Placement(shardId, null));
+    }
+
+    /**
+     * Forgets the keys that start with {@code prefix} and were last asked for before {@code moment}, and says how many.
+     * For the notes the engine keeps here under keys of its own, never for business keys: one that is forgotten can be
+     * placed on another shard. A store that does not implement it forgets none.
+     */
+    default int forget(String prefix, java.time.LocalDateTime moment) {
+        return 0;
+    }
 }

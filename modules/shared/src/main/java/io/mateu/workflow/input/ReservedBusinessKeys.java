@@ -15,18 +15,36 @@ package io.mateu.workflow.input;
  * rendered key, a creation request on the upstream channel that does not come from the step the key
  * names. Compared without regard to case, because the stores that compare keys that way would let
  * {@code Parent:X} take the place of {@code parent:X}.
+ *
+ * <p>The keys that start with {@link #EVENT_RECEIPT_PREFIX} are no process's: a sharded fleet notes under them, beside
+ * the shard of each business key, which events were used.
  */
 public final class ReservedBusinessKeys {
 
     /** What the business key of every child of a PROCESS step starts with. */
     public static final String CHILD_PREFIX = "parent:";
 
+    /** What the keys under which a sharded fleet notes the events it used start with. */
+    public static final String EVENT_RECEIPT_PREFIX = "ec:event-receipt:";
+
     private ReservedBusinessKeys() {
     }
 
     /** Whether {@code businessKey} is in a namespace the engine keeps for itself. */
     public static boolean isReserved(String businessKey) {
-        return businessKey != null && businessKey.regionMatches(true, 0, CHILD_PREFIX, 0, CHILD_PREFIX.length());
+        return startsWith(businessKey, CHILD_PREFIX) || startsWith(businessKey, EVENT_RECEIPT_PREFIX);
+    }
+
+    private static boolean startsWith(String businessKey, String prefix) {
+        return businessKey != null && businessKey.regionMatches(true, 0, prefix, 0, prefix.length());
+    }
+
+    /** Why a {@linkplain #isReserved reserved} key is refused, to go after the key's name. */
+    public static String reason(String businessKey) {
+        return startsWith(businessKey, CHILD_PREFIX)
+                ? "must not start with '" + CHILD_PREFIX
+                        + "': the engine keeps those keys for the child processes of PROCESS steps"
+                : "must not start with '" + EVENT_RECEIPT_PREFIX + "': the engine keeps those keys for itself";
     }
 
     /**
@@ -37,8 +55,7 @@ public final class ReservedBusinessKeys {
      */
     public static void refuseReserved(String businessKey) {
         if (isReserved(businessKey)) {
-            throw new InputLimits.InputRejectedException("businessKey must not start with '" + CHILD_PREFIX
-                    + "': the engine keeps those keys for the child processes of PROCESS steps");
+            throw new InputLimits.InputRejectedException("businessKey " + reason(businessKey));
         }
     }
 

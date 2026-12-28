@@ -24,9 +24,10 @@ import java.util.Objects;
  * (events, schedules) places it on a shard in turn, the ones that answer their caller (the API, the console, an
  * update-with-start, a synchronous invocation) on their own.
  *
- * <p>A key stays where it was placed. It moves in one case only: its shard is no longer in the registry, the
- * definition's {@code businessKeyPolicy} lets the key be used again, and the process index confirms that all that was
- * started with it has ended. The move is one conditional write against the placement that was judged, so of several
+ * <p>A key stays where it was placed. It moves in one case only: its shard is declared retired
+ * ({@code workflow.sharding.retired-shards}) and is not in the registry, the definition's {@code businessKeyPolicy} lets the key be used again, and the process index confirms that all that was
+ * started with it has ended. A shard that is only out of the registry is being drained: it still runs what it has,
+ * and an index that is late does not know all of it. The move is one conditional write against the placement that was judged, so of several
  * starts at once one moves the key and the others follow it.
  */
 @Component
@@ -40,7 +41,15 @@ public class BusinessKeyPlacement {
     private static final int ATTEMPTS = 20;
 
     /** Of the keys, in the placement table, that are not business keys but events used. */
-    private static final String RECEIPT_PREFIX = "ec:event-receipt:";
+    private static final String RECEIPT_PREFIX = io.mateu.workflow.input.ReservedBusinessKeys.EVENT_RECEIPT_PREFIX;
+
+    /** The shards the operator says are not coming back; one that is active too is active. */
+    @Value("${workflow.sharding.retired-shards:}")
+    List<String> retired = List.of();
+
+    /** How long an event used is known to the fleet: as long as its receipt on the shard that used it. */
+    @Value("${workflow.events.receipts.retention:P7D}")
+    Duration receiptRetention = Duration.ofDays(7);
 
     private final ObjectProvider<ProcessPlacementRepository> placements;
     private final ShardRegistry shardRegistry;
@@ -113,10 +122,10 @@ public class BusinessKeyPlacement {
             }
             if (why != null) {
                 log.warn("Business key '{}' belongs to shard '{}', which is not in the registry, and stays there: {}."
-                        + " Its start goes to that shard: if it is gone, nothing is created until it is back",
+                        + " Its start goes to that shard: if it is down, nothing is created until it is back",
                         businessKey, shard, why);
             } else if (!own) {
-                log.info("Business key '{}' moved from shard '{}', which is not in the registry, to '{}': all that was"
+                log.info("Business key '{}' moved from shard '{}', which is retired, to '{}': all that was"
                         + " started with it has ended", businessKey, placed.shardId(), shard);
             }
             return shard;
@@ -126,6 +135,9 @@ public class BusinessKeyPlacement {
 
     /** Why the key cannot leave the shard it is placed on, or null when it can. */
     private String whyItStays(String workflowDefinitionId, String businessKey, Placement placed) {
+        if (!retired.contains(placed.shardId())) {
+            return "the shard is not declared retired (workflow.sharding.retired-shards), so it may still run it";
+        }
         var definition = definitions == null ? null : definitions.findById(workflowDefinitionId).orElse(null);
         if (definition == null) {
             return "its workflow '" + workflowDefinitionId + "' is not known here";
@@ -184,7 +196,8 @@ public class BusinessKeyPlacement {
      * delivery repeated through another shard finds none there.
      */
     public boolean wasUsed(String receiptKey) {
-        return enabled() && placements.getObject().find(RECEIPT_PREFIX + receiptKey).isPresent();
+        return enabled() && placements.getObject().read(RECEIPT_PREFIX + receiptKey)
+                .filter(mark -> !forgotten(mark)).isPresent();
     }
 
     /**
@@ -196,11 +209,25 @@ public class BusinessKeyPlacement {
             return;
         }
         try {
-            placements.getObject().claim(RECEIPT_PREFIX + receiptKey, shardId == null ? "-" : shardId);
+            var store = placements.getObject();
+            var shard = shardId == null ? "-" : shardId;
+            var mark = store.claim(RECEIPT_PREFIX + receiptKey, shard, List.of());
+            if (forgotten(mark)) {
+                store.replace(RECEIPT_PREFIX + receiptKey, mark, shard);    // not purged yet, and used again now
+            }
         } catch (RuntimeException e) {
             log.warn("The other shards could not be told that an event was used: if it is delivered again through one of"
                     + " them, it starts a process again ({})", e.getMessage());
         }
+    }
+
+    private boolean forgotten(Placement mark) {
+        return mark.lastAskedAt() != null && EngineClock.elapsed(mark.lastAskedAt(), receiptRetention, EngineClock.now());
+    }
+
+    /** Purges the events used longer ago than the retention of the receipts. */
+    public int forgetUsed() {
+        return enabled() ? placements.getObject().forget(RECEIPT_PREFIX, EngineClock.now().minus(receiptRetention)) : 0;
     }
 
     static ProcessStatus statusOf(ProcessIndexRow row) {

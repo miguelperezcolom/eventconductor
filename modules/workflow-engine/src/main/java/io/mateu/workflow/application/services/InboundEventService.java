@@ -328,9 +328,8 @@ public class InboundEventService {
         }
         if (io.mateu.workflow.input.ReservedBusinessKeys.isReserved(businessKey)) {
             // The event wrote the key, through the template: it cannot name itself the child of a PROCESS step.
-            var detail = "business key '" + businessKey + "' starts with '"
-                    + io.mateu.workflow.input.ReservedBusinessKeys.CHILD_PREFIX + "', which the engine keeps for the"
-                    + " child processes of PROCESS steps: nothing started";
+            var detail = "business key '" + businessKey + "' "
+                    + io.mateu.workflow.input.ReservedBusinessKeys.reason(businessKey) + ": nothing started";
             log.warn("Trigger '{}' of workflow '{}' did not start a process for event {}: {}", trigger.id(),
                     definition.id(), event.id(), detail);
             var receipt = receipt(receiver + "#error", receiver, EventReceipt.Kind.TRIGGER, event, EventReceipt.Outcome.ERROR,

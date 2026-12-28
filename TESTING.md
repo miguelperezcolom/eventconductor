@@ -275,7 +275,7 @@ profile and a dedicated CI job.
 | DIST-35 | **A topic named like a bean** is created with its own Kafka settings. | ✅ `BeanNamedTopicSettingsTest` |
 | DIST-41 | **`overlap: skip` over Kafka.** A schedule catching up after an outage has one process at a time, though each is created asynchronously. | ✅ `Dist41CronOverlapOverKafkaTest` |
 | DIST-42 | **A date no column can hold** ends its timer in ERROR over PostgreSQL, instead of leaving the process RUNNING. | ✅ `Dist42UnrepresentableDateOverPostgresTest` |
-| DIST-44 | **One process per business key in a sharded fleet**, whichever door starts it: the API on two shards, the API and an event, an event delivered again through another shard, with the registry empty, and after the key's shard is retired. | ✅ `Dist44ShardedStartsTest` |
+| DIST-44 | **One process per business key in a sharded fleet**, whichever door starts it: the API on two shards, the API and an event, an event delivered again through another shard, with the registry empty, and while the key's shard is drained and after it is retired. | ✅ `Dist44ShardedStartsTest` |
 | DIST-45 | **Commands and messages across shards.** A broadcast completes its wait whichever pod consumes it, a failed step is retried from another shard, and a command for a process the fleet does not know is refused. | ✅ `Dist45ShardedCommandsAndMessagesTest` |
 | DIST-46 | **`overlap: skip` across shards.** A schedule has one process at a time although every shard scans it. | ✅ `Dist46ShardedCronOverlapTest` |
 | — | **MariaDB in its default isolation (REPEATABLE READ), 11.8.** Two pods, 400 processes over 8 lock keys, and steps that start waiting while their message is being kept: none stops for good. | ✅ `MariaDbRepeatableReadTest` |

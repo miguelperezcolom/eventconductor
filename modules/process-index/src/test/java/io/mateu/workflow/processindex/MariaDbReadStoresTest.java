@@ -254,4 +254,18 @@ class MariaDbReadStoresTest {
                 .containsExactlyInAnyOrder("r1", "r2");
         assertThat(index.findAllByBusinessKey("never")).isEmpty();
     }
+
+    /** Only the keys under the prefix, taken to the letter, and only the old ones. */
+    @Test
+    void keysAreForgottenByPrefixAndAge() {
+        var store = new JdbcProcessPlacementStore(dataSource);
+        for (var key : List.of("note_:1", "note_:2", "noteX:1", "order-1")) {
+            store.claim(key, "s0");
+        }
+        assertThat(store.forget("note_:", LocalDateTime.now().minusHours(1))).isZero();
+        assertThat(store.forget("note_:", LocalDateTime.now().plusDays(1))).isEqualTo(2);
+        assertThat(store.read("note_:1")).isEmpty();
+        assertThat(store.read("noteX:1").orElseThrow().shardId()).isEqualTo("s0");
+        assertThat(store.find("order-1")).contains("s0");
+    }
 }

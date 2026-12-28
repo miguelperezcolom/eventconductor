@@ -104,4 +104,19 @@ class RetentionSchedulesTest {
         assertThat(retention.runOnce()).isEqualTo(3);
         assertThat(retention.runOnce()).isEqualTo(1);
     }
+
+    /** What the fleet notes of the events it used is purged by the same pass, not more than once an hour. */
+    @Test
+    void whatTheFleetNotedOfTheEventsIsPurgedWithTheReceipts() {
+        var keys = org.mockito.Mockito.mock(io.mateu.workflow.application.services.BusinessKeyPlacement.class);
+        org.mockito.Mockito.when(keys.forgetUsed()).thenReturn(3);
+        var retention = new InboundEventReceiptRetention(
+                org.mockito.Mockito.mock(io.mateu.workflow.application.out.EventReceiptRepository.class),
+                new io.mateu.workflow.infra.config.EventDestinationsProperties());
+        retention.keys = keys;
+
+        assertThat(retention.runOnce()).isEqualTo(3);
+        assertThat(retention.runOnce()).isZero();
+        org.mockito.Mockito.verify(keys).forgetUsed();
+    }
 }

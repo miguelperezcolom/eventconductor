@@ -50,5 +50,7 @@ class ProcessIndexRepositoryDefaultsTest {
         var seen = placements.claim("k", "s1", List.of("s1"));
         assertThat(seen).isEqualTo(new ProcessPlacementRepository.Placement("s0", null));
         assertThat(placements.replace("k", seen, "s1")).isFalse();
+        assertThat(placements.read("k")).contains(seen);
+        assertThat(placements.forget("k", java.time.LocalDateTime.now())).isZero();
     }
 }

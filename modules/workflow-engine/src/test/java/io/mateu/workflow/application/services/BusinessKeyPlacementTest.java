@@ -44,6 +44,18 @@ class BusinessKeyPlacementTest {
         }
 
         @Override
+        public Optional<Placement> read(String key) {
+            return Optional.ofNullable(placed.get(key));
+        }
+
+        @Override
+        public int forget(String prefix, LocalDateTime moment) {
+            var before = placed.size();
+            placed.entrySet().removeIf(e -> e.getKey().startsWith(prefix) && e.getValue().lastAskedAt().isBefore(moment));
+            return before - placed.size();
+        }
+
+        @Override
         public String claim(String key, String candidate) {
             return claim(key, candidate, List.of()).shardId();
         }
@@ -75,6 +87,7 @@ class BusinessKeyPlacementTest {
         store.placed.put("k", new ProcessPlacementRepository.Placement("gone", LONG_AGO));
         placement = new BusinessKeyPlacement(IngressRouterTest.placementStore(store), registry, index, definitions, true,
                 "s0", Duration.ofMinutes(5));
+        placement.retired = List.of("gone");
     }
 
     private void theIndexKnows(ProcessIndexRow... rows) {
@@ -86,11 +99,24 @@ class BusinessKeyPlacementTest {
     }
 
     @Test
-    void aReusableKeyLeavesAShardThatIsGoneOnceWhatItHadHasEnded() {
+    void aReusableKeyLeavesARetiredShardOnceWhatItHadHasEnded() {
         theIndexKnows(run("p", "COMPLETED", LONG_AGO.plusSeconds(1), "gone"));
 
         assertThat(placement.place("orders", "k", "s1")).isEqualTo("s1");
         assertThat(store.find("k")).contains("s1");
+    }
+
+    /** Out of the registry is being drained: it may be running a process the index does not know of yet. */
+    @Test
+    void aKeyStaysOnAShardThatIsNotDeclaredRetired() {
+        theIndexKnows(run("p", "COMPLETED", LONG_AGO.plusSeconds(1), "gone"));
+        placement.retired = List.of("another");
+        assertThat(placement.place("orders", "k", "s1")).isEqualTo("gone");
+
+        // Active and retired at once, as while a shard comes back: active.
+        placement.retired = List.of("s0");
+        store.placed.put("k", new ProcessPlacementRepository.Placement("s0", LONG_AGO));
+        assertThat(placement.place("orders", "k", "s1")).isEqualTo("s0");
     }
 
     @Test
@@ -176,5 +202,23 @@ class BusinessKeyPlacementTest {
         placement.used("receipt");
         assertThat(placement.wasUsed("receipt")).isTrue();
         assertThat(store.find("receipt")).isEmpty();
+    }
+
+    /** As long as the receipt is kept on the shard that used it, and no longer. */
+    @Test
+    void anEventIsForgottenByTheFleetWhenItsReceiptIs() {
+        placement.used("old");
+        placement.used("recent");
+        var mark = store.placed.keySet().stream().filter(key -> key.endsWith("old")).findFirst().orElseThrow();
+        store.placed.put(mark, new ProcessPlacementRepository.Placement("s1", EngineClock.now().minusDays(8)));
+        assertThat(placement.wasUsed("old")).isFalse();
+
+        placement.used("old");      // before it is purged: noted again as of now
+        assertThat(placement.wasUsed("old")).isTrue();
+
+        store.placed.put(mark, new ProcessPlacementRepository.Placement("s1", EngineClock.now().minusDays(8)));
+        assertThat(placement.forgetUsed()).isEqualTo(1);
+        assertThat(placement.wasUsed("recent")).isTrue();
+        assertThat(store.find("k")).as("business keys are never forgotten").contains("gone");
     }
 }

@@ -1,6 +1,7 @@
 package io.mateu.workflow.processindex;
 
 import io.mateu.workflow.application.out.ProcessPlacementRepository;
+import io.mateu.workflow.search.LikePattern;
 import io.mateu.workflow.time.EngineClock;
 
 import javax.sql.DataSource;
@@ -8,6 +9,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
@@ -54,6 +56,9 @@ public class JdbcProcessPlacementStore implements ProcessPlacementRepository {
     private static final String REPLACE = """
             UPDATE process_placement SET shard_id = ?, claimed_at = ?
             WHERE business_key = ? AND shard_id = ? AND claimed_at = ?""";
+
+    private static final String FORGET =
+            "DELETE FROM process_placement WHERE business_key LIKE ? ESCAPE '!' AND claimed_at < ?";
 
     private final DataSource dataSource;
     private final DatabaseProduct product = new DatabaseProduct();
@@ -137,6 +142,26 @@ public class JdbcProcessPlacementStore implements ProcessPlacementRepository {
         } catch (SQLException e) {
             throw new IllegalStateException(
                     "Could not place business key '" + businessKey + "' on shard '" + shardId + "'", e);
+        }
+    }
+
+    @Override
+    public Optional<Placement> read(String businessKey) {
+        try (var connection = dataSource.getConnection()) {
+            return read(connection, businessKey);
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not read the shard of business key '" + businessKey + "'", e);
+        }
+    }
+
+    @Override
+    public int forget(String prefix, LocalDateTime moment) {
+        try (var connection = dataSource.getConnection(); var statement = connection.prepareStatement(FORGET)) {
+            statement.setString(1, LikePattern.startingWith(prefix));
+            statement.setTimestamp(2, Timestamp.valueOf(moment));
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not forget the keys that start with '" + prefix + "'", e);
         }
     }
 
