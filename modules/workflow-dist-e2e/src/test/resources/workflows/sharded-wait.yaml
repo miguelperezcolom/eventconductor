@@ -1,0 +1,7 @@
+id: sharded-wait
+name: sharded-wait
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: wait, type: WAIT_FOR_MESSAGE, name: Wait, messageName: sharded-go, correlationExpression: businessKey, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: wait }
