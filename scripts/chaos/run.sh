@@ -24,7 +24,7 @@ while [ $# -gt 0 ]; do
     --rate) RATE="$2"; shift ;;
     --no-build) BUILD="" ;;
     --no-faults|--keep) EXTRA+=("$1") ;;
-    --drain|--nodes|--cells) EXTRA+=("$1" "$2"); shift ;;
+    --drain|--nodes|--cells|--burst) EXTRA+=("$1" "$2"); shift ;;
     --list) exec python3 "$CAMPAIGN/campaign.py" list ;;
     -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;

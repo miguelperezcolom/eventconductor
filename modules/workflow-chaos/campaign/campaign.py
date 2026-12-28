@@ -186,7 +186,8 @@ def compose_file(cell, spec, soak=False):
             "healthcheck": {"test": ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nhost: x\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"],
                             "interval": "5s", "retries": 60}}
     for n in range(1, nodes + 1):
-        env = {"SERVER_PORT": "8080", "JAVA_TOOL_OPTIONS": "-Xmx640m -XX:+ExitOnOutOfMemoryError"}
+        env = {"SERVER_PORT": "8080", "SPRING_JPA_OPEN_IN_VIEW": os.environ.get("CHAOS_OPEN_IN_VIEW", "false"),
+               "JAVA_TOOL_OPTIONS": "-Xmx640m -XX:+ExitOnOutOfMemoryError"}
         if secure:
             env.update(secure_engine_env(mode))
         if mode == "embedded":
@@ -511,6 +512,7 @@ class Run:
     def __init__(self, cell, spec, seed, minutes, rate, drain_minutes, faults=True, label=None):
         self.cell, self.spec, self.seed = cell, spec, seed
         self.minutes, self.rate, self.drain = minutes, rate, drain_minutes
+        self.burst = 0
         self.faults_on = faults
         self.label = label or f"{cell}-s{seed}"
         self.rng = random.Random(seed)
@@ -539,6 +541,7 @@ class Run:
         n = 0
         start = time.time()
         end = start + self.minutes * 60
+        next_burst, in_burst, extra = start + 60, 0, 0
         while time.time() < end:
             sc = self.pick()
             n += 1
@@ -549,7 +552,13 @@ class Run:
             with self.lock:
                 self.procs[key] = rec
             self.pool.submit(self.create, rec, dict(sc[3]))
-            target = start + n / self.rate
+            if self.burst and time.time() >= next_burst:
+                # A burst: this many starts at once, once a minute, on top of the steady rate.
+                in_burst, next_burst = self.burst, next_burst + 60
+            if in_burst:
+                in_burst, extra = in_burst - 1, extra + 1
+                continue
+            target = start + (n - extra) / self.rate
             delay = target - time.time()
             if delay > 0:
                 time.sleep(delay)
@@ -1196,6 +1205,7 @@ def main():
     ap.add_argument("--rate", type=float, default=2)
     ap.add_argument("--drain", type=float, default=10)
     ap.add_argument("--nodes", type=int, default=0)
+    ap.add_argument("--burst", type=int, default=0, help="starts sent at once, once a minute")
     ap.add_argument("--no-faults", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
@@ -1229,6 +1239,7 @@ def main():
         label = f"{cell}-s{a.seed}" + ("-soak" if a.command == "soak" else "")
         run = Run(cell, spec, a.seed, a.minutes, a.rate, a.drain, faults=not a.no_faults, label=label)
         run.soak = a.command == "soak"
+        run.burst = a.burst
         try:
             rep = run.execute(keep=a.keep)
         except Exception as e:
