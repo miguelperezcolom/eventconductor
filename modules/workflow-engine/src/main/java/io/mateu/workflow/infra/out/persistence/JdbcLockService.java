@@ -390,7 +390,7 @@ public class JdbcLockService implements LockService {
             try (var ps = con.prepareStatement(
                     "SELECT holder_process_id FROM process_lock WHERE id = ? FOR UPDATE"
                             + rowLockWait.clause(con, waitTimeoutSeconds))) {
-                ps.setQueryTimeout(waitTimeoutSeconds);
+                ps.setQueryTimeout(rowLockWait.queryTimeout(con, waitTimeoutSeconds));
                 ps.setString(1, id);
                 try (var rs = ps.executeQuery()) {
                     return rs.next() ? rs.getString(1) : null;

@@ -73,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Kafka mode: a process whose encryption key was missing for a while goes on by itself once it is back**, as in embedded mode. Its events went to `dead-letter` and it stopped until somebody sent them again. The others are not held up, and its events keep their order. **What an earlier version left on `dead-letter` still has to be sent again**, to the topic its `x-dead-letter-source` header names.
 - **PostgreSQL in `REPEATABLE READ`: a process no longer stops for good at a `LOCK`** that another one took, or let go of, at the same moment. The engine still needs `READ COMMITTED`, and the documentation now says so for every database.
 - **A burst of starts under a `startPolicy` no longer stops a node.** Over REST, each could hold one database connection and wait for a second: as many at once as the pool has (`DB_POOL_SIZE`) waited for each other until the timeout, with the consumers and the relay behind them. While clients kept retrying, as after some minutes without Kafka, the node did not recover.
+- **Oracle: waiting for the row of a busy process no longer fails now and then with `JDBC rollback failed`.** The database's own limit and the driver's ended at the same instant, and when they crossed, a wait that should have been tried again was taken for a defect of the event. The driver's is now 5 seconds longer than `workflow.process-lock-timeout-seconds`.
 
 ## [2.60.0] - 2026-12-27
 
