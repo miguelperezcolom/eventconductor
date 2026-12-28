@@ -135,20 +135,33 @@ the keys it had. Take it down in this order:
 3. **Wait until its topics are consumed**: no lag on `upstream-<id>` and `outbox-<id>`, nothing pending in its
    outbox, and the projector up to date, so the [process index](/guides/process-index/) knows how its
    processes ended.
-4. **Wait `workflow.flow-control.creation-grace`** (five minutes by default) more, and look again at step 3.
+4. **Look again at steps 2 and 3**, after `workflow.flow-control.creation-grace` (five minutes by default). While the
+   shard runs, its keys keep going to it, so an old key may have started something meanwhile.
 5. **Take it down.** Keep its `upstream-<id>` topic, and its database, for as long as you may want to read
    its processes or bring it back.
+6. **Declare it retired**: add its id to `workflow.sharding.retired-shards` on every other shard, and restart them.
+   From then on its keys can leave it.
 
-What happens afterwards to a key that was placed on it:
+Do not declare a shard retired while it runs. The engine takes your word for it: that a shard is missing from the
+registry only means that it gets no new keys.
 
-- **The definition lets the key be used again** ([`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy)
-  other than `unique`) and the index confirms that everything started with it has ended: the next start
+What happens to a start whose key was placed on a shard that is not in the registry:
+
+- **The shard is not declared retired**: the start is sent to it, as ever, with a warning in the log. A shard that
+  is being drained takes it. If it is down, nothing is created until it is back. Starts sent between steps 5 and 6
+  stay in its topic: ask for them again after step 6.
+- **It is retired, the definition lets the key be used again** ([`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy)
+  other than `unique`) and the index confirms that everything started with it has ended: the start
   **moves the key**, atomically, to a shard that is in the registry, and logs it. Starts that arrive at once
-  all go to the same shard. This happens from step 1 on.
-- **In any other case the key does not move**: `unique`, a process that has not ended or failed, one the
-  index does not know (with `workflow.projection.enabled` off it knows none), or a last request too recent to be sure that
-  it is over. The start is sent to the shard that has the key, with a warning in the log. If that shard is
-  already down, **nothing is created until it is back**. That is why the order matters.
+  all go to the same shard.
+- **It is retired and any of that is missing**: the key does not move. That is so with `unique`, with a process that has
+  not ended or failed, with one the index does not know (with `workflow.projection.enabled` off it knows none), and
+  with a last request more recent than `creation-grace` that the index knows nothing of. The start is sent to the
+  retired shard, with a warning, and nothing is created.
+
+**To bring a retired shard back**, take it off `retired-shards` first, and put it in the registry after. The starts left in its
+topic run then. A key that moved stays where it moved, so one of those starts can be a second process for it: look at the
+topic before you start its pods. A shard that is in both lists counts as active.
 
 While you upgrade node by node, nodes of 2.61.0 and earlier never move a key. They follow it once a newer
 node has. Retire shards when every node is upgraded.
@@ -159,14 +172,18 @@ A start with a business key places it too, on the shard that received the reques
 placed on another shard, nothing is created here:
 
 - **`POST /workflow/api/processes`** sends the start to that shard and answers `202` with `shard`, and with
-  `processId` and `processStatus` when the index knows the process. See
-  [the API](/reference/processes-rest-api/#starting).
+  `processId` and `processStatus` when the index knows the process. It does not promise a process: the
+  shard that has the key decides. See [the API](/reference/processes-rest-api/#starting).
 - **The console** sends it too and says so instead of opening a process.
 - **Update-with-start** (REST and MCP) and a [synchronous invocation](/guides/synchronous-invocation/) need
   an answer from the process itself, so they are refused with `409` `ON_ANOTHER_SHARD` and the `shard`.
   Nothing is started: send the request to that shard.
 
 Without a business key a start creates its process on the shard that received it, as ever.
+
+**These starts need the placement database when they carry a business key.** While it does not answer they fail and
+create nothing; the API answers `500`. Try again when it is back. Up to 2.61.0 they started anyway. A start without a
+business key does not need it.
 
 ## What is counted per shard
 
@@ -179,8 +196,26 @@ Each shard has a database of its own, and these are kept in it. **They do not ho
   message can complete [one wait per shard](/reference/step-types/#wait_for_message).
 - **Bulk operations** act on the shard that runs them.
 
-A schedule with `overlap: skip` does look at the whole fleet, through the process index: turn
-`workflow.projection.enabled` on. One inbound event starts one process, also when it is delivered again through another shard.
+### Schedules with `overlap: skip`
+
+Every shard scans the same schedules and keeps its own account of what it started last. To know whether that process
+is still running on another shard it asks the process index: turn `workflow.projection.enabled` on. **It can
+still start one process too many**, in two cases:
+
+- **The index is late for two occurrences or more**, because the projector is down or behind. A shard that still sees
+  the last process as running skips them, while the shard that ran it starts the next one. When the index catches up,
+  the first shard may start another on top of it. With a schedule every minute, two minutes are enough.
+- **You add a shard while a process of the schedule is running.** The new shard has no account of the schedule and does
+  not know of that process, so it starts one at the next occurrence. To avoid it, pause the schedule until the process ends.
+
+If two at once would do harm, protect the work itself: make its steps idempotent.
+
+### Events
+
+One inbound event starts one process, also when it is delivered again through another shard. For definitions that let a
+key be used again, the fleet notes each event used in the placement table, and forgets it with
+its receipt, after `workflow.events.receipts.retention` (7 days). Two deliveries at the same moment on two shards are not
+caught.
 
 ## Upgrading a fleet that started processes through the API
 

@@ -197,8 +197,8 @@ rebuild that appears to succeed and returns an index missing exactly the oldest 
 ### It is not on the critical path
 
 If the projector is down, nothing stops. The index goes stale; creations are unaffected (see placement,
-below); a targeted command falls back to the local `upstream`, where the owner-only handler throws on the
-wrong shard so the command is redelivered or dead-lettered rather than dropped. When the projector comes
+below); a targeted command for a process of this shard goes to it, and one for a process that is not here and
+that the index does not know is refused, so whoever gave it knows. When the projector comes
 back it catches up from its committed offsets.
 
 ## Placement: the synchronous half
@@ -227,24 +227,26 @@ because the index is opened read-only and the placement store must be writable.
 |---|---|---|
 | Written by | the ingress router, **synchronously** | the projector, **asynchronously** |
 | Consistency | strongly consistent | eventually consistent |
-| Volume | **one insert per process** | one upsert per status change |
+| Volume | **one small write per start with a business key**, and one per event used by a trigger whose key can be used again | one upsert per status change |
 | On the critical path | yes — a creation blocks on it | no |
 | If lost | restore from backup, or re-run the backfill | replay the compacted topic |
 
 **It does not reintroduce the bottleneck sharding removed.** Sharding exists because a single database
 cannot absorb the *per-step* write stream — every transition plus its outbox row, tens of fsync-bound
-writes per process. A claim is one small insert per *process*. The ratio between them is the average step
+writes per process. A claim is one small write per *start*. The ratio between them is the average step
 count of a workflow, and that is the ratio by which one placement database serves many shards.
 
 **It fails closed.** If the claim cannot be made, the creation fails rather than being routed anyway, on
-every database. The
-reasoning is asymmetric: a failed creation is retryable at its source (a Kafka redelivery, a 503, a cron
+every database and through every door: events, schedules, the API, the console, an update-with-start and a
+synchronous invocation. The
+reasoning is asymmetric: a failed creation is retryable at its source (a Kafka redelivery, a request sent again, a cron
 re-fire), while a duplicated process is not repairable. Fail-open would trade a recoverable outage for an
 unrecoverable data problem.
 
 **Do not prune it casually.** A placement row must outlive the window in which a duplicate creation can
 still arrive. Pruned early, a late redelivery is placed fresh on another shard — exactly the duplicate the
-table exists to prevent, reintroduced by housekeeping. The default is not to prune.
+table exists to prevent, reintroduced by housekeeping. The engine never prunes business keys. It does forget the events it notes there, with
+their receipts (`workflow.events.receipts.retention`).
 
 ## Cutover and rebuild
 
