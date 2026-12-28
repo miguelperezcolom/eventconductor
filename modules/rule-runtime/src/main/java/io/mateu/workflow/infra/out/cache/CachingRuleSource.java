@@ -101,8 +101,8 @@ public class CachingRuleSource implements RuleSource {
             var thread = new Thread(() -> {
                 try {
                     var fetched = delegate.findById(id);
-                    answer.complete(fetched);
                     hold(id, answer, fetched);
+                    answer.complete(fetched);
                 } catch (Throwable e) {
                     answer.completeExceptionally(e);
                 } finally {
