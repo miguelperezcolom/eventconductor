@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Kafka mode, 2.59.0 and 2.60.0: an event being handled when the database went away could end on `dead-letter`**, and its process stopped. A read over a connection that has just been cut answers that there is nothing, and the event was taken for one that names a step or a process that does not exist. It is now handled again when the database is back. **If your database has been down with one of those versions, look at `dead-letter` for `No value present`, `No step execution with id` and `No process with id`, and send those events again** to the topic their `x-dead-letter-source` header names. In embedded mode it could stay as `Error` in the outbox.
 - **A reassignment, a release or an escalation at the same time as a completion could reopen the task and lose its answers** on a SQL database, with Spring's `open-in-view` (on by default) or from the task inbox page. Each now decides on the task as it is stored.
 - **A task request delivered twice opened two tasks.** The second now finds the first one's. A retry of the step still opens its own. While engines or forms engines of an earlier version are still running, a repeat that reaches one of them still opens a second.
 - **Editing, disabling or rotating a stored credential while its OAuth2 token is refreshed keeps the new token.** The old one was written back, and with a provider that rotates refresh tokens a person had to authorise the credential again.
