@@ -236,7 +236,8 @@ cannot absorb the *per-step* write stream — every transition plus its outbox r
 writes per process. A claim is one small insert per *process*. The ratio between them is the average step
 count of a workflow, and that is the ratio by which one placement database serves many shards.
 
-**It fails closed.** If the claim cannot be made, the creation fails rather than being routed anyway. The
+**It fails closed.** If the claim cannot be made, the creation fails rather than being routed anyway, on
+every database. The
 reasoning is asymmetric: a failed creation is retryable at its source (a Kafka redelivery, a 503, a cron
 re-fire), while a duplicated process is not repairable. Fail-open would trade a recoverable outage for an
 unrecoverable data problem.

@@ -117,12 +117,77 @@ thing you change to scale.
 
 - `workflow.sharding.active-shards` — a static CSV. Fine to start with; a change needs a restart.
 - `workflow.sharding.registry-file` — a path re-read on an interval. In Kubernetes that is a mounted
-  ConfigMap, so editing it scales the fleet **with no restart**. A read error keeps the last good
-  list rather than emptying the fleet.
+  ConfigMap, so editing it scales the fleet **with no restart**. A file that cannot be read, or that
+  names no shard, keeps the last good list rather than emptying the fleet, and logs a warning.
 
 **Draining is removal from that list.** Take a shard out and new processes stop arriving; the work
 already on it finishes where it is, because in-flight work never moves. When the shard is empty you
 can take it down. Nothing migrates, nothing is rebalanced — that is the point.
+
+### Retiring a shard, in order
+
+A key stays placed on its shard after its process has ended, so a shard keeps receiving the starts of
+the keys it had. Take it down in this order:
+
+1. **Remove it from the registry**, on every shard, and leave its pods running.
+2. **Wait until it holds nothing unfinished**: no process of its own in `PENDING`, `RUNNING`, `PAUSED` or
+   `ERROR`. Retry or cancel the failed ones: an `ERROR` process counts as unfinished.
+3. **Wait until its topics are consumed**: no lag on `upstream-<id>` and `outbox-<id>`, nothing pending in its
+   outbox, and the projector up to date, so the [process index](/guides/process-index/) knows how its
+   processes ended.
+4. **Wait `workflow.flow-control.creation-grace`** (five minutes by default) more, and look again at step 3.
+5. **Take it down.** Keep its `upstream-<id>` topic, and its database, for as long as you may want to read
+   its processes or bring it back.
+
+What happens afterwards to a key that was placed on it:
+
+- **The definition lets the key be used again** ([`businessKeyPolicy`](/guides/long-running-processes/#businesskeypolicy)
+  other than `unique`) and the index confirms that everything started with it has ended: the next start
+  **moves the key**, atomically, to a shard that is in the registry, and logs it. Starts that arrive at once
+  all go to the same shard. This happens from step 1 on.
+- **In any other case the key does not move**: `unique`, a process that has not ended or failed, one the
+  index does not know (with `workflow.projection.enabled` off it knows none), or a last request too recent to be sure that
+  it is over. The start is sent to the shard that has the key, with a warning in the log. If that shard is
+  already down, **nothing is created until it is back**. That is why the order matters.
+
+While you upgrade node by node, nodes of 2.61.0 and earlier never move a key. They follow it once a newer
+node has. Retire shards when every node is upgraded.
+
+## Starts through the API, the console and MCP
+
+A start with a business key places it too, on the shard that received the request. When the key is already
+placed on another shard, nothing is created here:
+
+- **`POST /workflow/api/processes`** sends the start to that shard and answers `202` with `shard`, and with
+  `processId` and `processStatus` when the index knows the process. See
+  [the API](/reference/processes-rest-api/#starting).
+- **The console** sends it too and says so instead of opening a process.
+- **Update-with-start** (REST and MCP) and a [synchronous invocation](/guides/synchronous-invocation/) need
+  an answer from the process itself, so they are refused with `409` `ON_ANOTHER_SHARD` and the `shard`.
+  Nothing is started: send the request to that shard.
+
+Without a business key a start creates its process on the shard that received it, as ever.
+
+## What is counted per shard
+
+Each shard has a database of its own, and these are kept in it. **They do not hold across the fleet:**
+
+- **Locks**: [`LOCK`](/reference/step-types/#lock) steps and `processLock`. Two processes on two shards can
+  hold the same lock at once. The engine warns when it imports a definition that uses one, and at startup.
+- **Flow control**: the keys of a [`startPolicy`](/guides/flow-control/) are counted per shard.
+- **Buffered messages**: each shard keeps its own copy of a message with nobody waiting for it, so one
+  message can complete [one wait per shard](/reference/step-types/#wait_for_message).
+- **Bulk operations** act on the shard that runs them.
+
+A schedule with `overlap: skip` does look at the whole fleet, through the process index: turn
+`workflow.projection.enabled` on. One inbound event starts one process, also when it is delivered again through another shard.
+
+## Upgrading a fleet that started processes through the API
+
+Up to 2.61.0, a start through the API, the console or an update-with-start did not place its key. Those keys
+are not in the placement store, so a later start with one of them can still be placed on another shard.
+The projector's [backfill](/guides/process-index/#cutover-and-rebuild) records
+them: run it for each shard once every node is upgraded.
 
 ## What sharding does not change
 

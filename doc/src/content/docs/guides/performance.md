@@ -230,33 +230,18 @@ many shards you add. Adding shards scaled the transitions but not the correlatio
 message-heavy workload kept the one query stream that would not divide.
 
 [Message routing](/reference/configuration/#sharding-advanced-opt-in)
-(`workflow.sharding.message-routing.enabled`, off by default) removes it: a message correlated by
-the process **business key** — the default correlation — is sent only to the shard the placement
-store already owns that key on, so it is one query, on one shard. Driving **M = 100,000** business-key
-messages through the router and the placement store, counting the correlation queries each shard is
-asked to run:
+(`workflow.sharding.message-routing.enabled`, off by default) narrows that fan-out.
 
-| shards | broadcast (routing off) | routed (routing on) |
-|---|---|---|
-| 2 | 100,000/shard — 200,000 total | ~50,000/shard — 100,000 total |
-| 4 | 100,000/shard — 400,000 total | ~25,000/shard — 100,000 total |
-| 8 | 100,000/shard — 800,000 total | ~12,500/shard — 100,000 total |
+:::caution[Experimental]
+Message routing is **experimental**. It has a case in which a message misses a step that a broadcast
+would have reached, described in [Reliability](/guides/reliability/#sharded-message-routing-is-experimental).
+Leave it off unless the correlation queries are what limits your fleet and that case cannot happen in
+your workflows.
+:::
 
-The total stays at **M** (each message reaches exactly one shard), and the per-shard query load is
-**M / S** — it **halves every time the shard count doubles**, the same horizontal scaling the
-transitions already had. Without routing it is flat at **M** per shard: adding shards never lightens
-it. That per-shard query stream is database work that competes with the transition writes on the same
-shard, so removing it is transition throughput a message-heavy shard gets back — the correlation load
-stops being the part of the workload that a bigger fleet cannot help.
-
-That table is the first of **three layers**, each targeting a different kind of key, and each now
-measured. The busiest-shard query count for **M = 100,000** messages, across shard counts:
-
-**Layer 2 — the subscription table**, for keys that are not the business key. An expression key, or a
-business key the placement store does not own (a child process, whose key is `parent:<id>` and is
-never placed), cannot be resolved by placement. As a step starts waiting it writes its
-`(name, key) → shard` into a shared subscription table; the router looks the message up there and
-sends it only to the shard(s) waiting for it:
+As a step starts waiting it writes its `(name, key) → shard` into a **shared subscription table**. The
+router looks the message up there and sends it only to the shard(s) waiting for it; a message no shard is
+subscribed to is broadcast, as without routing. The busiest-shard query count for **M = 100,000** messages:
 
 | shards | broadcast (routing off) | routed via subscriptions |
 |---|---|---|
@@ -264,51 +249,21 @@ sends it only to the shard(s) waiting for it:
 | 4 | 100,000/shard — 400,000 total | ~25,000/shard — 100,000 total |
 | 8 | 100,000/shard — 800,000 total | ~12,500/shard — 100,000 total |
 
-**Layer 3 — a per-shard Bloom filter**, the residual, for anything still broadcast. A message the
-first two layers cannot place still goes to every shard — but each shard first checks an in-memory
-Bloom filter over the `(name, key)` pairs *it* has waiting, and drops the message without a query
-when the filter rules it out.
+The total stays at **M** and the per-shard query load is **M / S**: it halves every time the shard count
+doubles. What it costs instead is **one lookup per message in the shared routing database**, and one insert
+and one delete there per wait, so that database sees the full message rate. (Numbers from
+`MessageRoutingScalingBenchmarkTest`, which drives real messages through the real router and subscription
+table on H2.)
 
-A [Bloom filter](https://en.wikipedia.org/wiki/Bloom_filter) is a small, fixed-size bit array with a
-handful of hash functions that answers one question — "is this in the set?" — in constant memory. To
-record a pair it hashes it to *k* positions and sets those bits; to test one it checks the same
-positions, and if *any* is still zero the pair was definitely never added. That is the property that
-makes it safe to skip a query: a "no" is always true. Its whole cost is a fixed-size array (here about
-120 KB per shard for 100,000 waiting pairs, whatever the actual count) instead of an exact set that
-would grow with every waiter — and it needs no shared store at all, so it recovers the same M/S
-per-shard load even in pure broadcast mode:
+The router can also resolve a message from the **placement** of its business key, without the subscription
+table. It does so only for a message name whose every waiting step was stored without a
+`correlationExpression`. The definition schema requires one, so **no definition written today uses it**: a
+step with `correlationExpression: businessKey` goes through the subscription table like any other.
 
-| shards | broadcast (no filter) | broadcast + filter |
-|---|---|---|
-| 2 | 100,000/shard — 200,000 total | ~50,000/shard — 100,000 total |
-| 4 | 100,000/shard — 400,000 total | ~25,000/shard — 100,000 total |
-| 8 | 100,000/shard — 800,000 total | ~12,500/shard — 100,000 total |
-
-The two ways a Bloom filter can be wrong are not the same, and only one of them would matter here. A
-**false negative** — saying "not waiting" when a step *is* — would drop a message that had a home, and
-a Bloom filter is defined by never doing it: it never answers "absent" for a pair that was added, so a
-waiting step is always queried. That is the property the routing rests on, and it is asserted directly
-in the benchmark over thousands of pairs. A **false positive** — saying "maybe" when nothing is
-waiting — is the only error it can make, and it is *not a lost message*: the shard runs the correlation
-query, finds no waiter, and does nothing, which is exactly what a broadcast without the filter does for
-that same message. It costs one query and changes no outcome. So the filter can only ever save queries,
-never mis-route or drop; a false positive is "looked and found nothing", and the failure that would
-break delivery — "did not look, and something was there" — cannot happen.
-
-That is why the overhead is only a handful of extra queries: at this load **24 in 100,000 (0.02%)**, a
-fraction of the 1% the filter is sized for (each shard runs at half load here, so its real rate is well
-under the target). The rate is tunable down with
-`workflow.sharding.message-routing.filter.false-positive-rate`, but never to zero — a zero-false-positive
-structure is an exact set of every waiting pair, the unbounded memory the filter exists to avoid. Across
-all three layers the total stays at **M** (each message is queried on essentially only the shards that
-can match it) and the per-shard load is **M / S** — it **halves every time the shard count doubles**, the
-same horizontal scaling the transitions already had. Without routing it is flat at **M** per shard:
-adding shards never lightens it.
-
-The router only ever *filters*: layers 1 and 2 send a message to a subset of shards, layer 3 drops it
-on shards that cannot match, and anything unresolved still broadcasts — so a wrong or unavailable
-answer costs a query, never a lost message. (Numbers from `MessageRoutingScalingBenchmarkTest`, which
-drives real messages through the real router, placement store, subscription table and filter on H2.)
+A third layer, a Bloom filter kept in memory by each pod
+(`workflow.sharding.message-routing.filter.enabled`), **has been retired**. A pod's filter only knew the waits
+whose events that pod had consumed, so on a shard with several pods it discarded messages that a step was
+waiting for. The property no longer has any effect, and the engine says so at startup when it is on.
 
 These tables count **queries**, the quantity the design targets and the one that decides whether the
 correlation load divides with the fleet. They are not a wall-clock transitions/s run: that per-shard
