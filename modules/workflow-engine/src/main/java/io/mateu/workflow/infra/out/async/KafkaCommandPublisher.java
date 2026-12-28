@@ -15,10 +15,10 @@ import org.springframework.stereotype.Service;
  * and the same key rides the message so the shard's consumer group hands it to the pod that owns the
  * process — the ownership guarantee, extended across shards.
  *
- * <p>When the shard is not known (a just-created process the index has not caught up with, or the read
- * model off) it falls back to this shard's own {@code upstream}: a best-effort that the owner-only
- * command handler still guards — it acts if the process is here and throws (redeliver / dead-letter) if
- * not, rather than silently dropping the command.
+ * <p>When the index does not know the process (one just created, or the read model off), it goes to this shard's own
+ * {@code upstream} if the process is here. If it is not, nobody can say where it is and the command is refused to
+ * whoever gives it: sent here, it would only end in this shard's dead-letter topic, where nobody who has the process
+ * looks.
  */
 @Service
 @ConditionalOnProperty(name = "workflow.mode", havingValue = "kafka")
@@ -36,8 +36,30 @@ public class KafkaCommandPublisher implements CommandPublisher {
         var processId = command.partitionKey();
         var shardId = processId == null ? null
                 : processIndexRepository.findByProcessId(processId).map(ProcessIndexRow::shardId).orElse(null);
+        if ((shardId == null || shardId.isBlank()) && processId != null && !isHere(processId)) {
+            throw new io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException("Process '"
+                    + processId + "' is not on this shard, and the process index does not say which one has it. If it was"
+                    + " created just now, try again in a moment; without the index (workflow.projection.enabled), ask"
+                    + " the shard that has it.");
+        }
         var binding = (shardId == null || shardId.isBlank()) ? "upstream" : "upstream-" + shardId;
         PartitionedEvents.send(streamBridge, binding, VariableProtectionSupport.seal(protection, command), workflowTracing.currentTraceContext(), signing());
+    }
+
+    /** A provider: the repository reaches back into the publishers. Absent in hand-built instances (tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<io.mateu.workflow.application.out.ProcessRepository> processes;
+
+    private boolean isHere(String processId) {
+        var repository = processes == null ? null : processes.getIfAvailable();
+        if (repository == null) {
+            return true;
+        }
+        try {
+            return repository.findById(processId).isPresent();
+        } catch (io.mateu.workflow.crypto.VariableDecryptionException e) {
+            return true;    // here, and its values cannot be opened now
+        }
     }
 
     /** Signs what goes to the engine's command topics, when workflow.security.signing.enabled (see PartitionedEvents). */

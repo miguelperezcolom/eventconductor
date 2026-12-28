@@ -537,13 +537,19 @@ public class ProcessOperationsService {
      */
     public void retryStep(String processId, String stepExecutionId, AuthorizationContext caller) {
         var process = ref(processId);
-        var step = stepExecutionRepository.findById(stepExecutionId)
+        var step = process.local() == null ? null : stepExecutionRepository.findById(stepExecutionId)
                 .filter(found -> processId.equals(found.getProcessId()))
                 .orElseThrow(() -> new ProcessNotFoundException("Process '" + processId
                         + "' has no step execution '" + stepExecutionId + "'."));
         authorize(process.workflowDefinitionId(), caller, "retry a step of process '" + processId + "'");
         authorizeExistingTest(process, caller);
-        refuseStepRetryNotApplied(process, step, caller);
+        if (step != null) {
+            refuseStepRetryNotApplied(process, step, caller);
+        } else if (!RetryStepExecutionUseCase.retriesStepOfProcessIn(process.status())) {
+            // On another shard: its steps are there, and so is who decides about this one.
+            throw new ProcessStateConflictException(processId, "retry step '" + stepExecutionId + "'",
+                    process.status(), "a finished process is not revived");
+        }
         commandDispatcher.dispatch(new RetryStepExecutionRequested(stepExecutionId, processId, asking(processId, caller)));
     }
 

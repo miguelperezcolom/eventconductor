@@ -56,4 +56,35 @@ class KafkaCommandPublisherTest {
 
         verify(streamBridge).send(eq("upstream"), any());
     }
+
+    /** Sent here, it would end in this shard's dead-letter topic and whoever gave it would think it done. */
+    @Test
+    void aCommandForAProcessNobodyKnowsWhereItIsIsRefused() {
+        when(processIndexRepository.findByProcessId("p-1")).thenReturn(Optional.empty());
+        withProcesses(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> publisher.publish(new RetryProcessRequested("p-1")))
+                .isInstanceOf(io.mateu.workflow.application.services.ProcessOperationsService.ProcessNotFoundException.class)
+                .hasMessageContaining("p-1");
+        org.mockito.Mockito.verifyNoInteractions(streamBridge);
+    }
+
+    @Test
+    void aProcessOfThisShardNeedsNoIndex() {
+        when(streamBridge.send(anyString(), any())).thenReturn(true);
+        when(processIndexRepository.findByProcessId("p-1")).thenReturn(Optional.empty());
+        withProcesses(Optional.of(io.mateu.workflow.domain.aggregates.Process.builder().id("p-1").build()));
+
+        publisher.publish(new RetryProcessRequested("p-1"));
+
+        verify(streamBridge).send(eq("upstream"), any());
+    }
+
+    private void withProcesses(Optional<io.mateu.workflow.domain.aggregates.Process> found) {
+        var repository = org.mockito.Mockito.mock(io.mateu.workflow.application.out.ProcessRepository.class);
+        when(repository.findById("p-1")).thenReturn(found);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory(java.util.Map.of("processes", repository));
+        org.springframework.test.util.ReflectionTestUtils.setField(publisher, "processes",
+                beans.getBeanProvider(io.mateu.workflow.application.out.ProcessRepository.class));
+    }
 }
