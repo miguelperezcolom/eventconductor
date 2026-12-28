@@ -140,6 +140,21 @@ class JdbcProcessPlacementStoreTest {
         assertThat(statements).isNotEmpty().allMatch(sql -> sql.contains("ON CONFLICT"));
     }
 
+    /** A move that was not written is not a move; and one of a placement whose moment is not known is not tried. */
+    @Test
+    void aPlacementThatCannotBeReplacedSaysSo() {
+        var broken = new JdbcProcessPlacementStore(new DriverManagerDataSource(
+                "jdbc:h2:mem:gone;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", ""));   // no schema
+        var seen = new io.mateu.workflow.application.out.ProcessPlacementRepository.Placement("s0", java.time.LocalDateTime.now());
+        assertThatThrownBy(() -> broken.replace("order-4711", seen, "s1"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("order-4711");
+
+        store.claim("order-4711", "s0");
+        assertThat(store.replace("order-4711",
+                new io.mateu.workflow.application.out.ProcessPlacementRepository.Placement("s0", null), "s1")).isFalse();
+        assertThat(store.find("order-4711")).contains("s0");
+    }
+
     private void placedAt(String key, String moment) throws Exception {
         try (var connection = dataSource.getConnection(); var statement = connection.createStatement()) {
             statement.execute("UPDATE process_placement SET claimed_at = TIMESTAMP '" + moment + "' WHERE business_key = '" + key + "'");

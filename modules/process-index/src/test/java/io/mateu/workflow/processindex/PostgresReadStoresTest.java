@@ -206,4 +206,31 @@ class PostgresReadStoresTest {
         store.unsubscribe("step-1");
         assertThat(store.shardsWaitingFor("paid", "order-2")).isEmpty();
     }
+
+    @Test
+    void everyProcessThatHadAKeyIsFound() {
+        var index = new JdbcProcessIndexStore(dataSource);
+        index.upsert(row("r1", "again", "COMPLETED", T0, T0));
+        index.upsert(row("r2", "again", "RUNNING", T0, T0));
+        index.upsert(row("r3", "other", "RUNNING", T0, T0));
+        assertThat(index.findAllByBusinessKey("again")).extracting(ProcessIndexRow::processId)
+                .containsExactlyInAnyOrder("r1", "r2");
+        assertThat(index.findAllByBusinessKey("never")).isEmpty();
+    }
+
+    /** Of those who saw the same placement one replaces it, and a claim is noted only while the key's shard is active. */
+    @Test
+    void aPlacementIsReplacedOnceAndNotedOnlyWhileItsShardIsActive() {
+        var store = new JdbcProcessPlacementStore(dataSource);
+        var first = store.claim("moves", "s0", List.of("s0"));
+        assertThat(store.claim("moves", "s1", List.of("s1"))).isEqualTo(first);
+        store.claim("moves", "s1", List.of("s0", "s1"));
+        assertThat(store.replace("moves", first, "s1")).isFalse();
+
+        var seen = store.claim("moves", "s1", List.of("s1"));
+        assertThat(seen.shardId()).isEqualTo("s0");
+        assertThat(store.replace("moves", seen, "s1")).isTrue();
+        assertThat(store.replace("moves", seen, "s2")).isFalse();
+        assertThat(store.find("moves")).contains("s1");
+    }
 }

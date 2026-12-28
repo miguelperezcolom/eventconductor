@@ -243,4 +243,15 @@ class MariaDbReadStoresTest {
             statement.execute(sql);
         }
     }
+
+    @Test
+    void everyProcessThatHadAKeyIsFound() {
+        var index = new JdbcProcessIndexStore(dataSource);
+        index.upsert(row("r1", "again", "COMPLETED", T0, T0));
+        index.upsert(row("r2", "again", "RUNNING", T0, T0));
+        index.upsert(row("r3", "other", "RUNNING", T0, T0));
+        assertThat(index.findAllByBusinessKey("again")).extracting(ProcessIndexRow::processId)
+                .containsExactlyInAnyOrder("r1", "r2");
+        assertThat(index.findAllByBusinessKey("never")).isEmpty();
+    }
 }

@@ -65,4 +65,15 @@ class InMemoryProcessIndexRepositoryTest {
         store.upsert(row("p1", "k1", "orders", "RUNNING", T0));
         assertThat(store.search(null, false, 0, 10)).isEmpty();
     }
+
+    /** A key that may be used again has several processes, and all of them count. */
+    @Test
+    void everyProcessThatHadAKeyIsFound() {
+        store.upsert(row("r1", "again", "orders", "COMPLETED", T0));
+        store.upsert(row("r2", "again", "orders", "RUNNING", T0));
+        store.upsert(row("r3", "other", "orders", "RUNNING", T0));
+        assertThat(store.findAllByBusinessKey("again")).extracting(ProcessIndexRow::processId)
+                .containsExactlyInAnyOrder("r1", "r2");
+        assertThat(store.findAllByBusinessKey("never")).isEmpty();
+    }
 }
