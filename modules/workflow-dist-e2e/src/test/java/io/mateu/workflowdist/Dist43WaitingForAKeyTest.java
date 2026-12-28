@@ -26,6 +26,7 @@ import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -164,6 +165,14 @@ class Dist43WaitingForAKeyTest extends AbstractDistTest {
     void nothingLeftForOtherTests() {
         producer.close();
         DistInfra.jdbc().update("DELETE FROM outbox_message_entity WHERE status = 'WaitingForKey'");
+    }
+
+    /** The other pods have no keys, and an engine without them refuses to start over a definition that needs them. */
+    @AfterAll
+    static void noDefinitionThatNeedsAKeyLeftForOtherTests() {
+        var jdbc = DistInfra.jdbc();
+        jdbc.update("DELETE FROM workflow_definition_version WHERE definition_id LIKE 'dist43-%'");
+        jdbc.update("DELETE FROM workflow_definition_entity WHERE id LIKE 'dist43-%'");
     }
 
     /** Of this test: by their business key, or by the process that has it. */
