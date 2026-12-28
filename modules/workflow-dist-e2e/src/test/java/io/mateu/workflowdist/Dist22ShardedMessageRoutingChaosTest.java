@@ -27,12 +27,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * <p>Processes are split across the two shards and parked on a {@code WAIT_FOR_MESSAGE}. The broker is
  * stopped; each resume is broadcast onto the shared {@code messages} topic (into the dead broker); and
  * while it is down nothing advances. When the broker returns, <b>both</b> shards receive every resume,
- * but only the shard whose database holds the waiting process correlates it — the other's per-shard
- * filter (layer 3) rules the key out and it runs no query. Every process on both shards must complete,
+ * but only the shard whose database holds the waiting process correlates it — the other
+ * finds nobody waiting. Every process on both shards must complete,
  * both outboxes must drain, and nothing may be dead-lettered.
  *
  * <p>This is where the cross-shard properties the single-node tests cannot reach are exercised for real:
- * the shared-topic fan-out, the per-shard filter deciding correctly on each shard, and recovery of the
+ * the shared-topic fan-out, and recovery of the
  * message path itself across an outage.
  */
 class Dist22ShardedMessageRoutingChaosTest {
@@ -109,10 +109,9 @@ class Dist22ShardedMessageRoutingChaosTest {
         s.put("spring.datasource.url", DistInfra.jdbcUrlFor(SHARD_DB[shard]));
         s.put("spring.datasource.username", DistInfra.postgresUsername());
         s.put("spring.datasource.password", DistInfra.postgresPassword());
-        // Its identity, the residual filter (layer 3), and the shared fleet database that backs the
+        // Its identity, and the shared fleet database that backs the
         // subscription table and its projection.
         s.put("workflow.sharding.shard-id", String.valueOf(shard));
-        s.put("workflow.sharding.message-routing.filter.enabled", "true");
         s.put("workflow.sharding.placement.datasource.url", DistInfra.jdbcUrlFor(FLEET_DB));
         s.put("workflow.sharding.placement.datasource.username", DistInfra.postgresUsername());
         s.put("workflow.sharding.placement.datasource.password", DistInfra.postgresPassword());

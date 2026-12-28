@@ -133,7 +133,9 @@ public class ProcessRestController {
                     + " while this, the running one, goes on (EventConductor-Flow-Control: skipped).",
                     content = @Content(schema = @Schema(implementation = ProcessView.class))),
             @ApiResponse(responseCode = "202", description = "The definition's startPolicy held the start back: debounced or"
-                    + " throttled (queued). No process yet.", content = @Content(schema = @Schema(implementation = ProcessApi.StartHeldBackView.class))),
+                    + " throttled (queued). No process yet. Or, in a sharded fleet, the business key is on another shard: the start"
+                    + " was sent there and nothing was created on this one.", content = @Content(schema = @Schema(oneOf = {
+                            ProcessApi.StartHeldBackView.class, ProcessApi.StartSentToShardView.class}))),
             @ApiResponse(responseCode = "429", description = "The definition's startPolicy throttle dropped the start; Retry-After"
                     + " says when a window has room.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "400", description = "No definitionId, or over the engine's input limits.", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class))),
@@ -156,6 +158,15 @@ public class ProcessRestController {
         var outcome = processes.start(body.definitionId(), body.businessKey(), variablesOf(body.variables()),
                 caller(), TraceContext.of(traceparent, tracestate, baggage));
         var flow = outcome.flowControl();
+        if (outcome.elsewhere() != null) {
+            var elsewhere = outcome.elsewhere();
+            var accepted = ResponseEntity.accepted();
+            if (flow != null) {
+                accepted.header(FLOW_CONTROL_HEADER, flow.outcome().text());
+            }
+            return accepted.body(new ProcessApi.StartSentToShardView(elsewhere.shard(), elsewhere.businessKey(),
+                    elsewhere.processId(), elsewhere.processStatus(), elsewhere.detail()));
+        }
         if (outcome.process() == null) {
             // Held back by the startPolicy: debounced or throttled. Nothing to point at yet.
             return ResponseEntity.accepted()

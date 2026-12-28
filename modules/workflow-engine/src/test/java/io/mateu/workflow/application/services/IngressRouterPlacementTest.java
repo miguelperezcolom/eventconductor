@@ -153,4 +153,21 @@ class IngressRouterPlacementTest {
         verify(upstreamEventPublisher).publish(child);
         verify(ingressPublisher, never()).publishToShard(any(), any());
     }
+
+    /** An empty registry says nothing about where a key is: it goes on where it was, and a new one is created here. */
+    @Test
+    void withNoActiveShardAKeyAlreadyPlacedStillGoesToItsShard() {
+        when(shardRegistry.activeShards()).thenReturn(List.of());
+        placed.put("theirs", "s1");
+        var router = router(placement);
+        router.keys(new BusinessKeyPlacement(IngressRouterTest.placementStore(placement), shardRegistry,
+                processIndexRepository, null, true, "s0", java.time.Duration.ofMinutes(5)));
+
+        router.route(creation("theirs"));
+        router.route(creation("new"));
+
+        verify(ingressPublisher).publishToShard(creation("theirs"), "s1");
+        verify(upstreamEventPublisher).publish(creation("new"));
+        assertThat(placed).containsEntry("new", "s0");
+    }
 }

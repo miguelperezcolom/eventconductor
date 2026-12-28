@@ -18,21 +18,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 
 /**
- * DIST-21 — a Kafka broker outage across the message-correlation path, with the per-shard filter
- * (layer 3 of sharded message routing) on the correlation path.
+ * DIST-21 — a Kafka broker outage across the message-correlation path.
  *
- * <p>The objective this pins is the one the feature must never trade away for its query savings:
+ * <p>The objective this pins is the one no saving of queries may cost:
  * <b>no message is lost and every waiting process recovers</b>. A batch of processes is driven to a
  * {@code WAIT_FOR_MESSAGE} step and parked; the broker is then stopped, each process's resume message
  * is published into the dead broker (buffered in the producer), and while it is down nothing moves;
  * the broker returns and every process must correlate its resume and run to completion.
  *
- * <p>The filter (`workflow.sharding.message-routing.filter.enabled`) is on, so every resume is
- * checked against it before the correlation query. That is exactly where a false negative would drop
- * a message — a step is waiting, the filter wrongly says "no", the message is discarded — so a run
- * where all processes complete is the end-to-end evidence that it never does, on top of the unit
- * invariant in {@code WaitingMessageFilterTest}. Recovery itself is the engine's outbox guarantee
- * (see DIST-06); this adds the message path and the filter to it.
+ * <p>Recovery itself is the engine's outbox guarantee (see DIST-06); this adds the message path to it.
  */
 class Dist21MessageRoutingOutageRecoveryTest extends AbstractDistTest {
 
@@ -44,10 +38,7 @@ class Dist21MessageRoutingOutageRecoveryTest extends AbstractDistTest {
     @BeforeAll
     static void startPods() {
         DistInfra.ensureWorkerStarted();
-        // The residual per-shard filter on the correlation path — the layer under test. With no
-        // shard id (single cluster) it still filters over this node's own waiting steps.
-        orchestrator = DistInfra.startOrchestrator(
-                Map.of("workflow.sharding.message-routing.filter.enabled", "true"));
+        orchestrator = DistInfra.startOrchestrator(Map.of());
     }
 
     @AfterAll

@@ -85,6 +85,7 @@ class ProcessRestControllerMvcTest {
     final ObjectProvider<ProcessIndexRepository> index = mock(ObjectProvider.class);
 
     MockMvc mvc;
+    ProcessOperationsService lastService;
 
     @BeforeEach
     void setUp() {
@@ -116,6 +117,7 @@ class ProcessRestControllerMvcTest {
                 new CommandDispatcher(dispatched::add, dispatched::add, false), listing,
                 new ProcessStatusAnnouncer(readModel, ""), index, flowAuthorization);
         service.setResourceRepository(resources);
+        lastService = service;
         var controller = new ProcessRestController(service, apiProperties, beans.getBeanProvider(CallerResolver.class));
         return MockMvcBuilders.standaloneSetup(controller).build();
     }
@@ -184,6 +186,53 @@ class ProcessRestControllerMvcTest {
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(PROBLEM))
                 .andExpect(jsonPath("$.detail", containsString("already taken")));
+    }
+
+    /**
+     * The key is on another shard: the start is sent there with its caller, nothing is created here and the answer
+     * says neither. A caller who may not start the workflow is refused before the key is placed.
+     */
+    @Test
+    void aStartWhoseKeyIsOnAnotherShardIsSentThereAndAnsweredWithWhatIsKnown() throws Exception {
+        var placement = mock(io.mateu.workflow.application.services.BusinessKeyPlacement.class);
+        when(placement.enabled()).thenReturn(true);
+        when(placement.elsewhere("orders", "ORDER-1")).thenReturn("s1");
+        when(placement.known("ORDER-1")).thenReturn(new io.mateu.workflow.application.readmodel.ProcessIndexRow("p-9", "ORDER-1",
+                "Orders", "orders", 1, "RUNNING", 0, LocalDateTime.now(), null, null, LocalDateTime.now(), "s1"));
+        var router = mock(io.mateu.workflow.application.services.IngressRouter.class);
+        var start = "{\"definitionId\": \"orders\", \"businessKey\": \"ORDER-1\", \"variables\": {\"amount\": \"10\"}}";
+
+        sharded(mvc(false, false), placement, router).perform(post("/workflow/api/processes").contentType("application/json").content(start))
+                .andExpect(status().isAccepted())
+                .andExpect(header().doesNotExist("Location"))
+                .andExpect(jsonPath("$.shard").value("s1"))
+                .andExpect(jsonPath("$.businessKey").value("ORDER-1"))
+                .andExpect(jsonPath("$.processId").value("p-9"))
+                .andExpect(jsonPath("$.processStatus").value("RUNNING"))
+                .andExpect(jsonPath("$.detail", containsString("nothing was created here")));
+
+        var sent = org.mockito.ArgumentCaptor.forClass(io.mateu.workflow.dtos.events.integration.ProcessCreationRequested.class);
+        org.mockito.Mockito.verify(router).send(sent.capture(), org.mockito.ArgumentMatchers.eq("s1"));
+        assertThat(sent.getValue().businessKey()).isEqualTo("ORDER-1");
+        assertThat(sent.getValue().caller().subject()).isEqualTo("alice");
+        assertThat(sent.getValue().variables()).singleElement().satisfies(v -> assertThat(v.value()).isEqualTo("10"));
+        assertThat(processes.findAll()).isEmpty();
+
+        org.mockito.Mockito.clearInvocations(placement, router);
+        when(definitions.findById("orders")).thenReturn(Optional.of(definition("orders", List.of("clerk"), WorkflowStatus.ACTIVE)));
+        sharded(mvc(true, false), placement, router).perform(post("/workflow/api/processes").contentType("application/json").content(start))
+                .andExpect(status().isForbidden());
+        org.mockito.Mockito.verify(placement, org.mockito.Mockito.never()).elsewhere(any(), any());
+        org.mockito.Mockito.verifyNoInteractions(router);
+    }
+
+    private MockMvc sharded(MockMvc mvc, io.mateu.workflow.application.services.BusinessKeyPlacement placement,
+                            io.mateu.workflow.application.services.IngressRouter router) {
+        org.springframework.test.util.ReflectionTestUtils.setField(lastService, "placement", placement);
+        org.springframework.test.util.ReflectionTestUtils.setField(lastService, "ingressRouter",
+                new StaticListableBeanFactory(Map.of("router", router))
+                        .getBeanProvider(io.mateu.workflow.application.services.IngressRouter.class));
+        return mvc;
     }
 
     @Test

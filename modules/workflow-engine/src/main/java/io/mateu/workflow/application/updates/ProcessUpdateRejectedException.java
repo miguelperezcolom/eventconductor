@@ -17,6 +17,8 @@ public class ProcessUpdateRejectedException extends RuntimeException {
         NOT_ACCEPTING,
         /** The business key belongs to a process of another definition (409). */
         BUSINESS_KEY_TAKEN,
+        /** The business key is on another shard of the fleet, {@link #shard()} (409): send it there. */
+        ON_ANOTHER_SHARD,
         /** A {@code validate} guard said no (422). */
         REFUSED,
         /** The idempotency key was used for a different request (422). */
@@ -31,15 +33,32 @@ public class ProcessUpdateRejectedException extends RuntimeException {
 
     private final Reason reason;
     private final transient ProcessUpdate update;
+    private final String shard;
 
     public ProcessUpdateRejectedException(Reason reason, String message) {
         this(reason, message, null);
     }
 
     public ProcessUpdateRejectedException(Reason reason, String message, ProcessUpdate update) {
+        this(reason, message, update, null);
+    }
+
+    private ProcessUpdateRejectedException(Reason reason, String message, ProcessUpdate update, String shard) {
         super(message);
         this.reason = reason;
         this.update = update;
+        this.shard = shard;
+    }
+
+    /** An update-with-start whose business key {@code shard} has. */
+    static ProcessUpdateRejectedException onAnotherShard(String businessKey, String shard) {
+        return new ProcessUpdateRejectedException(Reason.ON_ANOTHER_SHARD, "Business key '" + businessKey
+                + "' belongs to shard " + shard + ": nothing was started. Send the update-with-start to that shard.", null, shard);
+    }
+
+    /** The shard that has the business key, for {@link Reason#ON_ANOTHER_SHARD}; null otherwise. */
+    public String shard() {
+        return shard;
     }
 
     public Reason reason() {

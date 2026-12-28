@@ -45,4 +45,20 @@ class FileShardRegistryTest {
         // Not drained to empty — a transient read failure must never route the whole fleet to nowhere.
         assertThat(registry.activeShards()).containsExactly("s0", "s1");
     }
+
+    /** What a half-written ConfigMap looks like: the fleet does not end because its file is empty for a moment. */
+    @Test
+    void keepsTheLastKnownListWhenTheFileNamesNoShard(@TempDir Path dir) throws IOException {
+        var file = dir.resolve("shards");
+        Files.writeString(file, "s0,s1");
+        var registry = new FileShardRegistry(file.toString(), 999_999);
+
+        Files.writeString(file, "# nobody\n");
+        registry.reload();
+        assertThat(registry.activeShards()).containsExactly("s0", "s1");
+
+        Files.writeString(file, "s1");
+        registry.reload();
+        assertThat(registry.activeShards()).containsExactly("s1");
+    }
 }

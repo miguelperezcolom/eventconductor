@@ -198,7 +198,7 @@ public class ProcessUpdateController {
             @ApiResponse(responseCode = "202", description = "The deadline passed first; read the update at Location."),
             @ApiResponse(responseCode = "400", description = "No business key, or an invalid payload.", content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "404", description = "No such definition or update.", content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class))),
-            @ApiResponse(responseCode = "409", description = "The key belongs to another definition's process, or the process is not accepting.", content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class))),
+            @ApiResponse(responseCode = "409", description = "The key belongs to another definition's process, the process is not accepting, or the key is on another shard (`reason` ON_ANOTHER_SHARD, with its `shard`): nothing is started.", content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class))),
             @ApiResponse(responseCode = "422", description = "A guard refused it.", content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))})
     public DeferredResult<ResponseEntity<Object>> updateWithStart(
             @Parameter(hidden = true) @RequestHeader(value = "X-Api-Key", required = false) String apiKey,
@@ -326,7 +326,7 @@ public class ProcessUpdateController {
         return switch (reason) {
             case NO_SUCH_PROCESS, NO_SUCH_UPDATE -> HttpStatus.NOT_FOUND;
             case INVALID_PAYLOAD -> HttpStatus.BAD_REQUEST;
-            case NOT_ACCEPTING, BUSINESS_KEY_TAKEN -> HttpStatus.CONFLICT;
+            case NOT_ACCEPTING, BUSINESS_KEY_TAKEN, ON_ANOTHER_SHARD -> HttpStatus.CONFLICT;
             case REFUSED, IDEMPOTENCY_KEY_REUSED -> HttpStatus.UNPROCESSABLE_CONTENT;
             case FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;
             case OVERLOADED -> HttpStatus.TOO_MANY_REQUESTS;
@@ -348,6 +348,9 @@ public class ProcessUpdateController {
         var status = statusOf(e.reason());
         var problem = ProblemDetail.forStatusAndDetail(status, e.getMessage());
         problem.setProperty("reason", e.reason().name());
+        if (e.shard() != null) {
+            problem.setProperty("shard", e.shard());
+        }
         if (e.update() != null) {
             problem.setProperty("updateId", e.update().id());
         }

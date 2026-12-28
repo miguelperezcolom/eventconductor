@@ -1,0 +1,9 @@
+id: sharded-trigger
+name: sharded-trigger
+version: 1
+businessKeyPolicy: allowAfterFinished
+triggers:
+  - { id: on-order, destination: sharded-orders, type: sharded.order, businessKey: "sharded-${data.orderId}" }
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: end, type: END, name: End, preconditionStepId: start }

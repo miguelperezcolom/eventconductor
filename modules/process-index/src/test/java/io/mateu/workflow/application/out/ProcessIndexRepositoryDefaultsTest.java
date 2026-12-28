@@ -34,4 +34,23 @@ class ProcessIndexRepositoryDefaultsTest {
                 .isEmpty();
         assertThat(store.deleteByProcessIds(List.of("p"))).isZero();
     }
+
+    @Test
+    void aStoreThatDoesNotListAKeysProcessesAnswersTheOneItFinds() {
+        assertThat(store.findAllByBusinessKey("k")).isEmpty();
+    }
+
+    /** One that does not keep when a key was asked for places keys, and never moves one. */
+    @Test
+    void aPlacementStoreWithoutMomentsNeverReplaces() {
+        var placements = new ProcessPlacementRepository() {
+            @Override public Optional<String> find(String businessKey) { return Optional.of("s0"); }
+            @Override public String claim(String businessKey, String candidateShardId) { return "s0"; }
+        };
+        var seen = placements.claim("k", "s1", List.of("s1"));
+        assertThat(seen).isEqualTo(new ProcessPlacementRepository.Placement("s0", null));
+        assertThat(placements.replace("k", seen, "s1")).isFalse();
+        assertThat(placements.read("k")).contains(seen);
+        assertThat(placements.forget("k", java.time.LocalDateTime.now())).isZero();
+    }
 }

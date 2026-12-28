@@ -68,6 +68,9 @@ public class CronStartScheduler implements SchedulerPass {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     io.mateu.workflow.application.out.ProcessRepository processRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    FleetRuns fleetRuns;
+
     private volatile boolean running = true;
     private Thread cronSchedulerThread;
 
@@ -119,7 +122,7 @@ public class CronStartScheduler implements SchedulerPass {
                             request -> {
                                 started.incrementAndGet();
                                 ingressRouter.route(request);
-                            }, state, CronStarts.unfinishedIn(processRepository, state, creationGrace, now), now);
+                            }, state, CronStarts.unfinishedIn(processRepository, state, creationGrace, now, fleetRuns), now);
                 } finally {
                     store(stored);
                 }

@@ -80,6 +80,18 @@ class ShardBackfillTest {
         assertThat(placement.claim("order-1", "s9")).isEqualTo("s0");
     }
 
+    /** Only a key that is already placed is passed over: a placement that could not be written is a failed backfill. */
+    @Test
+    void aPlacementThatCannotBeWrittenFailsTheBackfill() throws SQLException {
+        insertProcess("p1", "order-1", "RUNNING", 40, null);
+        try (var connection = readDatabase.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE process_placement RENAME TO out_of_reach");
+        }
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> backfill.backfill(shard, "s0"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("s0");
+    }
+
     @Test
     void skipsChildrenBecauseAChildIsNeverPlacedOfItsOwn() {
         insertProcess("p1", "order-1", "RUNNING", 40, null);

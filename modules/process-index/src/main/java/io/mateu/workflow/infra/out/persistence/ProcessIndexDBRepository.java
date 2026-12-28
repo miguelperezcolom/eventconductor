@@ -82,6 +82,11 @@ public class ProcessIndexDBRepository implements ProcessIndexRepository {
     }
 
     @Override
+    public List<ProcessIndexRow> findAllByBusinessKey(String businessKey) {
+        return repository.findAllByBusinessKey(businessKey).stream().map(this::toRow).toList();
+    }
+
+    @Override
     public Optional<ProcessIndexRow> findByProcessId(String processId) {
         return repository.findById(processId).map(this::toRow);
     }

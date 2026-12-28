@@ -155,50 +155,36 @@ It is still skipped rather than retried, and deliberately: bytes that cannot be 
 be parsed on redelivery either, so failing the batch would stall the partition for every process
 behind it, for ever. What changed is that the skip says so.
 
-## Sharded message routing cannot lose a message
+## Sharded message routing is experimental
 
-[Message routing](/guides/performance/#the-one-part-that-did-not-scale-message-correlation) sends a
-message to the shard that can correlate it instead of broadcasting it to all of them. The reliability
-question is whether narrowing the fan-out can drop a message the broadcast would have delivered. It
-cannot, by two properties, both of which hold with routing on:
+[Message routing](/guides/performance/#the-one-part-that-did-not-scale-message-correlation)
+(`workflow.sharding.message-routing.enabled`, off by default) sends a message to the shards that are
+waiting for it instead of broadcasting it to all of them. **It is experimental, and it does not deliver in
+every case in which the broadcast does.**
 
-- **The router only filters; it never decides.** Every layer fails toward the broadcast that always
-  worked: a message whose key the placement store does not own, or an expression key no shard has
-  subscribed, is broadcast; and if a routing store is **down**, the lookup is caught and the message
-  is broadcast too. A wrong or unavailable answer costs an extra query on a shard that will not match,
-  never a lost message — the receiving shard still runs the ordinary correlation, so routing changes
-  *where* a message is tried, not *whether* it is.
-- **The per-shard filter can only ever save a query.** The residual layer — a Bloom filter each shard
-  keeps over the pairs it has waiting — is asked, of a broadcast message, "could a step here match?"
-  A Bloom filter never answers "no" for a pair it holds, so a waiting step is never filtered away; its
-  only possible error is the opposite one, saying "maybe" when nothing waits, which costs a query that
-  finds nothing and drops no message. The failure that would lose a message — "did not look, and
-  something was there" — cannot occur.
+**The case it misses.** Two processes on two shards wait for the same message with the same key. The first
+has been waiting for a while; the second has just started waiting. A step's subscription is written
+*after* the step is saved, asynchronously, usually within a second. A message sent in between finds the
+first shard subscribed, goes there, and **is not broadcast**: the second process does not get it and keeps
+waiting. With routing off it would have reached both. The same happens when the first process has just
+stopped waiting and its subscription has not been removed yet. So leave routing off when processes on
+different shards can wait for one message and key, or give each process a key of its own.
+
+What does hold with routing on:
+
+- **A message no shard is subscribed to is broadcast.** A single process that has just started waiting is
+  reached that way, as without routing, as long as no other shard is subscribed to its message and key.
+- **A routing database that is down does not lose messages.** The failed lookup is counted and the message
+  is broadcast.
 - **A routed message is as durable as any other.** It rides the target shard's `upstream` Kafka topic,
-  so a shard that is down when a message is routed to it correlates the message when it returns — the
-  same recovery the broker-outage scenario already measures.
+  so a shard that is down when a message is routed to it correlates the message when it returns.
 
-Three chaos scenarios confirm it. Re-running the **broker-down** scenario (`Dist06`) with routing
-present showed recovery unchanged: the outage is ridden and progress resumes when the broker returns,
-exactly as with routing off. `Dist21` then puts the message path itself through an outage with the
-filter on: 20 processes are driven to a `WAIT_FOR_MESSAGE` and parked, the broker is stopped, each
-process's resume message is published into the dead broker, and while it is down nothing advances; when
-the broker returns **all 20 correlate their resume and complete, the outbox drains to zero, and nothing
-is dead-lettered** — no resume is lost across the outage, and the filter on the correlation path drops
-none of them.
-
-`Dist22` runs the same outage across **two genuinely separate shards** — each a full engine with its own
-database and its own `upstream`/`outbox` topics, sharing the one `messages` topic every shard consumes.
-Twelve processes are split across the shards and parked; the broker is stopped; each resume is broadcast
-onto the shared topic; and when the broker returns **both shards receive every resume, each completes
-exactly its own six, both outboxes drain to zero, and nothing is dead-lettered**. It is the cross-shard
-properties the single-node tests cannot reach, shown to survive an outage: the shared-topic fan-out, the
-per-shard filter ruling out the keys a shard does not hold, and recovery of the message path itself.
-
-The subscription layer carries one semantic to know — a *projection window*: a step that has started
-waiting but whose subscription has not projected yet is not yet visible to that layer, so it is still
-covered by the business-key and broadcast layers, and a `WAIT_FOR_MESSAGE` that cannot tolerate the
-window can opt out of routing to force broadcast.
+With routing off, the default, every shard consumes every message and looks for a waiting step in its own
+database. Two chaos scenarios cover that path. `Dist21` parks 20 processes on a `WAIT_FOR_MESSAGE`, stops
+the broker and publishes each one's message while it is down: when the broker returns all 20 complete, the
+outbox drains to zero and nothing is dead-lettered. `Dist22` does the same across **two separate shards**,
+each a full engine with its own database and its own `upstream`/`outbox` topics, sharing the one `messages`
+topic: both shards receive every message and each completes exactly its own six.
 
 ## Restarting the engine
 

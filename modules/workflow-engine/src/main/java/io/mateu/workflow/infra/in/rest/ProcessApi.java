@@ -109,6 +109,16 @@ public final class ProcessApi {
             String detail) {
     }
 
+    @Schema(name = "StartSentToShard", description = "A start whose business key is on another shard of the fleet: it was"
+            + " sent there, where it starts the process or finds the one with the key. Nothing was created on this shard.")
+    public record StartSentToShardView(
+            @Schema(description = "The shard the business key is on.") String shard,
+            String businessKey,
+            @Schema(description = "The process with the key the fleet's index knows of; null when it knows none.") String processId,
+            @Schema(description = "Its status, as the index has it.") String processStatus,
+            String detail) {
+    }
+
     @Schema(name = "ProcessSummary", description = "A process as the listing shows it: no variables.")
     /** A process's search attributes as text, by name, in declaration order. */
     static Map<String, String> searchAttributesOf(Process process) {

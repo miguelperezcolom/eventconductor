@@ -172,4 +172,15 @@ class ProcessIndexDBRepositoryTest {
         assertThat(errors.totalElements()).isEqualTo(1);
         assertThat(errors.content()).extracting(ProcessIndexRow::processId).containsExactly("p3");
     }
+
+    /** A key that may be used again has several processes, and all of them count. */
+    @Test
+    void everyProcessThatHadAKeyIsFound() {
+        store.upsert(row("r1", "again", "Order", "orders", "COMPLETED", T0, T0));
+        store.upsert(row("r2", "again", "Order", "orders", "RUNNING", T0, T0));
+        store.upsert(row("r3", "other", "Order", "orders", "RUNNING", T0, T0));
+        assertThat(store.findAllByBusinessKey("again")).extracting(ProcessIndexRow::processId)
+                .containsExactlyInAnyOrder("r1", "r2");
+        assertThat(store.findAllByBusinessKey("never")).isEmpty();
+    }
 }

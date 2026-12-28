@@ -194,4 +194,4 @@ The metric `eventconductor.process.updates` counts outcomes by definition, updat
 ## Limits
 
 - The reply is computed when the update is applied. An update that must wait for worker steps before it can answer is a [synchronous invocation](/guides/synchronous-invocation/) or a [request/response](/guides/request-response/) today.
-- In a sharded fleet, an update reaches the process from a node of its own shard.
+- In a sharded fleet, an update reaches the process from a node of its own shard. An update-with-start whose business key is placed on another shard is refused with `409` `ON_ANOTHER_SHARD` and the `shard`, and starts nothing: send it to that shard. While the placement database does not answer, an update-with-start that would start a process fails and starts nothing.

@@ -297,8 +297,9 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-          description: "The key belongs to another definition's process, or the process\
-            \ is not accepting."
+          description: "The key belongs to another definition's process, the process\
+            \ is not accepting, or the key is on another shard (`reason` ON_ANOTHER_SHARD,\
+            \ with its `shard`): nothing is started."
         "422":
           content:
             application/problem+json:
@@ -707,9 +708,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StartHeldBack"
+                oneOf:
+                - $ref: "#/components/schemas/StartHeldBack"
+                - $ref: "#/components/schemas/StartSentToShard"
           description: "The definition's startPolicy held the start back: debounced\
-            \ or throttled (queued). No process yet."
+            \ or throttled (queued). No process yet. Or, in a sharded fleet, the business\
+            \ key is on another shard: the start was sent there and nothing was created\
+            \ on this one."
         "400":
           content:
             application/problem+json:
@@ -3924,6 +3929,26 @@ components:
             its JSON.
       required:
       - definitionId
+    StartSentToShard:
+      type: object
+      description: "A start whose business key is on another shard of the fleet: it\
+        \ was sent there, where it starts the process or finds the one with the key.\
+        \ Nothing was created on this shard."
+      properties:
+        businessKey:
+          type: string
+        detail:
+          type: string
+        processId:
+          type: string
+          description: The process with the key the fleet's index knows of; null when
+            it knows none.
+        processStatus:
+          type: string
+          description: "Its status, as the index has it."
+        shard:
+          type: string
+          description: The shard the business key is on.
     StepExecution:
       type: object
       description: One step execution of a process.

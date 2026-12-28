@@ -1,0 +1,7 @@
+id: sharded-fail
+name: sharded-fail
+version: 1
+steps:
+  - { id: start, type: START, name: Start }
+  - { id: work, type: ACTION, name: Work, topic: work, preconditionStepId: start }
+  - { id: end, type: END, name: End, preconditionStepId: work }

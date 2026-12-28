@@ -39,4 +39,44 @@ public interface ProcessPlacementRepository {
      * process is not repairable.
      */
     String claim(String businessKey, String candidateShardId);
+
+    /**
+     * Where a key is placed, and when it was last asked for while its shard was in the registry.
+     *
+     * @param lastAskedAt null in a store that does not keep it
+     */
+    record Placement(String shardId, java.time.LocalDateTime lastAskedAt) {
+    }
+
+    /**
+     * {@link #claim(String, String)}, noting that the key was asked for now when the shard it is placed on is one of
+     * {@code active}. When it is not, nothing is noted: whether the key stays there is for the caller to decide,
+     * with {@link #replace}.
+     */
+    default Placement claim(String businessKey, String candidateShardId, java.util.Collection<String> active) {
+        return new Placement(claim(businessKey, candidateShardId), null);
+    }
+
+    /**
+     * Puts the key on {@code shardId} as asked for now, if its placement is still {@code seen}; false, and nothing
+     * done, when somebody changed it in between. So of several callers that saw the same placement, one decides and
+     * the others look again. A store that does not implement it never does.
+     */
+    default boolean replace(String businessKey, Placement seen, String shardId) {
+        return false;
+    }
+
+    /** {@link #find}, with when it was last asked for. */
+    default java.util.Optional<Placement> read(String businessKey) {
+        return find(businessKey).map(shardId -> new Placement(shardId, null));
+    }
+
+    /**
+     * Forgets the keys that start with {@code prefix} and were last asked for before {@code moment}, and says how many.
+     * For the notes the engine keeps here under keys of its own, never for business keys: one that is forgotten can be
+     * placed on another shard. A store that does not implement it forgets none.
+     */
+    default int forget(String prefix, java.time.LocalDateTime moment) {
+        return 0;
+    }
 }

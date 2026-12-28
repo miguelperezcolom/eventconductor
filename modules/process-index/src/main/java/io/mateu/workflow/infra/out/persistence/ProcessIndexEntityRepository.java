@@ -17,6 +17,8 @@ public interface ProcessIndexEntityRepository extends JpaRepository<ProcessIndex
 
     Optional<ProcessIndexEntity> findFirstByBusinessKey(String businessKey);
 
+    List<ProcessIndexEntity> findAllByBusinessKey(String businessKey);
+
     /**
      * Counts per status in the database, which is the only place it can be counted.
      *
