@@ -6,7 +6,6 @@ import io.mateu.workflow.application.out.WorkflowTracing;
 import io.mateu.workflow.application.services.MessageBuffer;
 import io.mateu.workflow.application.services.ProcessTrace;
 import io.mateu.workflow.application.services.messagerouting.MessageRoutingMetrics;
-import io.mateu.workflow.application.services.messagerouting.WaitingMessageFilter;
 import io.mateu.workflow.application.usecases.correlatemessage.completemessagestep.CompleteMessageStepCommand;
 import io.mateu.workflow.application.usecases.correlatemessage.completemessagestep.CompleteMessageStepHandler;
 import io.mateu.workflow.domain.aggregates.StepExecution;
@@ -39,14 +38,13 @@ class MessageDeliveredAgainTest {
     private String crashOn;
     private final List<String> completed = new ArrayList<>();
     private final CorrelateMessageUseCase useCase = new CorrelateMessageUseCase(steps, handler, WorkflowTracing.NOOP,
-            new ProcessTrace(1.0), mock(MessageRoutingMetrics.class), mock(WaitingMessageFilter.class),
+            new ProcessTrace(1.0), mock(MessageRoutingMetrics.class),
             mock(EventReceiptRepository.class));
 
     @BeforeEach
     void wiring() {
         useCase.messageDeliveries = new InMemoryMessageDeliveryRepository();
         useCase.messageBuffer = buffer;
-        when(useCase.waitingMessageFilter.mightBeWaitingFor(any(), any())).thenReturn(true);
         when(handler.handle(any())).thenAnswer(call -> {
             var step = call.<CompleteMessageStepCommand>getArgument(0).stepExecutionId();
             if (step.equals(crashOn)) {

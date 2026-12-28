@@ -101,9 +101,8 @@ correlates by the process business key.
 
 This is the workload behind the message-routing scaling numbers in `guides/performance.md`. On a
 **sharded** cluster the resume goes onto the shared `messages` topic every shard consumes, so the run
-measures what a broadcast costs and how the **per-shard filter**
-(`workflow.sharding.message-routing.filter.enabled`) and the placement/subscription routing
-(`workflow.sharding.message-routing.enabled`) cut it: run it at 2/4/8 shards with the flags on and
+measures what a broadcast costs and how the placement/subscription routing
+(`workflow.sharding.message-routing.enabled`, experimental) cuts it: run it at 2/4/8 shards with it on and
 off and compare transitions/s and the `eventconductor.messages.correlation.queries*` counters. It is
 meaningful only against a sharded engine — the `messages` topic exists only there — so a single-JVM
 `bench.role=all` run has nothing to consume it. See `k8s/scale/sharded/README.md` for the multi-node
