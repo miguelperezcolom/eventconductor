@@ -206,22 +206,75 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
     @Test
     default void processesThatStartTogetherDoNotWaitForEachOther() throws InterruptedException {
         deploy(twoLocks("fork"));
+        startTogetherAndAllEnd(15, "two-locks");
+    }
+
+    /** Six processes at a time, of these definitions in turn. */
+    private void startTogetherAndAllEnd(int rounds, String... definitions) throws InterruptedException {
         for (var step : List.of("pay", "book")) {
             worker().on(step, (request, callback, n) -> callback.complete());
         }
-        for (int round = 0; round < 15; round++) {
+        for (int round = 0; round < rounds; round++) {
             var keys = new java.util.ArrayList<String>();
             var threads = new java.util.ArrayList<Thread>();
             for (int i = 0; i < 6; i++) {
                 var key = "R" + round + "-" + i;
+                var definition = definitions[i % definitions.length];
                 keys.add(key);
-                threads.add(Thread.ofPlatform().start(() -> start("two-locks", key)));
+                threads.add(Thread.ofPlatform().start(() -> start(definition, key)));
             }
             for (var thread : threads) {
                 thread.join();
             }
             keys.forEach(key -> awaitIs(key, ProcessStatus.COMPLETED));
         }
+        nobodyHasALock();
+    }
+
+    /** The same, when an UNLOCK of another lock starts with them, between the two. */
+    @Test
+    default void anUnlockThatStartsWithTwoLocksDoesNotSeparateThem() throws InterruptedException {
+        deploy(twoLocks("fork"));
+        deploy("""
+                id: three-branches
+                name: lets go of one lock and takes two others at once
+                version: 1
+                steps:
+                  - {id: start, type: START, name: s}
+                  - {id: own, type: LOCK, name: o, lockName: own, lockKey: businessKey, preconditionStepId: start}
+                  - {id: fork, type: FORK, name: f, preconditionStepId: own}
+                  - {id: lock1, type: LOCK, name: a, lockName: ops, lockKey: bookingId, preconditionStepId: fork}
+                  - {id: free, type: UNLOCK, name: u, lockName: own, lockKey: businessKey, preconditionStepId: fork}
+                  - {id: lock2, type: LOCK, name: b, lockName: hotel, lockKey: bookingId, preconditionStepId: fork}
+                  - {id: both, type: JOIN, name: j, preconditions: [{stepId: lock1}, {stepId: free}, {stepId: lock2}]}
+                  - {id: pay, type: ACTION, name: p, topic: w, retries: 0, preconditionStepId: both}
+                  - {id: end, type: END, name: e, preconditionStepId: pay}
+                """);
+        startTogetherAndAllEnd(40, "three-branches", "two-locks");
+    }
+
+    /** The second lock comes after another step of its branch: the rollback does not ask for it before the first. */
+    @Test
+    default void aRollbackDoesNotTakeTheLockItsFlowTakesLaterWhileItWaitsForTheFirst() {
+        deploy(twoLocks("before").replace("  - {id: both,",
+                "  - {id: before, type: ACTION, name: c, topic: w, retries: 0, preconditionStepId: fork}\n  - {id: both,"));
+        var atWork = answersByHand("pay", "book", "before");
+        start("two-locks", "A");
+        answer(atWork, "A", "before");
+        awaitAtWork(atWork, "A", "pay");
+        awaitAtWork(atWork, "A", "book");
+        atWork.remove("A/book").fail("no rooms");
+        awaitIs("A", ProcessStatus.ERROR);
+        start("two-locks", "B");
+        await().atMost(SOON).until(() -> stepOf("B", "lock1").getStatus() == StepExecutionStatus.COMPLETED);
+        answer(atWork, "A", "pay");
+        await().atMost(SOON).untilAsserted(() -> assertThat(logOf("A")).anyMatch(line -> line.contains("The rollback waits for lock")));
+        answer(atWork, "B", "before"); // B asks for the second lock now
+        answer(atWork, "B", "pay");
+        answer(atWork, "B", "book");
+        awaitIs("B", ProcessStatus.COMPLETED);
+        awaitIs("A", ProcessStatus.COMPENSATED);
+        assertThat(asked("refund")).isEqualTo(1);
         nobodyHasALock();
     }
 

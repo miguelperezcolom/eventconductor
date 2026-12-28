@@ -677,7 +677,9 @@ public class StepOverProcessUseCase {
             if (isLock) {
                 together.put(stepExecution, new LockService.Request(name, key, stepExecution.id()));
             } else {
-                takeAtOnce(process, together); // the LOCKs before this UNLOCK, which may be of the same lock
+                if (together.values().stream().anyMatch(r -> r.lockName().equals(name) && r.lockKey().equals(key))) {
+                    takeAtOnce(process, together); // a LOCK of this same lock comes before its UNLOCK
+                }
                 lockService.release(name, key, process.getId()).ifPresent(grants::add);
                 stepExecution.updateStatus(StepExecutionStatus.COMPLETED);
             }
@@ -994,7 +996,8 @@ public class StepOverProcessUseCase {
 
     /**
      * Of the locks a rollback needs and does not have, the ones it asks for now: the processLock before any other,
-     * and none that its flow takes inside the section of another one still missing.
+     * and none that its flow takes later than another one still missing: inside its section, or on a parallel branch
+     * after something else.
      */
     private List<NamedLock> locksToTakeNow(Process process, List<StepExecution> stepExecutions, List<NamedLock> locks,
                                            java.util.Set<NamedLock> has) {
@@ -1020,8 +1023,21 @@ public class StepOverProcessUseCase {
                 now.add(lock);
             }
         });
+        // Only those that start together with the first one taken: the others the flow asks for later.
+        var first = steps.entrySet().stream().filter(e -> now.contains(e.getValue())).findFirst().orElse(null);
+        if (first != null) {
+            var starts = preconditionsOf(first.getKey());
+            now.removeIf(lock -> steps.entrySet().stream().noneMatch(e -> e.getValue().equals(lock)
+                    && preconditionsOf(e.getKey()).equals(starts)));
+        }
         // Each inside the other's section, in a loop: one at a time, as they were taken.
         return new ArrayList<>(now.isEmpty() ? missing.subList(0, 1) : now);
+    }
+
+    /** The steps a step starts after: two with the same ones start together. */
+    private static java.util.Set<String> preconditionsOf(StepExecution execution) {
+        return new java.util.HashSet<>(pojoFromJson(execution.getStepJson(), Step.class).resolvedPreconditions().stream()
+                .map(io.mateu.workflow.domain.aggregates.Precondition::stepId).toList());
     }
 
     /**
