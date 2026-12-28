@@ -57,6 +57,30 @@ public interface LockService {
      */
     Outcome acquire(String lockName, String lockKey, String processId, String stepExecutionId);
 
+    /** One lock a process asks for with others; {@code stepExecutionId} as in {@link #acquire}. */
+    record Request(String lockName, String lockKey, String stepExecutionId) {}
+
+    /**
+     * {@link #acquire} for the locks a process takes at once, with no other process in between: of two that ask for
+     * the same ones, one is before the other in the queue of every lock. One by one, each could get the lock the
+     * other waits for.
+     *
+     * @return the outcome of each request, in the order of {@code requests}
+     */
+    List<Outcome> acquireAll(List<Request> requests, String processId);
+
+    /** The order in which every process asks for locks it takes at once. */
+    java.util.Comparator<Request> TOGETHER = java.util.Comparator.comparing(Request::lockName)
+            .thenComparing(Request::lockKey);
+
+    /** {@link #acquire} for each, in the order of {@link #TOGETHER}; the outcomes in the order of {@code requests}. */
+    default List<Outcome> acquireEach(List<Request> requests, String processId) {
+        var outcomes = new java.util.IdentityHashMap<Request, Outcome>();
+        requests.stream().sorted(TOGETHER).forEach(request -> outcomes.put(request,
+                acquire(request.lockName(), request.lockKey(), processId, request.stepExecutionId())));
+        return requests.stream().map(outcomes::get).toList();
+    }
+
     /**
      * Take {@code (lockName, lockKey)} for {@code processId} only if nobody else holds it — never
      * joining the queue. Returns {@link Outcome#ACQUIRED} (reentrant, as {@link #acquire}) or

@@ -200,6 +200,116 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
         nobodyHasALock();
     }
 
+    // ── two locks taken at once, on parallel branches ──
+
+    /** Processes that start together and take the same two locks at once all get them, one after another. */
+    @Test
+    default void processesThatStartTogetherDoNotWaitForEachOther() throws InterruptedException {
+        deploy(twoLocks("fork"));
+        for (var step : List.of("pay", "book")) {
+            worker().on(step, (request, callback, n) -> callback.complete());
+        }
+        for (int round = 0; round < 15; round++) {
+            var keys = new java.util.ArrayList<String>();
+            var threads = new java.util.ArrayList<Thread>();
+            for (int i = 0; i < 6; i++) {
+                var key = "R" + round + "-" + i;
+                keys.add(key);
+                threads.add(Thread.ofPlatform().start(() -> start("two-locks", key)));
+            }
+            for (var thread : threads) {
+                thread.join();
+            }
+            keys.forEach(key -> awaitIs(key, ProcessStatus.COMPLETED));
+        }
+        nobodyHasALock();
+    }
+
+    /** With {@code second} fork the two locks are taken at once; with lock1, one after the other. */
+    private static String twoLocks(String second) {
+        return """
+                id: two-locks
+                name: two locks, then two things at once
+                version: 1
+                steps:
+                  - {id: start, type: START, name: s}
+                  - {id: fork, type: FORK, name: f, preconditionStepId: start}
+                  - {id: lock1, type: LOCK, name: a, lockName: ops, lockKey: bookingId, preconditionStepId: fork}
+                  - {id: lock2, type: LOCK, name: b, lockName: hotel, lockKey: bookingId, preconditionStepId: %s}
+                  - {id: both, type: JOIN, name: j, preconditions: [{stepId: lock1}, {stepId: lock2}]}
+                  - {id: inside, type: FORK, name: g, preconditionStepId: both}
+                  - {id: pay, type: ACTION, name: p, topic: w, retries: 0, compensable: true, compensationStepId: refund, preconditionStepId: inside}
+                  - {id: book, type: ACTION, name: q, topic: w, retries: 0, preconditionStepId: inside}
+                  - {id: join, type: JOIN, name: k, preconditions: [{stepId: pay}, {stepId: book}]}
+                  - {id: free1, type: UNLOCK, name: u, lockName: ops, lockKey: bookingId, preconditionStepId: join}
+                  - {id: free2, type: UNLOCK, name: v, lockName: hotel, lockKey: bookingId, preconditionStepId: free1}
+                  - {id: end, type: END, name: e, preconditionStepId: free2}
+                  - {id: refund, type: ACTION, name: r, topic: w}
+                """.formatted(second);
+    }
+
+    private static String onlyOneLock(String id, String lock, String task) {
+        return """
+                id: %s
+                name: only one lock
+                version: 1
+                steps:
+                  - {id: start, type: START, name: s}
+                  - {id: lock, type: LOCK, name: l, lockName: %s, lockKey: bookingId, preconditionStepId: start}
+                  - {id: %s, type: ACTION, name: t, topic: w, retries: 0, preconditionStepId: lock}
+                  - {id: leave, type: UNLOCK, name: u, lockName: %s, lockKey: bookingId, preconditionStepId: %s}
+                  - {id: end, type: END, name: e, preconditionStepId: leave}
+                """.formatted(id, lock, task, lock, task);
+    }
+
+    @Test
+    default void aRollbackAndTheNextOneDoNotWaitForEachOtherWhenTheLocksAreTakenAtOnce() {
+        aRollbackAndTheNextOneBothGetTheirLocks("fork", "ops");
+    }
+
+    @Test
+    default void aRollbackAndTheNextOneDoNotWaitForEachOtherWhenTheSecondLockIsBusy() {
+        aRollbackAndTheNextOneBothGetTheirLocks("fork", "hotel");
+    }
+
+    @Test
+    default void aRollbackAndTheNextOneDoNotWaitForEachOtherWhenOneLockIsTakenInsideTheOther() {
+        aRollbackAndTheNextOneBothGetTheirLocks("lock1", "ops");
+    }
+
+    @Test
+    default void aRollbackAndTheNextOneDoNotWaitForEachOtherWhenTheInnerLockIsBusy() {
+        aRollbackAndTheNextOneBothGetTheirLocks("lock1", "hotel");
+    }
+
+    /** A pays after it failed, and C has one of the locks A needs to undo it. B, the same as A, comes behind. */
+    private void aRollbackAndTheNextOneBothGetTheirLocks(String second, String busy) {
+        deploy(twoLocks(second));
+        deploy(onlyOneLock("only-one", busy, "alone"));
+        var atWork = answersByHand("pay", "book", "alone");
+        start("two-locks", "A");
+        awaitAtWork(atWork, "A", "pay");
+        awaitAtWork(atWork, "A", "book");
+        atWork.remove("A/book").fail("no rooms");
+        awaitIs("A", ProcessStatus.ERROR);
+        start("only-one", "C");
+        awaitAtWork(atWork, "C", "alone");
+        answer(atWork, "A", "pay");
+        await().atMost(SOON).untilAsserted(() -> assertThat(logOf("A")).anyMatch(line -> line.contains("The rollback waits for lock")));
+        start("two-locks", "B");
+        await().atMost(SOON).until(() -> stepOf("B", "lock1").getStatus() == StepExecutionStatus.WAITING_ON_LOCK);
+        pause(500);
+        assertThat(asked("refund")).as("refunded while C has a lock it is made under").isZero();
+        answer(atWork, "C", "alone");
+        awaitIs("C", ProcessStatus.COMPLETED);
+        awaitIs("A", ProcessStatus.COMPENSATED);
+        answer(atWork, "B", "pay");
+        answer(atWork, "B", "book");
+        awaitIs("B", ProcessStatus.COMPLETED);
+        assertThat(asked("refund")).isEqualTo(1);
+        nobodyHasALock();
+    }
+
     // ── started over with its locks in hand ──
 
     /** One that keeps its locks for its operator, started over, lets go of its section before it queues. */
@@ -398,9 +508,9 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
                   - {id: hotel, type: LOCK, name: h, lockName: hotel, lockKey: bookingId, group: both, preconditionStepId: desk}
                   - {id: book, type: ACTION, name: b, topic: w, retries: 0, group: both, preconditionStepId: hotel}
                 """));
-        deploy(deskThenHotel("work-at-the-desk", "unlockDesk"));
+        deploy(deskThenHotel("work-at-the-desk"));
         var atWork = answersByHand("book", "instead", "pay", "first", "second");
-        failsInsideBoth(atWork, "work-at-the-desk");
+        failsInsideBoth(atWork, "work-at-the-desk", "desk");
         answer(atWork, "B", "first");
         awaitAtWork(atWork, "B", "second"); // it has let go of the desk, and has the hotel
         retriedItPaysAndIsUndone(atWork);
@@ -411,38 +521,33 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
         nobodyHasALock();
     }
 
-    /** It waits for one lock and is given another it needs later: it lets it go, or the holder of the first waits for it. */
+    /** It waits for one of two locks its flow takes at once and is given the other: it keeps it, or the next one takes it and waits behind it for the first. */
     @Test
-    default void aRollbackDoesNotKeepALockThatIsGivenToItBeforeTheOneItWaitsFor() {
+    default void aRollbackKeepsTheOneOfItsLocksTakenAtOnceThatIsGivenToItFirst() {
         deploy(twoLocksInAGroup("""
                   - {id: hotel, type: LOCK, name: h, lockName: hotel, lockKey: bookingId, group: both, preconditionStepId: fork}
                   - {id: join, type: JOIN, name: j, group: both, preconditions: [{stepId: desk}, {stepId: hotel}]}
                   - {id: book, type: ACTION, name: b, topic: w, retries: 0, group: both, preconditionStepId: join}
                 """));
-        deploy(deskThenHotel("desk-then-hotel-in-hand", "takeHotel"));
-        deploy("""
-                id: only-the-hotel
-                name: only the hotel
-                version: 1
-                steps:
-                  - {id: start, type: START, name: s}
-                  - {id: hotel, type: LOCK, name: h, lockName: hotel, lockKey: bookingId, preconditionStepId: start}
-                  - {id: third, type: ACTION, name: t, topic: w, retries: 0, preconditionStepId: hotel}
-                  - {id: leave, type: UNLOCK, name: l, lockName: hotel, lockKey: bookingId, preconditionStepId: third}
-                  - {id: end, type: END, name: e, preconditionStepId: leave}
-                """);
-        var atWork = answersByHand("book", "instead", "pay", "first", "second", "third");
-        failsInsideBoth(atWork, "desk-then-hotel-in-hand");
+        deploy(onlyOneLock("only-the-desk", "ops", "first"));
+        deploy(onlyOneLock("only-the-hotel", "hotel", "third"));
+        deploy(twoLocks("fork"));
+        var atWork = answersByHand("book", "instead", "pay", "first", "third");
+        failsInsideBoth(atWork, "only-the-desk", "lock");
         awaitAtWork(atWork, "B", "first"); // it has the desk
         start("only-the-hotel", "C");
         awaitAtWork(atWork, "C", "third");
         retriedItPaysAndIsUndone(atWork);
+        start("two-locks", "D");
+        await().atMost(SOON).until(() -> stepOf("D", "lock2").getStatus() == StepExecutionStatus.WAITING_ON_LOCK);
         answer(atWork, "C", "third"); // the hotel is A's turn
         awaitIs("C", ProcessStatus.COMPLETED);
         answer(atWork, "B", "first");
-        answer(atWork, "B", "second");
         awaitIs("B", ProcessStatus.COMPLETED);
         awaitIs("A", ProcessStatus.COMPENSATED);
+        answer(atWork, "D", "pay");
+        answer(atWork, "D", "book");
+        awaitIs("D", ProcessStatus.COMPLETED);
         assertThat(asked("refund")).isEqualTo(1);
         nobodyHasALock();
     }
@@ -469,13 +574,7 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
                 """.formatted(inside);
     }
 
-    /** With {@code then} unlockDesk it leaves the desk before its second task; with takeHotel it takes the hotel for it. */
-    private static String deskThenHotel(String id, String then) {
-        var early = "  - {id: hotel, type: LOCK, name: h, lockName: hotel, lockKey: bookingId, preconditionStepId: %s}\n";
-        var leave = "  - {id: leave, type: UNLOCK, name: l, lockName: ops, lockKey: bookingId, preconditionStepId: %s}\n";
-        var between = then.equals("unlockDesk") ? early.formatted("desk") + "  - {id: first, type: ACTION, name: a, topic: w, retries: 0,"
-                + " preconditionStepId: hotel}\n" + leave.formatted("first") : "  - {id: first, type: ACTION, name: a, topic: w, retries: 0,"
-                + " preconditionStepId: desk}\n" + early.formatted("first") + leave.formatted("second");
+    private static String deskThenHotel(String id) {
         return """
                 id: %s
                 name: the desk and the hotel
@@ -483,17 +582,20 @@ public interface LateWorkOfAFailedProcess extends OnEveryStore {
                 steps:
                   - {id: start, type: START, name: s}
                   - {id: desk, type: LOCK, name: d, lockName: ops, lockKey: bookingId, preconditionStepId: start}
-                %s  - {id: second, type: ACTION, name: b, topic: w, retries: 0, preconditionStepId: %s}
-                  - {id: leaveHotel, type: UNLOCK, name: m, lockName: hotel, lockKey: bookingId, preconditionStepId: %s}
+                  - {id: hotel, type: LOCK, name: h, lockName: hotel, lockKey: bookingId, preconditionStepId: desk}
+                  - {id: first, type: ACTION, name: a, topic: w, retries: 0, preconditionStepId: hotel}
+                  - {id: leave, type: UNLOCK, name: l, lockName: ops, lockKey: bookingId, preconditionStepId: first}
+                  - {id: second, type: ACTION, name: b, topic: w, retries: 0, preconditionStepId: leave}
+                  - {id: leaveHotel, type: UNLOCK, name: m, lockName: hotel, lockKey: bookingId, preconditionStepId: second}
                   - {id: end, type: END, name: e, preconditionStepId: leaveHotel}
-                """.formatted(id, between, then.equals("unlockDesk") ? "leave" : "hotel", then.equals("unlockDesk") ? "second" : "leave");
+                """.formatted(id);
     }
 
-    private void failsInsideBoth(java.util.Map<String, TestWorker.WorkerCallback> atWork, String next) {
+    private void failsInsideBoth(java.util.Map<String, TestWorker.WorkerCallback> atWork, String next, String waitsAt) {
         start("books-or-something-else", "A");
         awaitAtWork(atWork, "A", "book");
         start(next, "B");
-        await().atMost(SOON).until(() -> stepOf("B", "desk").getStatus() == StepExecutionStatus.WAITING_ON_LOCK);
+        await().atMost(SOON).until(() -> stepOf("B", waitsAt).getStatus() == StepExecutionStatus.WAITING_ON_LOCK);
         atWork.get("A/book").fail("no rooms");
         awaitAtWork(atWork, "A", "instead");
         atWork.remove("A/instead").fail("nor anything else");

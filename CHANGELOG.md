@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A rollback that waits for one of several locks its flow takes at once keeps the ones it is given meanwhile.** If
+  another definition takes the same locks one by one, the two can now wait for each other, as they already could going
+  forward. Take the same locks in the same way in every definition; the step reference says how.
 - **Sharding: the placement table also notes the events used by triggers whose key can be used again**, one row for each
   event. They are purged with the receipts, after `workflow.events.receipts.retention`.
 - **Sharded message routing (`workflow.sharding.message-routing.enabled`) is marked experimental.** There is a case in
@@ -46,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A late rollback and the next process waited for each other for good**, when their definition takes two locks at
+  once (`LOCK` steps on parallel branches). It happened when a failed process had to undo work that was reported done
+  after the failure, and one of its locks was busy. Since 2.61.0. The rollback now asks for its locks as the flow does.
+- **Processes that started together and take two locks at once could each get one, and wait for the other for good**,
+  in memory mode. The locks of parallel branches are now asked for in one go, with MongoDB too: it had the same gap,
+  though we have not seen it happen there.
 - **Sharding: one business key could have two processes, on two shards**, when one was started through the API, the
   console or an update-with-start. Those starts now place the key in the fleet's placement store, as events and
   schedules do.

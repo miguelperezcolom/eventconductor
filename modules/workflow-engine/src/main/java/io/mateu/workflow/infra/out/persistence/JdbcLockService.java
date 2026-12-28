@@ -131,6 +131,12 @@ public class JdbcLockService implements LockService {
         return acquireRetryingTheFirstInsert(lockName, lockKey, processId, stepExecutionId, true);
     }
 
+    /** In one transaction, the caller's if there is one: it keeps the row of each lock until it ends. */
+    @Override
+    public java.util.List<Outcome> acquireAll(java.util.List<Request> requests, String processId) {
+        return transactionTemplate.execute(status -> acquireEach(requests, processId));
+    }
+
     @Override
     public Outcome tryAcquire(String lockName, String lockKey, String processId) {
         migrateLegacyRowIds();

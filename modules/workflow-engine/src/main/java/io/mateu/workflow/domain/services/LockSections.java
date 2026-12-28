@@ -100,6 +100,11 @@ public final class LockSections {
                 .count();
     }
 
+    /** Whether the flow takes {@code lock} inside the section of {@code other}: only once it has that one. */
+    public static boolean isInside(StepExecution lock, StepExecution other, Process process, List<StepExecution> current) {
+        return sectionOf(other, StepGroups.step(other), process, current).contains(lock.getStepId());
+    }
+
     /** The name of a step's lock: its own, or the definition's id. */
     public static String nameOf(Step step, StepExecution execution) {
         return step.lockName() != null && !step.lockName().isBlank() ? step.lockName() : execution.getWorkflowDefinitionId();
